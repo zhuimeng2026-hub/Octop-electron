@@ -41,6 +41,7 @@
 | [adr/001-single-process-model.md](./adr/001-single-process-model.md) | ADR 001：单进程、无外部队列 |
 | [adr/002-database-backends.md](./adr/002-database-backends.md) | ADR 002：SQLite / PostgreSQL 双后端 |
 | [adr/003-skill-package-kb-pg-storage.md](./adr/003-skill-package-kb-pg-storage.md) | ADR 003：技能包与知识库的存储选型 |
+| [adr/004-electron-shell-adoption.md](./adr/004-electron-shell-adoption.md) | ADR 004：桌面壳从 Wails 全面切换到 Electron（保留 thin 分片 + 绿色版免安装） |
 | [agent-interop-mailbox.md](./agent-interop-mailbox.md) | Agent Teams 的 Inbox + Callback 底层架构 |
 | [agent-call-agent.md](./agent-call-agent.md) | Agent 同步互调（`@` / `ask_agent sync`） |
 | [agent-delegation.md](./agent-delegation.md) | Agent 后台异步协作 |

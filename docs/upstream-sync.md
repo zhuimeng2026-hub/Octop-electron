@@ -71,8 +71,10 @@ deviation 已经到"每次同步都要人工判断"的程度，靠记忆不可�
      合并后应为 `v == 27`）。
    - 改完必须**双向实测**：拿一个 fork 老库（v26）和一个上游老库（v25）各升一次，确认都能到 v27 且表齐全。
 2. **Go 桌面端去留**：上游已整体转向 Electron，fork 的 Go 客户端（`desktop/src/*.go`）在上游没有对应物。
-   15 个 modify/delete 冲突全部来自这里 → 决策只有两个：**保留 Go 客户端**（fork 继续发 `desktop-v1.4.0` 产物）
-   或**整体迁移到 Electron**。这是产品决策，不是技术冲突，建议单独开一轮评估，不要混在同步里。
+   15 个 modify/delete 冲突全部来自这里 → **已裁决（2026-11-28）：整体迁移到 Electron**。
+   决策依据、发布形态取舍（保留 thin 分片 + 绿色版免安装）与 PRD §4.1 S1–S6 验收映射见
+   [adr/004-electron-shell-adoption.md](./adr/004-electron-shell-adoption.md)；
+   落地批次 = 移植手册 §6 的 W2 批次。
 
 ## 3. 每次同步的固定流程
 
