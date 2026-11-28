@@ -1285,6 +1285,8 @@ def test_refuse_cross_engine_restore(layout: PathLayout, tmp_path: Path) -> None
         )
     assert excinfo.value.code == ErrorCode.BACKUP_DRIVER_MISMATCH
     pool.close()
+
+
 def test_backup_packs_product_library_and_restore_counts_files(
     layout: PathLayout, tmp_path: Path
 ) -> None:

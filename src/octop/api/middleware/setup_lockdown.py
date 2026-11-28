@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from octop.api.deps import request_route_path
 from octop.infra.extensions import extension_public_paths
+
 _OPEN_PREFIXES = (
     "/api/setup/",
     "/api/health/",

@@ -5,8 +5,9 @@ from __future__ import annotations
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 
-from octop.infra.base_path import apply_base_path
 from octop.api.common.public_base import resolve_public_base
+from octop.infra.base_path import apply_base_path
+
 SSO_STATE_COOKIE = "octop_sso_state"
 SSO_COOKIE_PATH = "/api/auth"
 SSO_STATE_TTL_SECONDS = 600

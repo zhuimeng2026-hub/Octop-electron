@@ -3,6 +3,8 @@ bin/
 *.syso
 bundled/portable.zip
 video-runtime/
+out/
+release/
 build/windows/*.syso
 build/darwin/icons.icns
 build/windows/icon.ico

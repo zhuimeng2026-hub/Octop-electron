@@ -5022,8 +5022,8 @@ class AgentManager:
 
         from octop.infra.agents.middleware.binary_read_guard import BinaryReadGuardMiddleware
         from octop.infra.agents.middleware.browser_profile import BrowserProfileMiddleware
-        from octop.infra.agents.middleware.llm_debug import LlmDebugMiddleware
         from octop.infra.agents.middleware.host_dispatch_guard import HostDispatchGuardMiddleware
+        from octop.infra.agents.middleware.llm_debug import LlmDebugMiddleware
         from octop.infra.agents.middleware.mcp_output_schema import (
             McpOutputSchemaMiddleware,
             harness_handles_mcp_tool_errors,
@@ -5087,7 +5087,6 @@ class AgentManager:
                     agent_id=row.agent_id,
                 )
             )
-
 
         merged_tools: list[Any] = []
         if cron_tools:
