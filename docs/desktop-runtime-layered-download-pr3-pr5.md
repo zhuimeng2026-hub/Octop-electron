@@ -193,8 +193,8 @@ type Part struct {
 > 走 `ExtractOver()` 只写不删。因此可选分片一律标 `append: true`，
 > 按需安装（`RunParts` 只装这一片）不会清空已装好的 `packages/`。
 > 分片 id 以 PR-1 的打包脚本为准：`deps-tencent` / `deps-google` / `deps-boto` /
-> `deps-lark`（本节表格里的 `deps-browser` / `deps-feishu` / `deps-aws` 是设计期
 > 命名，落地时按发行版归组，浏览器与飞书仍是核心依赖，暂不分片）。
+> `RunParts` 的同 target 拒绝已按此契约放宽（见 `run_parts.go:validateSharedTargets`）。
 >
 > 当前 `Extract` 会清空 dest，所以**两种可行布局**：
 
