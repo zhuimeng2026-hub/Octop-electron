@@ -31,7 +31,8 @@ var navProbeJS string
 // navLogMaxSize caps the log file; on startup a bigger file is rotated once.
 const navLogMaxSize = 4 << 20
 
-// navLogFileName is the log written under <octop home>/logs/.
+// navLogFileName is the log written next to the running executable, so a
+// portable install keeps all diagnostics in its own directory.
 const navLogFileName = "desktop-nav.log"
 
 // navLogger collects what the webview actually navigates to.
@@ -66,10 +67,22 @@ func (n *navLogger) logf(format string, args ...any) {
 		return
 	}
 	logger.Printf("%s", msg)
+	// 开发模式：同一行也打到 stderr。wails3 dev 的控制台因此能实时看到
+	// 页面加载了哪个地址、哪些请求失败，不必再去翻 ~/.octop/logs/。
+	if devModeEnabled() {
+		log.Printf("nav: %s", msg)
+	}
 }
 
 // path returns the log file location.
+//
+// The log lives next to the running executable (not under the user home) so
+// portable/green installs keep all diagnostics self-contained. Falls back to
+// octopHome() only when the executable path cannot be determined.
 func navLogPath() string {
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		return filepath.Join(filepath.Dir(exe), navLogFileName)
+	}
 	return filepath.Join(octopHome(), "logs", navLogFileName)
 }
 

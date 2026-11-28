@@ -8,9 +8,10 @@ import type { ReactNode } from "react";
 
 type MockSelectProps = {
   options?: { value: string | number; label: ReactNode; disabled?: boolean }[];
-  value?: string | number;
+  value?: string | number | (string | number)[];
+  mode?: string;
   placeholder?: string;
-  onChange?: (value: string) => void;
+  onChange?: (value: string | string[]) => void;
   disabled?: boolean;
   className?: string;
   "aria-label"?: string;
@@ -27,6 +28,7 @@ const api = vi.hoisted(() => ({
   getStoryboard: vi.fn(),
   saveStoryboard: vi.fn(),
   narrationOptions: vi.fn(),
+  bgmOptions: vi.fn(),
   downloadStoryboardPackage: vi.fn(),
   downloadAsset: vi.fn(),
 }));
@@ -76,8 +78,18 @@ vi.mock("antd", async (importOriginal) => {
         aria-label={props["aria-label"]}
         className={props.className}
         disabled={props.disabled}
+        multiple={props.mode === "multiple"}
         value={props.value ?? ""}
-        onChange={(event) => props.onChange?.(event.currentTarget.value)}
+        onChange={(event) =>
+          props.onChange?.(
+            props.mode === "multiple"
+              ? Array.from(
+                  event.currentTarget.selectedOptions,
+                  (option) => option.value,
+                )
+              : event.currentTarget.value,
+          )
+        }
       >
         <option value="">{props.placeholder ?? ""}</option>
         {props.options?.map((option) => (
@@ -203,6 +215,7 @@ function renderWizard(path = "/product-library/video-wizard", state?: unknown) {
 describe("product video wizard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    api.saveStoryboard.mockReset();
     desktopJobs.bridgeAvailable = false;
     desktopJobs.environmentSupported = false;
     desktopJobs.environmentStatus = {
@@ -221,6 +234,7 @@ describe("product video wizard", () => {
       modes: ["off", "local"],
       voices: [],
     });
+    api.bgmOptions.mockResolvedValue({ items: [], default: "" });
     api.downloadAsset.mockResolvedValue(new Blob(["image"]));
     api.createProject.mockResolvedValue(project);
     api.updateProduct.mockImplementation(async (_id, body) => ({
@@ -270,6 +284,109 @@ describe("product video wizard", () => {
     );
   }, 15000);
 
+  it("advances a new project from product selection to a confirmed package", async () => {
+    const user = userEvent.setup();
+    api.createProject.mockImplementationOnce(async () => {
+      api.projects.mockResolvedValue({ items: [project] });
+      return project;
+    });
+    api.generateStoryboard.mockImplementationOnce(async () => {
+      api.getStoryboard.mockResolvedValue(savedDraft);
+      return { draft: savedDraft, generator: "llm" };
+    });
+    api.saveStoryboard.mockImplementationOnce(async (_id, body) => ({
+      ...savedDraft,
+      ...body,
+    }));
+    api.downloadStoryboardPackage.mockResolvedValue(new Blob(["zip"]));
+
+    renderWizard();
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "videoWizard.product" }),
+      "p1",
+    );
+    await screen.findByText("front.jpg");
+    await user.click(screen.getByRole("button", { name: "videoWizard.next" }));
+    await user.click(
+      screen.getByRole("button", { name: "videoWizard.generate" }),
+    );
+    await screen.findByRole("button", {
+      name: "videoWizard.confirmContinue",
+    });
+    expect(api.getStoryboard).not.toHaveBeenCalled();
+    const confirm = await screen.findByRole("button", {
+      name: "videoWizard.confirmContinue",
+    });
+    expect(
+      screen.queryByRole("button", { name: "videoWizard.downloadPackage" }),
+    ).not.toBeInTheDocument();
+    await user.click(confirm);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "videoWizard.downloadPackage",
+      }),
+    );
+
+    expect(api.createProject).toHaveBeenCalledWith({
+      product_id: "p1",
+      name: expect.stringContaining(product.name),
+      asset_ids: [sceneAsset.id],
+    });
+    expect(api.saveStoryboard).toHaveBeenCalledWith(
+      project.id,
+      expect.objectContaining({ confirmed: true }),
+    );
+    expect(api.downloadStoryboardPackage).toHaveBeenCalledWith(project.id);
+    expect(desktopJobs.start).not.toHaveBeenCalled();
+  }, 15000);
+
+  it("restores the soundtrack choice and saves a replacement track", async () => {
+    const user = userEvent.setup();
+    api.projects.mockResolvedValue({ items: [project] });
+    api.getStoryboard.mockResolvedValue({
+      ...savedDraft,
+      bgm_enabled: true,
+      bgm_id: "upbeat",
+    });
+    api.bgmOptions.mockResolvedValue({
+      default: "light",
+      items: [
+        { id: "light", name: "Light" },
+        { id: "upbeat", name: "Upbeat", bpm: 120 },
+      ],
+    });
+    api.saveStoryboard.mockImplementationOnce(async (_id, body) => ({
+      ...savedDraft,
+      ...body,
+    }));
+
+    renderWizard("/product-library/video-wizard?project=project1");
+    await screen.findByText("videoWizard.storyboardTitle");
+    await user.click(
+      screen.getByRole("button", { name: "videoWizard.previous" }),
+    );
+    const trackPicker = await screen.findByRole("combobox", {
+      name: "videoWizard.bgmTrack",
+    });
+    expect(trackPicker).toHaveValue("upbeat");
+    await user.selectOptions(trackPicker, "light");
+    await user.click(
+      screen.getByRole("button", { name: /videoWizard.confirm$/ }),
+    );
+    await user.click(
+      screen.getByRole("button", { name: "videoWizard.saveChanges" }),
+    );
+
+    expect(api.saveStoryboard).toHaveBeenCalledWith(
+      project.id,
+      expect.objectContaining({
+        confirmed: false,
+        bgm_enabled: true,
+        bgm_id: "light",
+      }),
+    );
+  });
+
   it("restores a saved draft, saves edits, confirms, then exports the confirmed package", async () => {
     const user = userEvent.setup();
     api.assets.mockResolvedValue({ items: [sceneAsset, foreignAsset] });
@@ -285,7 +402,10 @@ describe("product video wizard", () => {
     api.downloadStoryboardPackage.mockResolvedValue(new Blob(["zip"]));
     renderWizard("/product-library/video-wizard?project=project1");
     await screen.findByText("videoWizard.storyboardTitle");
-    expect(screen.getAllByDisplayValue("Sample product")).toHaveLength(2);
+    await user.click(
+      screen.getByRole("button", { name: "videoWizard.advancedEdit" }),
+    );
+    expect(screen.getAllByDisplayValue("Sample product")).toHaveLength(1);
     expect(screen.queryByText("foreign.jpg")).not.toBeInTheDocument();
     const subtitle = screen.getAllByRole("textbox", {
       name: "videoWizard.sceneSubtitle",
@@ -406,6 +526,109 @@ describe("product video wizard", () => {
     });
     await screen.findByText("front.jpg");
     expect(screen.getAllByRole("checkbox")[0]).not.toBeChecked();
+  });
+
+  it("loads and submits scene assets from multiple product categories", async () => {
+    const user = userEvent.setup();
+    const secondProduct = { ...product, id: "p2", name: "Second product" };
+    const secondAsset = {
+      ...sceneAsset,
+      id: "asset2",
+      product_id: "p2",
+      filename: "second.jpg",
+    };
+    const thirdAsset = {
+      ...sceneAsset,
+      id: "asset3",
+      product_id: "p3",
+      filename: "third.jpg",
+    };
+    const thirdProduct = { ...product, id: "p3", name: "Third product" };
+    api.products.mockResolvedValue({
+      items: [product, secondProduct, thirdProduct],
+    });
+    api.assets.mockImplementation(async (id: string) => ({
+      items:
+        id === "p1" ? [sceneAsset] : id === "p2" ? [secondAsset] : [thirdAsset],
+    }));
+
+    renderWizard();
+    await user.selectOptions(
+      await screen.findByRole("combobox", { name: "videoWizard.product" }),
+      "p1",
+    );
+    await screen.findByText("front.jpg");
+    await user.selectOptions(
+      screen.getByRole("listbox", { name: "videoWizard.assetCategories" }),
+      "p2",
+    );
+    await screen.findByText("second.jpg · Second product");
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("checkbox").every((checkbox) => checkbox.checked),
+    ).toBe(true);
+    await user.click(screen.getAllByRole("checkbox")[0]);
+    await user.selectOptions(
+      screen.getByRole("listbox", { name: "videoWizard.assetCategories" }),
+      "p3",
+    );
+    await screen.findByText("third.jpg · Third product");
+    expect(screen.getAllByRole("checkbox")[0]).not.toBeChecked();
+    expect(screen.getAllByRole("checkbox")[1]).toBeChecked();
+    expect(screen.getAllByRole("checkbox")[2]).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "videoWizard.next" }));
+    await user.click(
+      screen.getByRole("button", { name: "videoWizard.generate" }),
+    );
+
+    await waitFor(() =>
+      expect(api.createProject).toHaveBeenCalledWith({
+        product_id: "p1",
+        name: expect.stringContaining(product.name),
+        asset_ids: [secondAsset.id, thirdAsset.id],
+      }),
+    );
+  });
+
+  it("selects the new primary product's frames after switching the primary product", async () => {
+    const user = userEvent.setup();
+    const secondProduct = { ...product, id: "p2", name: "Second product" };
+    api.products.mockResolvedValue({ items: [product, secondProduct] });
+    api.assets.mockImplementation(async (id: string) => ({
+      items: id === "p1" ? [sceneAsset] : [foreignAsset],
+    }));
+
+    renderWizard();
+    const selector = await screen.findByRole("combobox", {
+      name: "videoWizard.product",
+    });
+    await user.selectOptions(selector, "p1");
+    await screen.findByText("front.jpg");
+    await user.selectOptions(
+      screen.getByRole("listbox", { name: "videoWizard.assetCategories" }),
+      "p2",
+    );
+    await screen.findByText("foreign.jpg · Second product");
+    // The user unchecks the extra product's frame while it is only a category.
+    await user.click(screen.getAllByRole("checkbox")[1]);
+    await waitFor(() =>
+      expect(screen.getAllByRole("checkbox")[1]).not.toBeChecked(),
+    );
+
+    // Switching the primary product starts a new plan: the new primary's
+    // frames come back selected.
+    await user.selectOptions(selector, "p2");
+    await waitFor(() =>
+      expect(screen.queryByText("front.jpg")).not.toBeInTheDocument(),
+    );
+    await screen.findByText("foreign.jpg");
+    await waitFor(() => {
+      const boxes = screen.getAllByRole("checkbox");
+      expect(boxes).toHaveLength(1);
+      expect(boxes[0]).toBeChecked();
+    });
+    cleanup();
   });
 
   it("does not inherit another owner's route selection and gives an existing project precedence", async () => {
@@ -687,7 +910,7 @@ describe("product video wizard", () => {
     await user.click(
       screen.getByRole("button", { name: "videoWizard.previous" }),
     );
-    const toggle = await screen.findByRole("checkbox", {
+    await screen.findByRole("checkbox", {
       name: "videoWizard.narration",
     });
     // The toggle unlocks once the account's capabilities arrive.

@@ -30,8 +30,9 @@ from octop.infra.product_library.service import (
 from octop.infra.product_library.vision import (
     MAX_ERROR_CHARS,
     MAX_GROUP_CHARS,
-    MAX_IMAGE_BYTES,
     categorise_image,
+    is_placeholder_group,
+    prepare_recognition_image,
     resolve_vision_model,
 )
 from octop.infra.utils.paths import PathLayout
@@ -40,6 +41,7 @@ from octop.infra.utils.ulid import new_ulid
 # Only raster images can be categorised; other files are reported as skipped.
 _IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif"})
 _DEFAULT_CONCURRENCY = 3
+MAX_ORIGINAL_BYTES = 20 * 1024 * 1024
 # Relative-path metadata is display/grouping only: bound it so a hostile or
 # merely absurd client path cannot bloat the manifest.
 MAX_PATH_PARTS = 8
@@ -96,10 +98,15 @@ def _apply_folder_prior(result: dict[str, Any], folder: str) -> dict[str, Any]:
     confident model answer is never overridden.
     """
     hint = (folder or "").strip()
+    current = str(result.get("group") or "").strip()
+    if is_placeholder_group(current):
+        # A placeholder label names nothing; treat it as no answer at all so
+        # the folder prior (or the category) can supply a real label.
+        current = ""
+        result["group"] = ""
     if not hint:
         result["group_source"] = "vision"
         return result
-    current = str(result.get("group") or "").strip()
     confidence = float(result.get("confidence") or 0.0)
     if not current or confidence < FOLDER_PRIOR_MIN_CONFIDENCE:
         result["group"] = hint[:MAX_GROUP_CHARS]
@@ -108,6 +115,32 @@ def _apply_folder_prior(result: dict[str, Any], folder: str) -> dict[str, Any]:
     else:
         result["group_source"] = "vision"
     return result
+
+
+def _resolve_product_name(
+    group: dict[str, Any],
+    rows: dict[int, dict[str, Any]],
+    excluded: set[int],
+) -> str:
+    """Product name for a reviewed group.
+
+    The label the user typed wins. A placeholder label ("candidates") carries no
+    identity, so it falls back to the folder the images came from; a group
+    without either cannot be filed.
+    """
+    name = str(group.get("name") or "").strip()
+    if name and not is_placeholder_group(name):
+        return name
+    for index in group.get("item_indices", []):
+        if index in excluded:
+            continue
+        row = rows.get(index)
+        if row is None:
+            continue
+        folder = str(row.get("folder") or "").strip()
+        if folder and not is_placeholder_group(folder):
+            return folder
+    return ""
 
 
 def _job_dir(paths: PathLayout, owner_id: int, job_id: str) -> Path:
@@ -140,7 +173,7 @@ async def analyse_upload(
     provider_repo: Any,
     *,
     owner_id: int,
-    files: list[tuple[str, str, bytes]],
+    files: list[tuple[str, str, bytes] | tuple[str, str, bytes, str]],
     concurrency: int = _DEFAULT_CONCURRENCY,
 ) -> dict[str, Any]:
     """Categorise an uploaded batch and return a dry-run grouping plan.
@@ -161,7 +194,12 @@ async def analyse_upload(
     skipped: list[dict[str, str]] = []
     pending: list[dict[str, Any]] = []  # manifest rows that need a vision call
 
-    for filename, media_type, data in files:
+    for entry in files:
+        if len(entry) == 4:
+            filename, media_type, data, input_error = entry
+        else:
+            filename, media_type, data = entry
+            input_error = ""
         rel_path = sanitize_relative_path(filename)
         safe_name = Path(rel_path).name or "upload.bin"
         extension = Path(safe_name).suffix.lower()
@@ -174,7 +212,6 @@ async def analyse_upload(
         # Disk layout stays flat: the index prefix already prevents collisions,
         # and relative_path is metadata only.
         storage_name = f"{len(items)}-{safe_name}"
-        (job_dir / storage_name).write_bytes(data)
         row: dict[str, Any] = {
             "index": len(items),
             "filename": safe_name,
@@ -186,9 +223,14 @@ async def analyse_upload(
             "byte_size": len(data),
         }
         items.append(row)
-        if len(data) > MAX_IMAGE_BYTES or not data:
-            row["setup_error"] = "image exceeds the vision size limit or is empty"
+        if input_error:
+            row["setup_error"] = input_error
+        elif len(data) > MAX_ORIGINAL_BYTES:
+            row["setup_error"] = "file exceeds the 20 MB import limit"
+        elif not data:
+            row["setup_error"] = "image is empty"
         else:
+            (job_dir / storage_name).write_bytes(data)
             pending.append(row)
 
     # Resolve the vision model once for the whole batch. A missing model is a
@@ -242,11 +284,14 @@ async def analyse_upload(
             return
         async with semaphore:
             try:
-                data = (job_dir / row["storage_name"]).read_bytes()
+                data = await asyncio.to_thread((job_dir / row["storage_name"]).read_bytes)
+                recognition_data, recognition_type = await asyncio.to_thread(
+                    prepare_recognition_image, data, row["media_type"]
+                )
                 result = await asyncio.to_thread(
                     categorise_image,
-                    data,
-                    row["media_type"],
+                    recognition_data,
+                    recognition_type,
                     model_pair[0],
                     row.get("folder", ""),
                 )
@@ -297,7 +342,9 @@ async def analyse_upload(
             key,
             {
                 "key": key,
-                "suggested_name": result["group"] or "",
+                # The model's group label, else its category — never blank, so the
+                # wizard always offers a label the user can edit.
+                "suggested_name": result["group"] or result["category"] or "",
                 "category": result["category"] or "",
                 "items": [],
             },
@@ -359,7 +406,7 @@ def commit_import(
                 raise PermissionError("product does not belong to this user")
             reused_products += 1
         else:
-            name = str(group.get("name") or "").strip()
+            name = _resolve_product_name(group, rows, excluded)
             if not name:
                 # A group with no name and no target product cannot be filed.
                 failures.append({"filename": "(group)", "reason": "missing product name"})

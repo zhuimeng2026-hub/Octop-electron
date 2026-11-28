@@ -97,6 +97,9 @@ src/octop/dashboard/assets/*
 *.db
 *.db-wal
 *.db-shm
+# The scrubbed sample database IS a fixture: it carries real schema and row
+# counts with every credential replaced. See tests/fixtures/README.md.
+!tests/fixtures/octop-sample.db
 
 # Logs / runtime
 *.log
@@ -136,6 +139,9 @@ remotion/example/out/
 # GitHub → CNB 镜像同步脚本的运行状态（报告 / 锁 / 异常归档）
 .git-sync/
 
+# CNB 分支每日分析快照（机器生成、每日滚动；机制说明见 docs/cnb-branch-analysis.md）
+docs/cnb-branch-analysis/
+
 # WorkBuddy 项目数据（artifacts 交付包 / memory / seed），不入仓库
 .workbuddy/
 # Local conda environment
@@ -148,3 +154,7 @@ remotion/example/out/
 # 桌面壳构建产物与本地 preview 运行数据（原 Octop-fdf worktree 里的未跟踪内容）
 /out/
 /.octop-preview/
+
+# 飞书通俗版：面板「生成飞书版」的构建产物，下次重新生成就被覆盖，不入库
+docs/*.飞书版.md
+docs/*.飞书版.meta.json
