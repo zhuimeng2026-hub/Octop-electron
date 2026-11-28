@@ -431,9 +431,16 @@ deploy_one_host() {
   local user="$CONCAT_ENGINE_DEPLOY_USER"
   local remote_sums name local_sha remote_sha i
 
-  if ! ssh "${SSH_OPTS[@]}" "$user@$h" "mkdir -p '$remote_dir'" >/dev/null 2>&1; then
-    echo "unreachable" > "$status_file"; return 0
-  fi
+  # 建目录 + 连通性：重试几次再判不可达（并发上传时偶发连接被挤掉）
+  local attempt=0 max_attempts=3
+  while :; do
+    attempt=$((attempt+1))
+    if ssh "${SSH_OPTS[@]}" "$user@$h" "mkdir -p '$remote_dir'" >/dev/null 2>&1; then break; fi
+    if [ "$attempt" -ge "$max_attempts" ]; then
+      echo "unreachable" > "$status_file"; return 0
+    fi
+    sleep 10
+  done
 
   # 一次 SSH 拿到远端所有文件的 sha256
   remote_sums="$(ssh "${SSH_OPTS[@]}" "$user@$h" \
@@ -513,7 +520,12 @@ deploy() {
 
   [ "$ok" -gt 0 ] || die "没有任何节点上传成功（可达 0 台）——不发布"
   info "成功 $ok 台（其中 $skipped 台已是同版本跳过），失败 $failed 台"
-  [ "$failed" -eq 0 ] || warn "有 $failed 台失败；容灾切换要求逐台一致，失败节点要人工核对"
+  if [ "$failed" -ne 0 ]; then
+    # 凌晨无人值守时，退出码是唯一能暴露「三台不一致」的信号 —— 必须非零。
+    # 已经传成功的节点不动（幂等），重跑会补上落后的那些。
+    warn "有 $failed 台失败；容灾切换要求逐台一致，失败节点要人工核对"
+    return 1
+  fi
 }
 
 # ---- 远端校验（--verify-only）-----------------------------------------------
@@ -620,8 +632,9 @@ else
   write_manifest
 fi
 
+deploy_rc=0
 if [ "$DO_UPLOAD" -eq 1 ]; then
-  deploy
+  deploy || deploy_rc=$?     # 有节点失败 → 非零退出（凌晨无人值守时唯一能看见的信号）
 else
   info "未指定 --upload，只在本地构建，未发布任何东西"
 fi
@@ -646,4 +659,4 @@ done
 say "客户端接线用地址"
 info "$(IFS=,; echo "${manifest_urls[*]}")"
 info "（客户端下载器尚未接线，见 backlog B-008 步骤 6）"
-exit 0
+exit "$deploy_rc"
