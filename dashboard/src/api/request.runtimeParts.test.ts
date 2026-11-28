@@ -65,8 +65,9 @@ describe("optional runtime parts", () => {
   it("repeats the request only once", async () => {
     fetchMock.mockResolvedValue(missingPartResponse());
 
+    // The server's own answer is surfaced — the runtime shard is still missing.
     await expect(mod.request("/cloud/regions")).rejects.toThrow(
-      /Request failed/,
+      /optional component octop\[tencentcloud\] is not installed/,
     );
 
     expect(installPart).toHaveBeenCalledTimes(1);
@@ -78,7 +79,7 @@ describe("optional runtime parts", () => {
     fetchMock.mockResolvedValue(missingPartResponse());
 
     await expect(mod.request("/cloud/regions")).rejects.toThrow(
-      /Request failed/,
+      /optional component octop\[tencentcloud\] is not installed/,
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(1);

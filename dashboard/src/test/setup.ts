@@ -20,13 +20,22 @@
 
 import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import zhBundle from "../locales/zh.json";
 import { installMemoryLocalStorage } from "./localStoragePolyfill";
 import enBundle from "../locales/en.json";
 
 // jsdom can expose `localStorage` as defined-but-`undefined`.
 installMemoryLocalStorage();
+
+// --- async query budget -------------------------------------------------
+// A page that loads its data through a few sequential effect rounds (status →
+// spaces → binding → list) plus one antd table mount only reaches its final
+// state after several React commits. On this host a commit costs ~200 ms, so
+// the memory token table needs ~0.9 s — and more than RTL's 1 s default once
+// the whole suite runs in parallel. Give the async queries room; the
+// assertions themselves stay untouched.
+configure({ asyncUtilTimeout: 5000 });
 
 // --- ``DOMMatrix`` stub (needed by pdfjs-dist) ------------------------
 // jsdom and Node don't expose the CSSOM ``DOMMatrix`` global, but

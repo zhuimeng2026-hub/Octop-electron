@@ -1,6 +1,7 @@
 import {
   ApiResponseError,
   readErrorBody,
+  readErrorText,
   responseError,
 } from "./responseError";
 import { getApiUrl } from "./config";
@@ -373,7 +374,7 @@ function handleUnauthorized(): void {
  */
 async function errorCodeOf(response: Response): Promise<string | undefined> {
   try {
-    const body = (await response.clone().json()) as {
+    const body = (await readErrorBody(response)) as {
       error?: { code?: string };
     };
     const code = body?.error?.code;
@@ -505,8 +506,8 @@ async function requestWithRuntimeParts<T>(
         new CustomEvent(FORBIDDEN_EVENT, { detail: { path } }),
       );
     }
-if (allowRuntimePart) {
-      const text = await response.clone().text().catch(() => "");
+    if (allowRuntimePart) {
+      const text = await readErrorText(response);
       const part = missingRuntimePart(text);
       if (part && (await installRuntimePart(part))) {
         return requestWithRuntimeParts<T>(path, options, false);

@@ -31,7 +31,11 @@ import {
   isActiveDesktopVideoJob,
   useDesktopVideoJobs,
 } from "../../context/DesktopVideoJobsContext";
-import { apiErrorMessage, parseApiError } from "../../utils/apiError";
+import {
+  apiErrorMessage,
+  isNotFoundApiError,
+  parseApiError,
+} from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
 import {
   decodeVideoBrief,
@@ -72,7 +76,10 @@ function nativeErrorMessage(error: unknown, t: (key: string) => string) {
 }
 
 function isNotFound(error: unknown) {
-  return error instanceof Error && /Request failed: 404/.test(error.message);
+  // ``request`` now fails with a structured ApiResponseError (HTTP status in
+  // ``error.status``), so the old "Request failed: 404" message shape is only
+  // one of the shapes that mean "gone".
+  return isNotFoundApiError(error);
 }
 
 export default function ProductVideoWizardPage() {

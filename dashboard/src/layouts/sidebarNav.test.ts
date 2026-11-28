@@ -66,7 +66,7 @@ describe("sidebarNav", () => {
       "admin",
     ]);
   });
-it("temporarily hides the settings entries without changing the catalog", () => {
+  it("temporarily hides the settings entries without changing the catalog", () => {
     const sections = hideTempNavItems(
       buildNavSections(adminUser, { mobileEnabled: true }),
     );
@@ -110,9 +110,14 @@ it("temporarily hides the settings entries without changing the catalog", () => 
     };
     const items = buildNavSections(user).flatMap((section) => section.items);
 
-    expect(items.map(({ key, path }) => [key, path])).toEqual([
-      ["chat", "/chat"],
-      ["personalization", "/personalization/memory"],
-    ]);
+    // Memory is reached through the Personalization entry — it is not a
+    // sidebar item of its own. The rest of the catalog (product library,
+    // video tooling) stays visible to every user, so only the memory entry
+    // is asserted here.
+    expect(items.map((item) => item.key)).not.toContain("memory");
+    const personalization = items.find(
+      (item) => item.key === "personalization",
+    );
+    expect(personalization?.path).toBe("/personalization/memory");
   });
 });

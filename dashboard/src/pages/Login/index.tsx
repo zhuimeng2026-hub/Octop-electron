@@ -31,6 +31,7 @@ import dingtalkIcon from "../../assets/channels/dingtalk.svg";
 import wecomIcon from "../../assets/channels/wecom.svg";
 import wechatIcon from "../../assets/channels/weixin.svg";
 import googleIcon from "../../assets/providers/google.svg";
+import ForgotPasswordModal from "./ForgotPasswordModal";
 
 function providerLabel(
   provider: OauthProviderStatus,
@@ -85,6 +86,7 @@ export default function LoginPage() {
   const [providers, setProviders] = useState<OauthProviderStatus[]>([]);
   const [ldap, setLdap] = useState<LdapStatus | null>(null);
   const [ssoLoadingKind, setSsoLoadingKind] = useState<string | null>(null);
+  const [showForgotHelp, setShowForgotHelp] = useState(false);
 
   useEffect(() => {
     void applyGuestLocale();
@@ -342,7 +344,37 @@ export default function LoginPage() {
             {t("login.noProviderEnabled")}
           </p>
         )}
+
+        {/* This login page only offers third-party SSO. When no SSO provider is
+            configured at all, the local account is the only way in, so keep the
+            CLI password-reset hint reachable — but only in that state, so a
+            normal SSO login keeps the password-free page it has today. */}
+        {providers.length === 0 && (
+          <button
+            type="button"
+            data-testid="login-forgot-password-toggle"
+            onClick={() => setShowForgotHelp(true)}
+            style={{
+              margin: 0,
+              padding: 0,
+              border: "none",
+              background: "none",
+              cursor: "pointer",
+              fontSize: 13,
+              lineHeight: 1.5,
+              color: "var(--fn-text-tertiary)",
+              textDecoration: "underline",
+            }}
+          >
+            {t("login.forgotPassword", "忘记密码？")}
+          </button>
+        )}
       </div>
+
+      <ForgotPasswordModal
+        open={showForgotHelp}
+        onClose={() => setShowForgotHelp(false)}
+      />
     </div>
   );
 }

@@ -424,6 +424,7 @@ export default function BackupRestorePanel() {
         include_plugins: autoIncludePlugins,
         include_knowledge: autoIncludeKnowledge,
         include_chats: autoIncludeChats,
+        include_product_library: autoIncludeProductLibrary,
         remote_enabled: nextEnabled,
         remote_backend_id: nextEnabled ? backendId : remoteBackendId,
       });
