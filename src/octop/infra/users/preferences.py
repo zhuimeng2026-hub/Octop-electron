@@ -42,6 +42,7 @@ SIDEBAR_NAV_KEYS = frozenset(
         "video-analysis",
         "admin-users",
         "models",
+        "admin-memory",
         "admin-storage",
         "admin-plugins",
         "admin-security",

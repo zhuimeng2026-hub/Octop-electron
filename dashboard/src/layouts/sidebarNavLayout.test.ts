@@ -133,6 +133,7 @@ describe("sidebarNavLayout", () => {
         { key: "admin-users", group: "admin" },
         { key: "channels", group: "settings" },
         { key: "personalization", group: "settings" },
+        { key: "tokens", group: "settings" },
       ],
     });
     const shown = [
@@ -147,6 +148,7 @@ describe("sidebarNavLayout", () => {
     // limitedUser 看不到任何设置项 → 内置 settings / admin 分组按设计被隐藏。
     // video 分组仍然保留：视频工具对所有账号可见，本次新增的「视频制作
     // 向导」就落在里面。
+    expect(shown).not.toContain("tokens");
     expect(
       visibleEditorGroups(editor, sections).map((group) => group.id),
     ).toEqual(["c_aabbccdd", "video"]);

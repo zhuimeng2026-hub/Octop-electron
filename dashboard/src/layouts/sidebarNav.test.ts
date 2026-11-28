@@ -66,8 +66,7 @@ describe("sidebarNav", () => {
       "admin",
     ]);
   });
-
-  it("temporarily hides the settings entries without changing the catalog", () => {
+it("temporarily hides the settings entries without changing the catalog", () => {
     const sections = hideTempNavItems(
       buildNavSections(adminUser, { mobileEnabled: true }),
     );
@@ -101,5 +100,19 @@ describe("sidebarNav", () => {
     expect(items.find((item) => item.key === "video-wizard")?.path).toBe(
       "/local-video-wizard",
     );
+  });
+
+  it("opens Memory through Personalization for users with memory access", () => {
+    const user = {
+      ...adminUser,
+      role: "user" as const,
+      permissions: ["memory"],
+    };
+    const items = buildNavSections(user).flatMap((section) => section.items);
+
+    expect(items.map(({ key, path }) => [key, path])).toEqual([
+      ["chat", "/chat"],
+      ["personalization", "/personalization/memory"],
+    ]);
   });
 });

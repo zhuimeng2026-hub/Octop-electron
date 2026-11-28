@@ -5,6 +5,17 @@
 # parser, so the line ending has to be pinned rather than left to core.autocrlf.
 *.sh text eol=lf
 
+# Shell scripts run in Linux images, fnOS packages and the curl installers.
+# Keep LF on every checkout so a Windows clone with core.autocrlf=true
+# does not build images whose scripts fail with "/bin/sh^M".
+fnos/*/cmd/* text eol=lf
+
+# Extensionless launchers packaged into the native fnOS FPK.
+fnos/native/app/bin/* text eol=lf
+
+# Git hooks run through sh, including Git for Windows.
+.githooks/* text eol=lf
+
 # Markdown keeps LF as well: scripts/gitee/REPO_README*.md are pushed to the
 # Gitee repository verbatim, and a Windows checkout would otherwise make the
 # download page look "changed" on every release.

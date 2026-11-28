@@ -149,7 +149,7 @@ When using AI-assisted coding, **make sure both sides understand the same thing*
 
 ## Releases
 
-1. Cut `release/x.y.z` from latest `develop` (version bump + CHANGELOG on that branch)
+1. Cut `release/x.y.z` from latest `develop` (version bump on that branch)
 2. Open PR: `release/x.y.z` → `main` and merge when green
 3. Tag `v<version>` on **main tip** and push — GitHub Actions builds, publishes to PyPI, and creates the GitHub Release
 4. Delete `release/x.y.z`; Actions syncs `main` → `develop` (or opens `chore/sync-develop-after-*` if merge conflicts / branch protection)
@@ -299,7 +299,7 @@ UI 变更必须贴截图或录屏；非 UI 变更按影响提供行为回归、�
 
 ## 发版
 
-1. 从最新 `develop` 切 `release/x.y.z`（在该分支 bump 版本与 CHANGELOG）
+1. 从最新 `develop` 切 `release/x.y.z`（在该分支 bump 版本）
 2. PR：`release/x.y.z` → `main`，合并通过后
 3. 在 **main tip** 打并推送 `v<version>`，由 Actions 构建并发布
 4. 删除 `release/x.y.z`；Actions 自动 sync `main` → `develop`（冲突或分支保护时会开 `chore/sync-develop-after-*` PR）
