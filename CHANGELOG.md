@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-11-29
+
+### 新增
+- 上游 1.0.3b8 移植批次落地：develop 合入上游 release/1.0.3b8（3935f843）以及上游 develop 在其后的 6 个提交（Slack / WhatsApp 文案、CodeQL 安全修复、connector 测试的错误处理、Node 24 的 Actions 调整），二开线功能全部保留
+- 移植运行手册（`docs/port-upstream-1.0.3b8.md`）、夜间批次入口（`scripts/nightly_port_upstream.sh`）与预演合并 / 冲突收尾 / 差分验收三段机械动作（`scripts/port_upstream_*.py`）入库
+- ADR 004：桌面壳从 Wails v3 全面切换到 Electron 的裁决记录——保留二开的 thin 分片按需安装与绿色版免安装交付，不采用上游「随包分发完整 portable zip + 壳自更新」路线
+- 桌面端 Electron 壳在 Linux 上的打包链路验证通过：`pnpm install --frozen-lockfile` + `pnpm run build` + 196 条单测通过 + 产出 `.deb` 安装包（Windows 侧待补 `.exe` / 绿色版产物）
+
+### 修复
+- 迁移编号三处撞车：022 / 025 保留二开版本并删除上游副本，上游 `026_invite_redemptions` 顺延为 `030_invite_redemptions`。已发布迁移编号的含义未改动，编号仍为 001–030 连续无重号
+- 补齐 `product_library` reconcile 的幂等建表路径（SQLite 与 PostgreSQL 双份 DDL）：老库升到 v26 / v30 后 `product_library_products` / `_assets` / `_projects` 三表与索引齐全
+- 前端适配上游「错误响应体只能被消费一次」的约定：新增 `readErrorTextOnce()`（16KB / 2s 上界）与 `readErrorBody()`，错误码不再在解析阶段丢失
+
+### 变更
+- 桌面壳 Go → Electron 的实际迁移属 ADR 004 的 W2 批次，本版本未实施：`desktop/src/` 下 Go 壳与 Electron 壳并存
+- 上游 develop 在 1.0.3b8 之后的 2 个提交（模型输入模态 e49e104f、工具媒体白名单 462fc15b）未纳入本批次
+
 ## [1.5.1] - 2026-11-25
 
 ### 修复
