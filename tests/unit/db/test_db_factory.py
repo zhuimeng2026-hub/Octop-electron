@@ -107,7 +107,10 @@ def test_env_sqlite_path_without_database_section(tmp_path: Path, monkeypatch: p
     root = tmp_path / ".octop"
     root.mkdir()
     (root / "config.json").write_text(json.dumps({"port": 8088}))
-    monkeypatch.setenv("OCTOP_DATABASE_SQLITE_PATH", "/tmp/custom-octop.db")
+    # Per-test unique path: a shared global file (e.g. /tmp/custom-octop.db) would
+    # make this case fail whenever another account owns that file with stricter
+    # permissions — a test-isolation defect, not a product regression.
+    monkeypatch.setenv("OCTOP_DATABASE_SQLITE_PATH", str(tmp_path / "custom-octop.db"))
     paths = PathLayout(root)
     cfg = load_config(paths.config)
     assert cfg.database_in_file is False
