@@ -1,0 +1,99 @@
+name: Mirror to CNB
+
+# GitHub (origin) → CNB (cnb) 镜像。
+#
+# 与服务器上的 /etc/cron.d/octop-git-sync 互补：
+#   - 本工作流：推送到 GitHub 后即时同步（秒级）；
+#   - cron 任务：凌晨 01:15 兜底同步 + 异常时调用大模型初判。
+#
+# 需要在仓库 Secrets 里配置：
+#   CNB_TOKEN     必填。CNB 平台的访问令牌（Personal Access Token）。
+#   CNB_USERNAME  选填，默认 cnb（与本机已验证可用的凭据用户名一致）。
+#   CNB_REPO      选填，默认 mengxa.com/Octop。
+#
+# 同步范围：全部分支 + 全部标签。只做快进推送，不带 --force；
+# 若 CNB 端被直接改动导致分叉，推送会被拒绝、工作流变红，交由人工判断。
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - 'v*'
+  # 本仓库是上游仓库的 fork。GitHub 默认不为 fork 触发 push / schedule 事件：
+  # 仓库历史上全部 run 都是 pull_request 事件，连 main 上配了 `on: push: tags`
+  # 的 release.yml 都从未因推送而运行过（v1.1.0 标签推过，也没有对应 run）。
+  # 因此把 pull_request 也列为触发器 —— 这是本 fork 里实际能触发工作流的事件，
+  # 顺带让「PR 一开，CNB 镜像就跟着更新」。
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # 02:30 UTC+8（每天兜底一次；注意 fork 下 schedule 通常不会触发）
+    - cron: '30 18 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-to-cnb
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror all branches and tags to CNB
+    runs-on: ubuntu-latest
+    env:
+      CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+      CNB_USERNAME: ${{ secrets.CNB_USERNAME }}
+      CNB_REPO: ${{ secrets.CNB_REPO }}
+    steps:
+      - name: Checkout (full history, all refs)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Mirror to CNB
+        if: ${{ env.CNB_TOKEN != '' }}
+        run: |
+          set -euo pipefail
+
+          repo="${CNB_REPO:-mengxa.com/Octop}"
+          user="${CNB_USERNAME:-cnb}"
+          url="https://${user}:${CNB_TOKEN}@cnb.cool/${repo}.git"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add cnb "$url"
+
+          # 用 ls-remote 按 SHA 枚举，避免浅克隆/HEAD 带来的引用缺失。
+          # 逐 ref 推送：任何一个被拒绝就整体失败（红），不自动覆盖 CNB 上的改动。
+          echo "::group::pushing branches"
+          git ls-remote --heads origin | while read -r sha ref; do
+            branch="${ref#refs/heads/}"
+            echo "push branch ${branch}"
+            git push cnb "${sha}:refs/heads/${branch}"
+          done
+          echo "::endgroup::"
+
+          echo "::group::pushing tags"
+          git ls-remote --tags origin | while read -r sha ref; do
+            case "$ref" in
+              refs/tags/*'^{}') continue ;;   # 附注标签的解引用项，随标签本体一起推
+            esac
+            tag="${ref#refs/tags/}"
+            echo "push tag ${tag}"
+            git push cnb "${sha}:refs/tags/${tag}"
+          done
+          echo "::endgroup::"
+
+          echo "::group::verifying"
+          # CNB 自己会推一条 ci/reports 分支（.cnb.yml 的 CI 产物），GitHub 侧没有，
+          # 直接 diff 会让校验永远失败——比对前先剔除这条 CNB 自有分支。
+          git ls-remote --heads --tags cnb | grep -v 'refs/heads/ci/reports$' | sort > /tmp/cnb-refs.txt
+          git ls-remote --heads --tags origin | sort > /tmp/origin-refs.txt
+          if ! diff -u /tmp/origin-refs.txt /tmp/cnb-refs.txt; then
+            echo "::error::CNB 与 origin 的引用仍不一致，请人工介入"
+            exit 1
+          fi
+          echo "::endgroup::"
+          echo "CNB 镜像完成：全部分支与标签已对齐。"

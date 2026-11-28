@@ -4,8 +4,16 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import AvatarDropdown from "../components/AvatarDropdown";
 import CurrentVersionBadge from "../components/CurrentVersionBadge";
-import { ArrowLeftRight, ChevronDown, PanelLeftClose, X } from "lucide-react";
+import { Tooltip } from "antd";
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Lock,
+  PanelLeftClose,
+  X,
+} from "lucide-react";
 import cx from "classnames";
+import { stripBase, withBase } from "../utils/basePath";
 import { useTheme } from "../context/ThemeContext";
 import { useLayoutMode } from "../context/LayoutModeContext";
 import { useDesktopChromeStyle } from "../hooks/useDesktopChrome";
@@ -31,11 +39,15 @@ import {
   railShortcutLabel,
 } from "../utils/railShortcuts";
 import { preferencesApi } from "../api/modules/preferences";
-import { publicUrl } from "../utils/publicUrl";
+import {
+  isDesktopShellContext,
+  resolveDesktopShellContext,
+} from "../desktopShellDetection";
 import {
   COLLAPSED_WIDTH,
   EXPANDED_WIDTH,
   buildNavSections,
+  hideTempNavItems,
   navSectionLabel,
   type NavItem,
   type NavSection,
@@ -165,6 +177,10 @@ function NavItemButton({
   hasUpdate: boolean;
   t: TFunction<"translation", undefined>;
 }) {
+  const locked = Boolean(item.disabled);
+  const lockedHint = locked
+    ? t(item.disabledReasonKey ?? "nav.videoAnalysisLockedHint")
+    : undefined;
   const showToggle = Boolean(
     showChatRailToggle && item.key === "chat" && onToggleChatRail,
   );
@@ -182,78 +198,84 @@ function NavItemButton({
       }}
       onMouseEnter={(e) => {
         prefetchRoute(item.path);
-        if (!active) {
+        if (!active && !locked) {
           e.currentTarget.style.background = "var(--fn-sidebar-item-hover)";
         }
       }}
       onMouseLeave={(e) => {
-        if (!active) {
+        if (!active && !locked) {
           e.currentTarget.style.background = "transparent";
         }
       }}
     >
-      <button
-        type="button"
-        className={styles.navItemMain}
-        onClick={() => onNavigate(item.path)}
-        style={{
-          color: active
-            ? "var(--fn-sidebar-item-active-text)"
-            : "var(--fn-text-secondary)",
-          fontSize: typeSize(14, isMobile),
-          fontWeight: 400,
-          paddingRight: showToggle ? 4 : 12,
-        }}
-      >
-        <span
+      <Tooltip title={lockedHint} placement="right" mouseEnterDelay={0.2}>
+        <button
+          type="button"
+          aria-disabled={locked || undefined}
+          className={`${styles.navItemMain} ${
+            locked ? styles.navItemLocked : ""
+          }`}
+          onClick={() => onNavigate(item.path)}
           style={{
-            flexShrink: 0,
-            display: "flex",
-            alignItems: "center",
             color: active
               ? "var(--fn-sidebar-item-active-text)"
-              : "var(--fn-text-tertiary)",
+              : "var(--fn-text-secondary)",
+            fontSize: typeSize(14, isMobile),
+            fontWeight: active ? 500 : 400,
+            paddingRight: showToggle ? 4 : 12,
           }}
         >
-          {item.icon}
-        </span>
-        <span
-          style={{
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            minWidth: 0,
-          }}
-        >
-          {t(item.labelKey)}
-          {item.key === "admin-advanced" && role === "admin" && hasUpdate ? (
-            <span className={styles.navUpdateBadge}>
-              {t("nav.newVersionBadge", "有新版本")}
-            </span>
-          ) : null}
-          {item.badge && (
-            <span
-              className="nav-badge-new"
-              style={{
-                fontSize: typeSize(9, isMobile),
-                fontWeight: 600,
-                padding: "1px 4px",
-                borderRadius: "2px",
-                whiteSpace: "nowrap",
-                flexShrink: 0,
-                textTransform: "uppercase",
-                lineHeight: 1.2,
-                letterSpacing: "0.5px",
-              }}
-            >
-              {item.badge}
-            </span>
-          )}
-        </span>
-      </button>
+          <span
+            style={{
+              flexShrink: 0,
+              display: "flex",
+              alignItems: "center",
+              color: active
+                ? "var(--fn-sidebar-item-active-text)"
+                : "var(--fn-text-tertiary)",
+            }}
+          >
+            {item.icon}
+          </span>
+          <span
+            style={{
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              minWidth: 0,
+            }}
+          >
+            {t(item.labelKey)}
+            {locked && <Lock size={11} strokeWidth={1.8} aria-hidden />}
+            {item.key === "admin-advanced" && role === "admin" && hasUpdate ? (
+              <span className={styles.navUpdateBadge}>
+                {t("nav.newVersionBadge", "有新版本")}
+              </span>
+            ) : null}
+            {item.badge && (
+              <span
+                className="nav-badge-new"
+                style={{
+                  fontSize: typeSize(9, isMobile),
+                  fontWeight: 600,
+                  padding: "1px 4px",
+                  borderRadius: "2px",
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  textTransform: "uppercase",
+                  lineHeight: 1.2,
+                  letterSpacing: "0.5px",
+                }}
+              >
+                {item.badge}
+              </span>
+            )}
+          </span>
+        </button>
+      </Tooltip>
       {showToggle ? (
         <button
           type="button"
@@ -433,7 +455,13 @@ export default function Sidebar({
   const showChatRailToggle = !isMinimal;
   const chatRailOpen = showChatRailToggle && onChatPath && chatSidebarOpen;
   const catalog = useMemo(
-    () => buildNavSections(user, { mobileEnabled }),
+    () =>
+      hideTempNavItems(
+        buildNavSections(user, {
+          mobileEnabled,
+          isDesktop: isDesktopShellContext(),
+        }),
+      ),
     [user, mobileEnabled],
   );
   const [savedLayout, setSavedLayout] = useState<SidebarNavLayout | null>(null);
@@ -459,10 +487,30 @@ export default function Sidebar({
         setSavedLayout(prefs.sidebar_nav ?? null);
         // Open the welcome guide once per session for users who have not
         // finished or skipped it yet.
-        if (!onboardingChecked.current) {
-          onboardingChecked.current = true;
-          if (!prefs.onboarding_completed) setOnboardingOpen(true);
+        //
+        // The desktop shell is a dedicated app for asset management and video
+        // generation, not the generic Octop console the guide introduces
+        // (chat, experts, models, channels, knowledge bases, skill packages).
+        // Those pages are not what the desktop user came for, so the guide
+        // stays closed there. The entry in the account menu is kept, so the
+        // guide can still be opened on demand.
+        if (prefs.onboarding_completed) return;
+        if (isDesktopShellContext()) {
+          // Already inside the shell — the shell marker was on the URL or the
+          // profile is a known desktop profile.
+          return;
         }
+        // The shell injects its bridges a moment after the page starts
+        // loading, so the preference request can win that race and report a
+        // plain browser. Wait for the shell to identify itself before opening
+        // the guide; if it stays silent, this is an ordinary browser and the
+        // guide opens.
+        void resolveDesktopShellContext().then((inDesktopShell) => {
+          if (cancelled || inDesktopShell) return;
+          if (onboardingChecked.current) return;
+          onboardingChecked.current = true;
+          setOnboardingOpen(true);
+        });
       })
       .catch(() => {
         /* keep the default nav */
@@ -477,8 +525,8 @@ export default function Sidebar({
   // caption row, so the logo starts at the top of the rail.
   const reserveTrafficLightBand = desktopChrome === "mac";
   const wordmarkSrc = isDark
-    ? publicUrl("logo_horizontal_white.png")
-    : publicUrl("logo_horizontal_dark.png");
+    ? withBase("/logo_horizontal_white.png")
+    : withBase("/logo_horizontal_dark.png");
 
   const selectMinimalPane = useCallback(
     (pane: MinimalNavPane, opts?: { expand?: boolean }) => {
@@ -509,7 +557,10 @@ export default function Sidebar({
     // When navigating to /chat, preserve the current chatId in the URL so the
     // Chat component is not remounted (key stays the same) and the user stays
     // on their most recent conversation instead of seeing a blank welcome screen.
-    if (path === "/chat" && window.location.pathname.startsWith("/chat/")) {
+    if (
+      path === "/chat" &&
+      stripBase(window.location.pathname).startsWith("/chat/")
+    ) {
       if (isMobile) onToggle();
       return;
     }
@@ -520,7 +571,7 @@ export default function Sidebar({
   const brandInner = (
     <>
       <img
-        src={isRailCollapsed ? publicUrl("logo_mark.svg") : wordmarkSrc}
+        src={isRailCollapsed ? withBase("/pwa-192.png") : wordmarkSrc}
         alt="Octop"
         className={isRailCollapsed ? styles.brandMarkCollapsed : undefined}
         style={{

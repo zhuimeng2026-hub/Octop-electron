@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import {
   Monitor,
   MessageSquareText,
-  Timer,
+  // Timer,          // hidden: 自动化入口（见 buildNavSections）
   SlidersHorizontal,
   Waypoints,
   Link2,
@@ -10,19 +10,22 @@ import {
   Cpu,
   Brain,
   Users as UsersIcon,
-  Activity,
+  // Activity,       // hidden: Token 统计入口（见 buildNavSections）
   Share2,
   Cloudy,
   Sparkles,
   Puzzle,
   Package,
   HardDrive,
-  GraduationCap,
+  // GraduationCap,  // hidden: 专家入口（见 buildNavSections）
   Shield,
   PanelsTopLeft,
+  Wrench,
+  FileVideo,
+  Clapperboard,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
-import { navAllowed, userCan } from "../utils/permissions";
+import { isPaidTierUser, navAllowed, userCan } from "../utils/permissions";
 
 export const EXPANDED_WIDTH = 220;
 export const COLLAPSED_WIDTH = 56;
@@ -52,6 +55,9 @@ export interface NavItem {
   icon: ReactNode;
   labelKey: string;
   badge?: string;
+  /** Paid/unavailable entry: dimmed, with a tooltip explaining why. */
+  disabled?: boolean;
+  disabledReasonKey?: string;
 }
 
 export interface NavSection {
@@ -67,6 +73,8 @@ export interface NavSection {
 /** Every nav item key the sidebar can show. Keep in sync with `SIDEBAR_NAV_KEYS` in `octop.infra.users.preferences`. */
 export const SIDEBAR_NAV_KEYS = [
   "chat",
+  "product-library",
+  "local-library",
   "experts",
   "tasks",
   "token-usage",
@@ -79,6 +87,9 @@ export const SIDEBAR_NAV_KEYS = [
   "workbench",
   "remote-desktop",
   "acp",
+  "video-wizard",
+  "video-environment",
+  "video-analysis",
   "admin-users",
   "models",
   "admin-memory",
@@ -88,12 +99,18 @@ export const SIDEBAR_NAV_KEYS = [
   "admin-advanced",
 ] as const;
 
-export const BUILTIN_NAV_GROUP_IDS = ["settings", "control", "admin"] as const;
+export const BUILTIN_NAV_GROUP_IDS = [
+  "video",
+  "settings",
+  "control",
+  "admin",
+] as const;
 
 const BUILTIN_NAV_GROUP_LABEL_KEYS: Record<
   (typeof BUILTIN_NAV_GROUP_IDS)[number],
   string
 > = {
+  video: "nav.video",
   settings: "nav.settings",
   control: "nav.control",
   admin: "nav.admin",
@@ -134,6 +151,9 @@ export const SIDEBAR_GROUPED_NAV_KEYS = [
   "workbench",
   "remote-desktop",
   "acp",
+  "video-wizard",
+  "video-environment",
+  "video-analysis",
   "admin-users",
   "models",
   "admin-memory",
@@ -150,10 +170,40 @@ export function isGroupedNavKey(key: string): boolean {
   return GROUPED_NAV_KEY_SET.has(key);
 }
 
+/**
+ * Settings entries temporarily hidden from the sidebar (customer-facing build).
+ * The catalog, permissions, routes and saved sidebar layouts stay untouched;
+ * clear this list to bring the entries back.
+ */
+export const TEMP_HIDDEN_NAV_KEYS: readonly string[] = [
+  "personalization",
+  "channels",
+  "connectors",
+  "skill-packages",
+  "knowledge-bases",
+  "bridge",
+];
+
+/** Drop temporarily hidden items and omit groups that become empty. */
+export function hideTempNavItems(sections: NavSection[]): NavSection[] {
+  const hidden = new Set<string>(TEMP_HIDDEN_NAV_KEYS);
+  return sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => !hidden.has(item.key)),
+    }))
+    .filter((section) => section.items.length > 0);
+}
+
 export function buildNavSections(
   user: OctopUser | null,
-  opts?: { mobileEnabled?: boolean },
+  opts?: { mobileEnabled?: boolean; isDesktop?: boolean },
 ): NavSection[] {
+  // In the desktop shell the hosted product library and the server-backed
+  // video wizard are retired: material and classification live on this machine
+  // (PRD §3.7), so the single production entry is the local library. The web
+  // console keeps both hosted entries unchanged.
+  const isDesktop = opts?.isDesktop === true;
   const topItems: NavItem[] = [
     {
       key: "chat",
@@ -162,31 +212,77 @@ export function buildNavSections(
       labelKey: "nav.chat",
     },
   ];
-  if (navAllowed(user, "experts")) {
+  if (!isDesktop) {
     topItems.push({
-      key: "experts",
-      path: "/experts",
-      icon: <GraduationCap size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.experts",
+      key: "product-library",
+      path: "/product-library",
+      icon: <Package size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.productLibrary",
     });
   }
-  if (navAllowed(user, "tasks")) {
-    topItems.push({
-      key: "tasks",
-      path: "/tasks",
-      icon: <Timer size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.tasks",
-    });
-  }
-  if (navAllowed(user, "token-usage")) {
-    topItems.push({
-      key: "token-usage",
-      path: "/token-usage",
-      icon: <Activity size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.tokenUsage",
-    });
-  }
+  topItems.push({
+    key: "local-library",
+    path: "/local-library",
+    icon: <HardDrive size={iconSize} strokeWidth={iconStroke} />,
+    labelKey: "nav.localLibrary",
+  });
+  // 产品要求隐藏以下三个入口（专家 / 自动化 / Token 统计）。
+  // 需要恢复时取消下面三段的注释，并恢复顶部对应的三个 icon import 即可。
+  // if (navAllowed(user, "experts")) {
+  //   topItems.push({
+  //     key: "experts",
+  //     path: "/experts",
+  //     icon: <GraduationCap size={iconSize} strokeWidth={iconStroke} />,
+  //     labelKey: "nav.experts",
+  //   });
+  // }
+  // if (navAllowed(user, "tasks")) {
+  //   topItems.push({
+  //     key: "tasks",
+  //     path: "/tasks",
+  //     icon: <Timer size={iconSize} strokeWidth={iconStroke} />,
+  //     labelKey: "nav.tasks",
+  //   });
+  // }
+  // if (navAllowed(user, "token-usage")) {
+  //   topItems.push({
+  //     key: "token-usage",
+  //     path: "/token-usage",
+  //     icon: <Activity size={iconSize} strokeWidth={iconStroke} />,
+  //     labelKey: "nav.tokenUsage",
+  //   });
+  // }
   const sections: NavSection[] = [{ items: topItems }];
+
+  // Video tooling is visible to everyone; the paid analysis entry is dimmed
+  // for account types without the paid-tier entitlement.
+  const videoItems: NavItem[] = [];
+  {
+    videoItems.push({
+      key: "video-wizard",
+      path: isDesktop ? "/local-video-wizard" : "/product-library/video-wizard",
+      icon: <Clapperboard size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.videoProduction",
+    });
+  }
+  videoItems.push(
+    {
+      key: "video-environment",
+      path: "/video-environment",
+      icon: <Wrench size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.videoEnvironment",
+    },
+    {
+      key: "video-analysis",
+      path: "/video-analysis",
+      icon: <FileVideo size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.videoAnalysis",
+      badge: "PRO",
+      disabled: !isPaidTierUser(user),
+      disabledReasonKey: "nav.videoAnalysisLockedHint",
+    },
+  );
+  sections.push({ id: "video", groupKey: "nav.video", items: videoItems });
 
   const settingsItems: NavItem[] = [];
   if (navAllowed(user, "personalization")) {

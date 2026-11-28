@@ -56,10 +56,12 @@ vi.mock("../hooks/useChatAttachments", () => ({
 
 vi.mock("../hooks/chatStore", () => ({
   consumePendingPrefillAttachments: () => [],
-  onSteerRestore: () => () => undefined,
+  onSteerRestore: () => () => {},
   readInputDraft: (agentId: string) =>
     agentId === "agent-2" ? "target expert draft" : "",
   writeInputDraft: vi.fn(),
+  // Subscribe-only: the composer registers a listener for steered drafts.
+  onSteerRestore: () => () => {},
 }));
 
 vi.mock("./ChatInputPreviewBar", () => ({

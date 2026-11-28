@@ -1,34 +1,38 @@
 import type { ParsedApiError } from "../utils/apiError";
 
 const MAX_ERROR_BYTES = 16 * 1024;
+const texts = new WeakMap<Response, Promise<string | null>>();
 const bodies = new WeakMap<Response, Promise<unknown>>();
 
-/** Consume a failed response once, with bounds on both bytes and waiting time. */
-export function readErrorBody(response: Response): Promise<unknown> {
-  let body = bodies.get(response);
-  if (!body) {
-    body = (async () => {
+/**
+ * Read a failed response body once, with bounds on both bytes and waiting time.
+ *
+ * The raw text is kept so every consumer of the same response shares one read
+ * of the stream: the setup lockdown probe, the error formatter and the
+ * desktop runtime-part hint. Reading a body twice would throw
+ * ``Body has already been consumed``.
+ */
+function readErrorTextOnce(response: Response): Promise<string | null> {
+  let text = texts.get(response);
+  if (!text) {
+    text = (async () => {
       const reader = response.body?.getReader();
       if (!reader) return null;
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         const read = async () => {
           const decoder = new TextDecoder();
-          let text = "";
+          let out = "";
           let size = 0;
           for (;;) {
             const { done, value } = await reader.read();
             if (done) break;
             size += value.byteLength;
             if (size > MAX_ERROR_BYTES) return null;
-            text += decoder.decode(value, { stream: true });
+            out += decoder.decode(value, { stream: true });
           }
-          text += decoder.decode();
-          try {
-            return JSON.parse(text) as unknown;
-          } catch {
-            return null;
-          }
+          out += decoder.decode();
+          return out;
         };
         return await Promise.race([
           read(),
@@ -43,6 +47,28 @@ export function readErrorBody(response: Response): Promise<unknown> {
         void reader.cancel().catch(() => {});
       }
     })();
+    texts.set(response, text);
+  }
+  return text;
+}
+
+/** The raw body text of a failed response (empty when unreadable). */
+export function readErrorText(response: Response): Promise<string> {
+  return readErrorTextOnce(response).then((text) => text ?? "");
+}
+
+/** Consume a failed response once, with bounds on both bytes and waiting time. */
+export function readErrorBody(response: Response): Promise<unknown> {
+  let body = bodies.get(response);
+  if (!body) {
+    body = readErrorTextOnce(response).then((text) => {
+      if (text === null) return null;
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        return null;
+      }
+    });
     bodies.set(response, body);
   }
   return body;

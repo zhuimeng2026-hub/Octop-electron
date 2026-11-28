@@ -52,6 +52,23 @@ desktop_pkg_basename() {
   esac
 }
 
+# No-install zip (Windows only): the bare client exe inside an archive, no
+# NSIS installer. Windows blocks unsigned installers, so the zip is the
+# distribution form end users can unpack without an installer.
+#   desktop_green_zip_basename windows-amd64           → remote client
+#   desktop_green_zip_basename windows-amd64 slim      → runtime fetched on first launch
+desktop_green_zip_basename() {
+  local plat="$1"
+  local variant="${2:-desktop}"
+  case "$plat" in
+    windows-*) echo "Octop-${variant}-${plat}-$(octop_version).zip" ;;
+    *)
+      echo "unknown platform: ${plat}" >&2
+      return 1
+      ;;
+  esac
+}
+
 # Map GitHub Actions RUNNER_ARCH (X64/ARM64/...) → green arch suffix.
 runner_arch_to_green() {
   case "$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')" in
@@ -248,11 +265,6 @@ pbs_archive_name() {
 # darwin-amd64 builds then compile from sdist and link Homebrew OpenSSL
 # (/usr/local/opt/openssl@3), which is missing on end-user machines.
 # Pin to the last release that still ships macosx_*_universal2 wheels.
-#
-# uv --python-platform *-apple-darwin resolves as macOS 13.0 unless
-# MACOSX_DEPLOYMENT_TARGET is set. Locked onnxruntime 1.28 only publishes
-# macosx_14_0_arm64 (no Intel wheel). opencv-python 5.x Intel wheels are
-# macosx_14_0_x86_64. Pins below stay inside those 13.0 tags.
 write_green_overrides() {
   local plat="$1"
   local out="${2:-${GREEN_ROOT}/overrides-${plat}.txt}"
@@ -287,11 +299,6 @@ write_green_overrides() {
         # 46.0.3 still publishes cp*-abi3-macosx_10_9_universal2 (covers x86_64).
         # cryptography>=47 only ships macos arm64 wheels → sdist + brew openssl.
         echo "cryptography==46.0.3"
-        echo "onnxruntime==1.23.2"
-        # 4.12 needs numpy<2.3, which fights the locked numpy 2.5. 4.13+ Intel
-        # wheels are macosx_14. 4.11.0.86 still has macosx_13_0_x86_64 and
-        # accepts numpy>=1.26 on Python 3.12.
-        echo "opencv-python==4.11.0.86"
       } > "$out"
       echo "$out"
       ;;

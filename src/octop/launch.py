@@ -8,6 +8,10 @@ import sys
 from contextlib import suppress
 from typing import Any
 
+from starlette.types import ASGIApp
+
+from octop.config import OctopConfig
+from octop.infra.base_path import BasePathApp, normalize_base_path, set_base_path
 from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.server import OctopServer
 from octop.infra.utils.accept_errors import coalesce_accept_errors
@@ -22,6 +26,28 @@ logger = logging.getLogger(__name__)
 # application heartbeat still detects a half-open link.
 _WS_PING_INTERVAL = 20.0
 _WS_PING_TIMEOUT: float | None = None
+
+
+def build_asgi_app(server: OctopServer, cfg: OctopConfig) -> ASGIApp:
+    """Build the HTTP app, wrapped for sub-path deployment when configured.
+
+    ``cfg.base_path`` (config.json → ``base_path``, env → ``OCTOP_BASE_PATH``)
+    mounts the whole app under that prefix: ``/videogen/api/health`` is served,
+    ``/api/health`` is not. An empty base path keeps the root deployment
+    behaviour byte-for-byte.
+    """
+    from octop.api.app import build_app
+
+    app = build_app(server)
+    try:
+        base_path = normalize_base_path(cfg.base_path)
+    except ValueError:
+        logger.error("invalid base_path %r; serving at the root path", cfg.base_path)
+        base_path = ""
+    set_base_path(base_path)
+    if not base_path:
+        return app
+    return BasePathApp(app, base_path)
 
 
 def _ensure_linux_bubblewrap() -> None:
@@ -77,7 +103,6 @@ async def run_foreground(
     """Boot the domain server, serve the HTTP API, then shut down cleanly."""
     import uvicorn
 
-    from octop.api.app import build_app
     from octop.infra.bridge.transport import BRIDGE_WS_MAX_BYTES
     from octop.infra.setup.tls.http_companion import build_http_companion_app
     from octop.infra.setup.tls.listeners import build_listen_plan
@@ -114,12 +139,16 @@ async def run_foreground(
         )
         reload = False
 
-    app = build_app(srv)
+    app = build_asgi_app(srv, cfg)
     servers: list[uvicorn.Server] = []
 
     if plan.dual_listeners:
         assert plan.https_port is not None
         assert plan.http_port is not None
+        # access_log=False: the app logs one access line per request itself
+        # (api/middleware/access_log.py), without the query string.  Uvicorn's
+        # own access log would only duplicate it — and it writes the query
+        # string, which can carry an access token.
         https_config = uvicorn.Config(
             app,
             host=plan.bind_host,
@@ -130,6 +159,7 @@ async def run_foreground(
             ssl_certfile=plan.ssl_certfile,
             ssl_keyfile=plan.ssl_keyfile,
             ws_max_size=BRIDGE_WS_MAX_BYTES,
+            access_log=False,
             ws_ping_interval=_WS_PING_INTERVAL,
             ws_ping_timeout=_WS_PING_TIMEOUT,
         )
@@ -152,6 +182,7 @@ async def run_foreground(
             plan.http_port,
         )
     else:
+        # See the comment above: the app writes its own access log.
         single_config = uvicorn.Config(
             app,
             host=plan.bind_host,
@@ -162,6 +193,7 @@ async def run_foreground(
             ssl_certfile=plan.ssl_certfile,
             ssl_keyfile=plan.ssl_keyfile,
             ws_max_size=BRIDGE_WS_MAX_BYTES,
+            access_log=False,
             ws_ping_interval=_WS_PING_INTERVAL,
             ws_ping_timeout=_WS_PING_TIMEOUT,
         )
@@ -182,4 +214,12 @@ async def run_foreground(
 
 def run_foreground_blocking(**kwargs: Any) -> None:
     """Sync entry for Click commands and tests."""
-    asyncio.run(run_foreground(**kwargs))
+    try:
+        asyncio.run(run_foreground(**kwargs))
+    except KeyboardInterrupt:
+        # uvicorn re-raises the signal it captured once the graceful shutdown
+        # is done, and asyncio's runner turns that into a KeyboardInterrupt.
+        # A requested stop is not a crash: letting it escape made the process
+        # exit 1, so a service manager recorded every clean stop as a failed
+        # unit (systemd: "Main process exited, code=exited, status=1/FAILURE").
+        logger.info("shutdown signal received — exiting cleanly")

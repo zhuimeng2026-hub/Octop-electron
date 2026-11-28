@@ -1,5 +1,9 @@
 import { lazy } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import {
+  DESKTOP_MINIMAL_LANDING,
+  useDesktopMinimalMode,
+} from "../hooks/useDesktopMinimalMode";
 
 // Lazy-loaded pages — Common
 const ExpertsPage = lazy(() => import("../pages/Experts"));
@@ -7,12 +11,20 @@ const CronJobsPage = lazy(() => import("../pages/Control/CronJobs"));
 const ConnectorsPage = lazy(() => import("../pages/Agent/Connectors"));
 const SkillPackagesPage = lazy(() => import("../pages/SkillPackages"));
 const KnowledgeBasesPage = lazy(() => import("../pages/KnowledgeBases"));
+const ProductLibraryPage = lazy(() => import("../pages/ProductLibrary"));
+const LocalLibraryPage = lazy(() => import("../pages/LocalLibrary"));
+const LocalVideoWizardPage = lazy(() => import("../pages/LocalVideoWizard"));
+const ProductVideoWizardPage = lazy(
+  () => import("../pages/ProductVideoWizard"),
+);
 const BridgePage = lazy(() => import("../pages/Settings/Bridge"));
 const PersonalizationPage = lazy(
   () => import("../pages/Agent/Personalization"),
 );
 const ACPPage = lazy(() => import("../pages/Agent/ACP"));
 const TokenUsagePage = lazy(() => import("../pages/Control/TokenUsage"));
+const VideoEnvironmentPage = lazy(() => import("../pages/VideoEnvironment"));
+const VideoAnalysisPage = lazy(() => import("../pages/VideoAnalysis"));
 
 // Lazy-loaded pages — Control
 const RemoteDesktopPage = lazy(() => import("../pages/Control/RemoteDesktop"));
@@ -40,6 +52,14 @@ function RedirectPreserveSearch({ to }: { to: string }) {
   return <Navigate to={`${to}${location.search}${location.hash}`} replace />;
 }
 
+/** Root landing: the customer-facing desktop shell opens the product library. */
+function HomeRedirect() {
+  const desktopMinimal = useDesktopMinimalMode();
+  return (
+    <Navigate to={desktopMinimal ? DESKTOP_MINIMAL_LANDING : "/chat"} replace />
+  );
+}
+
 export interface RouteConfig {
   path: string;
   element: React.ReactNode;
@@ -55,6 +75,12 @@ export const pathToKey: Record<string, string> = {
   "/connectors": "connectors",
   "/skill-packages": "skill-packages",
   "/knowledge-bases": "knowledge-bases",
+  "/product-library": "product-library",
+  "/local-library": "local-library",
+  "/local-video-wizard": "video-wizard",
+  "/product-library/video-wizard": "video-wizard",
+  "/video-environment": "video-environment",
+  "/video-analysis": "video-analysis",
   "/bridge": "bridge",
   "/personalization": "personalization",
   "/personalization/skills": "personalization",
@@ -160,6 +186,15 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/connectors", element: <ConnectorsPage /> },
   { path: "/skill-packages", element: <SkillPackagesPage /> },
   { path: "/knowledge-bases", element: <KnowledgeBasesPage /> },
+  { path: "/product-library", element: <ProductLibraryPage /> },
+  { path: "/local-library", element: <LocalLibraryPage /> },
+  { path: "/local-video-wizard", element: <LocalVideoWizardPage /> },
+  {
+    path: "/product-library/video-wizard",
+    element: <ProductVideoWizardPage />,
+  },
+  { path: "/video-environment", element: <VideoEnvironmentPage /> },
+  { path: "/video-analysis", element: <VideoAnalysisPage /> },
   { path: "/bridge", element: <BridgePage /> },
   {
     path: "/personalization/acp",
@@ -296,6 +331,6 @@ export const routeConfigs: RouteConfig[] = [
 
   // Misc
   { path: "/pwa-debug", element: <PwaDebugPage /> },
-  { path: "/", element: <Navigate to="/chat" replace /> },
+  { path: "/", element: <HomeRedirect /> },
   { path: "*", element: <NotFoundPage /> },
 ];

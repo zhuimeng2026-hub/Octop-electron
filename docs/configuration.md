@@ -53,6 +53,38 @@ The root can be overridden with `OCTOP_HOME` (absolute path). Most
 sub-paths are exposed as properties on `PathLayout` in
 `octop.infra.utils.paths`.
 
+## Logging
+
+`OctopServer.start()` configures logging once, before anything else runs
+(`_setup_logging` in `infra/server.py`):
+
+- **Destination** — `~/.octop/logs/octop.log`, plus uvicorn's error logger
+  attached to the same rotating file.
+- **Rotation** — daily at midnight, and early once the active file exceeds
+  `OCTOP_LOG_MAX_BYTES`; rotated files are `octop.YYYY-MM-DD.log`, gzipped on
+  the next cycle, pruned after `OCTOP_LOG_RETENTION_DAYS`.
+- **Level** — `OCTOP_LOG_LEVEL` (`debug`/`info`/`warning`/`error`), applied to
+  the root logger. `httpx`/`httpcore` are pinned to `WARNING` unless the level
+  is `debug`, because their INFO lines carry query strings with secrets.
+- **Line format** — `%(asctime)s %(levelname)-5s %(name)s — %(message)s`, with
+  ` [agent=<id>]` appended when a harness agent is in scope.
+- **Access log** — one line per HTTP request from
+  `api/middleware/access_log.py`: `INFO` for 2xx/3xx, `WARNING` for 4xx,
+  `ERROR` (with traceback when the handler raised) for 5xx. It logs the method,
+  path, status, duration, user id, client IP, the matched route template and
+  the user agent — never the query string or the `Authorization` header, since
+  an access token is accepted in both. The route template is what tells a
+  missing route apart from a request that fell through to the SPA catch-all.
+  Uvicorn's own access log is switched off (`access_log=False` in `launch.py`)
+  so requests are not logged twice; the TLS front-door listener keeps it.
+- **Stale dashboard assets** — a request for a hashed asset that no longer
+  exists on disk gets one extra `WARNING` from
+  `api/middleware/request_logging.py` with the reason and the remedy
+  (hard-reload the page), on top of the access line.
+- **Worker threads** — a `threading.excepthook` routes an unhandled exception
+  from a worker thread (harness runs, `run_in_executor` I/O) into the same file
+  instead of dropping it on stderr.
+
 ## Local knowledge indexing and systemd resource limits
 
 Local ONNX embeddings process one chunk at a time with two inference threads.
@@ -97,6 +129,7 @@ on each start. Schema (`OctopConfig` in `octop/config.py`):
 {
   "bind_host": "127.0.0.1",
   "port": 8088,
+  "base_path": "",
   "log_level": "info",
   "access_token_ttl_seconds": 86400,
   "login_max_attempts": 5,
@@ -145,6 +178,10 @@ Notes:
   same-named setting in the file.
 - `enable_api_docs=false` keeps `/api/docs` (Scalar) off in production
   while still serving `/api/openapi.json` to the dashboard.
+- `base_path` mounts the whole server under a URL sub-path, e.g. `"/videogen"`
+  serves the API at `/videogen/api/...` and answers `/api/...` with 404.
+  Empty (default) = root deployment. Env override: `OCTOP_BASE_PATH`.
+  See [base-path-deployment.md](base-path-deployment.md).
 - `require_setup_password=true` adds the wizard password gate to the
   first-run setup flow; set `false` for unattended bootstraps via
   `OCTOP_ADMIN_USERNAME` / `OCTOP_ADMIN_PASSWORD`.
@@ -159,6 +196,43 @@ Notes:
   Plugins). Bundled plugins are copied into `~/.octop/plugins/` on init and
   server start with `enabled: false`. `bundled_plugins_seeded` lists ids
   already offered so uninstall does not come back on the next start.
+## Deploying under a path prefix
+
+Set `base_path` (or `OCTOP_BASE_PATH`) to serve the dashboard and the API
+under a sub-path instead of the origin root:
+
+```json
+{ "bind_host": "0.0.0.0", "port": 8088, "base_path": "/videogen" }
+```
+
+The server then answers **only** under that prefix: `/videogen/api/…` is
+served, a request to `/api/…` gets a 404. A reverse proxy must forward the
+prefix unchanged — in nginx that means `proxy_pass http://127.0.0.1:8088;`
+*without* a trailing slash (a trailing slash would strip the prefix before
+the app sees it).
+
+**The dashboard must be built with the same prefix.** The SPA bundle carries
+the prefix in its asset URLs, its API base, its router basename and its
+service-worker scope, so the build has to know it:
+
+```bash
+cd dashboard
+BASE_URL=/videogen npm run build     # → src/octop/dashboard/
+```
+
+or, from the repo root, `make build-frontend BASE_URL=/videogen`.
+
+> **Mismatching the two is the #1 deployment trap**: setting `base_path` without
+> rebuilding the dashboard with the same `BASE_URL` serves a blank page (the
+> SPA requests `/assets/…` and gets a 404). Symptom, verification one-liner
+> and fix: [deployment-pitfalls.md](deployment-pitfalls.md#1-面板白屏配了-base_path前端却没用-base_url-构建-).
+With TLS terminated by an outer proxy, `config.json → tls` stays empty
+(`enabled: false`, no `cert_file` / `key_file`) and the proxy must forward
+`X-Forwarded-Proto` / `X-Forwarded-Host` so OAuth callbacks and secure
+cookies use the public `https://` origin. `X-Forwarded-For` is only trusted
+when the peer is loopback (`api/common/client_ip.py`), so the proxy should run
+on the same host as Octop — otherwise failed logins are counted against the
+proxy's IP.
 
 ## Environment overrides
 
@@ -170,6 +244,7 @@ Each variable, when set, takes precedence over the matching key in
 | `OCTOP_HOME` | path | `~/.octop` | Install root (DB, secrets, workspaces, plugins) |
 | `OCTOP_BIND_HOST` | string | `127.0.0.1` | Listen address (use `0.0.0.0` for LAN access) |
 | `OCTOP_PORT` | int | `8088` | Listen port (`0`–`65535`; `0` asks the OS for a free port) |
+| `OCTOP_BASE_PATH` | string | empty | URL path prefix the app is mounted under (e.g. `/videogen`); empty = origin root |
 | `OCTOP_LOG_LEVEL` | string | `info` | One of `debug` `info` `warning` `error` |
 | `OCTOP_LOG_RETENTION_DAYS` | int | `14` | Keep rotated `octop.YYYY-MM-DD.log` files for this many days |
 | `OCTOP_LOG_MAX_BYTES` | int | `104857600` (100 MiB) | Roll the active log when it exceeds this size (in addition to daily rotation) |
@@ -187,6 +262,7 @@ Each variable, when set, takes precedence over the matching key in
 | `OCTOP_CORS_ORIGINS` | comma-sep list | empty | Permitted CORS origins for the dashboard / external callers |
 | `OCTOP_ENABLE_DASHBOARD` | bool | `true` | Serve the built React SPA at `/` |
 | `OCTOP_ENABLE_API_DOCS` | bool | `false` | Expose Scalar API docs at `/api/docs` |
+| `OCTOP_LLM_DEBUG` | bool | `false` | Dump every outbound model request/response to `<OCTOP_HOME>/logs/llm/llm-<YYYY-MM-DD>.jsonl` (see [LLM request dump](#llm-request-dump)) |
 | `OCTOP_REQUIRE_SETUP_PASSWORD` | bool | `true` | Require wizard password during initial setup |
 | `OCTOP_MAX_UPLOAD_MB` | int | `100` | Max upload size in MiB for chat attachments, IM inbound, and knowledge documents (1–1024) |
 | `OCTOP_SSRF_ALLOWLIST` | comma-sep list | empty | Outbound targets that may be private / LAN addresses for voice providers, OAuth MCP discovery and token calls, and other guarded probes: host names (`whisper.corp`), `.suffix` domains (`.lan`) or CIDRs (`192.168.1.0/24`). Targets are still resolved and pinned to the checked IP. Listing a name trusts its DNS answers. Empty keeps the default public-https-only policy |
@@ -231,8 +307,49 @@ migrations; enable it with `deploy/docker/postgres/init-vector.sql` or
 `CREATE EXTENSION vector` before indexing knowledge. There is no sqlite→PostgreSQL
 content migration in this release — pick the driver at install time.
 
-### Agent memory vs control plane
+### LLM request dump
 
+`OCTOP_LLM_DEBUG=1` makes Octop write every outbound model request and the
+matching response to `<OCTOP_HOME>/logs/llm/llm-<YYYY-MM-DD>.jsonl` — one
+JSON object per line:
+
+```json
+{
+  "ts": "2026-10-23T17:38:32+08:00",
+  "agent_id": "85KGRA",
+  "thread_id": "thr_01M5E…",
+  "model": "MiniMax-M3",
+  "request": {
+    "system_prompt": "…",
+    "messages": [{"role": "human", "content": "…"}],
+    "tools": [{"type": "function", "function": {"name": "ls", "…": "…"}}],
+    "model_settings": {},
+    "segments": {"system_prompt": 286, "tool_definitions": 12053, "…": 0}
+  },
+  "response": {"messages": [...], "usage": {"input_tokens": 7778, "…": 0}},
+  "duration_ms": 1365
+}
+```
+
+Use it to answer "what did the client actually send to the model?": the
+`messages` are the conversation as the provider saw it, `tools` holds the
+bound tool schemas, and `segments` repeats the token estimate the platform
+publishes on the AI message.
+
+Things to know before turning it on:
+
+- **It contains user data.** The user's prompt, the agent's system prompt
+  and every tool schema are written verbatim. Keep the directory readable
+  only by the service account and delete the files when the investigation
+  is over.
+- API keys, phone numbers and mainland ID numbers are masked through the
+  harness' PII detector; other secrets in the prompt text are not.
+- The dump is **not rotated or size-limited** — one call is roughly 60 KB,
+  dominated by the tool schemas. Prune it (logrotate, a cron job) or turn
+  the flag off.
+- The flag is read at boot; restart the service to change it.
+
+### Agent memory vs control plane
 Control-plane `database` and agent memory are separate layers. Defaults:
 
 - Control plane SQLite → agent memory stays `{workspace}/memory.sqlite`

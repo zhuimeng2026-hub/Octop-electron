@@ -163,6 +163,45 @@ jobs:
           echo "OCTOP_VERSION=${VER}" >> "$GITHUB_ENV"
           echo "version=${VER}"
 
+      # Slim installers fetch the runtime at first launch, so they need the URL
+      # of the portable zip. The runtime itself is ~290 MB, which does not fit
+      # a Gitee attachment (100 MB cap), so it stays on the GitHub Release and
+      # the Gitee page links to it.
+      #
+      # This round ships the Windows client only — the macOS and Linux
+      # portable runtimes cannot be assembled here, so no slim installer is
+      # built for them (see docs/desktop-windows-build.md).
+      #
+      # A pull request has no release to point at. There the URL is left empty
+      # and the slim build is skipped — a PR build only has to compile.
+      - name: Resolve the runtime download URL
+        id: runtime
+        env:
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          case "${{ matrix.plat }}" in
+            windows-*) ;;
+            *)
+              echo "This round ships the Windows client only — skipping the slim build."
+              echo "url=" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+          tag="${RELEASE_TAG}"
+          if [[ -z "${tag}" && "${GITHUB_REF_NAME}" == v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+          fi
+          if [[ -z "${tag}" ]]; then
+            echo "No release tag — skipping the slim build."
+            echo "url=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          name="Octop-portable-${{ matrix.plat }}-${OCTOP_VERSION}.zip"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${name}"
+          echo "url=${url}" >> "$GITHUB_OUTPUT"
+          echo "runtime url: ${url}"
+
       - uses: actions/download-artifact@v8
         with:
           name: dashboard-dist
@@ -228,6 +267,130 @@ jobs:
             source desktop/portable/_common.sh
             verify_no_homebrew_dylibs "${staging}/packages" "${{ matrix.plat }}"
           fi
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.25.x"
+          cache-dependency-path: desktop/src/go.sum
+
+      - name: Install Linux desktop build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - name: Install Wails v3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13
+
+      - name: Install NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $nsisDir = "${env:ProgramFiles(x86)}\NSIS"
+          $makensis = Join-Path $nsisDir "makensis.exe"
+          function Test-Makensis { Test-Path -LiteralPath $makensis }
+
+          if (-not (Test-Makensis)) {
+            $installed = $false
+            for ($i = 1; $i -le 5; $i++) {
+              Write-Host "choco install nsis (attempt $i/5)"
+              try {
+                choco install nsis --yes --no-progress --execution-timeout=600
+              } catch {
+                Write-Warning "choco attempt $i failed: $_"
+              }
+              if (Test-Makensis) { $installed = $true; break }
+              Start-Sleep -Seconds ([Math]::Min(60, 10 * $i))
+            }
+
+            if (-not $installed) {
+              Write-Host "Chocolatey unavailable; downloading NSIS setup from SourceForge"
+              $setup = Join-Path $env:RUNNER_TEMP "nsis-setup.exe"
+              $urls = @(
+                "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11-setup.exe",
+                "https://sourceforge.net/projects/nsis/files/NSIS%203/3.11/nsis-3.11-setup.exe/download"
+              )
+              $downloaded = $false
+              foreach ($url in $urls) {
+                try {
+                  Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing -TimeoutSec 180
+                  if ((Test-Path -LiteralPath $setup) -and ((Get-Item $setup).Length -gt 1MB)) {
+                    $downloaded = $true
+                    break
+                  }
+                } catch {
+                  Write-Warning "NSIS download failed from $url : $_"
+                }
+              }
+              if (-not $downloaded) {
+                throw "NSIS install failed (Chocolatey and direct download)"
+              }
+              Start-Process -FilePath $setup -ArgumentList "/S" -Wait
+            }
+          }
+
+          if (-not (Test-Makensis)) {
+            throw "makensis.exe missing after NSIS install"
+          }
+          Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
+
+      - name: Package desktop app with bundled portable runtime
+        working-directory: desktop/src
+        run: >-
+          wails3 task package
+          ARCH=${{ matrix.arch }}
+          VERSION=${{ env.OCTOP_VERSION }}
+          PORTABLE_ZIP=../portable/release/Octop-portable-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.zip
+
+      # Slim variant: no embedded runtime (~20 MB instead of ~300 MB). The first
+      # launch downloads the portable zip. Used by the Gitee release, whose
+      # attachments are capped at 100 MB.
+      - name: Package slim desktop app (runtime fetched on first launch)
+        if: steps.runtime.outputs.url != ''
+        working-directory: desktop/src
+        run: >-
+          wails3 task package
+          ARCH=${{ matrix.arch }}
+          VERSION=${{ env.OCTOP_VERSION }}
+          PORTABLE_RUNTIME_URL=${{ steps.runtime.outputs.url }}
+
+      # No-install zip: Windows blocks unsigned NSIS installers (SmartScreen /
+      # AV heuristics on the installer packer). The zip carries the bare exe
+      # plus an unblock helper, so end users unpack and run — no installer.
+      - name: Package no-install zip (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop/src
+        run: >-
+          wails3 task package:green
+          ARCH=${{ matrix.arch }}
+          VERSION=${{ env.OCTOP_VERSION }}
+
+      - name: Package no-install zip, slim variant (Windows)
+        if: runner.os == 'Windows' && steps.runtime.outputs.url != ''
+        working-directory: desktop/src
+        run: >-
+          wails3 task package:green:slim
+          ARCH=${{ matrix.arch }}
+          VERSION=${{ env.OCTOP_VERSION }}
+          PORTABLE_RUNTIME_URL=${{ steps.runtime.outputs.url }}
+
+      - name: Upload no-install zip (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/src/bin/Octop-desktop-windows-${{ matrix.arch }}-${{ env.OCTOP_VERSION }}.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload no-install zip, slim variant (Windows)
+        if: runner.os == 'Windows' && steps.runtime.outputs.url != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/src/bin/Octop-desktop-slim-windows-${{ matrix.arch }}-${{ env.OCTOP_VERSION }}.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
 
       # archive: false — upload the prebuilt zip as-is. Default archive=true would
       # wrap it again, so Actions UI / "Download artifact" becomes zip-in-zip.
@@ -370,6 +533,69 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload slim desktop package
+        if: steps.runtime.outputs.url != ''
+        uses: actions/upload-artifact@v7
+        with:
+          path: desktop/src/bin/Octop-desktop-slim-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.*
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+
+  # PR-1: split the Windows portable zip into runtime shards + manifest.
+  # Artifact-only on purpose — the release job below does not depend on this
+  # job, and no installer references the manifest yet. It reuses the zip the
+  # package job already built instead of assembling the runtime a second time.
+  shards:
+    name: Runtime shards (artifact only, not published)
+    needs: [package]
+    if: >-
+      always() && !cancelled() &&
+      needs.package.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || github.event.inputs.attach_from_run == '')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Octop-portable-windows-*
+          path: shard-input
+          merge-multiple: true
+          skip-decompress: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Split the Windows runtime into shards
+        id: shards
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(shard-input/Octop-portable-windows-*.zip)
+          if (( ${#zips[@]} == 0 )); then
+            echo "No Windows portable zip in this run — skipping shard packaging."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          for zip in "${zips[@]}"; do
+            echo "== ${zip}"
+            python3 desktop/portable/pack_portable_shards.py \
+              --zip "$zip" \
+              --out-dir dist/runtime-shards
+          done
+          find dist/runtime-shards -maxdepth 3 -type f -print
+
+      - uses: actions/upload-artifact@v7
+        if: steps.shards.outputs.found == 'true'
+        with:
+          name: octop-runtime-shards-pr1
+          path: dist/runtime-shards/
+          if-no-files-found: error
+          retention-days: 7
 
   release:
     name: Attach packages to GitHub Release

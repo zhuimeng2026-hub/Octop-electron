@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getAuthToken } from "../api/request";
-import { resolveWsUrl } from "../utils/desktopWsUrl";
+import { getWsUrl } from "../api/config";
 
 export type DesktopStreamState =
   | "idle"
@@ -38,7 +38,7 @@ const MAX_RECONNECT_ATTEMPTS = 5;
 const RECONNECT_BASE_MS = 1000;
 
 function buildWsUrl(): string {
-  return resolveWsUrl("/api/desktop-stream/ws");
+  return getWsUrl("/desktop-stream/ws");
 }
 
 function closeSocket(ws: WebSocket): Promise<void> {

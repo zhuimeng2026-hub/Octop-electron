@@ -1,6 +1,7 @@
 import {
   ApiResponseError,
   readErrorBody,
+  readErrorText,
   responseError,
 } from "./responseError";
 import { getApiUrl } from "./config";
@@ -10,7 +11,9 @@ import {
   renewDesktopSession,
 } from "./desktopSession";
 import i18n from "../i18n";
+import { installRuntimePart, missingRuntimePart } from "./runtimeDeps";
 import { markNavigatingAway } from "../utils/reloadOnStaleChunk";
+import { stripBase, withBase } from "../utils/basePath";
 
 const AUTH_TOKEN_KEY = "auth_token";
 /** sessionStorage handoff for SSO redirects / popups (default = remember). */
@@ -33,6 +36,19 @@ export class SetupRequiredError extends Error {
   constructor() {
     super("Setup required");
     this.name = "SetupRequiredError";
+  }
+}
+
+/** HTTP failure returned by an XMLHttpRequest upload. */
+export class UploadRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, responseText = "") {
+    super(
+      `Upload failed: ${status}${responseText ? ` - ${responseText}` : ""}`,
+    );
+    this.name = "UploadRequestError";
+    this.status = status;
   }
 }
 
@@ -139,12 +155,15 @@ function handleSetupRequired(): void {
   if (_redirectingToSetup) return;
   // Already on a public bootstrap route — a 503 from a background prefetch
   // must not reload the page or we loop forever.
-  if (isGuestShellPath(window.location.pathname)) {
+  // The deployment sub-path ("/videogen") is part of the browser pathname,
+  // so strip it before comparing against the SPA routes.
+  const path = stripBase(window.location.pathname);
+  if (isGuestShellPath(path)) {
     return;
   }
   _redirectingToSetup = true;
   // Full reload drops any in-flight React state.
-  window.location.replace("/setup");
+  window.location.replace(withBase("/setup"));
 }
 
 /** Wizard endpoints stay reachable while lockdown is active. */
@@ -330,6 +349,13 @@ const SESSION_UNAUTHORIZED_CODES = new Set([
  */
 function handleUnauthorized(): void {
   if (_redirectingToLogin) return;
+  const path = stripBase(window.location.pathname);
+  if (
+    path.startsWith("/setup") ||
+    path.startsWith("/login") ||
+    path.startsWith("/invite")
+  )
+    return;
   if (isGuestShellPath(window.location.pathname)) return;
   _redirectingToLogin = true;
 
@@ -339,7 +365,7 @@ function handleUnauthorized(): void {
   if (takenOver) return;
 
   markNavigatingAway();
-  window.location.replace("/login");
+  window.location.replace(withBase("/login"));
 }
 
 /**
@@ -348,7 +374,7 @@ function handleUnauthorized(): void {
  */
 async function errorCodeOf(response: Response): Promise<string | undefined> {
   try {
-    const body = (await response.clone().json()) as {
+    const body = (await readErrorBody(response)) as {
       error?: { code?: string };
     };
     const code = body?.error?.code;
@@ -433,6 +459,23 @@ export async function request<T = unknown>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
+  return requestWithRuntimeParts<T>(path, options, true);
+}
+
+/**
+ * The request itself.
+ *
+ * `allowRuntimePart` guards the on-demand install of an optional runtime
+ * part: when the server reports that a feature misses its component, the
+ * desktop shell installs the shard and the request is repeated once. The
+ * retry happens at most once, so a part that does not fix the feature does
+ * not turn into a loop.
+ */
+async function requestWithRuntimeParts<T>(
+  path: string,
+  options: RequestInit,
+  allowRuntimePart: boolean,
+): Promise<T> {
   assertNotSetupLocked(path);
 
   const url = getApiUrl(path);
@@ -462,6 +505,13 @@ export async function request<T = unknown>(
       window.dispatchEvent(
         new CustomEvent(FORBIDDEN_EVENT, { detail: { path } }),
       );
+    }
+    if (allowRuntimePart) {
+      const text = await readErrorText(response);
+      const part = missingRuntimePart(text);
+      if (part && (await installRuntimePart(part))) {
+        return requestWithRuntimeParts<T>(path, options, false);
+      }
     }
     throw await responseError(response);
   }
@@ -709,7 +759,8 @@ export async function requestUpload<T = unknown>(
         applyRenewedAccessToken(response);
 
         if (!response.ok) {
-          reject(await responseError(response));
+          // Same shape as request() so parseApiError() can read the error envelope.
+          reject(new UploadRequestError(status, responseText));
           return;
         }
 

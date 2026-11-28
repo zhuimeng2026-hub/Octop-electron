@@ -25,6 +25,7 @@ from octop.infra.db.repos.cron import CronJobRepo
 from octop.infra.db.repos.invites import InviteRepo
 from octop.infra.db.repos.knowledge import KnowledgeRepo
 from octop.infra.db.repos.proactive_care_config import ProactiveCareConfigRepo
+from octop.infra.db.repos.product_library import ProductLibraryRepo
 from octop.infra.db.repos.profile_avatars import ProfileAvatarRepo
 from octop.infra.db.repos.providers import ProviderRepo
 from octop.infra.db.repos.published_experts import PublishedExpertRepo
@@ -79,6 +80,7 @@ class RepoBundle:
     voice_provider_repo: SealedVoiceProviderRepo
     care_push_repo: CarePushRepo
     proactive_care_config_repo: ProactiveCareConfigRepo
+    product_library_repo: ProductLibraryRepo
     sso_repo: SsoRepo
     user_group_repo: UserGroupRepo
     user_group_member_repo: UserGroupMemberRepo
@@ -120,6 +122,7 @@ class RepoBundle:
             voice_provider_repo=SealedVoiceProviderRepo(VoiceProviderRepo(db), secret_repo),
             care_push_repo=CarePushRepo(db),
             proactive_care_config_repo=ProactiveCareConfigRepo(db),
+            product_library_repo=ProductLibraryRepo(db),
             sso_repo=SsoRepo(db),
             user_group_repo=UserGroupRepo(db),
             user_group_member_repo=UserGroupMemberRepo(db),
@@ -242,6 +245,10 @@ class SharedServices:
     @property
     def proactive_care_config_repo(self) -> ProactiveCareConfigRepo:
         return self.repos.proactive_care_config_repo
+
+    @property
+    def product_library_repo(self) -> ProductLibraryRepo:
+        return self.repos.product_library_repo
 
     @property
     def sso_repo(self) -> SsoRepo:

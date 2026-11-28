@@ -34,13 +34,10 @@ describe("sidebarNavLayout", () => {
     const sections = catalog();
     expect(sectionsFromLayout(sections, null)).toBe(sections);
     const editor = editorFromCatalog(sections, null);
-    expect(editor.ungrouped).toEqual([
-      "chat",
-      "experts",
-      "tasks",
-      "token-usage",
-    ]);
+    // 专家 / 自动化 / Token 统计 已按产品要求从导航中移除
+    expect(editor.ungrouped).toEqual(["chat", "product-library"]);
     expect(editor.groups.map((group) => group.id)).toEqual([
+      "video",
       "settings",
       "control",
       "admin",
@@ -67,6 +64,9 @@ describe("sidebarNavLayout", () => {
       "front",
       "settings",
       "control",
+      // 「视频制作向导」是本次新增的入口：存量布局里没有它，也没有 video
+      // 分组，所以它落到新建的 video 分组并显示出来。
+      "video",
     ]);
     expect(applied[0]?.items.map((item) => item.key)).toEqual(["chat"]);
     expect(applied[1]?.title).toBe("配置");
@@ -74,6 +74,7 @@ describe("sidebarNavLayout", () => {
       "personalization",
     ]);
     expect(applied[2]?.groupKey).toBe("nav.control");
+    expect(applied[3]?.items.map((item) => item.key)).toEqual(["video-wizard"]);
   });
 
   it("sends keys missing from a saved layout to hidden", () => {
@@ -82,7 +83,7 @@ describe("sidebarNavLayout", () => {
       items: [{ key: "chat" }],
     });
     expect(editor.ungrouped).toEqual(["chat"]);
-    expect(editor.hidden).toContain("experts");
+    expect(editor.hidden).toContain("product-library");
     expect(editor.hidden).toContain("personalization");
     expect(
       sectionsFromLayout(catalog(), {
@@ -97,7 +98,11 @@ describe("sidebarNavLayout", () => {
   it("moves a deleted group's items to the front of the ungrouped list", () => {
     const editor = editorFromCatalog(catalog(), null);
     const next = deleteGroup(editor, "settings");
-    expect(next.groups.map((group) => group.id)).toEqual(["control", "admin"]);
+    expect(next.groups.map((group) => group.id)).toEqual([
+      "video",
+      "control",
+      "admin",
+    ]);
     expect(next.ungrouped.slice(0, 2)).toEqual(["personalization", "channels"]);
     expect(next.ungrouped).toContain("chat");
   });
@@ -140,10 +145,19 @@ describe("sidebarNavLayout", () => {
     expect(shown).not.toContain("channels");
     expect(shown).toContain("chat");
     expect(shown).not.toContain("personalization");
+    // limitedUser 看不到任何设置项 → 内置 settings / admin 分组按设计被隐藏。
+    // video 分组仍然保留：视频工具对所有账号可见，本次新增的「视频制作
+    // 向导」就落在里面。
     expect(shown).not.toContain("tokens");
     expect(
       visibleEditorGroups(editor, sections).map((group) => group.id),
-    ).toEqual(["c_aabbccdd"]);
+    ).toEqual(["c_aabbccdd", "video"]);
+    // 能看到设置项的内置分组则保留。
+    const adminSections = buildNavSections(adminUser, { mobileEnabled: true });
+    const adminEditor = editorFromCatalog(adminSections, null);
+    expect(
+      visibleEditorGroups(adminEditor, adminSections).map((group) => group.id),
+    ).toContain("settings");
   });
 
   it("keeps a new empty group only in the editor", () => {
@@ -155,5 +169,35 @@ describe("sidebarNavLayout", () => {
     expect(editor.groups.at(-1)?.name).toBe("常用");
     const applied = sectionsFromLayout(catalog(), layoutFromEditor(editor));
     expect(applied.some((section) => section.id === "c_aabbccdd")).toBe(false);
+  });
+});
+
+describe("newly added nav entries", () => {
+  it("shows a newly added entry in a layout saved before it existed", () => {
+    const sections = catalog();
+    // A layout saved before the video tooling shipped: no "video" group and
+    // no "video-wizard" entry.
+    const legacy = {
+      groups: [{ id: "settings" }, { id: "control" }],
+      items: [{ key: "chat" }, { key: "video-environment", group: "control" }],
+    };
+    const editor = editorFromCatalog(sections, legacy);
+    expect(editor.hidden).not.toContain("video-wizard");
+    expect(editor.itemsByGroup.video).toEqual(["video-wizard"]);
+    // The entry the user had placed keeps its placement.
+    expect(editor.itemsByGroup.control).toEqual(["video-environment"]);
+
+    const applied = sectionsFromLayout(sections, legacy);
+    const video = applied.find((section) => section.id === "video");
+    expect(video?.items.map((item) => item.key)).toEqual(["video-wizard"]);
+  });
+
+  it("keeps a newly added entry hidden when the user hid it explicitly", () => {
+    const editor = editorFromCatalog(catalog(), {
+      groups: [{ id: "video" }],
+      items: [{ key: "video-wizard", hidden: true }],
+    });
+    expect(editor.hidden).toContain("video-wizard");
+    expect(editor.itemsByGroup.video ?? []).not.toContain("video-wizard");
   });
 });

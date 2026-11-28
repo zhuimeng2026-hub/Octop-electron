@@ -9,11 +9,196 @@
  * Recharts also wants ``ResizeObserver`` for the ``ResponsiveContainer``;
  * it'll log a console error otherwise even though our snapshot tests
  * don't actually render the chart at a real size.
+ *
+ * ``pdfjs-dist`` (pulled in by ``react-pdf``) builds a ``DOMMatrix`` at
+ * module scope, so *any* import that transitively reaches
+ * ``PdfDocumentPreview`` used to blow up during test collection with
+ * ``ReferenceError: DOMMatrix is not defined`` — jsdom and Node 20 don't
+ * provide that global. A minimal 2-D stub is enough: no unit test ever
+ * renders a real PDF page.
  */
 
 import "@testing-library/jest-dom/vitest";
 import { afterEach, vi } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
+import zhBundle from "../locales/zh.json";
+import { installMemoryLocalStorage } from "./localStoragePolyfill";
+import enBundle from "../locales/en.json";
+
+// jsdom can expose `localStorage` as defined-but-`undefined`.
+installMemoryLocalStorage();
+
+// --- async query budget -------------------------------------------------
+// A page that loads its data through a few sequential effect rounds (status →
+// spaces → binding → list) plus one antd table mount only reaches its final
+// state after several React commits. On this host a commit costs ~200 ms, so
+// the memory token table needs ~0.9 s — and more than RTL's 1 s default once
+// the whole suite runs in parallel. Give the async queries room; the
+// assertions themselves stay untouched.
+configure({ asyncUtilTimeout: 5000 });
+
+// --- ``DOMMatrix`` stub (needed by pdfjs-dist) ------------------------
+// jsdom and Node don't expose the CSSOM ``DOMMatrix`` global, but
+// ``pdfjs-dist`` instantiates one at module scope. Without a stub, merely
+// importing a module that transitively reaches ``PdfDocumentPreview``
+// fails during test *collection* with
+// ``ReferenceError: DOMMatrix is not defined``.
+//
+// Only a 2-D matrix is implemented: no unit test renders a real PDF page,
+// so the matrix is only ever constructed (never meaningfully used).
+type _MatrixInit = {
+  a?: number;
+  b?: number;
+  c?: number;
+  d?: number;
+  e?: number;
+  f?: number;
+};
+
+class _DOMMatrix {
+  a = 1;
+  b = 0;
+  c = 0;
+  d = 1;
+  e = 0;
+  f = 0;
+
+  constructor(init?: number[] | _MatrixInit | _DOMMatrix | null) {
+    if (!init) return;
+    if (Array.isArray(init)) {
+      if (init.length >= 6) {
+        [this.a, this.b, this.c, this.d, this.e, this.f] = init;
+      }
+      return;
+    }
+    if (init instanceof _DOMMatrix) {
+      this.a = init.a;
+      this.b = init.b;
+      this.c = init.c;
+      this.d = init.d;
+      this.e = init.e;
+      this.f = init.f;
+      return;
+    }
+    this.a = init.a ?? 1;
+    this.b = init.b ?? 0;
+    this.c = init.c ?? 0;
+    this.d = init.d ?? 1;
+    this.e = init.e ?? 0;
+    this.f = init.f ?? 0;
+  }
+
+  get isIdentity(): boolean {
+    return (
+      this.a === 1 &&
+      this.b === 0 &&
+      this.c === 0 &&
+      this.d === 1 &&
+      this.e === 0 &&
+      this.f === 0
+    );
+  }
+
+  get is2D(): boolean {
+    return this.b === 0 && this.c === 0;
+  }
+
+  multiplySelf(other: _DOMMatrix): this {
+    const a = this.a * other.a + this.c * other.b;
+    const b = this.b * other.a + this.d * other.b;
+    const c = this.a * other.c + this.c * other.d;
+    const d = this.b * other.c + this.d * other.d;
+    const e = this.a * other.e + this.c * other.f + this.e;
+    const f = this.b * other.e + this.d * other.f + this.f;
+    this.a = a;
+    this.b = b;
+    this.c = c;
+    this.d = d;
+    this.e = e;
+    this.f = f;
+    return this;
+  }
+
+  multiply(other: _DOMMatrix): _DOMMatrix {
+    return new _DOMMatrix(this).multiplySelf(other);
+  }
+
+  preMultiplySelf(other: _DOMMatrix): this {
+    const product = new _DOMMatrix(other).multiplySelf(this);
+    this.a = product.a;
+    this.b = product.b;
+    this.c = product.c;
+    this.d = product.d;
+    this.e = product.e;
+    this.f = product.f;
+    return this;
+  }
+
+  preMultiply(other: _DOMMatrix): _DOMMatrix {
+    return new _DOMMatrix(other).preMultiplySelf(this);
+  }
+
+  invertSelf(): this {
+    const det = this.a * this.d - this.b * this.c;
+    if (!det) return this;
+    const a = this.d / det;
+    const b = -this.b / det;
+    const c = -this.c / det;
+    const d = this.a / det;
+    const e = (this.c * this.f - this.d * this.e) / det;
+    const f = (this.b * this.e - this.a * this.f) / det;
+    this.a = a;
+    this.b = b;
+    this.c = c;
+    this.d = d;
+    this.e = e;
+    this.f = f;
+    return this;
+  }
+
+  invert(): _DOMMatrix {
+    return new _DOMMatrix(this).invertSelf();
+  }
+
+  translateSelf(tx: number, ty = 0): this {
+    this.e += tx * this.a + ty * this.c;
+    this.f += tx * this.b + ty * this.d;
+    return this;
+  }
+
+  translate(tx: number, ty = 0): _DOMMatrix {
+    return new _DOMMatrix(this).translateSelf(tx, ty);
+  }
+
+  scaleSelf(sx: number, sy: number = sx): this {
+    this.a *= sx;
+    this.b *= sx;
+    this.c *= sy;
+    this.d *= sy;
+    return this;
+  }
+
+  scale(sx: number, sy: number = sx): _DOMMatrix {
+    return new _DOMMatrix(this).scaleSelf(sx, sy);
+  }
+}
+
+if (typeof globalThis.DOMMatrix === "undefined") {
+  (globalThis as unknown as { DOMMatrix: unknown }).DOMMatrix = _DOMMatrix;
+}
+
+// jsdom ships no ``URL.createObjectURL`` / ``URL.revokeObjectURL``.
+// Product asset previews download an authenticated blob and turn it into
+// an object URL, and the cleanup path calls ``revokeObjectURL`` — which
+// ``Array.prototype.forEach`` rejects even on an empty array when the
+// callback is not callable. Stub both so the preview lifecycle runs.
+if (typeof URL.createObjectURL !== "function") {
+  let objectUrlSeq = 0;
+  URL.createObjectURL = () => `blob:octop-test/${objectUrlSeq++}`;
+}
+if (typeof URL.revokeObjectURL !== "function") {
+  URL.revokeObjectURL = () => {};
+}
 
 // pdfjs-dist (via react-pdf) runs ``new DOMMatrix()`` when its module loads,
 // and jsdom has no DOMMatrix. Tests never render a PDF page (jsdom has no
@@ -32,6 +217,21 @@ vi.mock("react-i18next", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-i18next")>();
 
   type TOptions = Record<string, unknown> & { defaultValue?: string };
+
+  /** Dot-path lookup in a locale bundle, mirroring i18next's ``exists``. */
+  function bundleHasKey(bundle: unknown, key: string): boolean {
+    return (
+      key
+        .split(".")
+        .reduce<unknown>(
+          (acc, part) =>
+            acc && typeof acc === "object"
+              ? (acc as Record<string, unknown>)[part]
+              : undefined,
+          bundle,
+        ) !== undefined
+    );
+  }
 
   // Interpolate ``{{name}}`` placeholders like real i18next so tests can
   // assert user-visible copy such as "已捕获 42 条对话记忆".
@@ -60,7 +260,10 @@ vi.mock("react-i18next", async (importOriginal) => {
       i18n: {
         language: "zh",
         changeLanguage: () => Promise.resolve(),
-        exists: () => false,
+        // Components ask the instance whether a key exists (tool labels).
+        // Answer from the real bundles so the mock matches i18next.
+        exists: (key: string) =>
+          bundleHasKey(zhBundle, key) || bundleHasKey(enBundle, key),
       },
     }),
     Trans: ({ children }: { children?: React.ReactNode }) => children,

@@ -1,3 +1,4 @@
+import { withBase } from "../../../utils/basePath";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Drawer, Form, Input, Select, Spin } from "antd";
@@ -493,7 +494,10 @@ export default function TeamDrawer({
           showIcon
           message={t("experts.noModelsWarning")}
           action={
-            <a href="/admin/models" style={{ whiteSpace: "nowrap" }}>
+            <a
+              href={withBase("/admin/models")}
+              style={{ whiteSpace: "nowrap" }}
+            >
               {t("experts.goToAdmin")}
             </a>
           }

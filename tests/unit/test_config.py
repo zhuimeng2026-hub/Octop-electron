@@ -516,3 +516,54 @@ def test_non_object_config_raises(tmp_path: Path):
     with pytest.raises(ValueError, match="JSON object"):
         load_config(cfg_path)
     assert cfg_path.read_text(encoding="utf-8") == "[1, 2]"
+
+
+def test_base_path_defaults_to_root_deployment(tmp_path: Path):
+    cfg = load_config(tmp_path / "config.json")
+    assert cfg.base_path == ""
+
+
+def test_base_path_from_file_is_normalized(tmp_path: Path):
+    cfg_path = tmp_path / "config.json"
+    load_config(cfg_path)
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    data["base_path"] = "videogen/"
+    cfg_path.write_text(json.dumps(data), encoding="utf-8")
+    assert load_config(cfg_path).base_path == "/videogen"
+
+
+def test_base_path_root_slash_is_empty(tmp_path: Path):
+    cfg_path = tmp_path / "config.json"
+    load_config(cfg_path)
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    data["base_path"] = "/"
+    cfg_path.write_text(json.dumps(data), encoding="utf-8")
+    assert load_config(cfg_path).base_path == ""
+
+
+def test_base_path_comes_from_file_and_env_overrides_it(tmp_path: Path, monkeypatch):
+    cfg_path = tmp_path / "config.json"
+    load_config(cfg_path)
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    data["base_path"] = "/from-file"
+    cfg_path.write_text(json.dumps(data), encoding="utf-8")
+    assert load_config(cfg_path).base_path == "/from-file"
+
+    monkeypatch.setenv("OCTOP_BASE_PATH", "/from-env")
+    assert load_config(cfg_path).base_path == "/from-env"
+
+
+def test_llm_debug_defaults_off_and_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    assert load_config(tmp_path / "config.json").llm_debug is False
+
+    monkeypatch.setenv("OCTOP_LLM_DEBUG", "1")
+    assert load_config(tmp_path / "config.json").llm_debug is True
+
+    monkeypatch.setenv("OCTOP_LLM_DEBUG", "false")
+    assert load_config(tmp_path / "config.json").llm_debug is False
+
+
+def test_llm_debug_from_file(tmp_path: Path):
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(json.dumps({"llm_debug": True}), encoding="utf-8")
+    assert load_config(cfg_path).llm_debug is True

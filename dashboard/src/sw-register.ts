@@ -1,4 +1,4 @@
-import { publicUrl } from "./utils/publicUrl";
+import { withBase } from "./utils/basePath";
 
 /**
  * Service Worker registration and lifecycle management.
@@ -50,6 +50,31 @@ async function unregisterAllServiceWorkers(): Promise<void> {
 }
 
 /**
+ * Drop a Service Worker (and its caches) that a previous desktop build left
+ * behind in the WebView2 profile.
+ *
+ * The thin shell used to load the remote Dashboard without telling the page it
+ * was inside the desktop client, so the page registered the production worker.
+ * That worker cached the remote chunks and kept serving a stale frontend after
+ * the server deployed a new build. The desktop client must always run the
+ * freshly deployed Dashboard, so the leftover worker has to go.
+ *
+ * Exported for the desktop branch in `main.tsx` and unit-tested there.
+ */
+export async function purgeStaleServiceWorker(): Promise<boolean> {
+  if (!("serviceWorker" in navigator)) return false;
+  try {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    if (regs.length === 0) return false;
+    await unregisterAllServiceWorkers();
+    return true;
+  } catch (err) {
+    console.warn("[SW] Stale worker purge failed:", err);
+    return false;
+  }
+}
+
+/**
  * Apply a waiting Service Worker update and reload once.
  * Only called from explicit UI actions (PwaUpdatePrompt).
  */
@@ -85,11 +110,14 @@ export async function applyUpdate(): Promise<void> {
 
 /** Production registration. Exported for unit tests (vitest always sets DEV). */
 export async function registerProductionSW(): Promise<void> {
-  const scope = import.meta.env.BASE_URL || "/";
+  // `import.meta.env.BASE_URL` is vite's public base and always ends with a
+  // slash ("/" for a root deployment, "/videogen/" for a sub-path one), so
+  // the worker script and its scope stay inside the deployment sub-path.
+  const swBase = import.meta.env.BASE_URL || "/";
   const registration = await navigator.serviceWorker.register(
-    publicUrl("sw.js"),
+    `${swBase}sw.js`,
     {
-      scope,
+      scope: swBase,
       updateViaCache: "none",
     },
   );
@@ -147,7 +175,7 @@ export async function registerProductionSW(): Promise<void> {
 
 async function registerNotifySW(): Promise<void> {
   const scope = import.meta.env.BASE_URL || "/";
-  await navigator.serviceWorker.register(publicUrl("notify-sw.js"), {
+  await navigator.serviceWorker.register(withBase("notify-sw.js"), {
     scope,
     updateViaCache: "none",
   });

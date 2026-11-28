@@ -4,8 +4,8 @@ import PwaInstallPrompt from "../components/PwaInstallPrompt";
 import AppVersionBadge from "../components/AppVersionBadge";
 import CurrentVersionBadge from "../components/CurrentVersionBadge";
 import { useTheme } from "../context/ThemeContext";
+import { withBase } from "../utils/basePath";
 import { typeSize } from "../utils/mobileTypeScale";
-import { publicUrl } from "../utils/publicUrl";
 
 const { Header: AntHeader } = Layout;
 
@@ -23,8 +23,8 @@ interface HeaderProps {
 export default function Header({ onToggle, isMobile }: HeaderProps) {
   const { isDark } = useTheme();
   const mobileLogoSrc = isDark
-    ? publicUrl("logo_horizontal_white.png")
-    : publicUrl("logo_horizontal_dark.png");
+    ? withBase("/logo_horizontal_white.png")
+    : withBase("/logo_horizontal_dark.png");
 
   if (!isMobile) return null;
 

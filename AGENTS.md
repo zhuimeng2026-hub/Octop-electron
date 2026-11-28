@@ -31,13 +31,43 @@ Navigation guide for AI coding agents working in this repository.
 
 - Turn tasks into verifiable goals (what to test, which command proves success).
 - For multi-step work, sketch a short plan: `step → verify: …`
-- Before saying "done", provide verification evidence; the default ship bar is **`make all` green** (see [§6 Run commands](#6-run-commands), [§10 Change workflow](#10-change-workflow)).
+- Before saying "done", report the focused local checks and their results. CI owns the full release gate (see [§6 Run commands](#6-run-commands), [§10 Change workflow](#10-change-workflow)).
+
+### Local verification is a smoke test, not the full suite
+
+> **Run only the smallest local smoke check that verifies the change.** This is the project
+> default for every task. CI runs the configured checks: the dashboard job builds and tests;
+> Linux and Windows Python jobs run lint, typecheck, and `make test`; the same-repository,
+> non-release-sync live job starts for eligible PRs, while individual live tests skip when
+> credentials are absent. Desktop M1 checks are path-filtered
+> focused tests plus desktop packaging/build checks. Commit hooks follow §6.
+
+| Change | Local verification (allowed) | Not allowed locally |
+|---|---|---|
+| Backend (`src/octop/**`) | Import the module, boot the service, call the 1–2 endpoints the change touches, run the **single** test file that covers it | `uv run pytest` (whole suite) |
+| Frontend (`dashboard/**`) | `npx tsc -b`, build the touched page, run the **one** test file | `npm test` (whole suite) |
+| Desktop (`desktop/**`) | `go build ./...`, `go vet ./...`, run the **changed** package's tests | `go test ./...` (all packages) |
+| Migrations | Apply against a scratch DB, check the version watermark | Migrating a shared database |
+
+- If a change spans several areas, run **one focused command per area** — never the union.
+- Say plainly in the summary which commands you ran and what they proved.
+- If a change is broad enough that a smoke test cannot prove it, **say so** and let CI decide —
+  do not quietly expand into a full local run.
 
 ## 2. What this is
 
 **Octop** — self-hosted AI assistant platform (multi-user, multi-agent).
 One Python wheel: FastAPI backend + React dashboard + Click CLI.
 No external queue. No required services beyond an LLM provider.
+
+> **Frontend / backend deployment boundary (read before any build or deploy).** The
+> repo is one monorepo, but `dashboard/` (frontend source) and `src/octop/` (backend)
+> are **two separate deployment units**. The **only** thing crossing the boundary is
+> the build artifact `src/octop/dashboard/` (gitignored, never committed). **The
+> backend environment NEVER builds the frontend** — no `npm`/`vite`/`make build-frontend`
+> on a server or in a backend-only session. Seeing `dashboard/` source change from a
+> backend context is a **NO-OP + report**, not a build trigger. Full if-then rules:
+> `docs/deployment-boundary.md`.
 
 ### Runtime libraries
 
@@ -213,11 +243,18 @@ make format-frontend                    # prettier write (dashboard only)
 uv run pytest -m "not live"            # full test suite (no LLM calls)
 uv run pytest tests/unit -x -q        # unit tests only, stop on first fail
 uv run pytest tests/integration -x -q # integration tests only
-cd dashboard && npx tsc -b             # frontend typecheck (after UI changes)
-make build-frontend                     # dashboard/ → src/octop/dashboard/
+cd dashboard && npx tsc -b             # [frontend-env only] frontend typecheck (after UI changes)
+make build-frontend                     # [frontend-env only] dashboard/ → src/octop/dashboard/
+bash scripts/deploy-dashboard.sh        # [frontend-env only] sync built artifact → server
 ```
 
-**Git hooks (required for local commits):** after cloning, run **`make install-hooks`** once. That sets `core.hooksPath=.githooks` so every `git commit` runs **`make all`** (which first runs **`format-all`**: backend Ruff + dashboard Prettier write, then lint / typecheck / test) and dashboard **`npm run build`**. Formatted files that were already staged are re-added so the commit includes the formatted content. Bypass only in emergencies: `SKIP_PRECOMMIT=1 git commit …` or `git commit --no-verify`. Do **not** skip hooks to land red tests — fix the suite first (CI runs on Linux **and** Windows).
+> ⚠️ **The commands above are the CI gate's repertoire, not the local routine.**
+> Locally run **only the focused commands for the code you touched** — a single test file,
+> a single package, a typecheck, a build. See
+> [Local verification is a smoke test, not the full suite](#local-verification-is-a-smoke-test-not-the-full-suite).
+> `make all` and the whole-suite pytest are **not** local steps; CI owns the full release gate.
+
+**Git hooks (required for local commits):** after cloning, run **`make install-hooks`** once. That sets `core.hooksPath=.githooks` so each commit runs `.githooks/pre-commit`: backend `make format`, `make lint`, `make typecheck`, and `make test-smoke`; staged dashboard changes additionally run frontend formatting and `npm run build`, unless `SKIP_FRONTEND=1` is set. A commit containing only root `README.md` / `README.*.md` changes skips these checks. After backend formatting, only the original staged ACMR paths that still exist are re-staged before the frontend formatter runs; dashboard-only formatting is not implied. Bypass only in emergencies: `SKIP_PRECOMMIT=1 git commit …` or `git commit --no-verify`. Do **not** skip hooks to land red tests — fix the suite first (CI runs on Linux **and** Windows).
 
 ## 7. Key patterns
 
@@ -239,10 +276,13 @@ New agents additionally keep system-scoped files under `{workspace}/.octop/` (e.
 
 **Chat attachments:** Dashboard uploads go to `{workspace}/inbound/` via `api/common/attachments.py` + `api/routers/uploads.py`, not a separate `~/.octop/uploads/` store.
 
+**Mount prefix:** `config.json` → `base_path` (env `OCTOP_BASE_PATH`) mounts the whole app under a URL path prefix (e.g. `/videogen`); the dashboard must be built with the same prefix (`BASE_URL=/videogen npm run build` in `dashboard/`). See `docs/configuration.md`.
+
 **Database:** SQLite and PostgreSQL share one schema. Add or change tables via a numbered pair
-`infra/db/migrations/00N_description.sql` **and** `00N_description.pg.sql`, then bump the
-version assertion in `tests/unit/db/test_db_pool.py` (currently `v == 22`). Rebuilds that SQLite
-cannot express as `ALTER` live in `infra/db/migrate.py` helpers and must stay idempotent.
+`infra/db/migrations/00N_description.sql` **and** `00N_description.pg.sql`. The version assertion in
+`tests/unit/db/test_db_pool.py` compares against `MAX_SCHEMA_VERSION`, which is derived from the
+migrations directory — adding the pair is enough, there is no manual bump to keep in sync.
+Rebuilds that SQLite cannot express as `ALTER` live in `infra/db/migrate.py` helpers and must stay idempotent.
 
 Unreleased schema work on `develop` **folds into the current unreleased `00N`**, not a new
 `00N+1`. Only cut a new number after that version has shipped (or after a local DB at `N` would
@@ -367,7 +407,22 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
 - Do not import `infra/db/repos/*` from routers — use `server.services.*_repo` via `infra/` services or managers.
 - Do not write bare `pytest` — always `uv run pytest`.
 - Do not edit `src/octop/dashboard/` directly — build artifact; source is `dashboard/`.
+- **Never build the frontend from a backend environment or production server** — no `npm` /
+  `vite` / `make build-frontend` there (server has no Node and ~2.6G RAM; vite OOMs).
+  A `dashboard/` change seen in a backend context is a NO-OP + report, not a build trigger.
+  See `docs/deployment-boundary.md` (§2 decision table) — it is authoritative for this boundary.
 - Do not add blocking I/O in async functions — use `run_in_executor`.
+- **Do not write requirements in ambiguous wording.** `待定` / `二选一` / "either A or B" is not a
+  requirement, and an acceptance entry that cannot be decided is not an acceptance entry — see
+  [§12.1](#121-normative-keywords-rfc-2119--rfc-8174). Decide with the user, then record the decision.
+- Do not merge a change whose touched acceptance entries have no verdict — see
+  [§12.3](#123-definition-of-done-dod--before-merge).
+- **Do not publish the embedded backend address in user-facing distribution material.** The
+  service URL baked into the desktop client (`ocbot.aixifs.com/videogen` and friends) is an
+  implementation detail: the client connects to it on its own, so the download page, the
+  release notes and the README never need to name it. Say "已部署好的 Octop 服务" /
+  "the deployed Octop server" instead. This applies to `scripts/gitee/REPO_README*.md`,
+  release bodies, the packaged `README.txt` and any other text a downloader reads.
 
 ## 9. Where to look
 
@@ -388,22 +443,47 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
 | Internationalization (dashboard) | `dashboard/src/locales/`, `dashboard/src/i18n.ts`, `dashboard/src/utils/apiError.ts` |
 | Server timezone (config.json) | `default_timezone` in `config.py`; `GET /api/settings/timezone`; `dashboard/src/hooks/useServerTimezone.ts`; `dashboard/src/utils/formatMessageTime.ts` |
 | Test layout & shared helpers | `tests/support/` (`fakes`, `auth`, `http`, `scenarios`, `app`), `tests/integration/conftest.py`, `tests/unit/{db,cron,gateway,agents,api,cli}/` |
-| Pre-commit hooks | `make install-hooks` → `.githooks/pre-commit` (`make all` incl. `format-all` + dashboard build) |
+| Pre-commit hooks | `make install-hooks` → `.githooks/pre-commit` (staged-path backend gate; dashboard format/build only when applicable) |
 | What is a Thread? | `infra/gateway/threads.py`, `infra/db/repos/threads.py` |
 | Workspace backend resolution | `infra/backend/resolver.py`, `infra/backend/adapter.py` |
 | Connectors & OAuth | `infra/connectors/catalog.json` (built-in metadata + i18n), `infra/connectors/`, `api/routers/connectors.py`; human list: `docs/connectors.md` |
 | OpenAPI tags and API intro | `api/openapi_meta.py` |
 | Human-readable API reference | `docs/api.md` |
+| Frontend/backend deployment boundary (which env builds, artifact handoff) | `docs/deployment-boundary.md` (authoritative) |
+| Deployment pitfalls (path prefix, proxy, agent-running) | `docs/deployment-pitfalls.md` |
+| Windows deployment (PowerShell script, PS 5.1 quirks, SSH key ACL) | `docs/windows-deploy-script.md`; `scripts/deploy-dashboard.ps1` |
+| WeChat Open Platform login (开放平台网站应用扫码) | `docs/wechat-open-login.md` |
 | SharedServices / RepoBundle | `infra/db/services.py` |
 | Branching & release | [§10](#10-change-workflow) Branching & release; `CONTRIBUTING.md`; `.cursor/skills/publish` |
+| Requirement wording, DoR / DoD | [§12](#12-requirements-wording-and-delivery-definitions) |
+| Eval format, layers, judging rules, CI wiring | `docs/eval/README.md` (normative) |
+| Engineering backlog / night-batch work items | `docs/backlog.md` (normative) |
+| Human or environment-specific todos | `docs/todo.md` |
+| Product requirement docs (PRD) | `docs/PRD.md`; per-topic requirement docs indexed in `docs/README.md` |
 
 ## 10. Change workflow
 
 1. **Clarify scope** — read relevant code/docs; confirm assumptions and ambiguities with the user (see [§1](#1-collaboration-principles)). If the behavior belongs to a runtime library, change that repo (see [Runtime libraries](#runtime-libraries)).
-2. **Hooks** — if this clone has not run `make install-hooks` yet, do it before committing (see [§6](#6-run-commands)). Pre-commit must stay green (`make all` + dashboard build).
-3. **Minimal implementation** — change only task-related files; dashboard source is in `dashboard/`, build output in `src/octop/dashboard/` (run `make build-frontend` after UI changes).
-4. **Verify** — backend/ship bar: `make all` (`format-all` + `lint` + `typecheck` + `test`). After `dashboard/` changes, also run `cd dashboard && npx tsc -b` (and `npm run lint` when appropriate). After API route changes, glance at `/api/docs` for readable summaries and schemas. After i18n JSON changes, run `uv run pytest tests/unit/i18n -q`. Treat Windows CI as part of the bar: follow [§7 Cross-platform tests](#7-key-patterns).
+2. **Hooks** — if this clone has not run `make install-hooks` yet, do it before committing (see [§6](#6-run-commands)). Pre-commit must stay green for the staged paths; it is not an unconditional full-suite or dashboard build.
+3. **Minimal implementation** — change only task-related files. Dashboard source is in `dashboard/`. Produce the static artifact in `src/octop/dashboard/` from a frontend environment when packaging or deployment is part of the task.
+4. **Verify** — follow [§1 local verification](#local-verification-is-a-smoke-test-not-the-full-suite). For `dashboard/` changes, choose one relevant smoke check (`cd dashboard && npx tsc -b`, a focused build, or one test file); do not imply all three ran. After API route changes, glance at `/api/docs` for readable summaries and schemas. After i18n JSON changes, run `uv run pytest tests/unit/i18n -q`. CI runs the full release gate, including cross-platform coverage described in [§7](#7-key-patterns).
 5. **Wrap up** — remove orphan symbols introduced in this change; do not commit or push unless asked.
+
+**Touching the video production workbench** (`docs/design/video-production-workbench/PRD.md`)? Its §0.1
+holds **product** invariants (dual-layer operation, defaults-as-entry, recoverability, real multi-platform
+specs) — removing one of those requires the product owner's approval **and** an update to that
+PRD's §0.1 change log; do not treat it as a UI cleanup. The **engineering** constraints for the same
+area live here:
+
+- The four phases (产品与素材 / 营销方案 / 分镜生产 / 输出交付) are the canonical step model;
+  the Web five steps and the desktop five steps are **implementation aliases** — do not invent a
+  fifth naming, and do not change the phase model to fix a UI problem.
+- Desktop bridge actions, states, error codes and the ZIP safety invariants are defined in
+  `docs/design/desktop-video-bridge-contract.md`; read it before touching `desktop/src/video.go`
+  or the frontend bridge calls. Changing an action set means updating that contract in the same change.
+- Engineering slices for this area are **not** in the PRD — they live in `docs/backlog.md` B-006.
+- Local vs remote frontend/backend build boundaries are governed by `docs/deployment-boundary.md`
+  (§2 decision table) — a frontend change is a NO-OP + report in a backend environment.
 
 ### Branching & release
 
@@ -427,6 +507,8 @@ hotfix/* ──PR──► main (+ tag) and ──PR──► develop
 - Do **not** push a production tag from a release/feature branch before it is on `main`.
 - Hotfix: branch from `main`, PR to `main` (and tag if shipping), then PR into `develop`.
 - Day-to-day feature work: branch from `develop`, open PR **into `develop`** (not `main`).
+- A worktree with uncommitted in-flight work is snapshotted onto `wip/<topic>` — never merged wholesale into `develop`; replay item by item. Rules and the delete criteria: `docs/wip-branch-workflow.md`.
+- Production deployments come from a **`v*` tag on `main`** — never from a WIP snapshot, an unmerged branch, or a dirty worktree. `develop` is the always-present integration branch: after tests pass it flows `release/*` → `main` → `v*` tag, and production checks out that tag.
 - Human detail: `CONTRIBUTING.md`. Agent publish flow: `.cursor/skills/publish`.
 
 ## 11. Communication
@@ -435,3 +517,119 @@ hotfix/* ──PR──► main (+ tag) and ──PR──► develop
 - Lead with the conclusion, then details; write complete sentences, not telegraphic fragments.
 - When marking work done, include verification commands and results (or explain why they were not run).
 - Do not pile on unrelated follow-ups; mention out-of-scope issues briefly, do not expand scope unilaterally.
+
+## 12. Requirements wording and delivery definitions
+
+This section governs **how requirements are written** and **when work counts as ready / done**.
+It is binding for agents and humans alike. Format and tooling for evals live in
+[`docs/eval/README.md`](docs/eval/README.md) (normative).
+
+### 12.1 Normative keywords (RFC 2119 / RFC 8174)
+
+Requirement statements — PRD entries, acceptance criteria, API descriptions, contract docs —
+MUST carry a normative keyword:
+
+| Chinese keyword | RFC 2119 keyword | Meaning | Binding |
+|-----------------|------------------|---------|----------|
+| 必须 / 不得 | **MUST** / **MUST NOT** | Mandatory; a violation blocks the merge | hard |
+| 应当 | **SHOULD** | Default; deviating requires a stated reason in the PR description | soft, must justify |
+| 可以 | **MAY** | Optional | none |
+| 建议 / 最好 | (non-normative) | A hint, **not** a requirement | none |
+
+Rules:
+
+- A requirement block MUST contain at least one normative keyword. Descriptive prose without a
+  keyword is context, not a requirement.
+- English keywords MUST be uppercase when normative — per RFC 8174, lowercase `must` / `should`
+  carries no requirement force.
+- **MUST NOT** leave a behaviour undecided: `待定` / `二选一` / `看情况` / "either A or B" is not a
+  requirement. Decide it with the user and record the decision, or split it into two separately
+  decidable requirements. (This is exactly why the "二选一" entry in the multi-category PRD was
+  un-implementable.)
+- Acceptance entries MUST be **decidable**: each maps to one automated case or one reproducible
+  manual walkthrough. Wording like "应该好用" is invalid.
+- 建议 / MAY-style statements MUST NOT be used as an acceptance basis.
+- Applies to **new or edited** requirement entries. Existing requirement documents are
+  grandfathered — do not mass-rewrite them, but never introduce new ambiguous wording while editing.
+
+### 12.2 Definition of Ready (DoR) — before implementation starts
+
+A requirement is Ready only when all of the following hold; otherwise it stays a draft:
+
+1. Problem statement + goal — the user problem being solved.
+2. Scope **and** explicit non-goals.
+3. At least one decidable acceptance entry ([§12.1](#121-normative-keywords-rfc-2119--rfc-8174)).
+4. Ownership resolved: the module that owns the behaviour ([§5](#5-module-boundaries)); runtime-library
+   behaviour is routed to that repo ([§2](#2-what-this-is)).
+5. Backend work: the HTTP shape is decided — summary, request/response models, error codes ([§7](#7-key-patterns)).
+6. User-visible strings: zh **and** en strings identified ([§7](#7-key-patterns) i18n).
+7. User-visible timestamps: the server-timezone source identified ([§7](#7-key-patterns) timezone).
+8. Schema change: the migration pair number assigned ([§7](#7-key-patterns)).
+9. Cross-platform behaviour: POSIX / Windows differences stated ([§7](#7-key-patterns)).
+10. Open questions closed — no undecided binary choices left in the text. Anything still open is
+    registered in the owning doc's 开放问题 table (or `docs/PRD.md` §8) with status 待决 and a
+    destination for the decision.
+11. The owning requirement doc carries an **实现状态 table** — one row per requirement entry, with the
+    status word from `docs/README.md` §文档维护规范 rule 7 (口径已定·实现待做 / 已实现·已验证).
+    A requirement whose 实现状态 table does not exist is a draft, not Ready: the table is where
+    「口径已定、代码未实施」 items live, so it cannot be omitted without losing the item's only
+    landing point.
+
+### 12.3 Definition of Done (DoD) — before merge
+
+1. Every acceptance entry touched by the change has a verdict — pass / fail / n/a with reason —
+   recorded in the PR description or the owning requirement doc. A documentation-only change or
+   exploratory check must be labelled as such; it does not become a product acceptance result.
+   `fail` or `blocked` on a required check MUST NOT be merged as done. `n/a` is valid only when
+   the check genuinely does not apply and the reason is recorded; not run is never `pass`.
+2. At least one regression case exists for the changed behaviour: an automated test, or an explicit
+   documented manual check when automation is not feasible.
+3. Local verification stayed a smoke test ([§1](#1-collaboration-principles)); the full suite is CI's job.
+4. i18n parity: both `zh` and `en` updated together; `uv run pytest tests/unit/i18n -q` when i18n JSON changed.
+5. New or changed routes render readably in `/api/docs` — summary, description, typed models ([§7](#7-key-patterns)).
+6. Docs synced: this file, the `docs/README.md` index, and the owning requirement doc's status /
+   verification record (`docs/README.md` §文档维护规范). If the work was tracked as a backlog entry,
+   that entry's "完成后回写" list is also satisfied — the entry moves to 已完成 with the commit.
+7. No orphan imports or symbols introduced; no secrets in code, docs or logs ([§8](#8-do-not)).
+8. Behaviour-level changes ship with an eval case per [§12.4](#124-evaluations-evals) — or the PR
+   states why an existing automated test already covers it.
+
+### 12.4 Evaluations (evals)
+
+- Eval task format, layers, judging rules and CI wiring: [`docs/eval/README.md`](docs/eval/README.md) — normative.
+- Evals cover what unit tests assert badly: multi-step flows, permission boundaries, wording,
+  cross-layer regressions, and anything with an LLM in the loop.
+- A requirement that changes **agent behaviour** (slash commands, tool calls, gateway messaging,
+  model-driven output) MUST ship with at least one eval case, or justify in the PR why the existing
+  automated test already covers the behaviour.
+- When a requirement's wording is decided but the code is not written yet, the pending work MUST be
+  registered where it can be found — the owning doc's implementation-status table plus an eval task
+  with `status: planned`, or a `docs/backlog.md` entry — and MUST NOT stay implicit.
+
+### 12.5 Normative document map
+
+Which document governs what, and what wins when two disagree.
+
+| Concern | Authoritative source | Notes |
+|---------|----------------------|-------|
+| Agent constraints, module boundaries, bans | `AGENTS.md` | highest; overrides habit |
+| Requirement wording, DoR, DoD | `AGENTS.md` §12 | binding for the whole change lifecycle |
+| Eval format, layers, judging, CI wiring | `docs/eval/README.md` | normative |
+| Engineering backlog (P1 = unattended night-batch work) | `docs/backlog.md` | normative; an entry owns its scope / steps / acceptance / stop conditions |
+| WIP branch (worktree snapshot) workflow | `docs/wip-branch-workflow.md` | normative; when to snapshot, how to replay, when it may be deleted |
+| Human or environment-specific todos | `docs/todo.md` | one landing point per todo — see `docs/README.md` §文档维护规范 rule 7 |
+| Document placement, index, single source of truth | `docs/README.md` §文档维护规范 | a new doc must be registered or merged |
+| Architecture rationale | `docs/adr/`, `docs/architecture.md` | ADR wins over prose |
+| HTTP contract | generated `/api/openapi.json` + `docs/api.md` | generated schema wins on shape |
+| Database schema | `src/octop/infra/db/migrations/` | pairs are canonical; see §7 |
+| Product requirements (PRD) | `docs/PRD.md` + the per-topic requirement docs indexed in `docs/README.md` | one topic, one document |
+| Product steps / phases model | `docs/design/video-production-workbench/PRD.md` §2 | the four phases are canonical; Web / desktop step names are implementation aliases |
+| Desktop bridge actions, states, error codes, ZIP safety invariants | `docs/design/desktop-video-bridge-contract.md` | current contract; the 2026-10 design under `docs/archive/` is superseded |
+| Document directories (`docs/` root vs `docs/design/` vs `docs/archive/`) | `docs/README.md` §文档维护规范 rules 9–10 | `design/` = 专题设计稿 (must self-declare status); `archive/` = history, never an implementation basis |
+| Branching & release | [§10](#10-change-workflow) + `CONTRIBUTING.md` | — |
+| Security policy | `SECURITY.md` | — |
+| Ownership / mandatory review | `.github/CODEOWNERS` | — |
+
+**Conflict rule**: the document that tracks the code wins on *facts* (schema, endpoints, paths) —
+but the conflict MUST be reconciled in the same change. Never leave two documents asserting
+different conclusions about the same behaviour.

@@ -74,7 +74,7 @@ describe("AuthGuard offline boot", () => {
       useEffect(() => {
         navigate("/b");
       }, [navigate]);
-      return null;
+return <div>nav-probe</div>;
     }
 
     render(

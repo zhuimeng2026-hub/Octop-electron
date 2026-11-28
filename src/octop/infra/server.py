@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -270,6 +271,34 @@ def _purge_stale_logs(log_dir: Path, retention_days: int) -> None:
         if entry.stat().st_mtime < cutoff:
             with suppress(OSError):
                 entry.unlink()
+
+
+_thread_hook_installed = False
+
+
+def _install_thread_excepthook() -> None:
+    """Log unhandled exceptions from worker threads instead of losing them.
+
+    ``run_in_executor`` work (harness runs, sync I/O) runs on ``threading.Thread``
+    workers; without a hook such a crash only reaches stderr, which a service
+    manager discards.
+    """
+    global _thread_hook_installed
+    if _thread_hook_installed:
+        return
+    _thread_hook_installed = True
+
+    def _hook(args: threading.ExceptHookArgs) -> None:
+        if args.exc_type is SystemExit:
+            return
+        exc = args.exc_value or args.exc_type()
+        logger.error(
+            "unhandled exception in thread %s",
+            getattr(args.thread, "name", "?"),
+            exc_info=(args.exc_type, exc, args.exc_traceback),
+        )
+
+    threading.excepthook = _hook
 
 
 def _attach_log_handler(target: logging.Logger, handler: TimedRotatingFileHandler) -> None:
@@ -767,17 +796,20 @@ class OctopServer:
         wizard_home = self.paths.root
         if config.require_setup_password:
             try:
-                new_pw = _wizard_pw.boot_self_heal(
-                    wizard_home,
-                    user_count=user_count,
-                    legacy_home=Path.home(),
+                has_wizard_secret = (
+                    _wizard_pw.boot_self_heal(
+                        wizard_home,
+                        user_count=user_count,
+                        legacy_home=Path.home(),
+                    )
+                    is not None
                 )
             except OSError as err:
                 logger.warning("wizard self-heal failed: %s", err)
-                new_pw = None
+                has_wizard_secret = False
         else:
-            new_pw = None
-        if new_pw is not None:
+            has_wizard_secret = False
+        if has_wizard_secret:
             file_path = _wizard_pw.resolve_password_path(wizard_home, legacy_home=Path.home())
             try:
                 rel = file_path.relative_to(Path.home())
@@ -791,7 +823,7 @@ class OctopServer:
                 "\n\033[33m"
                 "╔══════════════════════════════════════════════════════════╗\n"
                 "║  Octop first-run wizard password (one-time use):          ║\n"
-                f"║  {new_pw:<54}  ║\n"
+                "║  Saved to the local password file (not printed to logs). ║\n"
                 "║  Open the dashboard and paste it into the setup wizard.  ║\n"
                 f"║  {file_label:<54}  ║\n"
                 "╚══════════════════════════════════════════════════════════╝"
@@ -842,6 +874,7 @@ class OctopServer:
     # ----- helpers -----
 
     def _setup_logging(self) -> None:
+        self._install_excepthooks()
         log_dir = self.paths.logs_dir
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.paths.log
@@ -879,6 +912,10 @@ class OctopServer:
             # secrets (OAuth access_token, corpsecret) into the log file.
             logging.getLogger("httpx").setLevel(logging.WARNING)
             logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+    def _install_excepthooks(self) -> None:
+        """Route otherwise-silent thread crashes into the log file."""
+        _install_thread_excepthook()
 
     def _ensure_jwt_secret(self) -> None:
         assert self.services is not None
