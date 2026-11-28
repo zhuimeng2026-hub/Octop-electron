@@ -1,4 +1,4 @@
-import { Layout } from "antd";
+import { Button, Layout } from "antd";
 import { lazy, Suspense, useEffect, useState, useCallback } from "react";
 import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "../Sidebar";
@@ -6,6 +6,7 @@ import Header from "../Header";
 import PageLoading from "../../components/PageLoading";
 import { ServiceRestartProvider } from "../../context/ServiceRestartContext";
 import { BackupOperationProvider } from "../../context/BackupOperationContext";
+import PwaUpdatePrompt from "../../components/PwaUpdatePrompt";
 import { PwaAutoPrompt } from "../../components/PwaInstallPrompt";
 import {
   routeConfigs,
@@ -21,7 +22,6 @@ import { useKeyboardOffset } from "../../hooks/useKeyboardOffset";
 import { useChatSidebarOpen } from "../../pages/Chat/hooks/useChatSidebarState";
 import { EXPAND_CHAT_RAIL_EVENT } from "../../pages/Chat/chatRailEvents";
 import RailEdgeControl from "../../components/RailEdgeControl";
-import DesktopWindowDragBand from "../../components/DesktopWindowDragBand";
 import { useTranslation } from "react-i18next";
 import {
   isMacPlatform,
@@ -33,8 +33,10 @@ import RequirePermission from "../../components/RequirePermission";
 import { routeNeedsPermission } from "../../utils/permissions";
 import { useLayoutMode } from "../../context/LayoutModeContext";
 import { useDashboardPushToast } from "../../hooks/useDashboardPushToast";
+import { DesktopVideoJobsProvider } from "../../context/DesktopVideoJobsContext";
+import DesktopVideoGlobalStatus from "../../components/DesktopVideoGlobalStatus";
 import { useRailShortcuts } from "../../hooks/useRailShortcuts";
-import { DESKTOP_CHROME_HEIGHT } from "../../utils/desktopChrome";
+import { useDesktopMinimalLanding } from "../../hooks/useDesktopMinimalMode";
 
 const Chat = lazy(() => import("../../pages/Chat"));
 const WorkbenchPage = lazy(() => import("../../pages/Control/Workbench"));
@@ -59,6 +61,7 @@ export default function MainLayout() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const currentPath = location.pathname;
+  const desktopMinimal = useDesktopMinimalLanding(currentPath, navigate);
   const selectedKey = resolveSelectedKey(currentPath);
   const isMobile = useIsMobile();
   const { layoutMode } = useLayoutMode();
@@ -70,9 +73,6 @@ export default function MainLayout() {
     [...FULLSCREEN_PATHS].some((p) => currentPath.startsWith(p + "/")) ||
     (isMobile && MOBILE_FULLSCREEN_PATHS.has(currentPath));
   const onWorkbench = isWorkbenchPath(currentPath);
-  // Web and desktop share one top row, not a native spacer + a page header.
-  // Fullscreen keeps that layout but disables window dragging.
-  const shellTopBand = isMobile ? 0 : DESKTOP_CHROME_HEIGHT;
 
   const [collapsed, setCollapsed] = useState(() => getSavedCollapsed());
   const [chatSidebarOpen, setChatSidebarOpen] = useChatSidebarOpen();
@@ -232,44 +232,23 @@ export default function MainLayout() {
   }, [isChatRoute]);
 
   return (
-    <ServiceRestartProvider>
-      <BackupOperationProvider>
-        {/* Shell column: the window's title band floats over the workbench row,
-            so every column paints its own surface to the top edge. */}
-        <div
-          className="octop-window-shell"
-          style={
-            {
+    <DesktopVideoJobsProvider>
+      <ServiceRestartProvider>
+        <BackupOperationProvider>
+          <div
+            style={{
               height: "100%",
               boxSizing: "border-box",
               /* iOS PWA landscape sides. Top is owned by Header (#664/#746),
-                 bottom is handled per-surface. */
+               bottom is handled per-surface. */
               paddingLeft: "env(safe-area-inset-left, 0px)",
               paddingRight: "env(safe-area-inset-right, 0px)",
               display: "flex",
-              flexDirection: "column",
+              flexDirection: "row",
               background: isChatRoute
                 ? "var(--fn-bg-elevated, #fff)"
                 : "var(--fn-bg-primary)",
               transition: "background var(--fn-transition)",
-              overflow: "hidden",
-              position: "relative",
-              /* The title row's height, for columns that paint their own
-                 surface behind it (see the band below). */
-              "--octop-shell-top-band": `${shellTopBand}px`,
-            } as React.CSSProperties
-          }
-        >
-          {/* macOS only: one drag strip beside the traffic lights. Windows drags
-              from the caption menu row, not from the page. */}
-          {shellTopBand > 0 && <DesktopWindowDragBand position="absolute" />}
-
-          <div
-            style={{
-              flex: 1,
-              minHeight: 0,
-              display: "flex",
-              flexDirection: "row",
               overflow: "hidden",
             }}
           >
@@ -286,43 +265,78 @@ export default function MainLayout() {
               />
             )}
 
-            <div
-              style={{
-                position: "relative",
-                flexShrink: 0,
-                alignSelf: "stretch",
-                display: "flex",
-                minHeight: 0,
-              }}
-            >
-              <Sidebar
-                selectedKey={selectedKey}
-                collapsed={collapsed}
-                onToggle={toggleCollapsed}
-                onNavFold={handleNavRailToggle}
-                isMobile={isMobile}
-              />
-              {!isMobile && (
-                <RailEdgeControl
-                  expanded={!collapsed}
-                  onToggle={handleNavRailToggle}
-                  side="end"
-                  label={
-                    collapsed
-                      ? t("layout.expandNav", "展开导航栏")
-                      : t("layout.collapseNav", "收起导航栏")
-                  }
-                  hint={`${
-                    collapsed
-                      ? t("layout.expandNav", "展开导航栏")
-                      : t("layout.collapseNav", "收起导航栏")
-                  } (${railShortcutLabel("toggle-nav", isMacPlatform())})`}
-                  shortcut={railShortcutAria("toggle-nav")}
+            {desktopMinimal && (
+              <nav
+                aria-label={t("nav.video")}
+                style={{
+                  width: 200,
+                  flexShrink: 0,
+                  padding: 16,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                {[
+                  ["/local-video-wizard", "nav.videoProduction"],
+                  ["/local-library", "nav.localLibrary"],
+                  ["/video-environment", "nav.videoEnvironment"],
+                ].map(([path, label]) => (
+                  <Button
+                    key={path}
+                    type={currentPath === path ? "primary" : "text"}
+                    aria-current={currentPath === path ? "page" : undefined}
+                    onClick={() => navigate(path)}
+                    style={{ textAlign: "left", justifyContent: "flex-start" }}
+                  >
+                    {t(label)}
+                  </Button>
+                ))}
+              </nav>
+            )}
+            {!desktopMinimal && (
+              <div
+                style={{
+                  position: "relative",
+                  flexShrink: 0,
+                  alignSelf: "stretch",
+                  display: "flex",
+                  minHeight: 0,
+                }}
+              >
+                <Sidebar
+                  selectedKey={selectedKey}
+                  collapsed={collapsed}
+                  onToggle={toggleCollapsed}
+                  isMobile={isMobile}
                 />
-              )}
-            </div>
+                {!isMobile && (
+                  <RailEdgeControl
+                    expanded={!collapsed}
+                    onToggle={handleNavRailToggle}
+                    side="end"
+                    placement={
+                      isChatRoute && !isMinimalLayout && !chatSidebarOpen
+                        ? "before"
+                        : "center"
+                    }
+                    label={
+                      collapsed
+                        ? t("layout.expandNav", "展开导航栏")
+                        : t("layout.collapseNav", "收起导航栏")
+                    }
+                    hint={`${
+                      collapsed
+                        ? t("layout.expandNav", "展开导航栏")
+                        : t("layout.collapseNav", "收起导航栏")
+                    } (${railShortcutLabel("toggle-nav", isMacPlatform())})`}
+                    shortcut={railShortcutAria("toggle-nav")}
+                  />
+                )}
+              </div>
+            )}
 
-            {isChatRoute && !isMinimalLayout && (
+            {!desktopMinimal && isChatRoute && !isMinimalLayout && (
               <div
                 id={CHAT_HISTORY_RAIL_ID}
                 style={{
@@ -345,7 +359,6 @@ export default function MainLayout() {
                 display: "flex",
                 flexDirection: "column",
                 overflow: "hidden",
-                position: "relative",
               }}
             >
               {isMobile &&
@@ -388,6 +401,8 @@ export default function MainLayout() {
                     minHeight: 0,
                   }}
                 >
+                  <DesktopVideoGlobalStatus />
+                  <PwaUpdatePrompt />
                   <PwaAutoPrompt />
 
                   {workbenchMounted && (
@@ -439,8 +454,8 @@ export default function MainLayout() {
               </Layout>
             </div>
           </div>
-        </div>
-      </BackupOperationProvider>
-    </ServiceRestartProvider>
+        </BackupOperationProvider>
+      </ServiceRestartProvider>
+    </DesktopVideoJobsProvider>
   );
 }

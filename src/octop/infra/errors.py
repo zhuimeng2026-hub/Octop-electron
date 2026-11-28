@@ -102,6 +102,7 @@ class ErrorCode(StrEnum):
     VOICE_CAPABILITY_MISMATCH = "VOICE_CAPABILITY_MISMATCH"
     VOICE_PROVIDER_DISABLED = "VOICE_PROVIDER_DISABLED"
     VOICE_REALTIME_UNAVAILABLE = "VOICE_REALTIME_UNAVAILABLE"
+    VOICE_PROVIDER_ERROR = "VOICE_PROVIDER_ERROR"
     INTERNAL_ERROR = "INTERNAL_ERROR"
     TLS_NOT_ELIGIBLE = "TLS_NOT_ELIGIBLE"
     TLS_ISSUE_IN_PROGRESS = "TLS_ISSUE_IN_PROGRESS"
@@ -190,6 +191,13 @@ class ErrorCode(StrEnum):
     TEAM_MEMBER_BUSY = "TEAM_MEMBER_BUSY"
     TEAM_NOT_SHAREABLE = "TEAM_NOT_SHAREABLE"
     LOCAL_DOWNLOAD_UNAVAILABLE = "LOCAL_DOWNLOAD_UNAVAILABLE"
+    # An optional runtime component is missing. The desktop shell reads
+    # ``details.part`` to download the matching shard on demand; servers see a
+    # 503 telling them which extra to install.
+    FEATURE_DEPS_MISSING = "FEATURE_DEPS_MISSING"
+    # Selected product-library assets were archived before the project snapshot
+    # was created. ``details.assets`` names the inactive files.
+    PRODUCT_LIBRARY_ASSET_INACTIVE = "PRODUCT_LIBRARY_ASSET_INACTIVE"
 
 
 _DEFAULT_STATUS: dict[ErrorCode, int] = {
@@ -286,6 +294,7 @@ _DEFAULT_STATUS: dict[ErrorCode, int] = {
     ErrorCode.VOICE_CAPABILITY_MISMATCH: 400,
     ErrorCode.VOICE_PROVIDER_DISABLED: 400,
     ErrorCode.VOICE_REALTIME_UNAVAILABLE: 400,
+    ErrorCode.VOICE_PROVIDER_ERROR: 502,
     ErrorCode.INTERNAL_ERROR: 500,
     ErrorCode.TLS_NOT_ELIGIBLE: 403,
     ErrorCode.TLS_ISSUE_IN_PROGRESS: 409,
@@ -374,6 +383,8 @@ _DEFAULT_STATUS: dict[ErrorCode, int] = {
     ErrorCode.TEAM_MEMBER_BUSY: 409,
     ErrorCode.TEAM_NOT_SHAREABLE: 400,
     ErrorCode.LOCAL_DOWNLOAD_UNAVAILABLE: 403,
+    ErrorCode.FEATURE_DEPS_MISSING: 503,
+    ErrorCode.PRODUCT_LIBRARY_ASSET_INACTIVE: 409,
 }
 
 

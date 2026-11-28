@@ -17,6 +17,7 @@ export interface BackupFileItem {
   includes_plugins?: boolean;
   includes_knowledge?: boolean;
   includes_chats?: boolean;
+  includes_product_library?: boolean;
   remote_status?: RemoteMirrorStatus;
   remote_checked_at?: string;
   remote_detail?: string;
@@ -75,6 +76,7 @@ export interface AutoBackupSettings {
   include_plugins: boolean;
   include_knowledge: boolean;
   include_chats: boolean;
+  include_product_library: boolean;
   remote_enabled?: boolean;
   remote_backend_id?: number | null;
   remote?: RemoteBackupSummary;
@@ -90,6 +92,7 @@ export interface CreateBackupOptions {
   include_plugins: boolean;
   include_knowledge: boolean;
   include_chats: boolean;
+  include_product_library: boolean;
 }
 
 export type BackupOperationKind = "create" | "restore" | "auto" | "export";
@@ -135,6 +138,7 @@ export const backupApi = {
     include_plugins: boolean;
     include_knowledge: boolean;
     include_chats: boolean;
+    include_product_library: boolean;
     remote_enabled?: boolean;
     remote_backend_id?: number | null;
   }) =>

@@ -9,10 +9,12 @@ from pathlib import Path
 import pytest
 from tests.support.postgresql import requires_postgresql
 
-from octop.infra.db.migrate import run_migrations
+from octop.infra.db.migrate import _MIGRATIONS_DIR, run_migrations
 from octop.infra.db.pool import DatabasePool, PostgresPool, SqlitePool
 from octop.infra.db.repos.invites import InviteRepo
 from octop.infra.db.repos.users import UserRepo
+
+MAX_SCHEMA_VERSION = max(int(p.name.split("_", 1)[0]) for p in _MIGRATIONS_DIR.glob("*.sql"))
 
 
 def _assert_missing_invite_table_is_repaired(db: DatabasePool) -> None:
@@ -101,7 +103,9 @@ def _assert_v26_repairs_new_v25_columns(db: DatabasePool, *, capped: bool) -> No
             == 1234
         )
         conn.execute("SELECT contributed FROM threads LIMIT 1")
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 26
+        assert (
+            conn.execute("SELECT version FROM _schema_version").fetchone()[0] == MAX_SCHEMA_VERSION
+        )
         columns = {
             column[0] for column in conn.execute("SELECT * FROM user_invites LIMIT 0").description
         }

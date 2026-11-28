@@ -14,6 +14,10 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTex
 from scalar_fastapi import get_scalar_api_reference
 
 from octop.api.middleware.jwt_auth import install as install_jwt_auth
+from octop.api.middleware.request_logging import (
+    STALE_ASSET_HINT,
+    log_request_failure,
+)
 from octop.api.middleware.setup_lockdown import install as install_setup_lockdown
 from octop.api.openapi_meta import API_DESCRIPTION, OPENAPI_TAGS, configure_openapi
 from octop.infra.errors import ErrorCode, OctopError
@@ -66,7 +70,9 @@ def is_dashboard_asset_path(full_path: str) -> bool:
     return full_path.startswith(("assets/", "monaco/"))
 
 
-def _dashboard_fallback(index_file: Path, full_path: str) -> FileResponse:
+def _dashboard_fallback(
+    index_file: Path, full_path: str, request: Request | None = None
+) -> FileResponse:
     """Serve the SPA shell for routes; 404 for a missing hashed asset.
 
     Answering ``/assets/index.<old-hash>.js`` with ``index.html`` makes the
@@ -74,6 +80,13 @@ def _dashboard_fallback(index_file: Path, full_path: str) -> FileResponse:
     type"), which hides the real cause — a stale shell after an upgrade.
     """
     if is_dashboard_asset_path(full_path):
+        if request is not None:
+            log_request_failure(
+                request,
+                404,
+                detail=f"missing hashed asset {full_path}",
+                hint=STALE_ASSET_HINT,
+            )
         raise HTTPException(status_code=404, detail="Not Found")
     return _dashboard_response(index_file, "")
 
@@ -121,6 +134,10 @@ def build_app(server: OctopServer) -> FastAPI:
         description=API_DESCRIPTION,
         openapi_url="/api/openapi.json" if enable_api_docs else None,
         openapi_tags=OPENAPI_TAGS,
+        # Mounted under a path prefix (e.g. "/videogen"): Starlette strips it
+        # from the request path before routing, so the same routers answer
+        # both "/api/…" and "/videogen/api/…".
+        root_path=(cfg.base_path if cfg else "") or "",
     )
     configure_openapi(app)
     app.state.octop_server = server
@@ -138,6 +155,7 @@ def build_app(server: OctopServer) -> FastAPI:
             expose_headers=[ACCESS_TOKEN_RESPONSE_HEADER],
         )
 
+    from octop.api.middleware.access_log import install as install_access_log
     from octop.api.middleware.bridge_proxy import install as install_bridge_proxy
 
     # Bridge proxy must sit inside JWT auth so ``request.state.octop_user`` is set
@@ -145,6 +163,9 @@ def build_app(server: OctopServer) -> FastAPI:
     install_bridge_proxy(app, server)
     install_jwt_auth(app, server)
     install_setup_lockdown(app, server)
+    # Outermost of all: one access line per request with its final status,
+    # duration, user, client IP and the matched route template.
+    install_access_log(app)
 
     if server.app_runtime is not None and server.app_runtime.bridge_manager is not None:
         from octop.api.bridge_peer import prepare_peer_dashboard_turn
@@ -211,6 +232,7 @@ def build_app(server: OctopServer) -> FastAPI:
         plugins,
         preferences,
         proactive_care,
+        product_library,
         providers,
         search,
         settings,
@@ -270,6 +292,7 @@ def build_app(server: OctopServer) -> FastAPI:
             _RouterMount(connectors.router, "/api", ["connectors"]),
             _RouterMount(bridge.router, "/api", ["bridge"]),
             _RouterMount(knowledge_bases.router, "/api", ["knowledge"]),
+            _RouterMount(product_library.router, "/api", ["product-library"]),
             _RouterMount(internal_mcp.router, "/api", ["internal-mcp"]),
             _RouterMount(channels.router, "/api", ["channels"]),
             _RouterMount(cloud.router, "/api/cloud", ["cloud"]),
@@ -350,9 +373,12 @@ def build_app(server: OctopServer) -> FastAPI:
     if enable_api_docs:
 
         @app.get("/api/docs", include_in_schema=False)
-        async def api_docs() -> HTMLResponse:
+        async def api_docs(request: Request) -> HTMLResponse:
+            # ``root_path`` carries the deployment base path ("" at the root),
+            # so the docs page keeps working behind a sub-path deployment.
+            root_path = str(request.scope.get("root_path") or "")
             return get_scalar_api_reference(
-                openapi_url=app.openapi_url,
+                openapi_url=f"{root_path}{app.openapi_url or ''}",
                 title="Octop API",
             )
 
@@ -362,7 +388,7 @@ def build_app(server: OctopServer) -> FastAPI:
         if index_file.exists():
 
             @app.get("/{full_path:path}", include_in_schema=False)
-            async def spa_fallback(full_path: str) -> FileResponse:
+            async def spa_fallback(request: Request, full_path: str) -> FileResponse:
                 if full_path.startswith(("api/", "ws/")):
                     raise HTTPException(status_code=404, detail="Not Found")
 
@@ -371,14 +397,14 @@ def build_app(server: OctopServer) -> FastAPI:
                     # Reject absolute paths and parent-dir references before
                     # joining, so user input never drives a path expression.
                     if raw_path.is_absolute() or ".." in raw_path.parts:
-                        return _dashboard_fallback(index_file, full_path)
+                        return _dashboard_fallback(index_file, full_path, request)
                     candidate = (dashboard_dir / Path(*raw_path.parts)).resolve()
                     try:
                         candidate.relative_to(dashboard_dir.resolve())
                     except ValueError:
-                        return _dashboard_fallback(index_file, full_path)
+                        return _dashboard_fallback(index_file, full_path, request)
                     if candidate.is_file():
                         return _dashboard_response(candidate, full_path)
-                return _dashboard_fallback(index_file, full_path)
+                return _dashboard_fallback(index_file, full_path, request)
 
     return app

@@ -94,6 +94,21 @@ class PathLayout:
         """Global knowledge base files: ``~/.octop/knowledge/``."""
         return self.root / "knowledge"
 
+    @property
+    def product_library_dir(self) -> Path:
+        """Product-library uploads, separated by owner id."""
+        return self.root / "product-library"
+
+    @property
+    def bgm_library_dir(self) -> Path:
+        """Royalty-free background music kept outside the repo.
+
+        Mixkit's licence allows commercial use inside finished videos but not
+        redistributing the audio files themselves, so these tracks must never be
+        committed, bundled into the desktop client, or served as raw downloads.
+        """
+        return self.root / "bgm-library"
+
     def agent_workspace(self, agent_id: str) -> Path:
         """Global agent workspace: ~/.octop/agents/<agent_id>/"""
         return self.agents_dir / agent_id
@@ -123,7 +138,16 @@ class PathLayout:
 
     @property
     def backups_dir(self) -> Path:
-        """Stored system backup archives: ``~/.octop/backups/``."""
+        """Stored system backup archives.
+
+        Defaults to ``~/.octop/backups/``, but that lives *inside* the data root
+        and ``octop clean --all`` wipes the whole root — a backup there dies
+        with the data it was meant to protect. ``OCTOP_BACKUPS_DIR`` moves the
+        store outside the root; the fallback keeps the historical layout.
+        """
+        override = os.environ.get("OCTOP_BACKUPS_DIR", "").strip()
+        if override:
+            return Path(override).expanduser()
         return self.root / "backups"
 
     def ensure_backups_dir(self) -> Path:

@@ -13,6 +13,7 @@ from octop.api.common.client_ip import resolve_client_ip
 from octop.api.deps import ACCESS_TOKEN_RESPONSE_HEADER, current_user, get_server
 from octop.infra.auth.captcha import current_env, ensure_captcha, load_effective, public_config
 from octop.infra.auth.mfa import MfaService
+from octop.infra.base_path import apply_base_path
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.email import normalize_email
 from octop.infra.users.permissions import effective_permissions
@@ -58,7 +59,7 @@ def me_payload(user: Any, server: Any) -> dict[str, Any]:
     payload["avatar_url"] = profile_avatar_url(
         server.services.avatars("user"),
         str(user.id),
-        f"/api/users/{user.id}/avatar",
+        apply_base_path(f"/api/users/{user.id}/avatar"),
     )
     from octop.infra.users.resource_policy import (  # noqa: PLC0415
         POLICY_ALLOWED_BACKEND_TYPES,
@@ -310,7 +311,7 @@ async def upload_my_avatar(
         "avatar_url": profile_avatar_url(
             server.services.avatars("user"),
             str(user.id),
-            f"/api/users/{user.id}/avatar",
+            apply_base_path(f"/api/users/{user.id}/avatar"),
         )
     }
 

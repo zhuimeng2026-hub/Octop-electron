@@ -103,6 +103,7 @@ class BackupConfig:
     include_plugins: bool = True
     include_knowledge: bool = True
     include_chats: bool = False
+    include_product_library: bool = True
     remote_enabled: bool = False
     remote_backend_id: int | None = None
 
@@ -129,6 +130,10 @@ class CapabilitiesConfig:
 class OctopConfig:
     bind_host: str = "127.0.0.1"
     port: int = 8088
+    # URL path prefix the app is mounted under, e.g. "/videogen" (empty = root).
+    # Normalized here; ``launch.py`` re-normalizes with the stricter
+    # ``octop.infra.base_path`` rules before the app starts serving.
+    base_path: str = ""
     log_level: str = "info"
     access_token_ttl_seconds: int = 86400
     login_max_attempts: int = 5
@@ -140,6 +145,10 @@ class OctopConfig:
     git_binary: str = ""
     enable_dashboard: bool = True
     enable_api_docs: bool = False
+    # Dump every outbound model request/response to <OCTOP_HOME>/logs/llm/.
+    # Off by default: the dump holds the user's prompt, the agent's system
+    # prompt and every tool schema.
+    llm_debug: bool = False
     require_setup_password: bool = True
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
     # False when config.json omits ``database`` (use PathLayout.db unless env overrides).
@@ -252,6 +261,9 @@ def _parse_backup_section(raw: object) -> BackupConfig:
         include_plugins=bool(raw.get("include_plugins", defaults.include_plugins)),
         include_knowledge=bool(raw.get("include_knowledge", defaults.include_knowledge)),
         include_chats=bool(raw.get("include_chats", defaults.include_chats)),
+        include_product_library=bool(
+            raw.get("include_product_library", defaults.include_product_library)
+        ),
         remote_enabled=remote_enabled,
         remote_backend_id=remote_backend_id,
     )
@@ -453,6 +465,19 @@ def env_bind_overrides() -> tuple[str | None, int | None]:
             logger.warning("env %s is out of range; ignoring override", "OCTOP_PORT")
             port = None
     return host, port
+
+
+def _normalize_base_path(value: str) -> str:
+    """Normalize a URL path prefix to ``""`` or ``/segment`` form.
+
+    ``"videogen/"`` → ``"/videogen"``; ``"/"`` → ``""`` (mounted at root).
+    """
+    path = (value or "").strip().rstrip("/")
+    if not path:
+        return ""
+    if not path.startswith("/"):
+        path = "/" + path
+    return path
 
 
 _LOG_LEVELS = frozenset({"debug", "info", "warning", "error"})
@@ -662,6 +687,8 @@ def load_config(path: Path) -> OctopConfig:
         merged["default_timezone"] = v
     if v := os.environ.get("OCTOP_CORS_ORIGINS"):
         merged["cors_origins"] = [s.strip() for s in v.split(",") if s.strip()]
+    if v := os.environ.get("OCTOP_BASE_PATH"):
+        merged["base_path"] = v
     if v := os.environ.get("OCTOP_ENABLE_DASHBOARD"):
         merged["enable_dashboard"] = _coerce_bool(
             "OCTOP_ENABLE_DASHBOARD", v, bool(merged["enable_dashboard"])
@@ -673,6 +700,10 @@ def load_config(path: Path) -> OctopConfig:
     if v := os.environ.get("OCTOP_REQUIRE_SETUP_PASSWORD"):
         merged["require_setup_password"] = _coerce_bool(
             "OCTOP_REQUIRE_SETUP_PASSWORD", v, bool(merged["require_setup_password"])
+        )
+    if v := os.environ.get("OCTOP_LLM_DEBUG"):
+        merged["llm_debug"] = _coerce_bool(
+            "OCTOP_LLM_DEBUG", v, bool(merged.get("llm_debug", False))
         )
     if v := os.environ.get("OCTOP_MAX_UPLOAD_MB"):
         merged["max_upload_mb"] = parse_max_upload_mb(
@@ -778,6 +809,13 @@ def load_config(path: Path) -> OctopConfig:
             backup,
             include_chats=_coerce_bool("OCTOP_BACKUP_INCLUDE_CHATS", v, backup.include_chats),
         )
+    if v := os.environ.get("OCTOP_BACKUP_INCLUDE_PRODUCT_LIBRARY"):
+        backup = replace(
+            backup,
+            include_product_library=_coerce_bool(
+                "OCTOP_BACKUP_INCLUDE_PRODUCT_LIBRARY", v, backup.include_product_library
+            ),
+        )
     if v := os.environ.get("OCTOP_BACKUP_REMOTE_ENABLED"):
         backup = replace(
             backup,
@@ -803,6 +841,7 @@ def load_config(path: Path) -> OctopConfig:
     return OctopConfig(
         bind_host=merged["bind_host"],
         port=int(merged["port"]),
+        base_path=_normalize_base_path(str(merged.get("base_path") or "")),
         log_level=merged["log_level"],
         access_token_ttl_seconds=int(merged["access_token_ttl_seconds"]),
         login_max_attempts=int(merged.get("login_max_attempts", 5)),
@@ -812,6 +851,7 @@ def load_config(path: Path) -> OctopConfig:
         git_binary=str(merged.get("git_binary") or "").strip(),
         enable_dashboard=bool(merged["enable_dashboard"]),
         enable_api_docs=bool(merged["enable_api_docs"]),
+        llm_debug=bool(merged.get("llm_debug", False)),
         require_setup_password=bool(merged["require_setup_password"]),
         database=parse_database_config(merged_db),
         database_in_file=database_in_file,

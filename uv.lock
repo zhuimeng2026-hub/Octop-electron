@@ -2602,7 +2602,7 @@ wheels = [
 
 [[package]]
 name = "octop"
-version = "1.0.3b8"
+version = "1.4.0"
 source = { editable = "." }
 dependencies = [
     { name = "acme" },
@@ -2622,6 +2622,7 @@ dependencies = [
     { name = "lark-oapi" },
     { name = "ldap3" },
     { name = "mcp" },
+    { name = "numpy" },
     { name = "octop-browser" },
     { name = "octop-gateway" },
     { name = "octop-harness", extra = ["all", "cubesandbox-native", "remote-backends"] },
@@ -2629,7 +2630,6 @@ dependencies = [
     { name = "openpyxl" },
     { name = "packaging" },
     { name = "pillow" },
-    { name = "playwright" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pyjwt" },
@@ -2643,7 +2643,6 @@ dependencies = [
     { name = "rich" },
     { name = "scalar-fastapi" },
     { name = "segno" },
-    { name = "tencentcloud-sdk-python" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "webauthn" },
     { name = "websockets" },
@@ -2668,6 +2667,7 @@ dev = [
     { name = "pytest-testmon" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "tencentcloud-sdk-python" },
     { name = "xlwt" },
 ]
 knowledge-ocr = [
@@ -2679,6 +2679,9 @@ knowledge-ocr = [
 local-embedding = [
     { name = "fastembed" },
     { name = "huggingface-hub" },
+]
+tencentcloud = [
+    { name = "tencentcloud-sdk-python" },
 ]
 tos = [
     { name = "tos" },
@@ -2695,6 +2698,7 @@ dev = [
     { name = "pytest-testmon" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "tencentcloud-sdk-python" },
     { name = "xlwt" },
 ]
 
@@ -2723,6 +2727,7 @@ requires-dist = [
     { name = "mcp", specifier = ">=1.9,<2" },
     { name = "mss", marker = "extra == 'desktop'", specifier = ">=9.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
+    { name = "numpy", specifier = ">=1.26" },
     { name = "octop-browser", specifier = ">=1.0.0" },
     { name = "octop-gateway", specifier = ">=1.0.5" },
     { name = "octop-harness", extras = ["all", "cubesandbox-native", "remote-backends"], specifier = ">=1.0.13" },
@@ -2731,7 +2736,6 @@ requires-dist = [
     { name = "openpyxl", specifier = ">=3.1" },
     { name = "packaging", specifier = ">=24" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "playwright", specifier = ">=1.40" },
     { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.40" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.6,<2.14" },
@@ -2756,7 +2760,8 @@ requires-dist = [
     { name = "scalar-fastapi", specifier = ">=1.0" },
     { name = "segno", specifier = ">=1.6" },
     { name = "shapely", marker = "extra == 'knowledge-ocr'", specifier = ">=2.2.0" },
-    { name = "tencentcloud-sdk-python", specifier = ">=3.1.166" },
+    { name = "tencentcloud-sdk-python", marker = "extra == 'dev'", specifier = ">=3.1.166" },
+    { name = "tencentcloud-sdk-python", marker = "extra == 'tencentcloud'", specifier = ">=3.1.166" },
     { name = "tos", marker = "extra == 'tos'", specifier = ">=2.9,<3" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.27" },
     { name = "webauthn", specifier = ">=3.0.1" },
@@ -2764,7 +2769,7 @@ requires-dist = [
     { name = "xlrd", specifier = ">=2.0.1" },
     { name = "xlwt", marker = "extra == 'dev'", specifier = ">=1.3" },
 ]
-provides-extras = ["dev", "browser", "tos", "desktop", "local-embedding", "knowledge-ocr"]
+provides-extras = ["dev", "browser", "tencentcloud", "tos", "desktop", "local-embedding", "knowledge-ocr"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2777,6 +2782,7 @@ dev = [
     { name = "pytest-testmon", specifier = ">=2.0" },
     { name = "pytest-xdist", specifier = ">=3.6" },
     { name = "ruff", specifier = ">=0.4" },
+    { name = "tencentcloud-sdk-python", specifier = ">=3.1.166" },
     { name = "xlwt", specifier = ">=1.3" },
 ]
 

@@ -3,10 +3,10 @@ import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import svgr from "vite-plugin-svgr";
 import { VitePWA } from "vite-plugin-pwa";
+import fs from "node:fs";
 import path from "path";
 
 import { monacoSameOrigin } from "./vite/monaco.ts";
-import { suppressViteDisconnectReload } from "./vite/suppress-disconnect-reload.ts";
 
 // serialize-javascript@7 (pulled in by vite-plugin-pwa → @rollup/plugin-terser)
 // expects Web Crypto globals during `vite build`. Node <19 does not define them.
@@ -17,6 +17,78 @@ if (typeof globalThis.crypto === "undefined") {
   });
 }
 
+/**
+ * Vite's `@vite/client` always opens a WebSocket. When that socket drops it
+ * does `waitForSuccessfulPing` → `location.reload()`. On Safari + listen
+ * port 80 (empty `location.port`) / LAN / `hmr: false`, the socket fails
+ * repeatedly and the whole SPA looks like it is "periodically refreshing".
+ *
+ * `server.hmr: false` does NOT disable this client (Vite still uses the WS
+ * for overlays / full-reload). Patch the disconnect path instead.
+ */
+function suppressViteDisconnectReload(): Plugin {
+  return {
+    name: "octop-suppress-vite-disconnect-reload",
+    apply: "serve",
+    enforce: "pre",
+    transform(code, id) {
+      const isViteClient =
+        id.includes("vite/dist/client/client.mjs") ||
+        id.includes("vite/dist/client/client.js") ||
+        /(?:^|\/)@vite\/client(?:\?|$)/.test(id);
+      if (!isViteClient) return;
+      if (!code.includes("server connection lost")) return;
+
+      let next = code.replace(
+        /await waitForSuccessfulPing\(([^)]*)\);\s*location\.reload\(\);/g,
+        "await waitForSuccessfulPing($1); console.warn('[vite] WS restored; reload suppressed');",
+      );
+      // Fallback if formatting differs across Vite versions.
+      if (next === code && code.includes("location.reload()")) {
+        next = code.replace(
+          /console\.log\(`\[vite\] server connection lost\. Polling for restart\.\.\.`\);[\s\S]*?location\.reload\(\);/,
+          'console.warn("[vite] server connection lost (reload suppressed)"); return;',
+        );
+      }
+      if (next === code) return;
+      return { code: next, map: null };
+    },
+  };
+}
+
+/**
+ * Rewrite the PWA manifest for a sub-path deployment.
+ *
+ * `public/manifest.json` is copied verbatim by vite, so its root-absolute
+ * `id` / `start_url` / `scope` / icon paths would point outside the
+ * deployment sub-path. Patch the emitted file when a sub-path is configured.
+ */
+function rewriteManifestForBase(outDir: string, basePath: string): Plugin {
+  return {
+    name: "octop-rewrite-manifest-base",
+    apply: "build",
+    closeBundle() {
+      if (!basePath) return;
+      const manifestPath = path.resolve(outDir, "manifest.json");
+      if (!fs.existsSync(manifestPath)) return;
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      manifest.id = `${basePath}/`;
+      manifest.start_url = `${basePath}/`;
+      manifest.scope = `${basePath}/`;
+      manifest.icons = (manifest.icons ?? []).map((icon: { src: string }) =>
+        icon.src.startsWith("/")
+          ? { ...icon, src: `${basePath}${icon.src}` }
+          : icon,
+      );
+      fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    },
+  };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+}
+
 function normalizeViteBase(raw: string | undefined): string {
   const value = (raw || "/").trim() || "/";
   if (value === "/") return "/";
@@ -24,17 +96,131 @@ function normalizeViteBase(raw: string | undefined): string {
   return withLeading.endsWith("/") ? withLeading : `${withLeading}/`;
 }
 
-export default defineConfig(({ mode }) => {
+const devLoginHost = "127.0.0.1";
+const devLoginPort = 5174;
+
+function octopDevLogin(endpointPath: string, loginUrl: string): Plugin {
+  const authority = `${devLoginHost}:${devLoginPort}`;
+  const origin = `http://${authority}`;
+  return {
+    name: "octop-dev-login",
+    apply: "serve",
+    configResolved(config) {
+      if (
+        config.server.host !== devLoginHost ||
+        config.server.port !== devLoginPort ||
+        !config.server.strictPort
+      ) {
+        throw new Error(
+          "WeChat login debug mode requires 127.0.0.1:5174 with strictPort",
+        );
+      }
+    },
+    configureServer(server) {
+      const username = process.env.OCTOP_DEV_LOGIN_USERNAME?.trim();
+      const password = process.env.OCTOP_DEV_LOGIN_PASSWORD;
+      if (!username || !password) {
+        throw new Error(
+          "OCTOP_DEV_SKIP_WECHAT_LOGIN=1 requires OCTOP_DEV_LOGIN_USERNAME and OCTOP_DEV_LOGIN_PASSWORD",
+        );
+      }
+      server.middlewares.use(async (req, res, next) => {
+        if (req.url !== endpointPath) {
+          next();
+          return;
+        }
+        res.setHeader("Cache-Control", "no-store");
+        if (req.method !== "POST") {
+          res.statusCode = 405;
+          res.setHeader("Allow", "POST");
+          res.end();
+          return;
+        }
+        if (req.headers.origin !== origin || req.headers.host !== authority) {
+          res.statusCode = 403;
+          res.end();
+          return;
+        }
+        try {
+          const response = await fetch(loginUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username, password }),
+            redirect: "error",
+          });
+          const raw = (await response.json()) as {
+            access_token?: unknown;
+            user?: { role?: unknown };
+            mfa_required?: unknown;
+          };
+          if (
+            !response.ok ||
+            typeof raw.access_token !== "string" ||
+            !raw.access_token ||
+            raw.user?.role !== "user" ||
+            raw.mfa_required === true
+          ) {
+            res.statusCode = response.ok ? 403 : response.status;
+            res.end();
+            return;
+          }
+          res.statusCode = response.status;
+          res.setHeader("Content-Type", "application/json");
+          res.end(JSON.stringify({ access_token: raw.access_token }));
+        } catch {
+          res.statusCode = 503;
+          res.end();
+        }
+      });
+    },
+  };
+}
+
+export default defineConfig(({ mode, command, isPreview }) => {
   const env = loadEnv(mode, process.cwd(), "");
-  // Empty = same-origin; frontend and backend served together, no hardcoded host.
-  const apiBaseUrl = env.BASE_URL ?? "";
-  // Subpath deploy (e.g. reverse-proxy ``/octop/``). Distinct from ``BASE_URL``
-  // (optional absolute API origin for local/dev splits).
-  const viteBase = normalizeViteBase(
-    process.env.VITE_BASE_PATH ?? env.VITE_BASE_PATH,
-  );
+  // Keep BASE_URL path semantics for existing deployments, while also accepting
+  // the upstream VITE_BASE_PATH name and an absolute BASE_URL API origin.
+  const configuredBaseUrl = (env.BASE_URL ?? "").trim();
+  const apiBaseUrl = /^https?:\/\//i.test(configuredBaseUrl)
+    ? configuredBaseUrl.replace(/\/+$/, "")
+    : "";
+  const configuredBasePath =
+    process.env.VITE_BASE_PATH ??
+    env.VITE_BASE_PATH ??
+    (apiBaseUrl ? "" : configuredBaseUrl);
+  const viteBase = normalizeViteBase(configuredBasePath);
+  const normalizedBasePath = viteBase === "/" ? "" : viteBase.slice(0, -1);
   // Allow overriding the backend port via VITE_API_PORT env variable (default: 8088)
   const apiPort = process.env.VITE_API_PORT ?? env.VITE_API_PORT ?? "8088";
+  // Full proxy target override, e.g. VITE_API_TARGET=https://ocbot.aixifs.com
+  // to develop against a remote deployment instead of a local server. The path
+  // is forwarded AS-IS (no base-path rewrite): the documented sub-path setup
+  // (`location /videogen/` + `proxy_pass` without a trailing slash) passes the
+  // full "/videogen/api/…" path through to the backend.
+  const remoteTarget = (
+    process.env.VITE_API_TARGET ??
+    env.VITE_API_TARGET ??
+    apiBaseUrl
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  const apiTarget = remoteTarget || `http://127.0.0.1:${apiPort}`;
+
+  // When proxying to a remote deployment, the backend must believe it is being
+  // reached at the remote origin. `resolve_public_base()` builds SSO/OAuth
+  // redirect_uri from X-Forwarded-Proto / X-Forwarded-Host, and the remote IdP
+  // only accepts the exact registered URI — so spoofing the dev origin
+  // (127.0.0.1:5173) would break login with "redirect_uri 参数错误". Forward the
+  // remote origin's scheme/host verbatim instead of the browser-facing one.
+  const remoteForwarded = remoteTarget
+    ? (() => {
+        const { protocol, host } = new URL(remoteTarget);
+        return {
+          "X-Forwarded-Proto": protocol.replace(":", ""),
+          "X-Forwarded-Host": host,
+        };
+      })()
+    : null;
 
   const isProd = mode === "production";
   const analyze = env.ANALYZE === "true";
@@ -44,6 +230,38 @@ export default defineConfig(({ mode }) => {
   // Dev server defaults to Vite's :5173. Override with VITE_DEV_PORT (e.g. 80
   // for LAN / same-origin setups). Must stay in sync with server.hmr.clientPort.
   const devServerPort = Number(process.env.VITE_DEV_PORT || 5173);
+  const debugLogin =
+    command === "serve" &&
+    !isPreview &&
+    mode === "development" &&
+    process.env.OCTOP_DEV_SKIP_WECHAT_LOGIN === "1";
+  if (debugLogin && devServerPort !== devLoginPort) {
+    throw new Error("WeChat login debug mode requires VITE_DEV_PORT=5174");
+  }
+  if (debugLogin && !remoteTarget) {
+    throw new Error(
+      "WeChat login debug mode requires an explicit loopback VITE_API_TARGET",
+    );
+  }
+  if (debugLogin) {
+    if (apiBaseUrl || viteBase.startsWith("//") || viteBase.includes("\\")) {
+      throw new Error("WeChat login debug mode requires a relative BASE_URL");
+    }
+    const targetUrl = new URL(remoteTarget);
+    if (
+      targetUrl.protocol !== "http:" ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(targetUrl.hostname) ||
+      targetUrl.username ||
+      targetUrl.password ||
+      targetUrl.pathname !== "/" ||
+      targetUrl.search ||
+      targetUrl.hash
+    ) {
+      throw new Error(
+        "WeChat login debug mode requires an http:// loopback VITE_API_TARGET",
+      );
+    }
+  }
 
   // Conditionally load the visualizer plugin (sync require to avoid async issues)
   const extraPlugins: Plugin[] = [];
@@ -67,10 +285,14 @@ export default defineConfig(({ mode }) => {
     }
   }
 
+  const outDir = path.resolve(__dirname, "../src/octop/dashboard");
+
   return {
+    // Public base path. "/" for a root deployment, "/videogen/" for a
+    // sub-path deployment.
     base: viteBase,
     build: {
-      outDir: path.resolve(__dirname, "../src/octop/dashboard"),
+      outDir,
       emptyOutDir: true,
       chunkSizeWarningLimit: 1600,
       // Limit Rollup worker concurrency to prevent OOM on memory-constrained hosts.
@@ -146,13 +368,24 @@ export default defineConfig(({ mode }) => {
       minifyIdentifiers: false,
     },
     define: {
-      BASE_URL: JSON.stringify(apiBaseUrl),
+      BASE_URL: JSON.stringify(normalizedBasePath),
+      API_BASE_URL: JSON.stringify(apiBaseUrl),
       MOBILE: false,
+      OCTOP_DEV_SKIP_WECHAT_LOGIN: JSON.stringify(debugLogin),
     },
     plugins: [
       monacoSameOrigin(__dirname),
       suppressViteDisconnectReload(),
       react(),
+      rewriteManifestForBase(outDir, normalizedBasePath),
+      ...(debugLogin
+        ? [
+            octopDevLogin(
+              `${normalizedBasePath}/__octop_dev_login`,
+              `${apiTarget}${normalizedBasePath}/api/auth/login`,
+            ),
+          ]
+        : []),
       svgr(),
       VitePWA({
         // fast 模式不生成 Service Worker，省掉 workbox 扫描与打包。
@@ -240,7 +473,14 @@ export default defineConfig(({ mode }) => {
             {
               // Read-only API calls (chat history, files, config).
               // NetworkFirst ensures fresh data when online; cache used offline.
-              urlPattern: /^\/api\/(chats|agent\/files|agent\/memory)/,
+              // The pattern is anchored, so it must carry the deployment
+              // sub-path ("/videogen/api/…") when the app is not served from
+              // the server root.
+              urlPattern: new RegExp(
+                `^${escapeRegExp(
+                  normalizedBasePath,
+                )}/api/(chats|agent/files|agent/memory)`,
+              ),
               handler: "NetworkFirst",
               options: {
                 cacheName: "api-readonly",
@@ -280,9 +520,10 @@ export default defineConfig(({ mode }) => {
       dedupe: ["react", "react-dom"],
     },
     server: {
-      host: "0.0.0.0",
+      host: debugLogin ? devLoginHost : "0.0.0.0",
       port: devServerPort,
-      allowedHosts: true,
+      strictPort: debugLogin,
+      allowedHosts: debugLogin ? [devLoginHost] : true,
       // NEVER default to `hmr: false` — Vite still injects @vite/client and a
       // failed WS then triggers location.reload() loops. Pin clientPort so
       // Safari on privileged ports (e.g. :80 via VITE_DEV_PORT) does not build
@@ -301,14 +542,43 @@ export default defineConfig(({ mode }) => {
         usePolling: false,
       },
       proxy: {
+        // Sub-path deployment: the dashboard calls "/<base>/api/…". Against a
+        // local backend the base is stripped before forwarding (FastAPI is
+        // mounted without the prefix); against a remote target the full path
+        // is forwarded as-is — see VITE_API_TARGET above.
+        ...(normalizedBasePath
+          ? {
+              [`${normalizedBasePath}/api`]: {
+                target: apiTarget,
+                changeOrigin: true,
+                ws: true,
+                // Local dev keeps xfwd so callbacks point back at the browser
+                // origin; a remote target forwards the remote origin instead.
+                ...(remoteForwarded
+                  ? { headers: remoteForwarded }
+                  : {
+                      xfwd: true,
+                      rewrite: (requestPath: string) =>
+                        requestPath.replace(
+                          new RegExp(`^${escapeRegExp(normalizedBasePath)}`),
+                          "",
+                        ),
+                    }),
+              },
+            }
+          : {}),
         "/api": {
-          target: `http://127.0.0.1:${apiPort}`,
+          target: apiTarget,
           changeOrigin: true,
-          // Preserve the browser-facing origin so OAuth callbacks do not point
-          // at the proxy target (127.0.0.1:8088).
-          xfwd: true,
           // Only proxy API websockets — do not steal Vite's HMR upgrade on `/`.
           ws: true,
+          ...(remoteForwarded
+            ? { headers: remoteForwarded }
+            : {
+                // Preserve the browser-facing origin so OAuth callbacks do not
+                // point at the proxy target (127.0.0.1:8088).
+                xfwd: true,
+              }),
         },
       },
     },

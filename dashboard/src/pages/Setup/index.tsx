@@ -1,3 +1,4 @@
+import { withBase } from "../../utils/basePath";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Segmented, Steps, Typography } from "antd";
@@ -12,7 +13,6 @@ import { preferencesApi } from "../../api/modules/preferences";
 import BootOfflinePanel from "../../components/BootOfflinePanel";
 import { useTheme } from "../../context/ThemeContext";
 import { isNetworkFetchError } from "../../utils/networkError";
-import { publicUrl } from "../../utils/publicUrl";
 import { isDesktopShell } from "../../utils/desktopBridge";
 import DatabaseStep from "./steps/DatabaseStep";
 import PasswordStep from "./steps/PasswordStep";
@@ -269,8 +269,8 @@ export default function SetupPage() {
               <img
                 src={
                   isDark
-                    ? publicUrl("logo_horizontal_white.png")
-                    : publicUrl("logo_horizontal_dark.png")
+                    ? withBase("/logo_horizontal_white.png")
+                    : withBase("/logo_horizontal_dark.png")
                 }
                 alt="Octop"
                 className={styles.wizardHeaderLogo}

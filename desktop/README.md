@@ -1,241 +1,22 @@
-# Octop desktop (green portable + Electron shell)
+# Octop desktop (Wails v3)
 
 All desktop-client code lives here. This is **not** `src/octop/infra/control/desktop`
-(remote desktop streaming).
+(remote desktop streaming). Windows remote releases use a small thin client;
+local/full builds retain the green portable backend.
 
 | Path | Role |
 |------|------|
-| [`src/`](src/) | Electron shell — owns the Python sidecar, not the business logic |
-| [`portable/`](portable/) | Green zip packaging |
-| [`docs/DESKTOP_ARCHITECTURE.zh.md`](docs/DESKTOP_ARCHITECTURE.zh.md) | Target architecture for the Electron shell |
-| [`docs/LOCAL_ACCOUNT_CLAIM.zh.md`](docs/LOCAL_ACCOUNT_CLAIM.zh.md) | Claim an existing local account when `OCTOP_HOME` already has users (not implemented) |
-
-The Electron shell owns the whole desktop lifecycle: spawn Octop on a random
-loopback port, own tray/window chrome, refuse self-updates. The green runtime
-is expanded before the user launches: NSIS `tar.exe` on Windows, and the tree
-`package.sh` assembled copied into the app on macOS and Linux. CI builds the
-green zips and bundles each one with the Electron shell and Dashboard in a
-matching native installer.
-
-Inside the Electron package everything sits directly under `src/`: `main/`,
-`preload/`, `renderer/`, `shared/`.
-
-## Electron shell (pnpm + Node 24)
-
-`desktop/src` is an independent Node package managed by **pnpm 12.15.0**
-(the version `corepack use pnpm` resolves under Node 24). The version is declared
-in three places that must stay equal:
-
-| Where | Read by |
-|-------|---------|
-| `src/package.json` → `packageManager` | corepack, and pnpm's own version check |
-| `src/package.json` → `devEngines.packageManager` | pnpm 12 / npm native check (`onFail: error`) |
-| `mise.toml` → `[tools] pnpm` | `mise install` / `mise exec`, so PATH has the same binary |
-
-Measured behaviour: running an older pnpm in this directory silently re-execs
-12.15.0 (`Done in 4ms using pnpm v12.15.0`), while corepack-invoked mismatches
-fail with `ERR_PNPM_BAD_PM_VERSION`. Either way `pnpm-lock.yaml` cannot be
-rewritten by a different major.
-
-Config is split by pnpm's own rules — since pnpm 11, `.npmrc` is read **only**
-for registry/auth, and the `package.json` `"pnpm"` field is ignored:
-
-| File | Holds |
-|------|-------|
-| `src/pnpm-workspace.yaml` | `nodeLinker: hoisted`, `allowBuilds` (electron, esbuild, app-builder-bin, …) |
-| `src/.npmrc` | `registry` only |
-
-`nodeLinker: hoisted` is required because electron-builder and electron-vite
-inspect a flat `node_modules` tree. `allowBuilds` is required because pnpm blocks
-postinstall by default and pnpm 12 fails the install (`ERR_PNPM_IGNORED_BUILDS`)
-when a blocked package needs one. `electron` is not on that list: since
-Electron 45 the package has no postinstall, and `node_modules/electron/dist/` is
-populated on first use — `pnpm dev` triggers it through `require("electron")`,
-CI can do it explicitly with `npx install-electron`.
-
-Node is pinned to **24** by `src/mise.toml`, overriding the repo-root pin of
-20. That override is scoped to this directory and nowhere else: the Dashboard,
-`deploy/docker/Dockerfile` (`node:20-slim`), `release.yml`, `fnos-build-fpk.yml`,
-`octop-desktop.yml` and the server all stay on Node 20. The reason for the split
-is `pnpm test`, which uses `node --test --experimental-strip-types` and needs
-Node ≥22.6 (on Node 20 the runner dies with `bad option`), plus Node 20's April
-2026 EOL. This only affects build/test tooling: the shipped app runs on
-Electron's bundled Node (Electron **45.0.0** → Node 24.22.0, Chromium 156), so
-raising the app's runtime Node means upgrading Electron, not this pin.
-
-```bash
-cd desktop/src
-mise install                    # node 24 + pnpm 12.15.0
-pnpm install --frozen-lockfile
-pnpm typecheck && pnpm test && pnpm build
-pnpm dev                        # build the shell, then launch with Dashboard hot reload
-pnpm dev:start                  # relaunch without rebuilding the shell (Dashboard still hot-reloads)
-pnpm dev:no-sandbox             # same, minus the Chromium sandbox + GPU process
-pnpm package                    # electron-builder (requires staged resources)
-```
-
-All three launch scripts are `scripts/run-dev.sh` with different flags; `--`
-forwards the rest of the line to the Electron binary:
-
-```bash
-pnpm dev:start -- --lang=en-US --remote-debugging-port=9222
-```
-
-`Ctrl+C`, `SIGTERM`, and `SIGHUP` stop the shell **and** its Python sidecar.
-`run-dev.sh` delegates lifecycle management to `scripts/dev-process.mjs` before
-building, then replaces the build shell with Electron. The managed command runs
-in its own process group, so terminal signals reach the supervisor only. It
-sends Electron one `SIGTERM` to allow its normal sidecar shutdown, tracks the
-process tree (including Python's detached group), and cleans up observed
-survivors even if Electron crashes or exits normally.
-
-After 8 seconds the supervisor sends `SIGKILL` to remaining processes and waits
-up to 2 more seconds to confirm cleanup; a second signal skips the grace window.
-Explicit terminal stops return 0, while build/app failures retain their non-zero
-exit status. Unconfirmed cleanup returns 1 instead of claiming success. There is
-no background shell watchdog left behind.
-
-This runner supports macOS/Linux and requires a readable `ps`; when the host
-blocks it the script refuses to start rather than launching something it cannot
-clean up. A single failed sample during a run is skipped, not treated as a
-reason to stop the app.
-
-Descendants are sampled while the app is alive, so a detached process that is
-orphaned between two snapshots can evade tracking; `SIGKILL` of the supervisor
-itself cannot run any cleanup. Detached children of a build that died before the
-first snapshot are still adopted by process group, unless their number was
-already reused. None of this changes the packaged app's lifecycle or the
-separate root `make dev` command.
-
-### Why the launch flags
-
-`run-dev.sh` always drops `ELECTRON_RUN_AS_NODE` for the launch (and only for
-the launch). When that variable is set to anything — some shells and CI images
-export it globally — the Electron binary runs as a plain `node`, so
-`require("electron")` returns a path string instead of the API and the first
-line of `main/index.ts` dies with
-`Cannot read properties of undefined (reading 'registerSchemesAsPrivileged')`.
-
-`--no-sandbox` is **not** the default, because it removes Chromium's renderer
-isolation. Reach for `pnpm dev:no-sandbox` only where the setuid helper cannot
-initialise (`sandbox initialization failed: Operation not permitted`) or the GPU
-process dies (`GPU process exited unexpectedly`): containers, CI, headless
-hosts, locked-down sandboxes. It is a dev-host switch and must never reach a
-packaged build.
-
-`dashboard/` is still npm-managed (`dashboard/package-lock.json`); the two
-package managers never share a `node_modules` tree.
-
-## Accounts (no sign-in wall)
-
-Desktop builds run without the account system. `buildSidecarEnv()` gives the
-sidecar `OCTOP_REQUIRE_SETUP_PASSWORD=0`, so the wizard skips its CLI password
-and the first admin gets a server-minted password nobody ever types
-(`POST /api/setup/initial-admin` accepts a body without `password`). The JWT
-lifetime is left at the server default: the session is renewed, not lengthened.
-
-The Dashboard is not desktop-specific: it reads `wizard_password_required`
-from `/api/setup/status` and hides the password step plus the Admin step's
-password fields. A web deployment keeps the default `true` and the same code
-renders them again. While the shell runs `OCTOP_REQUIRE_SETUP_PASSWORD` is
-shell-owned — the `~/.octop/env` file and `PUT /api/envs` cannot put the
-sign-in wall back.
-
-An unknown password would be a dead end the moment the JWT expired, so the
-shell holds a **device credential** instead:
-
-- `main/session/device-credential.ts` mints a 32-byte secret on first use and
-  stores it encrypted with `safeStorage` (Keychain / DPAPI / libsecret) at
-  `<OCTOP_HOME>/desktop-device.json`, mode `0600`. A host with **no usable
-  keychain** (headless Linux, WSL, CI) keeps the secret in memory for that launch
-  and writes nothing: a plaintext file leaks through every backup or sync of the
-  home directory, and a key stored beside its own ciphertext would be decoration.
-  The trade-off is one sign-in per launch there — the server upserts a single
-  `desktop_device` row, so re-registering replaces it instead of piling up
-  devices.
-- A v1 file written while the plaintext fallback still existed is re-encrypted on
-  the next start when a keychain is available, and deleted otherwise (its secret
-  is still adopted for that one launch).
-- The renderer never sees it. After the first authenticated response,
-  `dashboard/src/api/desktopSession.ts` asks the shell to bind the credential to
-  the signed-in user (`POST /api/auth/device/register`, which replaces any
-  previous token, so a reinstall or second machine takes over).
-- On a `401`, `request()` renews once through the shell
-  (`POST /api/auth/device/token`) and retries with the new JWT. The exchange is
-  JWT-exempt but requires the shell flag, a loopback peer, a matching SHA-256
-  digest (constant-time compare) and stays under a per-host failure throttle —
-  only the digest is stored server-side (`secrets` row `desktop_device`).
-- `POST /api/auth/device/revoke` forgets the credential; the shell exposes it as
-  `session.revoke` for a future "reset this device's login" action.
-
-So a desktop install keeps working across restarts and across JWT expiry without
-ever asking for a password. Sliding renewal still rotates the token during use.
-The one remaining dead end is deliberate: an admin who *deletes* the credential
-(or whose user row is removed) reaches the normal login page, and recovering
-from there is a server-side operation (`octop user passwd`), not something the
-shell can do on its own.
-
-A different gap is also unsolved: an `OCTOP_HOME` that already has users (an
-older desktop install, or a local `octop run`) never registered a device
-credential, so the new shell lands on the login page. The claim flow for that
-case is specified in [`docs/LOCAL_ACCOUNT_CLAIM.zh.md`](docs/LOCAL_ACCOUNT_CLAIM.zh.md)
-and is not implemented yet.
-
-## WebSocket relay (shell-owned)
-
-`octop://app` cannot carry a WebSocket handshake: the upgrade never reaches
-`protocol.handle`, and `webRequest.onBeforeRequest` drops `redirectURL` for a
-`webSocket` request. So the shell runs a relay on `127.0.0.1`
-(`main/protocol/ws-relay.ts`) and the page dials
-`ws://127.0.0.1:<ephemeral>/<per-launch path segment>/api/<path>?<query>`,
-learning both from `window.octopDesktop.wsEndpoint()` — never the sidecar port,
-which the relay re-reads per connection. Requests without the exact path segment,
-or with any `Origin` other than `octop://app`, are refused with `403`; a sidecar
-that is down gives `503` and an unreachable one `504`, while a backend refusal
-(401/404) is passed through instead of being turned into a tunnel. The JWT still
-travels in the query, exactly as it does in a browser — the relay injects
-nothing. Outside the shell there is no bridge, so `resolveWsUrl()` falls back to
-the page origin and every hook works in both modes.
-
-## Update flow (shell-owned)
-
-`installUpdate()` is the only install entry point the renderer has, and it
-takes **no arguments**. The settings page confirms first. The shell then
-re-selects the release, so the page cannot name a package URL. Check and
-install failures stay on the shell's system dialog; download progress stays on
-the taskbar or Dock.
-
-1. `main/update/update-coordinator.ts` selects the release from the manifest
-   (stable/beta preference, never a downgrade, `https` + `download.octop.cloud`
-   only).
-2. `main/update/download.ts` streams the installer into `$TMPDIR/octop-update`
-   and reports progress to the taskbar/Dock.
-3. API admission closes (the `octop://app/api/*` proxy answers `503`), then
-   `SidecarSupervisor.stop()` waits for Python to exit **by itself with code 0**.
-   A forced kill or non-zero exit cancels the install instead of replacing files
-   under a live backend.
-4. `main/update/installer.ts` hands the file to the OS installer — `dmg`/`pkg`
-   through `shell.openPath`, `exe`/`msi` spawned detached on Windows, AppImage
-   `chmod +x` first — and the shell quits so the installer can replace it.
-5. If the installer never opens, the sidecar is restarted and the window
-   reloads, so a failed hand-off does not leave a dead backend.
-
-Not covered yet: the §3.4 "running tasks" confirmation before quit (the backend
-has no task-query endpoint) and manifest-level digests — release assets carry no
-checksum, so only the pinned-download-host rule is enforced.
+| [`portable/`](portable/) | Green zip packaging (was `scripts/green/`) |
+| [`src/`](src/) | Wails v3 shell: load bundled zip, spawn Octop, tray/settings |
+| [`package-release.sh`](package-release.sh) | Native end-to-end portable + Wails release build |
 
 ## Data directory
 
 Same as the Octop CLI/server default:
 
 - `OCTOP_HOME` → `~/.octop` (or the existing `OCTOP_HOME` env)
-- Green runtime → Windows `<install>\resources\sidecar`, macOS and Linux `Contents/Resources/portable` (Linux deb/rpm use the same `resources/portable` path under the install prefix)
+- Green runtime extract → `~/.octop/portable/`
 - Shell prefs → `~/.octop/desktop-settings.json`
-
-The shell points `OCTOP_GREEN_PACKAGES` at the extracted `packages/` directory, so
-`octop update` upgrades it through Octop's existing `--target` logic. Newer
-extracted runtimes are never downgraded; PostgreSQL stays externally managed and
-is not copied by the shell.
 
 ## Build green zip
 
@@ -245,25 +26,200 @@ From repo root:
 make -f desktop/portable/Makefile green
 ```
 
-CI: `.github/workflows/octop-desktop.yml` builds one package per native
-platform/arch (`darwin-arm64`, `darwin-amd64`, `linux-arm64`, `linux-amd64`,
-`windows-arm64`, `windows-amd64`). The green zip matches the published image
-and includes the `browser` extra only. Desktop, OCR, and local embedding stay
-on the Docker `:<version>-full` image. Pull requests, tags, and manual
-dispatch all build this one package. The workflow attaches
-`Octop-portable-<plat>-<version>.zip` to the GitHub Release, then mirrors it
-to COS. Each job bootstraps portable CPython, packages the zip, smoke-tests
-every frozen requirement, and bundles that exact zip plus the Dashboard into
-a native Electron installer. For macOS this produces DMG and ZIP, for Windows
-NSIS EXE, and for Linux deb and rpm. A deb install also places a desktop
-launcher for the account that ran `apt` (see
-`desktop/docs/DESKTOP_ARCHITECTURE.zh.md` §7.2). Installer files are named
-`Octop-desktop-<plat>-<version>.<ext>`. The portable manifest records the
-original Python version and the bundled zip's SHA-256. Installers are
-unsigned and not notarized.
+CI: `.github/workflows/octop-desktop.yml` builds native platform/arch variants.
+`v*` tags and `workflow_dispatch` (platforms=`all`) run all six; pull requests
+that touch `desktop/` build `darwin-*` and `windows-*` (amd64 + arm64). Each job
+first creates the green zip and then packages the matching Wails application.
 
-A `v*` tag triggers building all six platform/architecture variants and attaches
-both portable and desktop assets to the same GitHub Release. For a trial build
-without publishing a release, dispatch `octop-desktop.yml` on the feature branch
-with `platforms=all` and `attach_release=false`; download the artifacts from
-that workflow run. Do not dispatch on an older tag without the Electron source.
+## Build a complete desktop release
+
+Run the release script on the matching native host. It builds the Dashboard and
+Wails package. Full/local builds also create and verify the portable runtime;
+remote Windows builds default to the thin client and skip Python packaging:
+
+```bash
+desktop/package-release.sh
+# Reuse an existing desktop/portable/release/Octop-portable-<plat>-<version>.zip:
+desktop/package-release.sh darwin-arm64 --reuse-portable
+# Force a full/local Windows build when required:
+OCTOP_DESKTOP_DEFAULT_SERVER_URL='' desktop/package-release.sh windows-amd64
+```
+
+Wails requires native packaging, so all six variants are produced by the CI
+matrix on macOS, Linux, and Windows runners rather than cross-compiled locally.
+Windows packaging also needs [NSIS](https://nsis.sourceforge.io/) (`makensis`)
+so the `.exe` is an installer rather than a portable single-file binary.
+Remote Windows releases use a thin client: no embedded Python backend and no video runtime. Video creation uses a separate, manually installed **Octop 视频制作组件** package under `%LOCALAPPDATA%\Octop\video-runtime`; users do not install Node or run npm individually. The client detects missing components and provides installation guidance and a local render verification. See [manual component setup](../docs/archive/desktop-auto-video-2026-10/manual-components.md). Existing full local builds remain available with an empty remote server URL.
+
+Build the separate Windows video component installer from a Windows host with:
+
+```powershell
+cd desktop/src
+wails3 task components:package ARCH=amd64 VERSION=0.9.31
+```
+
+The installer is written under `desktop/src/bin/` and installs only into the
+current user's `%LOCALAPPDATA%\Octop\video-runtime`. A build-time
+`VIDEO_COMPONENTS_URL` may expose a download link; leave it empty until an
+official release URL exists. Locally validated, unsigned installers are not
+published release artifacts.
+
+## Build a slim desktop release
+
+The slim variant ships the Wails shell without the embedded Python runtime
+(~20 MB instead of ~300 MB). The first launch downloads the portable runtime
+from the URLs baked in at build time and unpacks it locally. It exists because
+Gitee caps a release attachment at 100 MB — see `docs/gitee-release.md`.
+
+```bash
+cd desktop/src
+wails3 task package \
+  ARCH=amd64 \
+  VERSION=1.4.0 \
+  PORTABLE_RUNTIME_URL="https://<bucket>.<endpoint>/octop/release/1.4.0/Octop-portable-windows-amd64-1.4.0.zip,https://github.com/<owner>/<repo>/releases/download/v1.4.0/Octop-portable-windows-amd64-1.4.0.zip"
+```
+
+`PORTABLE_RUNTIME_URL` is a comma-separated list; the shell tries the URLs in
+order. The output is named `Octop-desktop-slim-<plat>-<version>.<ext>`.
+Without the variable, `wails3 task package` produces the full client as before.
+
+The download resumes where it stopped, and a mirror that fails hands over to
+the next one. `PORTABLE_RUNTIME_MANIFEST_URL` points at a manifest that
+describes the runtime parts — their URLs, sizes and sha256 checksums — and
+takes precedence over `PORTABLE_RUNTIME_URL`:
+
+```bash
+cd desktop/src
+wails3 task package \
+  ARCH=amd64 \
+  VERSION=1.4.0 \
+  PORTABLE_RUNTIME_MANIFEST_URL="https://github.com/<owner>/<repo>/releases/download/<tag>/manifest.json" \
+  PORTABLE_RUNTIME_MANIFEST_SHA256="<optional checksum of the manifest>"
+```
+
+See `docs/desktop-bootstrap-installer.md` §0.4 for the manifest format.
+
+## Build the Wails shell
+
+Run these from **`desktop/src`** (that directory contains `Taskfile.yml` and
+`build/config.yml`). Requires **Go 1.25+**, [Wails v3](https://v3.wails.io/)
+`v3.0.0-beta.13`.
+
+```bash
+go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13
+cd desktop/src
+go mod tidy
+wails3 build            # development binary under desktop/src/bin/
+wails3 task package ARCH=arm64 VERSION=<version> \
+  PORTABLE_ZIP=../portable/release/Octop-portable-darwin-arm64-<version>.zip
+```
+
+Dev against an already-running Octop (skips the bundled green zip):
+
+```bash
+cd desktop/src
+OCTOP_DESKTOP_URL=http://127.0.0.1:8088 wails3 dev
+```
+
+Without `OCTOP_DESKTOP_URL`, first launch uses `~/.octop/portable/` if valid,
+otherwise extracts the matching zip shipped with the desktop package (embedded
+in the Windows and Linux binaries, under `Contents/Resources` on macOS). The
+Wails shell never downloads Octop. For local runtime debugging, set
+`OCTOP_DESKTOP_PORTABLE_ZIP=/absolute/path/Octop-portable-<plat>-<version>.zip`.
+On later launches, a newer bundled portable version replaces the extracted
+runtime after creating a consistent SQLite backup under `~/.octop/backups/`.
+The upgraded Octop process then applies the normal database migrations during
+startup. Newer extracted runtimes are never downgraded; PostgreSQL remains
+externally managed and is not copied by the desktop shell.
+
+GitHub Release names follow `Octop-<kind>-<os>-<arch>-<version>.<ext>`:
+
+- Desktop GUI: `Octop-desktop-<plat>-<version>.dmg` (macOS; open and drag
+  `Octop.app` into Applications), `.exe` (Windows NSIS installer — copies
+  into `Program Files\Octop` and creates Start Menu + desktop shortcuts),
+  `.tar.gz` (Linux)
+- Green runtime zip: `Octop-portable-<plat>-<version>.zip`
+- PyPI wheels stay `octop-<version>-py3-none-any.whl` (PEP 427)
+
+The Linux tar.gz contains only the GUI binary; it has no separate portable zip or
+server terminal process. Runtime upgrades remain owned by Octop:
+the shell sets `OCTOP_GREEN_PACKAGES`, so `octop update` upgrades the extracted
+`packages/` directory through Octop's existing `--target` logic.
+
+Linux also needs GTK4 + WebKitGTK 6 to link. macOS 12+.
+
+## 开发者模式（直连远程后台）
+
+开发模式让 PC 端外壳直接对接一个**已在运行的 Octop 后台**，不解包本地 portable
+运行时、不启动本地 Python 进程。三件事同时生效：
+
+1. **直连远程后台**：WebView 导航到远程地址。没有配置远程地址时直接报错，不退回本地
+   运行时——「悄悄跑起一个本地 Octop」正是调试时最常见的困惑来源。
+2. **开发者工具**：窗口启用 WebView 开发者工具，`Ctrl+Shift+D` 唤起，右键菜单里的
+   「检查」也保留。
+3. **详细日志**：导航日志（URL、请求、失败）同时打到 stderr，控制台实时可见。
+
+开启方式：`OCTOP_DESKTOP_DEV=1`（环境变量）或 `-X main.defaultDevMode=1`（编译期）。
+`OCTOP_DESKTOP_DEV=0` 关掉编译期打开的默认值；`OCTOP_DESKTOP_DEVTOOLS=0` 只关掉
+「随窗口自动打开开发者工具」。
+
+> 开发者工具由 Wails 的构建标签决定：带 `production` 标签的发行包不带调试器
+> （见 Wails 的 `application_debug.go` / `application_production.go`）。因此开发模式
+> 只在非 production 构建——`wails3 dev`、`wails3 task build` 的默认产物——里有意义。
+
+### 一条命令启动
+
+| 入口 | 界面来源 | API 来源 |
+|---|---|---|
+| `desktop/package-dev-remote.sh`（macOS / Linux / Git Bash） | 本地 dashboard（Vite 热更新） | 远程后台（Vite 代理） |
+| `desktop/package-dev-remote.ps1`（Windows） | 同上 | 同上 |
+| `… --direct` / `-Direct` | 远程后台 | 远程后台 |
+| `desktop/start-desktop.bat` | 远程后台 | 远程后台（读系统 `OCTOP_DESKTOP_URL`） |
+
+```powershell
+# Windows：本地前端热更新 + 远程后台 API
+powershell -File desktop/package-dev-remote.ps1
+
+# Windows：连本机自建的后端
+powershell -File desktop/package-dev-remote.ps1 -Remote http://127.0.0.1:8088
+```
+
+```bash
+# macOS / Linux
+desktop/package-dev-remote.sh
+desktop/package-dev-remote.sh --direct
+```
+
+脚本做的事：按远程地址拆出 origin 与子路径 → 起 `dashboard` 的 Vite dev server
+（`BASE_URL=<子路径>`、`VITE_API_TARGET=<origin>`）→ 等 `/videogen/api/health` 打通 →
+以 `OCTOP_DESKTOP_URL=<本地 dev server>` + `OCTOP_DESKTOP_DEV=1` 跑 `wails3 dev`。
+
+代理按原样透传子路径：`/videogen/api/…` → `https://ocbot.aixifs.com/videogen/api/…`，
+并带上远程 origin 的 `X-Forwarded-Proto` / `X-Forwarded-Host`——SSO 回调域必须与
+注册值一致，冒充本地 origin 会直接报 `redirect_uri 参数错误`。
+
+| 环境变量 | 含义 |
+|---|---|
+| `OCTOP_DESKTOP_URL` | 外壳要加载的地址（开发模式下必填） |
+| `OCTOP_DESKTOP_DEV` | `1` 打开开发模式 |
+| `OCTOP_DESKTOP_DEVTOOLS` | `0` 不随窗口自动打开开发者工具 |
+| `OCTOP_DEV_REMOTE_URL` | 脚本用：远程后台地址 |
+| `OCTOP_DEV_VITE_PORT` | 脚本用：本地 dashboard dev server 端口 |
+
+产品侧需求与验收见 [PRD §4.2](../docs/PRD.md)。
+
+## Icons
+
+| File | Used for | Rule |
+|------|----------|------|
+| `src/build/appicon.png` | Windows `.ico`, Linux | Full-bleed 512x512 artwork |
+| `src/build/appicon-macos.png` | macOS `.icns` | 1024x1024 canvas, artwork 824x824 centred |
+| `src/assets/tray-icon.png` | Tray + app icon on Windows/Linux | Full-bleed |
+| `src/assets/tray-icon-template.png` | macOS menu bar | 88px canvas, 64px black-on-transparent glyph |
+
+macOS sizes both surfaces to a fixed box, so the padding has to live in the
+artwork: the Dock follows Apple's 824/1024 icon grid, and Wails scales the menu
+bar image to the full `NSStatusBar` thickness (22pt) where the glyph should be
+~16pt. Full-bleed sources on either surface render a size bigger than every
+other app. On macOS the Dock icon comes from the bundle's `icons.icns` only —
+see `applyAppIcon` in `src/icons_darwin.go`.

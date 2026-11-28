@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { getAuthToken } from "../api/request";
-import { resolveWsUrl } from "../utils/desktopWsUrl";
+import { getWsUrl } from "../api/config";
 import { H264CanvasDecoder, parseVideoInit } from "../utils/h264CanvasDecoder";
 
 export type MobileStreamState =
@@ -21,7 +21,7 @@ export interface MobileStreamOptions {
 }
 
 function buildWsUrl(): string {
-  return resolveWsUrl("/api/mobile-stream/ws");
+  return getWsUrl("/mobile-stream/ws");
 }
 
 export function useMobileStream() {

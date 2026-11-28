@@ -46,6 +46,9 @@ def portable_name(os_name: str, arch: str, version: str) -> str:
     return f"Octop-portable-{os_name}-{arch}-{version}.zip"
 
 
+def slim_name(os_name: str, arch: str, version: str, ext: str) -> str:
+    return f"Octop-desktop-slim-{os_name}-{arch}-{version}.{ext}"
+
 def fnos_assets(version: str) -> tuple[tuple[str, str], ...]:
     """FnOS download links in release-page order."""
     return (
@@ -83,6 +86,31 @@ def fnos_section(version: str, present: set[str] | None) -> str:
     return "### fnOS NAS\n- " + " | ".join(links)
 
 
+def slim_section(version: str) -> str:
+    """Return the slim-installer block. Render and patch share it, so a body
+    that was just rendered stays byte-identical after patching."""
+    tag, _version = split_tag(version)
+    slim_win64 = md_link("64-bit", tag, slim_name("windows", "amd64", version, "exe"))
+    slim_win_arm = md_link("ARM64", tag, slim_name("windows", "arm64", version, "exe"))
+    slim_mac_arm = md_link("Apple Silicon", tag, slim_name("darwin", "arm64", version, "dmg"))
+    slim_mac_intel = md_link("Intel", tag, slim_name("darwin", "amd64", version, "dmg"))
+    slim_linux64 = md_link("64-bit", tag, slim_name("linux", "amd64", version, "tar.gz"))
+    slim_linux_arm = md_link("ARM64", tag, slim_name("linux", "arm64", version, "tar.gz"))
+    return "\n".join(
+        [
+            "### Slim installers",
+            "",
+            "The installers above bundle the whole runtime (~300 MB). The slim",
+            "installers ship only the shell (~20 MB) and fetch the runtime on",
+            "first launch — one download at that point, offline afterwards.",
+            "",
+            f"- Windows: {slim_win64} | {slim_win_arm}",
+            f"- macOS: {slim_mac_arm} | {slim_mac_intel}",
+            f"- Linux: {slim_linux64} | {slim_linux_arm}",
+        ]
+    )
+
+
 def render_download_section(raw_version: str) -> str:
     tag, version = split_tag(raw_version)
     win64 = md_link("64-bit (Recommended)", tag, desktop_name("windows", "amd64", version, "exe"))
@@ -101,6 +129,13 @@ def render_download_section(raw_version: str) -> str:
     ]
     linux64_zip = md_link("64-bit", tag, portable_name("linux", "amd64", version))
     linux_arm_zip = md_link("ARM64", tag, portable_name("linux", "arm64", version))
+    fnos_docker = md_link(
+        "Docker (recommended; x86 and ARM)", tag, f"Octop-fnos-docker-{version}.fpk"
+    )
+    fnos_native = md_link("Native x86_64", tag, f"Octop-fnos-native-{version}.fpk")
+    fnos_native_arm = md_link(
+        "Native ARM64 (no Docker)", tag, f"Octop-fnos-native-arm64-{version}.fpk"
+    )
     return "\n".join(
         [
             "",
@@ -138,6 +173,8 @@ def render_download_section(raw_version: str) -> str:
             docker_image_section(version, lite=True, full=True),
             "",
             fnos_section(version, None),
+            "",
+            slim_section(version),
             "",
         ]
     )
@@ -179,7 +216,8 @@ def patch_release_body(body: str, raw_version: str, present: Iterable[str]) -> s
         "Docker image",
         docker_image_section(version, lite=lite_name in names, full=full_name in names),
     )
-    return _replace_section(updated, "fnOS NAS", fnos_section(version, names))
+    updated = _replace_section(updated, "fnOS NAS", fnos_section(version, names))
+    return _replace_section(updated, "Slim installers", slim_section(version))
 
 
 def _asset_names(payload: dict[str, object]) -> list[str]:

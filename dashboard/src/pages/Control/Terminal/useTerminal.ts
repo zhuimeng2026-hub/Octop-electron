@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { getAuthToken } from "../../../api/request";
-import { resolveWsUrl } from "../../../utils/desktopWsUrl";
+import { getWsUrl } from "../../../api/config";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -104,9 +104,7 @@ function generateId(): string {
 
 function buildWsUrl(agentId: string, sessionId: string): string {
   const token = getAuthToken();
-  const base = resolveWsUrl(
-    `/api/agents/${encodeURIComponent(agentId)}/terminal/ws`,
-  );
+  const base = getWsUrl(`/agents/${encodeURIComponent(agentId)}/terminal/ws`);
   const params = new URLSearchParams();
   if (token) params.set("token", token);
   // Same id re-attaches to the backend shell.

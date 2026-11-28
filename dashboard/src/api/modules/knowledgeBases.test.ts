@@ -1,14 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { request, requestUpload } = vi.hoisted(() => ({
-  request: vi.fn(),
-  requestUpload: vi.fn(),
-}));
+const { request, requestUpload, requestBlob, bridgeAgentHeaders } = vi.hoisted(
+  () => ({
+    request: vi.fn(),
+    requestUpload: vi.fn(),
+    requestBlob: vi.fn(),
+    bridgeAgentHeaders: vi.fn((agentId?: string | null) =>
+      agentId ? { "X-Octop-Agent-Id": agentId } : undefined,
+    ),
+  }),
+);
 
 vi.mock("../request", () => ({
   request,
   requestUpload,
-  bridgeAgentHeaders: () => undefined,
+  requestBlob,
+  bridgeAgentHeaders,
 }));
 
 import { knowledgeBasesApi } from "./knowledgeBases";
