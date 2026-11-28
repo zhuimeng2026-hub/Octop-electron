@@ -2183,6 +2183,130 @@ def _ensure_user_mfa_schema(db: DatabasePool) -> None:
         )
 
 
+def _ensure_product_library_reconcile_schema(db: DatabasePool) -> None:
+    """Recreate product-library tables when missing (022 content, needed past v26)."""
+    if _table_exists(db, "product_library_products"):
+        return
+    if db.dialect == "postgresql":
+        with db.connect() as conn, conn.transaction():
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS product_library_products (
+                  id BIGSERIAL PRIMARY KEY,
+                  product_id TEXT NOT NULL UNIQUE,
+                  owner_user_id INTEGER NOT NULL,
+                  name TEXT NOT NULL,
+                  model TEXT NOT NULL DEFAULT '',
+                  category TEXT NOT NULL DEFAULT '',
+                  selling_points TEXT NOT NULL DEFAULT '[]',
+                  parameters TEXT NOT NULL DEFAULT '{}',
+                  expression_limits TEXT NOT NULL DEFAULT '',
+                  created_at BIGINT NOT NULL,
+                  updated_at BIGINT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_product_library_products_owner "
+                "ON product_library_products(owner_user_id, updated_at DESC)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS product_library_assets (
+                  id BIGSERIAL PRIMARY KEY,
+                  asset_id TEXT NOT NULL UNIQUE,
+                  owner_user_id INTEGER NOT NULL,
+                  product_id TEXT NOT NULL REFERENCES product_library_products(product_id) ON DELETE CASCADE,
+                  filename TEXT NOT NULL,
+                  media_type TEXT NOT NULL,
+                  byte_size BIGINT NOT NULL,
+                  content_hash TEXT NOT NULL,
+                  storage_path TEXT NOT NULL,
+                  usage TEXT NOT NULL DEFAULT 'reference',
+                  priority INTEGER NOT NULL DEFAULT 0,
+                  active INTEGER NOT NULL DEFAULT 1,
+                  created_at BIGINT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_product_library_assets_product "
+                "ON product_library_assets(owner_user_id, product_id, created_at DESC)"
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_product_library_assets_hash "
+                "ON product_library_assets(owner_user_id, product_id, content_hash)"
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS product_library_projects (
+                  id BIGSERIAL PRIMARY KEY,
+                  project_id TEXT NOT NULL UNIQUE,
+                  owner_user_id INTEGER NOT NULL,
+                  product_id TEXT NOT NULL,
+                  name TEXT NOT NULL,
+                  snapshot_json TEXT NOT NULL,
+                  created_at BIGINT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_product_library_projects_owner "
+                "ON product_library_projects(owner_user_id, created_at DESC)"
+            )
+        return
+    with db.connect() as conn:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS product_library_products (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              product_id TEXT NOT NULL UNIQUE,
+              owner_user_id INTEGER NOT NULL,
+              name TEXT NOT NULL,
+              model TEXT NOT NULL DEFAULT '',
+              category TEXT NOT NULL DEFAULT '',
+              selling_points TEXT NOT NULL DEFAULT '[]',
+              parameters TEXT NOT NULL DEFAULT '{}',
+              expression_limits TEXT NOT NULL DEFAULT '',
+              created_at INTEGER NOT NULL,
+              updated_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_product_library_products_owner
+              ON product_library_products(owner_user_id, updated_at DESC);
+            CREATE TABLE IF NOT EXISTS product_library_assets (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              asset_id TEXT NOT NULL UNIQUE,
+              owner_user_id INTEGER NOT NULL,
+              product_id TEXT NOT NULL REFERENCES product_library_products(product_id) ON DELETE CASCADE,
+              filename TEXT NOT NULL,
+              media_type TEXT NOT NULL,
+              byte_size INTEGER NOT NULL,
+              content_hash TEXT NOT NULL,
+              storage_path TEXT NOT NULL,
+              usage TEXT NOT NULL DEFAULT 'reference',
+              priority INTEGER NOT NULL DEFAULT 0,
+              active INTEGER NOT NULL DEFAULT 1,
+              created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_product_library_assets_product
+              ON product_library_assets(owner_user_id, product_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_product_library_assets_hash
+              ON product_library_assets(owner_user_id, product_id, content_hash);
+            CREATE TABLE IF NOT EXISTS product_library_projects (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              project_id TEXT NOT NULL UNIQUE,
+              owner_user_id INTEGER NOT NULL,
+              product_id TEXT NOT NULL,
+              name TEXT NOT NULL,
+              snapshot_json TEXT NOT NULL,
+              created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_product_library_projects_owner
+              ON product_library_projects(owner_user_id, created_at DESC);
+            """
+        )
+
+
 def _ensure_knowledge_base_icon_url_schema(db: DatabasePool) -> None:
     """Optional portrait URL on knowledge bases. Idempotent."""
     if not _table_exists(db, "knowledge_bases"):
@@ -2423,7 +2547,13 @@ def _reconcile_pre_squash_schema_version(db: DatabasePool) -> None:
     if max_version >= 27:
         _ensure_user_mfa_schema(db)
         _ensure_instance_lease_schema(db)
+        _ensure_control_blobs_schema(db)
+        _ensure_thread_contributed_schema(db)
+        _ensure_thread_shares_schema(db)
+        _ensure_user_last_login_schema(db)
     if max_version >= 26:
+        _ensure_product_library_reconcile_schema(db)
+    if max_version >= 30:
         _ensure_invite_redemptions_schema(db)
     with db.connect() as conn:
         conn.execute("UPDATE _schema_version SET version = ?", (max_version,))
@@ -2818,9 +2948,14 @@ def run_migrations(db: DatabasePool) -> None:
                 else:
                     conn.execute("UPDATE _schema_version SET version = ?", (version,))
             continue
-        # Older restored databases may lack the optional invite table even when
-        # their schema watermark is current. Repair it before applying v26.
+        # v26 was invite_redemptions; after renumbering to v30 it still uses
+        # idempotent helpers (no raw SQL file for SQLite).
         if version == 26:
+            _ensure_product_library_reconcile_schema(db)
+            with db.connect() as conn:
+                conn.execute("UPDATE _schema_version SET version = ?", (version,))
+            continue
+        if version == 30:
             _ensure_user_invites_schema(db)
             _ensure_invite_redemptions_schema(db)
             with db.connect() as conn:
