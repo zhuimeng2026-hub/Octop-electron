@@ -23,8 +23,9 @@
 #
 # 前置守卫（对应 CLAUDE.md 对 crontab 的硬要求）：
 #   1. 防重叠：flock 拿不到锁就直接退出，不排队、不把机器打满
-#   2. 服务探活：线上 Octop 实例不在就别跑 58 分钟白跑
-#   3. 版本钉死：PIN_FILE 缺失或 SHA 不在对象库里就退出，不猜
+#   2. 版本钉死：PIN_FILE 缺失或 SHA 不在对象库里就退出，不猜
+#   3. 实例探活：线上 Octop 实例不在时**降级**成 --no-analysis，只跑 pytest
+#      不做子代理分析，结论照样有效——不整轮跳过（跳过就等于每晚没信号）
 #   4. 分析降级：免费模型连续 3 轮撞 429 就关掉子代理分析，只跑 pytest
 #      出日志，不烧付费额度（额度用完时兜底，不是靠撞错误码才发现）
 #
@@ -38,7 +39,7 @@
 #   0 = 全过
 #   1 = 有失败用例（沿用 run_backend_full_test.py 的口径）
 #   2 = 不可跳过的异常（跑了但跑不起来，重试耗尽）
-#   3 = 跳过（服务不可达 / 拿不到锁 / 版本没钉）
+#   3 = 跳过（拿不到锁 / 版本没钉）
 #   4 = 前置检查失败（脚本自身配置问题）
 # =============================================================================
 set -uo pipefail
@@ -69,9 +70,10 @@ export TEST_SCHEDULED_AT="$(date '+%Y-%m-%dT%H:%M:%S%z')"
 # crond 的环境比交互 shell 干净得多：git / curl / timeout / flock 都在这里。
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 export HOME="/root"
-# 镜像源 mirrors.tencentyun.com 在这台机器上 DNS 解析不了（pyproject 里钉的
-# 是它），装依赖时用公网源顶一下。
-export UV_INDEX_URL="https://pypi.org/simple"
+# 依赖索引源由环境变量给，各环境各取所需（pyproject.toml 里不再写死，见那里的
+# 注释）。这台机器走机房内网镜像；cron 的环境比交互 shell 干净得多，不能指望
+# ~/.config/uv/uv.toml，所以脚本自带。
+export UV_INDEX_URL="${UV_INDEX_URL:-http://192.168.20.173:4874/simple/}"
 
 # uv 必须用绝对路径：交互 shell 里它来自 pyenv 的 shim（/root/.pyenv/shims），
 # 而 shim 目录不在 crond 的 PATH 里。只认真二进制，不要 shim。
@@ -147,11 +149,19 @@ git -C "$REPO" cat-file -e "${PIN_SHA}^{commit}" 2>/dev/null \
     || die "钉住的 SHA 不在本地对象库：$PIN_SHA（先 fetch，或重新 --pin）"
 
 # ── 守卫 3：线上实例探活 ─────────────────────────────────────────────────────
+# 实例在   → 正常跑：签 token、登记模型、建 agent/cron job，再让子代理分析失败用例
+# 实例不在 → 退化为 --no-analysis：只跑 pytest，不做子代理分析，结论照样有效
+#
+# 为什么不再直接跳过：换过壳的仓库（如 Octop-electron）线上实例可能没起，守卫
+# 一跳过就等于每晚都没信号。run_backend_full_test.py 的 --no-analysis 正是为
+# 这个场景加的——线上实例与子代理准备是**分析阶段**的前置条件，不是跑 pytest
+# 的前置条件。跳过记 3，跑出真实结论记 0/1/2。
+NO_ANALYSIS=0
 HEALTH="$(curl -fsS -m 10 "${OCTOP_BASE_URL}/api/health" 2>/dev/null)"
 if ! printf '%s' "$HEALTH" | grep -q '"ok":true'; then
     log "线上 Octop 实例不可用（${OCTOP_BASE_URL}/api/health）：${HEALTH:-无响应}"
-    log "  测试脚本要靠它签发 token、建 agent/cron job，服务不在就别跑 58 分钟白跑"
-    exit 3
+    log "  退化为 --no-analysis：只跑 pytest，不签 token、不建 agent/cron job"
+    NO_ANALYSIS=1
 fi
 
 # ── 准备工作树：把被测版本铺出来 ────────────────────────────────────────────
@@ -173,9 +183,7 @@ RUNNER="$WORKTREE/scripts/run_backend_full_test.py"
 
 # 工作树里的依赖：允许重解析（工作树是 scratch，nightly 不读它的 git 状态，
 # 重写只发生在**工作树这份** uv.lock 上，仓库里的那份原封不动）。
-# 索引源由环境变量给：cron 的环境比交互 shell 干净得多，不能指望 ~/.config/uv/uv.toml
-# 或 pyproject 里的默认值——各环境各取所需，见 pyproject.toml [tool.uv] 的注释。
-export UV_INDEX_URL="${UV_INDEX_URL:-http://192.168.20.173:4874/simple/}"
+# 索引源见上面 UV_INDEX_URL 的注释。
 ( cd "$WORKTREE" && "$UV" sync --python 3.14 ) >/dev/null 2>&1 \
     || die "工作树依赖装不上（$WORKTREE）"
 
@@ -212,6 +220,9 @@ case "$CNT" in
 esac
 if [ "$CNT" -ge 3 ]; then
     log "免费模型已连续 $CNT 轮撞 429，本轮关掉子代理分析（只跑 pytest，不烧付费额度）"
+    EXTRA_ARGS+=(--no-analysis)
+fi
+if [ "$NO_ANALYSIS" -eq 1 ]; then
     EXTRA_ARGS+=(--no-analysis)
 fi
 
