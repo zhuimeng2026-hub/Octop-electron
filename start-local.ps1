@@ -1,0 +1,87 @@
+﻿<#
+.SYNOPSIS
+    Octop 绿色版本机启动器（Windows / PowerShell）
+
+.DESCRIPTION
+    只负责启动，不安装依赖（依赖由 setup-local-deps.ps1 装好）。
+    所有运行时状态通过 OCTOP_HOME 固定到仓库内 .octop：
+      - Python 后端日志：<repo>\.octop\logs\octop.log
+      - Electron 壳日志：<repo>\.octop\logs\desktop\desktop.log
+      - 数据库 / 配置 / 插件 / 安全规则等也都在同一目录，不再写 ~/.octop
+
+    用法（在仓库根目录打开 PowerShell）：
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Mode electron
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Check
+        （-Check 只校验路径与环境变量，不启动应用）
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet("web", "electron")]
+    [string]$Mode = "web",
+    [int]$Port = 8088,
+    [switch]$Check
+)
+
+$ErrorActionPreference = "Stop"
+$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+
+function Info([string]$msg) {
+    Write-Host "[start] " -ForegroundColor Cyan -NoNewline
+    Write-Host $msg
+}
+function Fail([string]$msg) {
+    Write-Host "[start] ERROR: $msg" -ForegroundColor Red
+    exit 1
+}
+
+$octopHome = Join-Path $repo ".octop"
+$devRuntime = Join-Path $repo "desktop\src\.dev-runtime"
+$dashboard = Join-Path $repo "src\octop\dashboard"
+$shellDir = Join-Path $repo "desktop\src"
+
+# 这几个变量必须在这里设置：日志、DB、配置、sidecar 运行时都从 OCTOP_HOME 解析。
+$env:OCTOP_HOME = $octopHome
+$env:OCTOP_PORT = [string]$Port
+$env:OCTOP_PORTABLE_DIR = $devRuntime
+$env:OCTOP_DASHBOARD_DIR = $dashboard
+$env:OCTOP_DASHBOARD_DEV = "0"   # 加载已构建的静态 Dashboard，不启动 Vite
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+
+New-Item -ItemType Directory -Force -Path (Join-Path $octopHome "logs") | Out-Null
+
+Info "OCTOP_HOME = $octopHome"
+Info "logs       = $octopHome\logs\octop.log"
+Info "mode       = $Mode"
+
+$py = Join-Path $repo ".venv\Scripts\python.exe"
+$electron = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
+$checks = @(
+    @{ p = $py; label = "python venv" },
+    @{ p = (Join-Path $dashboard "index.html"); label = "dashboard build" },
+    @{ p = (Join-Path $devRuntime "runtime\python.exe"); label = "dev runtime" }
+)
+if ($Mode -eq "electron") {
+    $checks += @{ p = $electron; label = "electron binary" }
+}
+$bad = $false
+foreach ($c in $checks) {
+    $ok = Test-Path -LiteralPath $c.p
+    Write-Host ("  [{0}] {1}" -f $(if ($ok) { "OK" } else { "--" }), $c.label)
+    if (-not $ok) { $bad = $true }
+}
+if ($bad) { Fail "missing artifacts - run setup-local-deps.ps1 first" }
+
+if ($Check) {
+    Info "check-only OK: paths and OCTOP_HOME resolved, nothing started."
+    exit 0
+}
+
+if ($Mode -eq "web") {
+    Info "starting Web console at http://127.0.0.1:$Port"
+    & $py -m octop run --port $Port
+}
+else {
+    Info "starting Electron desktop shell"
+    & $electron $shellDir
+}

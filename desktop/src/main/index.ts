@@ -61,6 +61,12 @@ import {
 import { downloadToFile } from "./update/download";
 import { installUpdate, type InstallOutcome, type InstallerKind } from "./update/installer";
 import {
+  VideoEnvironmentManager,
+  resolveVideoRuntimeDir,
+} from "./video/environment";
+import { firstNonEmpty } from "./video/urls";
+import { bridgeErrorCode } from "./video/types";
+import {
   dashboardDevOrigin,
   readDashboardDev,
   startDashboardDevServer,
@@ -80,6 +86,7 @@ import {
 } from "./windows/app-menu";
 import { createEarlyWindow } from "./windows/early-window";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
+import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
 import { isWindowOnScreen, presentWindows, shouldKeepWindowOnClose } from "./windows/present";
 import {
@@ -93,19 +100,30 @@ import {
 import {
   applyNativeTheme,
   applyWindowChromeTheme,
+  concealWindowsMenuBar,
   dashboardEntryUrl,
+  DASHBOARD_THEME_QUERY,
+  isAppNavigation,
   PACKAGED_APP_ORIGIN,
   parseWindowChromeTheme,
+  remoteAppOrigin,
+  resolveRemoteDashboardUrl,
   resolveWindowChromeTheme,
   usesCaptionOverlay,
   windowBackground,
 } from "./windows/chrome";
+
+/** Baked at build time; a runtime env var may still override it. */
+declare const VIDEO_COMPONENTS_URL: string;
 
 const UPDATE_ENDPOINT = "https://octop.cloud/api/downloads";
 // Packaged renderer origin. Local dev replaces this with the Vite origin before
 // the relay starts, and the relay accepts upgrades only from that origin (§5.2).
 const WINDOW_ORIGIN = "octop://app";
 const PRELOAD_PATH = join(__dirname, "../preload/index.js");
+// Remote thin-shell pages need the video bridge but must not receive the local
+// shell bridge, so they get a dedicated preload with only that surface.
+const VIDEO_PRELOAD_PATH = join(__dirname, "../preload/video.js");
 const SPLASH_PATH = join(__dirname, "../renderer/splash.html");
 const ERROR_PATH = join(__dirname, "../renderer/error.html");
 
@@ -140,6 +158,7 @@ let dashboardOrigin: string | null = null;
 let backendPort = 0;
 // §5.2: WebSockets cannot ride the custom scheme, so the page dials this relay.
 let wsRelay: WsRelay | null = null;
+let videoEnvironment: VideoEnvironmentManager | null = null;
 // Everything needed to (re)spawn the sidecar for this launch.
 let backend: {
   interpreter: string;
@@ -401,6 +420,21 @@ async function runShellUpdate(
   }
 }
 
+function registerVideoBridgeIpc(manager: VideoEnvironmentManager): void {
+  ipcMain.handle(IPC_CHANNELS.videoBridgeInfo, () => manager.bridgeInfo());
+  ipcMain.handle(IPC_CHANNELS.videoRequest, async (_event, action: unknown, payload: unknown) => {
+    try {
+      if (typeof action !== "string") throw new Error("RUNTIME_UNAVAILABLE");
+      return await manager.request(action as Parameters<VideoEnvironmentManager["request"]>[0], {
+        ...(payload && typeof payload === "object" ? payload as Record<string, unknown> : {}),
+      });
+    } catch (error) {
+      // The dashboard bridge maps Error.message to a localized error code.
+      throw new Error(bridgeErrorCode(error));
+    }
+  });
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.getPlatformInfo, (): PlatformInfo => ({
     platform: process.platform as PlatformInfo["platform"],
@@ -649,6 +683,79 @@ function openDashboardWindow(appOrigin: string): BrowserWindow {
   });
   watchDashboardLifetime(win);
   watchLinuxCaptionState(win);
+  return win;
+}
+
+/**
+ * Remote thin shell: load a full remote Dashboard with no local backend and no
+ * `octop://` scheme. It gets a narrow preload that exposes only the video
+ * environment bridge, so local component downloads remain available while the
+ * page cannot reach the local shell bridge.
+ */
+function openRemoteDashboardWindow(remoteUrl: string): BrowserWindow {
+  const appOrigin = remoteAppOrigin(remoteUrl);
+  dashboardOrigin = remoteUrl;
+  const chromeTheme = resolveWindowChromeTheme(settingsStore.load().themeBackground);
+  const win = new BrowserWindow({
+    title: "Octop",
+    width: DEFAULT_WINDOW_SIZE.width,
+    height: DEFAULT_WINDOW_SIZE.height,
+    minWidth: MIN_WINDOW_SIZE.width,
+    minHeight: MIN_WINDOW_SIZE.height,
+    show: false,
+    // Native title bar + caption buttons: the remote page is the web build and
+    // does not draw the shell's in-page menu/caption row.
+    backgroundColor: windowBackground(chromeTheme.mode),
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      webSecurity: true,
+      // Video-only preload: no octopDesktop, no local file/shell surface.
+      preload: VIDEO_PRELOAD_PATH,
+    },
+  });
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    // The remote Web build logs in with window.open("about:blank", "octop-sso",
+    // "...noopener=no"), assigns the OAuth URL, then waits for the callback
+    // page to postMessage the token back through window.opener. Denying this
+    // popup breaks WeChat SSO ("请允许弹出窗口以继续单点登录"). Allow only the
+    // SSO popup in-app with its opener intact; every other popup still goes
+    // to the OS browser.
+    if (frameName === "octop-sso" || url === "about:blank") {
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          title: "Octop 登录",
+          width: 520,
+          height: 720,
+          autoHideMenuBar: true,
+          webPreferences: {
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+            webSecurity: true,
+          },
+        },
+      };
+    }
+    openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (event, url) => {
+    if (!isAppNavigation(url, remoteUrl) && !isAppNavigation(url, appOrigin)) {
+      event.preventDefault();
+      openExternal(url);
+    }
+  });
+  win.once("ready-to-show", () => {
+    concealWindowsMenuBar(win);
+    win.show();
+    win.focus();
+  });
+  watchDashboardLifetime(win);
+  const theme = chromeTheme.scheme ?? chromeTheme.mode;
+  void win.loadURL(`${remoteUrl}/?${DASHBOARD_THEME_QUERY}=${theme}`);
   return win;
 }
 
@@ -910,6 +1017,41 @@ async function boot(): Promise<void> {
   });
   const chromeTheme = resolveWindowChromeTheme(settings.themeBackground);
 
+  const remoteUrl = resolveRemoteDashboardUrl(process.env);
+  // Resolve OCTOP_HOME before either shell path: the video component cache and
+  // log must live in the same per-user root for remote and local builds.
+  const loginShellEnv =
+    process.platform === "win32" ? {} : await readLoginShellEnv(process.env.SHELL);
+  const octopHome = resolveOctopHome(process.env, loginShellEnv);
+  installDesktopLog(octopHome);
+  desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
+
+  // Restore the video-environment bridge. The old Go shell injected it into
+  // the page; the Electron shell must expose the same contract through IPC.
+  const runtimeDir = resolveVideoRuntimeDir({
+    env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
+    executableDir: dirname(process.execPath),
+    userDataDir: app.getPath("userData"),
+  });
+  videoEnvironment = new VideoEnvironmentManager({
+    manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
+    octopHome,
+    runtimeDir,
+    authBaseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
+    logger: (line) => desktopLog().info(line),
+  });
+  registerVideoBridgeIpc(videoEnvironment);
+
+  // Remote thin shell: full remote Dashboard, no local backend and no
+  // octop:// protocol. API/WS traffic stays same-origin on the remote service;
+  // only the narrow video bridge is injected so components can still install.
+  if (remoteUrl) {
+    await installSystemTray();
+    desktopLog().info(`desktop ${appVersion} remote shell -> ${remoteUrl}`);
+    openRemoteDashboardWindow(remoteUrl);
+    return;
+  }
+
   const early = createEarlyWindow({
     splashFile: SPLASH_PATH,
     errorFile: ERROR_PATH,
@@ -920,14 +1062,6 @@ async function boot(): Promise<void> {
     theme: chromeTheme,
   });
   watchLinuxCaptionState(early.browserWindow);
-
-  // Resolve OCTOP_HOME, reading the login shell on macOS/Linux (GUI apps don't
-  // inherit it). The extraction dir and the child env must agree on one root.
-  const loginShellEnv =
-    process.platform === "win32" ? {} : await readLoginShellEnv(process.env.SHELL);
-  const octopHome = resolveOctopHome(process.env, loginShellEnv);
-  installDesktopLog(octopHome);
-  desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
   await installSystemTray();
 
   // Local dev escape hatch: point at an already-extracted runtime (e.g. the one
@@ -1091,6 +1225,7 @@ app.on("before-quit", (event) => {
   destroySystemTray();
   const sidecar = supervisor;
   const relay = wsRelay;
+  videoEnvironment?.shutdown();
   if (!sidecar && !relay) return;
   // §3.4: the sidecar runs in its own process group, so quitting without
   // waiting would orphan Python. Give it the grace window, then really quit.
@@ -1142,6 +1277,7 @@ async function shutdownFromSignal(signal: NodeJS.Signals): Promise<void> {
   destroySystemTray();
   try {
     stopDashboardDevServer();
+    videoEnvironment?.shutdown();
     await wsRelay?.stop();
     await supervisor?.stop();
   } catch (err) {

@@ -1,6 +1,9 @@
 import { nativeTheme } from "electron";
 import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 
+/** Build-time URL for the thin remote shell; injected via electron.vite define. */
+declare const REMOTE_DASHBOARD_URL: string | undefined;
+
 /**
  * Native window chrome. The shell does not draw caption buttons.
  *
@@ -97,6 +100,38 @@ export function dashboardEntryUrl(
   appOrigin: string = PACKAGED_APP_ORIGIN,
 ): string {
   return `${appOrigin}/?${DASHBOARD_THEME_QUERY}=${scheme}`;
+}
+
+/**
+ * Remote thin-shell target. When set (build-time define or runtime env), the
+ * shell loads this URL directly instead of spawning a local sidecar. The page
+ * must be a complete Dashboard build whose API/WS endpoints are same-origin.
+ */
+export function resolveRemoteDashboardUrl(env: NodeJS.ProcessEnv): string | null {
+  const candidates = [
+    env.OCTOP_DESKTOP_URL,
+    // Injected at build time by electron.vite.config.ts for remote builds.
+    typeof REMOTE_DASHBOARD_URL === "string" ? REMOTE_DASHBOARD_URL : "",
+  ];
+  for (const value of candidates) {
+    const url = (value ?? "").trim();
+    if (!url) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+      // Normalise to origin + path, no trailing slash — isAppNavigation matches
+      // `${origin}/`, so a bare origin must still admit "/?...".
+      return url.replace(/\/+$/, "");
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** The remote Dashboard's origin, used by the navigation guard. */
+export function remoteAppOrigin(url: string): string {
+  return new URL(url).origin;
 }
 
 /** In-app navigations, including a Vite full reload on the dev origin. */
