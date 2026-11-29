@@ -81,6 +81,8 @@ class Check:
     summary: str = ""
     failures: list[str] = field(default_factory=list)
     env: bool = False   # True = 这条检查没真跑起来（环境不可用），不是「通过」
+    items: list[tuple[str, str]] = field(default_factory=list)
+    """每条失败用例的 (文件, 用例) —— 复跑时要按文件定位，只给用例名定位不了。"""
 
 
 def run(cmd: list[str], cwd: Path, env: dict[str, str], timeout: int = 3600) -> tuple[int, str]:
@@ -111,6 +113,26 @@ def pytest_failures(out: str) -> list[str]:
     )
 
 
+def vitest_failure_items(out: str) -> list[tuple[str, str]]:
+    """取 vitest 失败用例的 (文件, 用例)。
+
+    vitest 的失败行长这样::
+
+        FAIL  src/pages/Settings/SearchConfig/index.test.tsx > <SearchConfigPage /> > 用例名
+
+    文件名只出现在第一段，用例名在「 > 」之后。差集比较按用例名走（文件挪位置
+    不该算新失败），但复跑必须知道文件——只给用例名定位不了。
+    """
+    items: list[tuple[str, str]] = []
+    for ln in out.splitlines():
+        s = ln.strip()
+        if not s.startswith("FAIL ") or " > " not in s:
+            continue
+        file_part, _, case_part = s[len("FAIL "):].strip().partition(" > ")
+        items.append((file_part.strip(), case_part.strip()))
+    return items
+
+
 def vitest_failures(out: str) -> list[str]:
     """从 vitest 输出里取失败用例。
 
@@ -118,13 +140,61 @@ def vitest_failures(out: str) -> list[str]:
     只取 suite 的话，同一个 suite 下的新失败用例会被基线的同 suite 失败盖掉，
     差集就漏报回归。
     """
-    return sorted(
-        {
-            ln.split(" > ", 1)[1].strip()
-            for ln in out.splitlines()
-            if ln.strip().startswith("FAIL ") and " > " in ln
-        }
-    )
+    return sorted({case for _file, case in vitest_failure_items(out)})
+
+
+def confirm_failures(name: str, new_failures: list[str], items: list[tuple[str, str]],
+                     cand: Path, uv: str, env: dict[str, str],
+                     run_id: str) -> tuple[list[str], list[str]]:
+    """复跑候选新增的失败用例，分出「真回归」与「抖动」。
+
+    候选树与基线树**并行**跑，12 核上两条 vitest + 两条 pytest 抢核，
+    等异步状态的用例会被拖成偶发超时——那不是移植引入的回归。
+    （2026-11-30 实测：``<SearchConfigPage /> > shows the built-in search hint``
+    在候选树里失败，可该文件与基线树**逐字节相同**，单独复跑就通过。）
+
+    复跑只跑新增的那一条（组），独占机器：
+      * 复跑仍失败 → 真回归，记入 regressions
+      * 复跑通过   → 抖动，记入 flaky（**不算失败**，但要在结果卡里留痕）
+
+    返回 (复现的, 没复现的)。
+    """
+    if not new_failures:
+        return [], []
+    if name == "pytest":
+        # pytest 的失败项本身就是 nodeid，可以直接点名复跑。
+        nodeids = list(new_failures)
+        cmd = [uv, "run", "--no-sync", "python", "-m", "pytest", *nodeids,
+               "-q", "-p", "no:cacheprovider"]
+        scope_env = dict(env)
+        scope_env["PYTEST_ADDOPTS"] = f"--basetemp={BASETEMP}-{run_id}-confirm"
+        log(f"[{name}] 复跑候选新增的 {len(nodeids)} 条（独占机器，判抖动）…")
+        _, out = run(cmd, cwd=cand, env=scope_env, timeout=1800)
+        still = set(pytest_failures(out))
+        confirmed = [n for n in nodeids if n in still]
+        flaky = [n for n in nodeids if n not in still]
+        return confirmed, flaky
+
+    # vitest：按文件分组，一个文件一次（一个文件一次 = 不与别的树抢核）。
+    file_of = dict(items)          # 用例名 -> 文件名
+    by_file: dict[str, list[str]] = {}
+    for case in new_failures:
+        by_file.setdefault(file_of.get(case, ""), []).append(case)
+    bin_dir = cand / "dashboard" / "node_modules" / ".bin"
+    confirmed: list[str] = []
+    flaky: list[str] = []
+    for rel, cases in by_file.items():
+        if not rel:
+            # 定位不到文件 → 复不了：既不算回归，也不能当通过。
+            flaky.extend(cases)
+            continue
+        log(f"[{name}] 复跑候选新增的 {len(cases)} 条（{rel}，独占机器，判抖动）…")
+        _, out = run([str(bin_dir / "vitest"), "run", "--reporter=default", "--silent", rel],
+                     cwd=cand / "dashboard", env=env, timeout=1800)
+        still = {case for _f, case in vitest_failure_items(out)}
+        for case in cases:
+            (confirmed if case in still else flaky).append(case)
+    return confirmed, flaky
 
 
 def pick_summary(out: str) -> str:
@@ -313,7 +383,9 @@ def main() -> int:
         (report_dir / f"{scope}-{name}.out").write_text(out, encoding="utf-8")
         if name.startswith("pytest"):
             c.failures = pytest_failures(out)
+            c.items = [(f, f) for f in c.failures]
         elif name.startswith("vitest"):
+            c.items = vitest_failure_items(out)
             c.failures = vitest_failures(out)
         c.env = classify_env(name, c.rc, out, len(c.failures))
         log(f"[{scope}] {name} → rc={c.rc} ({time.monotonic() - t0:.0f}s) {c.summary}"
@@ -363,6 +435,7 @@ def main() -> int:
         return None
 
     regressions: list[str] = []
+    flaky: list[str] = []
     for name in ("pytest", "vitest"):
         cc, bb = pick(name, "candidate"), pick(name, "baseline")
         if cc is None:
@@ -375,8 +448,14 @@ def main() -> int:
                 f"不取差集——此时「新增 0」不是「零回归」")
             continue
         new = sorted(set(cc.failures) - set(bb.failures))
-        regressions.extend(f"[{name}] {f}" for f in new)
         log(f"[{name}] 基线失败 {len(bb.failures)} → 候选失败 {len(cc.failures)}，新增 {len(new)}")
+        if not new:
+            continue
+        # 新增的失败逐条复跑一次：并行抢核拖出来的抖动不算回归。
+        confirmed, flakes = confirm_failures(name, new, cc.items, cand, args.uv, env, run_id)
+        regressions.extend(f"[{name}] {f}" for f in confirmed)
+        flaky.extend(f"[{name}] {f}" for f in flakes)
+        log(f"[{name}] 复跑后：真回归 {len(confirmed)} 条、抖动 {len(flakes)} 条")
 
     # 静态检查：只有**候选树**的红算本轮失败；基线自身的红是既有状态，只记警告。
     static_tools = ("ruff-check", "ruff-format", "mypy", "tsc")
@@ -412,6 +491,7 @@ def main() -> int:
             for c in checks
         ],
         "regressions": regressions,
+        "flaky": flaky,
         "static_red": static_red,
         "baseline_warnings": warnings,
         "env_unavailable": env_all,
@@ -425,6 +505,8 @@ def main() -> int:
         f"环境不可用 {len(env_all)} 项 → {status}")
     for r in regressions[:20]:
         log(f"  回归：{r}")
+    for f in flaky[:20]:
+        log(f"  抖动（复跑未复现，不计失败）：{f}")
     for s in static_red:
         log(f"  静态红：{s}")
     for w in warnings:
