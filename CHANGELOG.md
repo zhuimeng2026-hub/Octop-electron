@@ -6,8 +6,21 @@
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-11-30
+
 ### 修复
 - 桌面端 Electron 壳白屏：`preload/index.ts` 用 `ipcRenderer.sendSync` 同步读取视频桥信息，而主进程只用 `ipcMain.handle` 注册了该频道——`handle` 只应答 `invoke`，`sendSync` 打在这样的频道上会**永久阻塞渲染进程主线程**，preload 后续的 `contextBridge.exposeInMainWorld` 全部不执行，窗口停在灰底且后端收不到任何请求。现为同一频道补上同步监听器（`ipcMain.on` + `event.returnValue`），并把视频桥的 IPC 注册抽到 `desktop/src/main/video/bridge-ipc.ts` 配回归用例
+- 面板「模型池」在凭据被遮蔽时不再失去探针按钮：此前只按 `api_key` 字段判断「有没有凭据」，凭据以掩码形式下发（`api_key` 为空、`api_key_set` 为真）时一律判成「无凭据」，用户看不到探测入口。改用统一的 `providerHasCredential()` 判定（上游 `7b3b2cda`，含新增单测）
+- Gitee 发布脚本在 Windows 上的假失败：`EXIT` 陷阱里用 `rm -f` 删 `mktemp` 出来的文件，会撞上宿主的安全删除守卫（mktemp 返回的 `/tmp/...` 在 Windows 上映射成带盘符的原生路径），清理失败被当成发布失败——正文已经发出去了，退出码却是非零。改用 Python 删除并吞掉异常
+- 下载页的裸 exe 下载入口是死链：本仓对外发布的 Windows 产物只有绿色 zip，页面却仍挂着一条裸 `Octop.exe` 的链接；而且 zip 内的文件也叫 `Octop.exe`，两个入口指向不同批次时用户会得出「同一版本功能不一样」的结论。下载页改为只提供这一个压缩包（中英文模板同步）
+- 视频组件打包的并发数默认是 1，与客户端实际使用的 4 路 Range 并发不一致，同一份包被拉长到数倍时间；默认值改为 4 并在帮助文本里写明要与客户端的 `videoComponentConnections` 保持一致
+
+### 变更
+- 夜间全量套件修掉两处**测试自身**的隔离缺陷（与产品代码无关）：`OCTOP_DATABASE_SQLITE_PATH` 被写死到 `/tmp` 下的全局共享文件（别的账号留下的 0600 文件会让非 root 跑全量时 `sqlite3.OperationalError: unable to open database file`），改为每用例唯一的 `tmp_path` 并加一条 AST 回归守卫挡住回潮；浏览器 profile 改名残留的 mode 0000 目录会毒化 pytest 的 basetemp（同一 checkout 第二次跑直接在 fixture setup 阶段 `FileExistsError` 崩掉），改为清理残留并加断言守住「本用例不留下属主进不去的目录」
+
+### 文档
+- PRD 新增 §5.1「分发侧踩坑清单」：只记产品结论（一个功能只有一个下载入口、一个发版只有一个脚本来源、视频组件是独立发布单元），机制一列指向本仓真实入口
+- 桌面 Windows 构建文档补 §7.1（多平台面板整块不出现的根因是已发布 runtime 的 `runtime.json` 缺 `outputBatchVersion`，含判据与修复步骤）与 §7.2（裸 exe 与 zip 内 exe 同名导致「同一版本功能不一样」的对照判据），并在 §3.6 写明对外产物以 CI 从 tag 现打为准、不要复用历史 exe
 
 ## [1.5.2] - 2026-11-29
 
