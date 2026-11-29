@@ -2,6 +2,7 @@
 
 import { IPC_CHANNELS } from "../../shared/ipc-contract";
 import { bridgeErrorCode } from "./types";
+import { VideoJobError } from "./job-types";
 import type { VideoBridgeAction, VideoBridgeInfo, VideoEnvironmentStatus } from "../../shared/ipc-contract";
 
 /**
@@ -18,7 +19,7 @@ export interface BridgeIpcMain {
 /** The manager surface the bridge talks to. */
 export interface BridgeManager {
   bridgeInfo(): VideoBridgeInfo;
-  request(action: VideoBridgeAction, payload?: Record<string, unknown>): Promise<VideoEnvironmentStatus>;
+  request(action: VideoBridgeAction, payload?: Record<string, unknown>): Promise<unknown>;
 }
 
 /**
@@ -44,6 +45,9 @@ export function registerVideoBridgeIpc(ipc: BridgeIpcMain, manager: BridgeManage
       });
     } catch (error) {
       // The dashboard bridge maps Error.message to a localized error code.
+      // Job actions carry their own code set, so they are resolved first and
+      // only then fall back to the environment codes.
+      if (error instanceof VideoJobError) throw new Error(error.code);
       throw new Error(bridgeErrorCode(error));
     }
   });

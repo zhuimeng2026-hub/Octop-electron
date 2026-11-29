@@ -70,6 +70,7 @@ import {
   VideoEnvironmentManager,
   resolveVideoRuntimeDir,
 } from "./video/environment";
+import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import {
@@ -165,6 +166,9 @@ let dashboardOrigin: string | null = null;
 // Current loopback port of the sidecar. Read per request (not captured), so a
 // restart after a failed install can hand the proxy a new port.
 let backendPort = 0;
+// The render jobs. Created during boot; the protocol handler reads it per
+// request, so the file is only ever touched after the job manager exists.
+let videoJobs: VideoJobManager | null = null;
 // §5.2: WebSockets cannot ride the custom scheme, so the page dials this relay.
 let wsRelay: WsRelay | null = null;
 let videoEnvironment: VideoEnvironmentManager | null = null;
@@ -274,10 +278,53 @@ async function writeLocalVersion(octopHome: string, version: string): Promise<vo
   await fs.writeFile(join(dir, "version.json"), JSON.stringify({ version, sha256: "" }, null, 2), "utf8");
 }
 
+/**
+ * Serve one finished video over the custom scheme.
+ *
+ * The path is `/video/<jobId>/<capability>[/<targetId>]`. The capability is
+ * an unguessable token minted when the render finished, so a page that
+ * guesses a job id still cannot read the file. Nothing else is reachable:
+ * there is no path that turns into a directory listing.
+ */
+async function serveVideoStream(pathname: string, request: Request): Promise<Response> {
+  if (!videoJobs) return new Response("not found", { status: 404 });
+  const parts = pathname.replace(/^\/+/, "").split("/").filter(Boolean);
+  if (parts.length !== 3 && parts.length !== 4) return new Response("not found", { status: 404 });
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("method not allowed", { status: 405 });
+  }
+  const [jobId, capability, targetId] = parts;
+  if (!jobId || !capability) return new Response("not found", { status: 404 });
+  const resolved = videoJobs.resolveStream(jobId, capability, targetId);
+  if (!resolved) return new Response("not found", { status: 404 });
+
+  // Range support lets the page seek without downloading the whole file.
+  const range = request.headers.get("range");
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Number(match[2]) : Number.MAX_SAFE_INTEGER;
+      if (Number.isFinite(start) && Number.isFinite(end) && start <= end) {
+        return streamVideoFile(resolved.path, resolved.fileName, request, { start, end });
+      }
+    }
+  }
+  return streamVideoFile(resolved.path, resolved.fileName, request, null);
+}
+
 function registerProtocol(staticRootDir: string): void {
   protocol.handle("octop", async (request) => {
     const url = new URL(request.url);
     const pathname = url.pathname;
+
+    // A finished video is served from the shell, not from the Dashboard
+    // bundle. The path carries an unguessable capability token, so the
+    // renderer never gets filesystem access — only the one file the token
+    // names.
+    if (pathname.startsWith("/video/")) {
+      return serveVideoStream(pathname, request);
+    }
 
     if (isApiPath(pathname)) {
       if (apiAdmissionClosed) return new Response("update in progress", { status: 503 });
@@ -1174,12 +1221,43 @@ async function boot(): Promise<void> {
     executableDir: dirname(process.execPath),
     userDataDir: app.getPath("userData"),
   });
+  // The render jobs live next to the component cache, so both survive a
+  // restart of the shell.
+  const jobManager = new VideoJobManager({
+    baseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
+    octopHome,
+    runtimeDir,
+    serverScope: remoteUrl ?? `local:${backendPort}`,
+    logger: (line) => desktopLog().info(line),
+    exporter: {
+      save: async (fileName, sourcePath) => {
+        const win = BrowserWindow.getAllWindows()[0] ?? null;
+        const options: Electron.SaveDialogOptions = {
+          title: "保存视频",
+          defaultPath: fileName,
+          filters:
+            fileName.toLowerCase().endsWith(".zip")
+              ? [{ name: "ZIP 压缩包", extensions: ["zip"] }]
+              : [{ name: "MP4 视频", extensions: ["mp4"] }],
+        };
+        const result = win
+          ? await dialog.showSaveDialog(win, options)
+          : await dialog.showSaveDialog(options);
+        if (result.canceled || !result.filePath) return false;
+        await fs.copyFile(sourcePath, result.filePath);
+        return true;
+      },
+    },
+  });
+  videoJobs = jobManager;
+  await jobManager.loadRuntimeManifest();
   videoEnvironment = new VideoEnvironmentManager({
     manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
     octopHome,
     runtimeDir,
     authBaseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
     logger: (line) => desktopLog().info(line),
+    jobs: jobManager,
   });
   registerVideoBridgeIpc(ipcMain, videoEnvironment);
 

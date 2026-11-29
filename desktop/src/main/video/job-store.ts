@@ -1,0 +1,108 @@
+/**
+ * Persistent store for video jobs.
+ *
+ * Layout mirrors the Go shell: one directory per owner below a per-server
+ * root, one JSON file per job. The owner directory is keyed by a hash of the
+ * owner id, so the id itself never reaches the disk, and jobs of two servers
+ * (local backend vs remote service) never share a namespace.
+ */
+
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import type { VideoJob, VideoJobRecord } from "./job-types";
+
+/** An unguessable token used to authorise one video stream. */
+export function randomToken(): string {
+  return randomBytes(16).toString("hex");
+}
+
+/** Hash a scope (server or owner) into a directory name. */
+function scopeHash(scope: string): string {
+  return createHash("sha256").update(scope, "utf8").digest("hex");
+}
+
+export class VideoJobStore {
+  private readonly root: string;
+
+  constructor(
+    octopHome: string,
+    /** Identifies the server the jobs belong to. */
+    serverScope: string,
+  ) {
+    this.root = join(octopHome, "desktop-video-jobs", scopeHash(serverScope));
+  }
+
+  private ownerDir(ownerId: string): string {
+    return join(this.root, scopeHash(ownerId));
+  }
+
+  private jobPath(ownerId: string, jobId: string): string {
+    return join(this.ownerDir(ownerId), `${jobId}.json`);
+  }
+
+  /** Write a job record atomically, so a crash never leaves a half file. */
+  async persist(record: VideoJobRecord): Promise<void> {
+    const dir = this.ownerDir(record.job.ownerId);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const target = this.jobPath(record.job.ownerId, record.job.id);
+    const temp = `${target}.tmp`;
+    await writeFile(temp, JSON.stringify(record, null, 2), { mode: 0o600 });
+    await rename(temp, target);
+  }
+
+  /**
+   * Load the owner's jobs.
+   *
+   * A job that was mid-render when the shell died is reported as
+   * `interrupted`, which the dashboard treats as retryable.
+   */
+  async load(ownerId: string): Promise<VideoJobRecord[]> {
+    const dir = this.ownerDir(ownerId);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return [];
+    }
+    const records: VideoJobRecord[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      let record: VideoJobRecord;
+      try {
+        record = JSON.parse(await readFile(join(dir, name), "utf8")) as VideoJobRecord;
+      } catch {
+        continue;
+      }
+      if (!record.job || record.job.ownerId !== ownerId) continue;
+      if (
+        record.job.state === "preparing" ||
+        record.job.state === "downloading" ||
+        record.job.state === "rendering" ||
+        record.job.state === "saving"
+      ) {
+        record.job.state = "interrupted";
+        record.job.progress = null;
+        record.job.errorCode = "RENDER_FAILED";
+        record.job.updatedAt = Math.floor(Date.now() / 1000);
+        await this.persist(record);
+      }
+      records.push(record);
+    }
+    return records;
+  }
+
+  /** The directory holding one job's working files. */
+  jobDir(ownerId: string, jobId: string): string {
+    return join(this.ownerDir(ownerId), jobId);
+  }
+}
+
+/** The public shape of a job, without the shell-internal fields. */
+export function publicJob(record: VideoJobRecord): VideoJob {
+  return {
+    ...record.job,
+    targets: record.job.targets?.map((target) => ({ ...target })),
+  };
+}

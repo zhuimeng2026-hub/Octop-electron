@@ -14,6 +14,8 @@ import {
   manifestURLs,
   runComponentInstall,
 } from "./download";
+import { VideoJobManager, readTargets } from "./job-manager";
+import { VideoJobError, type VideoTargetRequest } from "./job-types";
 import { ComponentNetwork } from "./network";
 import { firstNonEmpty } from "./urls";
 import {
@@ -51,6 +53,11 @@ export interface VideoBridgeOptions {
   /** Base URL used only to validate the page token via /api/auth/me. */
   authBaseURL: () => string | null;
   logger: VideoLogger;
+  /**
+   * The render job manager. Optional so the environment-only tests can build
+   * a bridge without a server to talk to.
+   */
+  jobs?: VideoJobManager;
 }
 
 function readRuntimeManifest(runtimeDir: string): RuntimeManifest | null {
@@ -111,6 +118,7 @@ export class VideoEnvironmentManager {
   private readonly runtimeDir: string;
   private readonly authBaseURL: () => string | null;
   private readonly logger: VideoLogger;
+  private readonly jobs: VideoJobManager | null;
   private status: VideoEnvironmentStatus = { state: "unknown", stage: null, progress: null };
   private running = false;
   private mode: "check" | "verify" | null = null;
@@ -123,6 +131,7 @@ export class VideoEnvironmentManager {
     this.runtimeDir = options.runtimeDir;
     this.authBaseURL = options.authBaseURL;
     this.logger = options.logger;
+    this.jobs = options.jobs ?? null;
   }
 
   bridgeInfo(): VideoBridgeInfo {
@@ -160,19 +169,61 @@ export class VideoEnvironmentManager {
     }
   }
 
-  async request(action: VideoBridgeAction, payload: Record<string, unknown> = {}): Promise<VideoEnvironmentStatus> {
-    if (!action.startsWith("environment_")) throw new VideoBridgeError("RUNTIME_UNAVAILABLE");
-    await this.validateToken(payload.token);
+  /**
+   * Dispatch a bridge action.
+   *
+   * The environment actions answer with a status; the job actions answer with
+   * the job, a job list, or the result of an export. Both share the same
+   * token check, so a page that lost its session gets AUTH_REQUIRED either
+   * way.
+   */
+  async request(action: VideoBridgeAction, payload: Record<string, unknown> = {}): Promise<unknown> {
+    if (action.startsWith("environment_")) {
+      await this.validateToken(payload.token);
+      switch (action) {
+        case "environment_status":
+          return this.snapshot();
+        case "environment_check":
+        case "environment_verify":
+          return this.startEnvironment(action === "environment_verify" ? "verify" : "check");
+        case "environment_install":
+          return this.startInstall();
+        default:
+          throw new VideoBridgeError("RUNTIME_UNAVAILABLE");
+      }
+    }
+    return this.requestJob(action, payload);
+  }
+
+  /** The job actions, which need the render job manager. */
+  private async requestJob(
+    action: VideoBridgeAction,
+    payload: Record<string, unknown>,
+  ): Promise<unknown> {
+    if (!this.jobs) throw new VideoJobError("RUNTIME_UNAVAILABLE");
+    const token = typeof payload.token === "string" ? payload.token : "";
+    if (!token) throw new VideoJobError("AUTH_REQUIRED");
+    const jobId = typeof payload.jobId === "string" ? payload.jobId : "";
+    const projectId = typeof payload.projectId === "string" ? payload.projectId : "";
     switch (action) {
-      case "environment_status":
-        return this.snapshot();
-      case "environment_check":
-      case "environment_verify":
-        return this.startEnvironment(action === "environment_verify" ? "verify" : "check");
-      case "environment_install":
-        return this.startInstall();
+      case "start":
+        return this.jobs.start(token, projectId);
+      case "start_variants":
+        return this.jobs.startVariants(token, projectId, readTargets(payload.targets));
+      case "list":
+        return this.jobs.list(token);
+      case "get":
+        return this.jobs.get(token, jobId);
+      case "cancel":
+        return this.jobs.cancel(token, jobId);
+      case "retry":
+        return this.jobs.retry(token, jobId);
+      case "save":
+        return this.jobs.save(token, jobId);
+      case "save_batch":
+        return this.jobs.saveBatch(token, jobId);
       default:
-        throw new VideoBridgeError("RUNTIME_UNAVAILABLE");
+        throw new VideoJobError("INTERNAL");
     }
   }
 
