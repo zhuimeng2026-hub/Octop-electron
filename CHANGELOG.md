@@ -10,18 +10,23 @@
 
 ### 新增
 - 上游 1.0.3b8 移植批次落地：develop 合入上游 release/1.0.3b8（3935f843）以及上游 develop 在其后的 6 个提交（Slack / WhatsApp 文案、CodeQL 安全修复、connector 测试的错误处理、Node 24 的 Actions 调整），二开线功能全部保留
+- 二开功能批次并入主干：微信开放平台扫码登录（`wechat_open` SSO provider）、产品库域（`infra/product_library/` + repos + API 路由）、本地素材库 / 本地视频向导 / 产品视频向导 / 视频分析 / 视频环境等前端页面、访问日志中间件、`base_path` 与 `mp3` / `llm_debug` 模块
+- 桌面端 Electron 壳的视频桥（`octopDesktopVideo`）：多镜像 manifest 探测、四路 Range 并行下载、SHA256 校验、安全解压、状态缓存；配套 Windows 出包脚本（`build-exe.ps1` / `build-remote-exe.ps1` / `pack-green.ps1` / `pack-once.ps1` / `dev-hot.ps1` / `start-local.ps1` / `setup-local-deps.ps1`）
 - 移植运行手册（`docs/port-upstream-1.0.3b8.md`）、夜间批次入口（`scripts/nightly_port_upstream.sh`）与预演合并 / 冲突收尾 / 差分验收三段机械动作（`scripts/port_upstream_*.py`）入库
 - ADR 004：桌面壳从 Wails v3 全面切换到 Electron 的裁决记录——保留二开的 thin 分片按需安装与绿色版免安装交付，不采用上游「随包分发完整 portable zip + 壳自更新」路线
 - 桌面端 Electron 壳在 Linux 上的打包链路验证通过：`pnpm install --frozen-lockfile` + `pnpm run build` + 196 条单测通过 + 产出 `.deb` 安装包（Windows 侧待补 `.exe` / 绿色版产物）
+- 上游 develop 在 1.0.3b8 之后的 4 个提交并入：交互式 3D 模型预览（工作区与聊天文件）、腾讯云 TokenHub 全量模型目录与 `fetch-models`、3D 路由、模型输入模态与工具媒体白名单修复。与二开主线合并只冲突 2 个 locale 文件，两边新增键取并集
 
 ### 修复
 - 迁移编号三处撞车：022 / 025 保留二开版本并删除上游副本，上游 `026_invite_redemptions` 顺延为 `030_invite_redemptions`。已发布迁移编号的含义未改动，编号仍为 001–030 连续无重号
 - 补齐 `product_library` reconcile 的幂等建表路径（SQLite 与 PostgreSQL 双份 DDL）：老库升到 v26 / v30 后 `product_library_products` / `_assets` / `_projects` 三表与索引齐全
 - 前端适配上游「错误响应体只能被消费一次」的约定：新增 `readErrorTextOnce()`（16KB / 2s 上界）与 `readErrorBody()`，错误码不再在解析阶段丢失
+- 依赖索引源不再写死在仓库里：原先 `[tool.uv] index-url` 会压过用户级 `~/.config/uv/uv.toml`（uv 优先级 CLI > 环境变量 > 项目级 > 用户级），本机换内网镜像只能改仓库文件，进而把整份 `uv.lock` 改写成内网 URL 与其他环境冲突。现改为由环境变量 `UV_INDEX_URL` 决定（本地=机房内网镜像 / 生产=腾讯云内网源 / CI=默认 PyPI），新增 `scripts/sync-deps.sh` 用内网镜像装完把 lock 还原成规范形态
 
 ### 变更
 - 桌面壳 Go → Electron 的实际迁移属 ADR 004 的 W2 批次，本版本未实施：`desktop/src/` 下 Go 壳与 Electron 壳并存
-- 上游 develop 在 1.0.3b8 之后的 2 个提交（模型输入模态 e49e104f、工具媒体白名单 462fc15b）未纳入本批次
+- 发布链停用 PyPI 上传：二开 fork 的包名仍是上游的 `octop`，PyPI 上该项目属于上游且本仓无发布权限，上传步骤必然 400/403。保留产物校验，改为用 `vars.PUBLISH_TO_PYPI` 开关控制
+- 后端全量测试新增 `--no-analysis`：线上实例与子代理准备是分析阶段的前置条件，不是跑 pytest 的前置条件；换过壳的仓库线上实例不可达时，套件照样能跑、结论照样有效
 
 ## [1.5.1] - 2026-11-25
 
