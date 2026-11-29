@@ -2,7 +2,7 @@
 
 > 状态：一次性验收记录（对应 `docs/README.md` §文档维护规范第 10 条 (c)）
 > 记录日期：2026-11-29
-> 验收对象：发布分支 `release/1.5.2`，合并提交 `a59e60d8`（main）
+> 验收对象：发布 tag `v1.5.2`（发布分支 `release/1.5.2`）
 > 读者：复核本次发布结论的 LLM / 人
 
 本文记录 v1.5.2 发布前的后端全量测试结果与判定依据。**它是证据，不是需求**：
@@ -39,15 +39,21 @@
 | 报告目录 | `/opt/octop-test-reports/` |
 | 隔离 | `TEST_ISOLATED_HOME=/opt/octop-data-test-home`（不碰生产 `~/.octop`） |
 
-**被测树与 main 的代码一致性**（判定成立的前提）：
+**被测树与发布 tag 的代码一致性**（判定成立的前提）：
 
 ```
-git diff --name-only 79a68f4e ed430e59 -- src tests dashboard pyproject.toml uv.lock
+git diff --name-only 79a68f4e v1.5.2 -- src dashboard pyproject.toml uv.lock
 → 0 个文件
 ```
 
-`79a68f4e` 与最终 main（`a59e60d8`）之间只有 `CHANGELOG.md` 与 `docs/README.md`
-两个文档文件不同，后端代码零差异。所以这一轮的结果**可以直接当作 main 的结论**。
+`79a68f4e`（被测树）与 tag `v1.5.2` 指向的提交之间，**后端代码与依赖清单零差异**。
+差异只落在 CI 与文档上：`CHANGELOG.md`、`docs/README.md`、
+`.github/workflows/ci.yml`、`scripts/nightly_backend_test.sh`、本文件，
+以及新增的 `tests/unit/test_workflow_yaml.py`。所以这一轮的结果
+**可以直接当作发布 tag 的结论**。
+
+> `tests/unit/test_workflow_yaml.py` 是本次新加的回归用例（见 §4），
+> 它不在被测树里，因此不计入这 6708 条；单独跑的结果是 **36 passed**。
 
 ### 基线口径
 
@@ -132,8 +138,26 @@ uv run pytest tests/unit/test_workflow_yaml.py -q
 → 解析器报「重复键 'dashboard' (行 29)」，即用例确实守得住这个故障
 ```
 
-**发布后观察到的现象**：修复前的每次 push 都有 `.github/workflows/ci.yml`
-的 0 job 失败 run；修复后（`a59e60d8` 推送后）这类 run 消失。
+**发布后观察到的现象**（GitHub Actions API 实证）：
+
+- 修复前：每次 push 都会**额外多出**一条 `.github/workflows/ci.yml` 的 0 job
+  失败 run，工作流名退化成文件路径。
+- 修复后：这类 run 归零。同一次 push 下 `CodeQL` 与 `Mirror to CNB`
+  （两个都是 `on: push` 触发的工作流）照常触发并成功——说明 GitHub 已能正常
+  解析并执行 `.github/workflows/` 下的文件。
+
+对照（同一仓库、同一推送时刻）：
+
+```
+修复前  13:19:16  push  failure   .github/workflows/ci.yml   develop/ed430e59   ← 0 job
+修复后  13:38:15  push  success   CodeQL                      main/a59e60d8
+修复后  13:38:15  push  success   Mirror to CNB               main/a59e60d8
+        （13:38 之后 ci.yml 的 0 job run 数：0）
+```
+
+> ⚠️ `ci.yml` 本身只在 `pull_request` 上触发，所以 push 不会产生它的正常 run；
+> 上面这条证据的性质是「**非法工作流留下的残迹消失**」，而不是「ci.yml 跑过了」。
+> 要拿到 ci.yml 真正跑起 job 的证据，需要开一个 PR（见 §5 的 PAT 权限卡点）。
 
 ---
 
@@ -151,9 +175,9 @@ uv run pytest tests/unit/test_workflow_yaml.py -q
 
 | 想确认什么 | 看哪里 |
 |---|---|
-| 结论是否成立 | §1 判定表 + §2 的代码一致性 diff（0 个文件） |
+| 结论是否成立 | §1 判定表 + §2 的代码一致性 diff（后端代码 0 个文件） |
 | 失败是否真不是回归 | §3 的两次对照运行（带凭据 FAILED / 清凭据 passed） |
-| CI 失效是否真修好了 | §4 的解析结果 + 反向注入验证 |
+| CI 失效是否真修好了 | §4 的解析结果 + 反向注入验证 + GitHub Actions API 前后对照 |
 | 原始证据 | `/tmp/pytest-parallel.txt`、`/opt/octop-test-reports/` |
 
 **重跑方式**：
@@ -163,6 +187,11 @@ cd <工作树>
 uv run pytest -m "not live" -q -n auto
 ```
 
-注意两点：其一，`pyproject.toml` 里 `addopts = "--basetemp=./.pytest-tmp"` 是
-**全局固定**的，并发跑同仓会互相清空临时目录（本轮遇到过一次），重跑请用
-`--basetemp=<独立目录>`；其二，带飞书凭据的环境下 §3 那条用例会失败，属预期。
+注意三点：
+
+1. `pyproject.toml` 里 `addopts = "--basetemp=./.pytest-tmp"` 是**全局固定**的，
+   并发跑同仓会互相清空临时目录（本轮遇到过一次），重跑请用
+   `--basetemp=<独立目录>`。
+2. 带飞书凭据的环境下 §3 那条用例会失败，属预期。
+3. 新增的 CI 回归用例单独跑：`uv run pytest tests/unit/test_workflow_yaml.py -q`
+   → 36 passed。它不在被测树里，所以不计入 §1 那 6708 条。
