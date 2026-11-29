@@ -9,8 +9,8 @@
 #   11 条 → 9 条，cnb.cool/mengxa.com/Octop.git 直接没了）。
 #
 #   本仓库 .git/config 里设了 credential.useHttpPath=true，所以
-#   cnb.cool/mengxa.com/Octop-electron.git（2026-11-28 新建，本仓库的 CNB 镜像目标）
-#   与 gitee.com/webheat/octop_client.git
+#   cnb.cool/mengxa.com/Octop-electron.git（2026-11-28 新建，本仓库的 CNB 镜像目标）、
+#   gitee.com/webheat/octop_client.git 与 gitee.com/webheat/octop-electron.git
 #   只能靠【path 级】条目匹配。条目一丢，`git fetch cnb` 报的是
 #   "could not read Username for 'https://cnb.cool/...'" —— 看不出是凭据问题，
 #   很容易误判成「仓库没了」。
@@ -24,7 +24,8 @@
 #
 # 退出码：0 = 一切正常；1 = 原本有问题、已修复；2 = 仍有问题（需人工看日志）
 #
-# 定时：系统 crond 每天 03:10 跑一次（crontab -l 里能看到）
+# 定时：系统 crond 每天 03:10 跑一次 —— 跑的是 /opt/Octop/scripts/ 下那份【独立副本】，
+#       与本文件不共享代码，本文件内改动不会自动生效。要让线上也覆盖新仓，需同步过去。
 # 手动：bash scripts/check_git_credentials.sh [--no-fix]
 set -uo pipefail
 
@@ -51,6 +52,7 @@ PATH_ENTRIES=(
     "cnb.cool/mengxa.com/Octop-electron.git"
     "cnb.cool/mengxa.com/Octop.git"
     "gitee.com/webheat/octop_client.git"
+    "gitee.com/webheat/octop-electron.git"
 )
 # host 级：给本机其它仓库兜底
 HOST_ENTRIES=(
@@ -146,6 +148,8 @@ verify_remote "cnb.cool/mengxa.com/Octop-electron.git" "https://cnb.cool/mengxa.
 verify_remote "cnb.cool/mengxa.com/Octop.git" "https://cnb.cool/mengxa.com/Octop.git" path \
     || problems=$((problems + 1))
 verify_remote "gitee.com/webheat/octop_client.git" "https://gitee.com/webheat/octop_client.git" path \
+    || problems=$((problems + 1))
+verify_remote "gitee.com/webheat/octop-electron.git" "https://gitee.com/webheat/octop-electron.git" path \
     || problems=$((problems + 1))
 verify_remote "gitee.com/webheat/octop（公开仓库）" "https://gitee.com/webheat/octop" any \
     || problems=$((problems + 1))
