@@ -33,8 +33,9 @@ Windows build only; macOS and Linux are not published yet.
 The folder holds two files after unzipping: `Octop.exe` (the program) and
 `README.txt`.
 
-> If you only need the program, [Octop.exe]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop.exe) (12.5 MB)
-> is available on its own — without the bundled instructions.
+> This repository ships that one archive only: the `Octop.exe` inside it is the
+> latest build. A standalone exe is no longer published, so two download
+> entries can never point at different builds.
 
 Every release is listed under [Releases]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases).
 

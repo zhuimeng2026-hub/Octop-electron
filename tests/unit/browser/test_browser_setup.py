@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -271,6 +272,22 @@ def test_ensure_profile_writable_recreates_when_not_writable(
         finally:
             if profile.exists():
                 os.chmod(profile, 0o700)
+            # ``ensure_profile_writable`` renames a non-writable profile dir to
+            # ``<name>.stale-<stamp>``; the renamed dir keeps mode 0000. A
+            # mode-0000 dir inside the pytest basetemp (``.pytest-tmp``) cannot
+            # be wiped -- pytest 9.x ``rm_rf`` calls ``os.open`` without the
+            # ``flags`` argument required on py3.12, so the wipe aborts with a
+            # TypeError and every later run in this checkout dies at fixture
+            # setup with FileExistsError. Restore the mode on the leftover.
+            for leftover in profile.parent.glob(f"{profile.name}.stale-*"):
+                with contextlib.suppress(OSError):
+                    os.chmod(leftover, 0o700)
+        # Regression guard: this case must not leave an owner-unreadable
+        # directory behind -- that is what poisons the shared basetemp.
+        for leftover in profile.parent.iterdir():
+            assert S_IMODE(leftover.stat().st_mode) & 0o500, (
+                f"test left an owner-inaccessible directory behind: {leftover}"
+            )
     else:
         assert ensure_profile_writable(profile) == profile
 

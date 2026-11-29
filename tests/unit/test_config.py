@@ -222,12 +222,15 @@ def test_browser_idle_timeout_defaults_and_can_be_disabled(tmp_path: Path):
 
 
 def test_database_env_sqlite_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("OCTOP_DATABASE_SQLITE_PATH", "/tmp/octop-test.db")
+    # Absolute env path is kept verbatim (not resolved under the Octop root);
+    # use a per-test unique path so the test never touches a shared global file.
+    env_path = tmp_path / "octop-test.db"
+    monkeypatch.setenv("OCTOP_DATABASE_SQLITE_PATH", str(env_path))
     cfg = load_config(tmp_path / "config.json")
-    assert cfg.database.sqlite_path == "/tmp/octop-test.db"
+    assert cfg.database.sqlite_path == str(env_path)
     resolved = cfg.database.resolve_sqlite_path(tmp_path)
     assert resolved.is_absolute()
-    assert resolved.as_posix().endswith("/tmp/octop-test.db")
+    assert resolved == env_path
 
 
 @pytest.mark.parametrize(
