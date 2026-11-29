@@ -195,3 +195,40 @@ uv run pytest -m "not live" -q -n auto
 2. 带飞书凭据的环境下 §3 那条用例会失败，属预期。
 3. 新增的 CI 回归用例单独跑：`uv run pytest tests/unit/test_workflow_yaml.py -q`
    → 36 passed。它不在被测树里，所以不计入 §1 那 6708 条。
+
+---
+
+## 7. 复核补记（2026-11-29，发布前复核）
+
+复核**没有重跑全量套件**：§2 的代码一致性前提在复核时仍成立——
+
+```bash
+git diff --name-only 79a68f4e d25b83be -- src tests dashboard pyproject.toml uv.lock
+→ tests/unit/test_workflow_yaml.py        # 唯一差异
+```
+
+main 相对被测树只多这一个新增测试文件，产品代码零差异。复核补了三项定点验证，
+全部复现了 §1 / §6 的结论：
+
+| 验证项 | 命令 | 结果 |
+|---|---|---|
+| main 上唯一新增的测试文件 | `pytest tests/unit/test_workflow_yaml.py -q` | 36 passed（与 §6 一致） |
+| §3 那条用例（宿主仍带 FEISHU 凭据） | `pytest tests/unit/cli/test_migrate_cmd.py -q` | 7 passed（修复后，见下） |
+| L4 评测阶段（全量域） | `scripts/run_eval_nightly.py` | 通过 11 / 失败 0 / 跳过 9 / 受阻 16 |
+
+16 条受阻均为前端工具链 / 桌面出包任务，按 `docs/deployment-boundary.md`
+不在后端环境执行。
+
+复核期间另修掉两处**使门禁在本机无法自证**的问题（已随本次发布提交）：
+
+- `scripts/run_eval_nightly.py`：把解释器目录前置到 PATH 时用了 `resolve()`。
+  venv 里的 `python` 是指向 uv 托管解释器的符号链接，resolve 之后前置的是那个
+  **没装 pytest 的裸解释器目录**，任务命令里的 `python -m pytest` 一律报
+  `No module named pytest`，PLB 域 9 条任务全判 fail。改用 `absolute()`，
+  前置的就是 venv 自己的 bin。
+- `tests/unit/cli/test_migrate_cmd.py`：按 §3 的定性，在 fixture 里
+  `monkeypatch.delenv` 清掉频道类环境变量，用例不再依赖宿主环境。
+
+修后：§3 那条用例在本机带凭据的环境下转绿（7 passed），L4 评测 PLB 域 9 条
+由 fail 转 pass（评测阶段整体 失败 0）。
+
