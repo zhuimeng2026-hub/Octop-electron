@@ -1,0 +1,195 @@
+# W2 最小删除清单（Wails Go 壳 → Electron）
+
+> 范围：**只动 W2**。不改 `src/octop/infra/db/migrations/`，不改 W1 合入内容，不重写 dashboard 功能语义，不清理历史文档里的 Wails 字样。
+> 目标：`origin/main` 上 `desktop/src/**/*.go` = 0；`wails3` / `go build` / `go test` 活跃调用点 = 0；Electron 壳能独立 `typecheck` / `build`，且 PRD §4.1 S1–S6 不被破坏。
+> 基线：`main` = `origin/main` = `cec02a9a`；工作树干净。当前树里 Wails 与 Electron 双轨并存。
+
+---
+
+## 进度追踪（断点续做入口）
+
+> 每次阶段结束更新本表 + 提交信息。下次会话先读这里，再从「当前阶段」继续。
+
+- **当前提交**：本地 main `6652c61f`（G2 公共基线，未推）；origin/main `7638bc31`
+- **当前阶段**：G2 — 素材库桥，已拆成 3 个可并行分支
+- **最后更新**：2026-11-30
+
+| 步骤 | 状态 | 证据 / 提交 |
+|---|---|---|
+| G1 视频桥 8 动作 | ✅ 完成 | 提交 `7638bc31`，11 文件 +1960 行，29/29 测试通过，已 push origin/main |
+| G2a 公共类型 + 存储层 | ✅ 完成（本地） | 提交 `6652c61f`，library-types.ts + store.ts，typecheck 0 错，未推 |
+| G2b 渲染桥接 render.ts | 🚀 已推分支待实现 | 分支 `g2/render`（cnb.cool）= `9174116e`，含 `docs/g2-render-task.md` 完整任务说明 |
+| G2c 识别客户端 recognize.ts | ⬜ 本地分支待实现 | 本地分支 `g2/recognize`（基于 6652c61f），未推 |
+| G2d 接线（契约+preload+IPC+index） | ⬜ 主线待做 | 依赖 G2b/G2c 的导出接口，合并后做 |
+| G3 thin 分片 | ⬜ 未开始 | Python 运行时 thin 分片未迁进 Electron main |
+| G4 SSO / dev 登录 | ⬜ 未开始 | 本地 dev SSO 去留未定；`OCTOP_BIND_HOST` 硬编码待改 |
+| G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音待逐项决定迁移或下线 |
+| D1 Go 源码 89 文件 | ⬜ 阻塞于 G1–G5 | 未删 |
+| D2 Go 嵌入资源 / go.mod | ⬜ 阻塞 | 未删 |
+| D3 Wails 构建链 | ⬜ 阻塞 | 未删 |
+| D4 活跃调用点改写 | ⬜ 阻塞 | 未改 |
+| D5 打包配置 nsis→portable | ⬜ 阻塞 | 未改 |
+
+**断点续做命令**：先 `git fetch && git status -sb`，读本表确认当前阶段；每个闸门完成后更新本表并提交，再进入下一项。任何闸门未过不要执行 D1–D5。
+
+### G2 并行分支协作约定（2026-11-30）
+
+工程量最大的 **render 渲染桥接** 已推到 cnb.cool，供其他机器 LLM 并行实现：
+
+- 分支：`g2/render`（远程 `9174116e`），基于本地 `6652c61f`（G2 公共基线）
+- **开工入口**：分支内 `docs/g2-render-task.md`，含精确接口签名 / Go 参考 / 渲染工艺 / 验收标准
+- 其他机器：`git clone` 后 `git checkout g2/render`，按任务文档实现 `main/library/render.ts` + `render.test.ts`，提交后 push 本分支
+- 合并：主线在 render/recognize 都完成后，按 `g2/render` → `g2/recognize` → G2d 接线 顺序合回 main；接线层依赖两者导出接口，最后做
+- 本地 worktree：`.worktrees/recognize`（分支 g2/recognize）、`.worktrees/render`（分支 g2/render），主线在 `C:/Octop-electron`
+- 注意：origin/main 仍是 `7638bc31`，G2 公共基线 `6652c61f` 尚未推 main——合并完成前不要单独推 main，避免半截状态上主干
+
+---
+
+## 0. 先看闸门： deletes 前必须确认
+
+ADR-004 §5.3 的顺序是「先补覆盖度 → 再删 Go」。下面 5 项未过，不要执行第 2 节的删除，否则会直接删掉仍在用的能力。
+
+| 闸门 | 现状证据 | 删除前要做什么 |
+|---|---|---|
+| **G1 视频桥动作** | `desktop/src/shared/ipc-contract.ts:78-90` 声明了 `start`/`start_variants`/`list`/`get`/`cancel`/`retry`/`save`/`save_batch`；但 `desktop/src/main/video/environment.ts:164` 非 `environment_` 前缀一律 `RUNTIME_UNAVAILABLE`；dashboard 仍在调用（`dashboard/src/context/DesktopVideoJobsContext.tsx:290,317-320,354,361`） | 在 Electron main 实现这 8 个动作，或明确下线 dashboard 调用并改契约。只删 Go 会让视频制作按钮全部失效 |
+| **G2 素材库桥** | `dashboard/src/api/localLibrary.ts:185-190` 依赖 `window.octopDesktopLibrary.call()`；Electron `preload/index.ts:32-163` 只有 `octopDesktop` / `octopDesktopVideo` / `octopShell` 三个桥，无 library 桥；对应 Go 在 `desktop/src/library_bridge.go:111` | 新增 `octopDesktopLibrary` preload + IPC + main handler；或确认只跑远程薄壳、本地素材库不再支持 |
+| **G3 thin 分片** | Electron 已有便携 runtime 整包解压（`main/supervisor/runtime-extractor.ts:69-93,141-194`）和视频组件分片下载（`main/video/download.ts:1-5`），但 Python 运行时 thin 分片仍未迁进 main；`desktop/portable/bootstrap-runtime.sh` 等仍被 CI 用（`.github/workflows/octop-desktop.yml:226,586`） | 把 thin 分片逻辑落到 Electron main；**保留** `desktop/portable/` 脚本（发布链还在用），不要顺手删 |
+| **G4 SSO / 本地 dev 登录** | 远程薄壳已放行 `octop-sso` 弹窗（`desktop/src/main/index.ts:718-744`）；本地窗口一律 deny（`main/windows/main-window.ts:25-28`）；`octopDevSso` 无 Electron 注入端；`index.ts:585` 把 `OCTOP_BIND_HOST` 硬编码为 `127.0.0.1`，与 ADR §2.5 S2 不一致 | 确认本地 dev SSO 是「保留」还是「下线」；若要 S2，需改 bindHost 并在 main 提供 SSO 弹窗链路 |
+| **G5 其他 Go-only 系统能力** | 文件拖放（`filedrop.go`）、防休眠（`preventsleep*.go`）、Windows SAPI 语音（`sapi_voice_windows.go` / `narration_local.go`）在 Electron TS 侧 0 命中 | 逐项决定「迁移」或「明确下线」；不能默认它们随 Go 一起消失 |
+
+---
+
+## 1. 最小删除清单
+
+### D1 · Go 源码与测试：89 个文件，全删
+
+| 分组 | 数量 | 位置 / 说明 |
+|---|---:|---|
+| 根目录 Go | 79 | `desktop/src/*.go`（含 26 个根级 `*_test.go`） |
+| bootstrap 子包 | 9 | `desktop/src/bootstrap/*.go`（含 3 个测试） |
+| devserver 子命令 | 1 | `desktop/src/cmd/devserver/main.go`（只被 Wails Taskfile 调用） |
+| 其中测试 | 29 | 全部 `*_test.go`，无生产调用方 |
+
+精确文件表可由下面命令生成，作为删除 diff 的核对基准：
+
+```bash
+git ls-tree -r --name-only origin/main -- desktop/src | grep '\.go$'
+```
+
+### D2 · Go 嵌入资源与模块文件：随 D1 一起删
+
+| 文件 / 目录 | 删除原因 |
+|---|---|
+| `desktop/src/go.mod`、`desktop/src/go.sum` | 模块定义只服务 Go 壳 |
+| `desktop/src/assets/index.html` | `main.go:20 //go:embed assets/*` |
+| `desktop/src/assets/octop-mascot-peek.webp` | 同上 |
+| `desktop/src/assets/octop-mascot-type.webp` | 同上 |
+| `desktop/src/assets/tray-icon.png`、`tray-icon-template.png` | `icons_other.go:11` / `icons_darwin.go:15` |
+| `desktop/src/navprobe.js` | `navlog.go:28 //go:embed navprobe.js` |
+| `desktop/src/dev_sso_local.js`、`desktop/src/dev_sso_auth.js` | `dev_sso_scripts_windows.go:11,14 //go:embed` |
+| `desktop/src/bundled/`（含 `.gitkeep`） | `embed_portable_embedded.go:10 //go:embed bundled/portable.zip` |
+
+### D3 · Wails 构建链：删 Wails 专用，保留 Electron 共用
+
+**删除：**
+
+| 文件 / 目录 | 证据 |
+|---|---|
+| `desktop/src/Taskfile.yml` | `dev: wails3 dev` |
+| `desktop/src/build/config.yml` | `wails3 task common:update:build-assets` |
+| `desktop/src/build/Taskfile.yml` | `go mod tidy` / `go build` / `wails3 generate icons` |
+| `desktop/src/build/windows/Taskfile.yml` | `go build` / `wails3 task package` / NSIS |
+| `desktop/src/build/darwin/Taskfile.yml` | `go build` / DMG |
+| `desktop/src/build/linux/Taskfile.yml` | `go build` |
+| `desktop/src/build/windows/nsis/project.nsi` | `!include "wails_tools.nsh"` |
+| `desktop/src/build/windows/nsis/wails_tools.nsh` | `ARG_WAILS_*` |
+| `desktop/src/build/windows/nsis/video-components.nsi` | 只被上面的 windows Taskfile 调用 |
+| `desktop/src/build/windows/info.json`、`wails.exe.manifest` | 生成 `.syso` 的输入 |
+| `desktop/src/build/windows/green/`（4 个文件） | `create:green:zip` 专用 |
+| `desktop/src/build/darwin/Info.plist`、`Info.dev.plist`、`dmg-background.jpeg` | darwin Taskfile 专用 |
+| `desktop/src/build/appicon.png`、`appicon-macos.png` | Wails `generate icons` 输入 |
+| `desktop/src/build/stamp_version.py` | 只被 Wails Taskfile 调用 |
+
+**保留（Electron 构建在用，别误删）：**
+
+- `desktop/src/build/installer.nsh`（`electron-builder.config.ts:94`；若 D5 改成 portable 后可再评估）
+- `desktop/src/build/linux-after-install.sh`、`linux-after-remove.sh`（`electron-builder.config.ts:111-112,116-117`）
+- `desktop/src/build/linux-desktop-shortcut.sh`（`:43`）
+- `desktop/src/resources/**`、`desktop/src/electron-builder*.config.ts`、`desktop/src/package.json`、`pnpm-lock.yaml`
+
+### D4 · 活跃调用点改写：不删文件，但必须同步改，否则 CI / 脚本断
+
+| 文件 | 行号 | 动作 |
+|---|---|---|
+| `.github/workflows/m1-desktop-smoke.yml` | 28-41 | 删除 `setup-go`、GTK/WebKit 安装、`go build ./...`、Go 聚焦测试；改成 `pnpm typecheck` + 一个聚焦测试文件（如 `main/video/environment.test.ts`） |
+| `.github/workflows/octop-desktop.yml` | 271-283, 337-390 | 删除 `setup-go`、Wails CLI 安装、`wails3 task package*` 四步、Wails zip 上传；保留 457-493 的 Electron job。NSIS 安装步骤随 D5 改 portable 后一并删 |
+| `desktop/package-release.sh` | 55-61, 115-119 | 删 Go/wails3 检查与 `wails3 task package`，改走 Electron `pnpm package` |
+| `desktop/package-dev.sh` | 10-25, 74-75 | 同上，改走 `pnpm dev` |
+| `desktop/package-dev-remote.sh` | 41-49, 126-131 | 同上 |
+| `desktop/package-dev-remote.ps1` | 54-59, 117 | 同上 |
+| `desktop/start-desktop.bat` | 10, 13-16 | 改为启动 Electron 壳，不再 `wails3 dev` |
+| `build-exe.ps1` | 8, 201-243 | 随 D5 从 NSIS 改为 portable 路线；`installer.nsh` 依赖同步移除 |
+| `AGENTS.md` | 49 | 本地验证表 `go build ./...` → `pnpm typecheck` + 聚焦测试 |
+| `desktop/README.md` | Wails build 章节（约 58, 76, 84, 93, 104-113, 121, 167-168, 195, 225） | 改成 Electron 构建说明 |
+| `desktop/src/.gitignore`、`/.gitignore` | 前者 1-4, 8-14；后者 6-9 | 清掉 `bin/`、`.task/`、`*.syso`、`bundled/portable.zip`、`version_defines.nsh`、`desktop/wails-*.err` 等 Wails 产物规则 |
+
+### D5 · 打包配置修正（W2 内，但属于「改」不是「删」）
+
+| 文件 | 现状 | 改成 |
+|---|---|---|
+| `desktop/src/electron-builder.config.ts:82` | `win.target: ["nsis"]` | `["portable"]`（满足 ADR §2.5 S5） |
+| `desktop/src/electron-builder.config.ts:45` | `files: ["out/**/*", "package.json"]` | 显式加入 `"!video-runtime/**"`（ADR §3.3 / §5.3 第 6 步） |
+| `desktop/src/electron-builder.config.ts:84-95` | `nsis` 配置块 + `installer.nsh` | portable 路线下删除；保留 linux 的 after-install/remove 脚本 |
+| `desktop/src/electron-builder.remote.config.ts:46` | 已是 `["portable","dir"]` | 不动 |
+
+---
+
+## 2. 明确不碰（这次「只动 W2」）
+
+- `src/octop/infra/db/migrations/**`：ADR §3.3 明确 W2 不改迁移编号。
+- `desktop/portable/**` 的 shell / Python 脚本：CI 与发布链仍引用（`.github/workflows/octop-desktop.yml:226,586`、`desktop/package-release.sh:89`、`Makefile:25,38`）。
+- `dashboard/src/utils/desktopExternalLinks.ts`、`desktopChrome.ts` 里的 `_wails` 回退：活跃引用但不参与桌面构建，删 Go 后自动失效，不报错。
+- `docs/adr/004-electron-shell-adoption.md` 及其他历史文档中的 Wails 字样：是 W2 的决策依据，不是可删代码。
+- Electron 的 `main/`、`preload/`、`renderer/`、`shared/`、`resources/`。
+
+---
+
+## 3. 聚焦验证（本地 smoke，不跑全量）
+
+按顺序执行，每一步失败就停：
+
+```bash
+# 1) 工作树与删除范围
+cd C:/Octop-electron
+git status --short --branch
+git diff --stat
+
+# 2) Go 壳已清空
+git ls-tree -r --name-only HEAD -- desktop/src | grep '\.go$'    # 期望无输出
+
+# 3) 活跃调用点已清空
+git grep -n -E 'wails3|go build|go test' HEAD -- \
+  .github/workflows/m1-desktop-smoke.yml \
+  .github/workflows/octop-desktop.yml \
+  desktop/package-release.sh desktop/package-dev.sh \
+  desktop/package-dev-remote.sh desktop/package-dev-remote.ps1 \
+  desktop/start-desktop.bat build-exe.ps1                       # 期望无输出
+
+# 4) Electron 独立构建
+cd desktop/src
+pnpm typecheck
+pnpm build                       # 期望产出 out/main/index.js、out/preload/index.js、out/renderer/index.html
+
+# 5) 改动相关的一个测试文件（不要跑全量）
+node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs \
+  --test main/video/environment.test.ts
+```
+
+CI 侧验收（不本地跑）：绿色包解压后不含 `video-runtime/`，体积 < 100MB；PRD §4.1 S1–S6 逐条通过。
+
+---
+
+## 4. 一句话执行顺序
+
+**先过 G1–G5 → 再删 D1/D2/D3 → 同步改 D4/D5 → 跑第 3 节验证 → 推送。**
+任何闸门没过就只做闸门工作，不要先删 Go。
