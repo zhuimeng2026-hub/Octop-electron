@@ -42,7 +42,10 @@ def _construct_unique_mapping(
                 f"重复键 {key!r}（行 {key_node.start_mark.line + 1}，"
                 f"先出现的在行 {mapping[key][1]}）"
             )
-        mapping[key] = (loader.construct_object(value_node, deep=deep), key_node.start_mark.line + 1)
+        mapping[key] = (
+            loader.construct_object(value_node, deep=deep),
+            key_node.start_mark.line + 1,
+        )
     return {k: v[0] for k, v in mapping.items()}
 
 
