@@ -165,10 +165,21 @@ artifacts = [
 ]
 
 [tool.uv]
-# 公网源，保证 CI（GitHub Actions 无 UV_INDEX_URL 覆盖，直接用 uv.lock 里
-# 钉住的 registry）能拉到包。内网源 192.168.20.173:4874 只在本机可用，
-# 需开发者自行用用户级 uv.toml（%APPDATA%\uv\uv.toml）覆盖 index-url。
-index-url = "https://mirrors.tencentyun.com/pypi/simple"
+# 索引源不在这里写死，由环境变量 UV_INDEX_URL 决定，各环境各取所需：
+#   本地开发   http://192.168.20.173:4874/simple/        （机房内网镜像）
+#   生产(CVM)  https://mirrors.tencentyun.com/pypi/simple （腾讯云内网源）
+#   CI / 公网  不设该变量，走 uv 默认的 PyPI
+#
+# 为什么不能写死：uv 的配置优先级是 CLI > 环境变量 > 项目级 > 用户级 > 系统级，
+# 项目级 index-url 会压过用户级 ~/.config/uv/uv.toml。本地开发机想换内网镜像却
+# 改不动，就只能去改仓库里的这个文件；改完 uv 会按新索引重解析并把 uv.lock 里的
+# registry 全部改写成内网 URL，和其他环境的 lock 互相冲突。
+#
+# uv.lock 记的是**解析时用的那个索引的 URL**，所以 lock 只能有一份规范形态
+# （仓库里这份用公网 PyPI，CI 与生产都能直接用）；本地换源装包请走
+# `scripts/sync-deps.sh`，它装完会把 lock 还原成规范形态。
+# 生产安装不走这条路——scripts/install.sh 用 `uv pip install` 装已构建的 wheel，
+# 选源逻辑在脚本自己的镜像列表里，与 uv.lock 无关。
 
 [tool.ruff]
 line-length = 100

@@ -1,0 +1,158 @@
+﻿<#
+.SYNOPSIS
+    调试热加载启动器：Electron 直跑源码，Dashboard 走 Vite HMR（参数已固化）
+
+.DESCRIPTION
+    重要约束：壳代码写死了 `app.isPackaged ? null : readDashboardDev(...)`，
+    热加载（Vite HMR）只在【未打包】的 Electron 里生效。因此这个脚本启动的是
+    node_modules 里的 electron.exe + desktop/src 源码目录，不是打出来的 exe。
+    改 dashboard 源码 → 浏览器即时热更新；无需 npm run build / 重新打包。
+
+    已固化的环境变量：
+      OCTOP_HOME               = <repo>\.octop
+      OCTOP_PORTABLE_DIR       = <repo>\.octop\portable （完整绿色 runtime，已验证可 import octop）
+      OCTOP_DASHBOARD_DEV      = 1
+      OCTOP_DASHBOARD_SOURCE   = <repo>\dashboard （Vite 从这里读源码）
+      OCTOP_DASHBOARD_DEV_PORT = 5173
+      ELECTRON_RUN_AS_NODE     = 清除（否则 Electron 退化成 node）
+
+    用法（仓库根目录）：
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\dev-hot.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\dev-hot.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\dev-hot.ps1 -SyncBackend -RebuildShell
+      或直接双击 dev-hot.cmd
+
+    可选：
+      -SyncBackend   改了 src/octop 下的 Python 后，先同步到绿色运行时包
+      -RebuildShell  改了 desktop/src/main 等壳代码后，先重新 electron-vite build
+      -Port 5174     换 Vite 端口
+#>
+[CmdletBinding()]
+param(
+    [int]$Port = 5173,
+    [switch]$SyncBackend,
+    [switch]$RebuildShell,
+    [switch]$Check
+)
+
+$ErrorActionPreference = "Stop"
+$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+
+function Info([string]$m) {
+    Write-Host "[dev-hot] " -ForegroundColor Cyan -NoNewline
+    Write-Host $m
+}
+function Good([string]$m) {
+    Write-Host "[dev-hot] " -ForegroundColor Green -NoNewline
+    Write-Host $m
+}
+function Fail([string]$m) {
+    Write-Host "[dev-hot] ERROR: $m" -ForegroundColor Red
+    exit 1
+}
+
+# ---------------------------------------------------------------- 0. 路径
+$shellDir       = Join-Path $repo "desktop\src"
+$dashboardSrc   = Join-Path $repo "dashboard"
+$octopHome      = Join-Path $repo ".octop"
+$portableDir    = Join-Path $octopHome "portable"
+$backendSrc     = Join-Path $repo "src\octop"
+$backendDst     = Join-Path $portableDir "packages\octop"
+$electronExe    = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
+$eviteJs        = Join-Path $shellDir "node_modules\electron-vite\bin\electron-vite.js"
+$viteJs         = Join-Path $dashboardSrc "node_modules\vite\bin\vite.js"
+$shellOut       = Join-Path $shellDir "out\main\index.js"
+
+# ---------------------------------------------------------------- 1. Node（仅重建壳/启动 Vite 需要）
+function Get-NodeVersion([string]$path) {
+    try {
+        $out = @(& $path --version 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $out.Count -eq 0) { return $null }
+        $v = ($out[0] -replace '^v', '').Trim()
+        if ($v -notmatch '^\d+\.\d+\.\d+') { return $null }
+        return $v
+    }
+    catch { return $null }
+}
+
+$node = $null
+$nodeVer = $null
+$candidates = @()
+try {
+    $cmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
+    if ($cmd) { $candidates += $cmd.Source }
+}
+catch { }
+$wbNodes = @(Get-ChildItem "C:\Users\huawei\.workbuddy\binaries\node\versions\*\node.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)
+foreach ($n in $wbNodes) { $candidates += $n.FullName }
+$candidates += (Join-Path $repo ".venv\Lib\site-packages\playwright\driver\node.exe")
+foreach ($c in $candidates) {
+    if (-not (Test-Path -LiteralPath $c)) { continue }
+    $v = Get-NodeVersion $c
+    if ($null -ne $v) { $node = $c; $nodeVer = $v; break }
+}
+if (-not $node) { Fail "找不到 Node.js（Vite 热加载需要）。请先装 Node 22+。" }
+
+# ---------------------------------------------------------------- 2. 前置检查
+$checks = @(
+    @{ p = $electronExe;                                              l = "Electron 二进制" },
+    @{ p = $viteJs;                                                   l = "Vite（dashboard/node_modules）" },
+    @{ p = (Join-Path $portableDir "runtime\python.exe");             l = "绿色 Python runtime" },
+    @{ p = (Join-Path $portableDir "packages\octop\__init__.py");      l = "绿色 octop 包" },
+    @{ p = (Join-Path $dashboardSrc "index.html");                    l = "Dashboard 源码入口" },
+    @{ p = (Join-Path $shellDir "package.json");                      l = "Electron 壳源码" }
+)
+if ($RebuildShell) { $checks += @{ p = $eviteJs; l = "electron-vite（重建壳需要）" } }
+if (-not $RebuildShell) { $checks += @{ p = $shellOut; l = "Electron 壳 out/ 产物" } }
+
+$bad = $false
+foreach ($c in $checks) {
+    $ok = Test-Path -LiteralPath $c.p
+    Write-Host ("  [{0}] {1}" -f $(if ($ok) { "OK" } else { "--" }), $c.l)
+    if (-not $ok) { $bad = $true }
+}
+if ($bad) { Fail "缺少前置文件。先跑 setup-local-deps.ps1 与 npm ci。" }
+Info "node = $node (v$nodeVer)，Vite 端口 = $Port"
+
+if ($Check) {
+    Good "check-only 通过：热加载环境齐全，未启动。"
+    exit 0
+}
+
+# ---------------------------------------------------------------- 3. 可选：同步后端源码
+if ($SyncBackend) {
+    Info "同步后端源码 $backendSrc -> $backendDst"
+    & robocopy.exe $backendSrc $backendDst /MIR /XD __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
+    $rc = $LASTEXITCODE
+    if ($rc -ge 8) { Fail "robocopy 后端同步失败（exit $rc）" }
+    Good "后端源码已同步（robocopy exit $rc）"
+}
+
+# ---------------------------------------------------------------- 4. 可选：重建壳
+if ($RebuildShell) {
+    Info "重建 Electron 壳（electron-vite build）"
+    Push-Location $shellDir
+    try { & $node $eviteJs build; $rc = $LASTEXITCODE }
+    finally { Pop-Location }
+    if ($rc -ne 0) { Fail "electron-vite build 失败（exit $rc）" }
+    Good "壳已重建"
+}
+
+# ---------------------------------------------------------------- 5. 固化环境变量并启动
+$env:OCTOP_HOME                  = $octopHome
+$env:OCTOP_PORTABLE_DIR          = $portableDir
+$env:OCTOP_DASHBOARD_DIR         = (Join-Path $repo "src\octop\dashboard")
+$env:OCTOP_DASHBOARD_DEV         = "1"
+$env:OCTOP_DASHBOARD_SOURCE      = $dashboardSrc
+$env:OCTOP_DASHBOARD_DEV_PORT    = [string]$Port
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+
+Info "启动热加载调试壳（未打包模式，Dashboard 走 Vite HMR）"
+Info "  Vite    : http://127.0.0.1:$Port"
+Info "  runtime : $portableDir"
+Info "  home    : $octopHome"
+Info "  关掉窗口即退出；改 dashboard 源码后浏览器自动热更新"
+& $electronExe $shellDir
+$rc = $LASTEXITCODE
+if ($rc -ne 0) { Write-Host "[dev-hot] Electron 退出码 $rc" -ForegroundColor Yellow }
+exit $rc

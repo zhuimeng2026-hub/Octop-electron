@@ -55,6 +55,40 @@ export interface WindowChromeTheme {
   scheme?: "system" | "light" | "dark";
 }
 
+/** Status shared by the video environment page and the wizard panel. */
+export interface VideoEnvironmentStatus {
+  state: "unknown" | "checking" | "installing" | "needs_setup" | "verifying" | "ready" | "failed";
+  stage: "components" | "browser" | "render_test" | null;
+  progress: number | null;
+  errorCode?: string;
+  checkedAt?: number;
+  requiresInstall?: boolean;
+  outputBatchSupported?: boolean;
+}
+
+/** Immutable bridge metadata the page reads synchronously at boot. */
+export interface VideoBridgeInfo {
+  version: 1;
+  environmentVersion: 1;
+  outputBatchVersion: 1;
+  minimalMode: boolean;
+  environmentInstallerURL: string;
+}
+
+export type VideoBridgeAction =
+  | "start"
+  | "start_variants"
+  | "list"
+  | "get"
+  | "cancel"
+  | "retry"
+  | "save"
+  | "save_batch"
+  | "environment_check"
+  | "environment_verify"
+  | "environment_install"
+  | "environment_status";
+
 export const IPC_CHANNELS = {
   getPlatformInfo: "octop:get-platform-info",
   openDirectoryPicker: "octop:open-directory-picker",
@@ -79,4 +113,6 @@ export const IPC_CHANNELS = {
   sessionRegister: "octop:session:register",
   sessionRenew: "octop:session:renew",
   sessionRevoke: "octop:session:revoke",
+  videoBridgeInfo: "octop:video-bridge:info",
+  videoRequest: "octop:video-bridge:request",
 } as const;

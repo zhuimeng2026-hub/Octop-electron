@@ -35,7 +35,12 @@ describe("sidebarNavLayout", () => {
     expect(sectionsFromLayout(sections, null)).toBe(sections);
     const editor = editorFromCatalog(sections, null);
     // 专家 / 自动化 / Token 统计 已按产品要求从导航中移除
-    expect(editor.ungrouped).toEqual(["chat", "product-library"]);
+    // local-library 加入顶部导航后同样处于未分组区（远端 1.5.2 merge 时漏改期望）
+    expect(editor.ungrouped).toEqual([
+      "chat",
+      "product-library",
+      "local-library",
+    ]);
     expect(editor.groups.map((group) => group.id)).toEqual([
       "video",
       "settings",

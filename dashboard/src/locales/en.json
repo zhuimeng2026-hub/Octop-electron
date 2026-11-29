@@ -9065,7 +9065,11 @@
     "archived": "Archived: {{products}} product(s), {{assets}} item(s)",
     "archiveFailed": "Archive failed, please retry",
     "products": "Local products ({{count}})",
-    "inbox": "Unarchived ({{count}})"
+    "inbox": "Unarchived ({{count}})",
+    "importImages": "Select local images",
+    "browserTitle": "Pick images from this machine, classify them with remote AI",
+    "browserDesc": "Images are uploaded from this machine only for the vision call; the result comes back here and the server keeps no copy.",
+    "emptyBrowser": "No material yet. Pick images from this machine to classify them."
   },
   "localVideoWizard": {
     "title": "Create a video",
@@ -9190,7 +9194,11 @@
       "rendering": "Rendering",
       "completed": "Completed",
       "failed": "Failed"
-    }
+    },
+    "browserTitle": "Pick images from this machine, then build a storyboard",
+    "browserDesc": "Images are uploaded briefly for recognition only; the server does not store them. Rendering requires the desktop client.",
+    "browserRenderTitle": "Local rendering needs the desktop client",
+    "browserRenderDesc": "This browser can pick images, classify them and build a storyboard. Open the local rendering wizard in the desktop client to produce the MP4; your materials and storyboard stay in this session."
   },
   "git": {
     "title": "Git",

@@ -167,6 +167,10 @@ def relock(repo: Path, uv: str) -> bool:
         subprocess.run(["git", "-C", str(repo), "checkout", "--theirs", "--", "uv.lock"], check=False)
         subprocess.run(["git", "-C", str(repo), "add", "--", "uv.lock"], check=False)
     env = os.environ.copy()
+    # 重解出来的 lock 必须用**规范索引**（公网 PyPI），不能用本机内网镜像：
+    # lock 里记的是解析时用的索引 URL，用了内网源就会把整份 lock 改写成内网地址，
+    # 提交后与其他环境互相冲突。各环境的索引源由 UV_INDEX_URL 决定，见
+    # pyproject.toml [tool.uv] 的注释。
     env.setdefault("UV_INDEX_URL", "https://pypi.org/simple")
     env.setdefault("UV_CACHE_DIR", "/opt/octop-port/.uvcache")
     log("重新生成锁文件（uv lock）…")

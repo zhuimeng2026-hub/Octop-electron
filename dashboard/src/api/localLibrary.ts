@@ -7,7 +7,7 @@
  * back to the hosted product-library API and behaviour is unchanged.
  */
 
-import { getAuthToken, request } from "./request";
+import { getAuthToken, request, requestUpload } from "./request";
 import type {
   DesktopVideoTargetRequest,
   DesktopVideoOutput,
@@ -91,6 +91,91 @@ export function isLocalLibraryAvailable(): boolean {
     typeof window !== "undefined" &&
     typeof window.octopDesktopLibrary?.request === "function"
   );
+}
+
+/**
+ * Browser / remote-shell mode keeps the picked image metadata in the tab
+ * session so the material library and the video wizard share one set of
+ * "local" assets. Bytes never leave this machine except for the stateless
+ * recognition call; the object URLs are only valid for the current document.
+ */
+const BROWSER_LIBRARY_KEY = "octop.browser-local-library";
+
+export interface BrowserLibrarySnapshot {
+  assets: LocalAsset[];
+  previews: Record<string, string>;
+}
+
+export function readBrowserLibrary(): BrowserLibrarySnapshot {
+  try {
+    const raw = window.sessionStorage.getItem(BROWSER_LIBRARY_KEY);
+    if (!raw) return { assets: [], previews: {} };
+    const parsed = JSON.parse(raw) as BrowserLibrarySnapshot;
+    return {
+      assets: Array.isArray(parsed.assets) ? parsed.assets : [],
+      previews: parsed.previews ?? {},
+    };
+  } catch {
+    return { assets: [], previews: {} };
+  }
+}
+
+export function writeBrowserLibrary(snapshot: BrowserLibrarySnapshot): void {
+  try {
+    window.sessionStorage.setItem(BROWSER_LIBRARY_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Session storage is best effort; the current page still holds the assets.
+  }
+}
+
+/** Group browser-recognised assets into pseudo-products for the wizard. */
+export function browserProducts(assets: LocalAsset[]): LocalProduct[] {
+  const groups = new Map<string, LocalAsset[]>();
+  assets.forEach((asset) => {
+    const key =
+      asset.group || asset.category || asset.productId || "";
+    if (!key) return;
+    const members = groups.get(key) ?? [];
+    members.push(asset);
+    groups.set(key, members);
+  });
+  return Array.from(groups, ([name, members]) => ({
+    id: `browser-product:${name}`,
+    name,
+    category: members[0]?.category,
+    assetCount: members.length,
+  }));
+}
+
+export interface RecognizedUpload {
+  path: string;
+  media_type: string;
+  sha256: string;
+  bytes: number;
+  group?: string;
+  category?: string;
+  description?: string;
+  tags?: string[];
+  confidence?: number;
+  group_source?: string;
+  error?: string;
+  reused?: boolean;
+  duplicate?: boolean;
+}
+
+/**
+ * Recognise images picked from this machine without a desktop bridge. The
+ * bytes are uploaded for the vision call only — the server writes no files
+ * and creates no product/asset rows, so the library stays on this machine.
+ */
+export function recognizeFiles(files: File[]): Promise<{
+  items: RecognizedUpload[];
+  model: string;
+  mode: string;
+}> {
+  const body = new FormData();
+  files.forEach((file) => body.append("files", file, file.name));
+  return requestUpload("/product-library/recognize", body);
 }
 
 async function call<T>(

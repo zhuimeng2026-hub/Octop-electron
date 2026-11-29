@@ -172,7 +172,6 @@ export function userCan(
   return (user.permissions ?? []).includes(key);
 }
 
-/** Backend paid-tier marker, shared with the bundled narration presets. */
 export const PAID_TIER_PERMISSION = "voice_tts_premium";
 
 /**

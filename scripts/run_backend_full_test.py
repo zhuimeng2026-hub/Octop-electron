@@ -1036,19 +1036,31 @@ def main(argv: list[str] | None = None) -> int:
     attempts: list[ModelAttempt] = []
 
     try:
-        token = retry(lambda: mint_admin_token(TOKEN_TTL_S), what="签发 admin token")
-        api = Api(BASE_URL, token)
-        preflight(api)
-        retry(
-            lambda: ensure_provider_models(api, [MODEL_ID, FALLBACK_MODEL_ID]),
-            what="登记模型",
-        )
-        agent_id = retry(lambda: ensure_agent(api), what="准备 agent")
-        cron_id = retry(lambda: ensure_cron(api, agent_id), what="准备 cron job")
-        log(f"agent={agent_id} cron={cron_id}")
-        if args.setup_only:
-            log("--setup-only：准备完成，不跑测试")
-            return 0
+        # 线上实例与子代理准备是**分析阶段**的前置条件，不是跑 pytest 的前置条件。
+        # --no-analysis（只跑测试）时跳过整段：被换过壳的仓库（如 Octop-electron）
+        # 线上实例不可达，但套件本身照样能跑、结论照样有效。
+        api: Api | None = None
+        agent_id = cron_id = ""
+        if not args.no_analysis:
+            token = retry(lambda: mint_admin_token(TOKEN_TTL_S), what="签发 admin token")
+            api = Api(BASE_URL, token)
+            preflight(api)
+            retry(
+                lambda: ensure_provider_models(api, [MODEL_ID, FALLBACK_MODEL_ID]),
+                what="登记模型",
+            )
+            agent_id = retry(lambda: ensure_agent(api), what="准备 agent")
+            cron_id = retry(lambda: ensure_cron(api, agent_id), what="准备 cron job")
+            log(f"agent={agent_id} cron={cron_id}")
+            if args.setup_only:
+                log("--setup-only：准备完成，不跑测试")
+                return 0
+        else:
+            log("--no-analysis：跳过线上实例与子代理准备，只跑 pytest")
+            if not REPO_DIR.is_dir():
+                raise Fatal(f"仓库目录不存在：{REPO_DIR}")
+            if not Path(PYTHON_BIN).exists():
+                raise Fatal(f"解释器不存在：{PYTHON_BIN}")
 
         # ── 跑测试：不可跳过的异常重试，累计 3 次后终止 ──
         run: TestRun | None = None
@@ -1089,6 +1101,7 @@ def main(argv: list[str] | None = None) -> int:
 
         # ── 子代理分析结果（主模型撞 429 就切备用模型） ──
         if not args.no_analysis:
+            assert api is not None  # noqa: S101 — 上一段已保证
             try:
                 analysis, attempts = analyze_with_failover(api, agent_id, cron_id, run)
             finally:

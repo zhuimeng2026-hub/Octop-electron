@@ -158,3 +158,13 @@ docs/cnb-branch-analysis/
 # 飞书通俗版：面板「生成飞书版」的构建产物，下次重新生成就被覆盖，不入库
 docs/*.飞书版.md
 docs/*.飞书版.meta.json
+
+# Local runtime data / build scratch (Octop-electron workspace)
+.octop/
+.tmp-pytest/
+.tmp-pnpm-fallback.ps1
+desktop/src/release-remote/
+
+# Local electron build scratch
+desktop/src/.dev-runtime/
+desktop/src/resources/portable/

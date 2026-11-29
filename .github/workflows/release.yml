@@ -1,11 +1,12 @@
 name: Release
 
-# 版本标签 v* → 测包、发 PyPI、建 GitHub Release，再级联：
+# 版本标签 v* → 测包、校验分发包、建 GitHub Release，再级联：
 #   - Sync Main Into Develop
 #   - Build Octop FPK（复用本 Release 的 wheel；等待 docker-publish 的多架构 GHCR 镜像）
 #
 # 与 docker-publish.yml / octop-desktop.yml 并行（由 Auto Tag 同时 dispatch，
-# 或人工 push v* tag 同时触发）。wheel / sdist 只发 PyPI 和 GitHub Release。
+# 或人工 push v* tag 同时触发）。wheel / sdist 只发 GitHub Release（不发 PyPI，
+# 理由见 publish job 的注释）。
 # 桌面安装包与 FnOS FPK 挂到同一 GitHub Release 后，再上传到同一个 COS 版本目录。
 
 on:
@@ -64,10 +65,9 @@ jobs:
           path: dist/
 
   publish:
-    name: Publish to PyPI
+    name: PyPI publish guard
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi
     steps:
       - name: Download distributions
         uses: actions/download-artifact@v8
@@ -75,10 +75,16 @@ jobs:
           name: dist
           path: dist/
 
-      - name: Publish package
-        uses: pypa/gh-action-pypi-publish@release/v1
-        with:
-          password: ${{ secrets.PYPI_API_TOKEN }}
+      # 本仓是 TencentCloud/octop 的二开分支，`pyproject.toml` 里的包名仍是上游的
+      # `octop`。PyPI 上的 `octop` 属于上游（已有 70 个版本），本仓没有该项目的发布
+      # 权限，用 `PYPI_API_TOKEN` 推 `octop` 会被 400/403 拒掉——这个上传步骤从上线
+      # 起就不可能成功，所以只保留依赖链和校验。若将来改成独立包名（或拿到上游授权
+      # 成为 collaborator）并确需发 PyPI，把条件改成 `${{ vars.PUBLISH_TO_PYPI == 'true' }}`
+      # 并恢复上传步骤。
+      - name: Verify distributions
+        run: |
+          ls -l dist/
+          test -n "$(ls dist/*.whl dist/*.tar.gz 2>/dev/null)"
 
   github-release:
     name: Create GitHub Release
