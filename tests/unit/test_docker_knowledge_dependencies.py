@@ -115,3 +115,25 @@ def test_images_bake_desktop_without_starting_or_downloading_laya() -> None:
         text = (repo / rel).read_text(encoding="utf-8")
         assert "bake-desktop.sh" in text
         assert "playwright install" not in text
+
+
+def test_images_copy_remotion_for_wheel_force_include() -> None:
+    """Both Dockerfiles must ship remotion/ into the build context.
+
+    pyproject.toml force-includes remotion/* into the wheel, so hatchling
+    raises ``FileNotFoundError: Forced include not found`` when the tree is
+    missing. The COPY has to land before the layer that installs the project.
+    """
+    repo = Path(__file__).resolve().parents[2]
+    wheel_spec = (repo / "pyproject.toml").read_text(encoding="utf-8")
+    assert "[tool.hatch.build.targets.wheel.force-include]" in wheel_spec
+    assert "remotion/launch.mjs" in wheel_spec
+    for rel in ("deploy/docker/Dockerfile", "fnos/docker/Dockerfile"):
+        text = (repo / rel).read_text(encoding="utf-8")
+        assert "COPY remotion/ ./remotion/" in text
+        install_idxes = []
+        for needle in ("uv sync ", "uv pip install "):
+            if needle in text:
+                install_idxes.append(text.index(needle))
+        assert install_idxes, "no project-install command found"
+        assert text.index("COPY remotion/ ./remotion/") < min(install_idxes)
