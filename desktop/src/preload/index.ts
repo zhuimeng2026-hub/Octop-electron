@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
   type ClientSettings,
+  type ExternalAppConfig,
+  type ExternalAppEntry,
+  type ExternalAppInvokeResult,
+  type ExternalAppTool,
+  type ExternalAppValidation,
   type IssuedSession,
   type PlatformInfo,
   type UpdateCheckResult,
@@ -116,6 +121,38 @@ const bridge = {
   },
   installUpdate(): Promise<void> {
     return ipcRenderer.invoke(IPC_CHANNELS.installUpdate);
+  },
+  /**
+   * Configured external applications (CLI / MCP).
+   *
+   * The renderer edits a config list; the shell resolves the paths, validates
+   * them and runs the entry. No path or command is executed from the
+   * renderer side.
+   */
+  externalApps: {
+    list(): Promise<ExternalAppEntry[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsList);
+    },
+    save(entry: ExternalAppConfig): Promise<ExternalAppEntry[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsSave, entry);
+    },
+    remove(id: string): Promise<ExternalAppEntry[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsDelete, id);
+    },
+    /** Check a directory the user picked, before it is saved. */
+    validate(path: string): Promise<ExternalAppValidation> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsValidate, path);
+    },
+    invoke(
+      id: string,
+      options?: { tool?: string; payload?: Record<string, unknown> },
+    ): Promise<ExternalAppInvokeResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsInvoke, id, options ?? {});
+    },
+    /** Tools exposed by an MCP-backed entry. */
+    tools(id: string): Promise<ExternalAppTool[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
+    },
   },
   /**
    * Device session (§7 accounts). The renderer can ask for a JWT, but the

@@ -22,6 +22,8 @@ import { pathToFileURL } from "node:url";
 import {
   IPC_CHANNELS,
   type ClientSettings,
+  type ExternalAppConfig,
+  type ExternalAppEntry,
   type IssuedSession,
   type PlatformInfo,
   type UpdateCheckResult,
@@ -32,6 +34,10 @@ import { DeviceCredentialStore } from "./session/device-credential";
 import { DeviceSessionClient } from "./session/device-session";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
+import { ExternalAppManager } from "./external-apps/manager";
+import { newExternalAppId } from "./external-apps/ids";
+import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
+import { validatePath } from "./external-apps/validate";
 import { readLoginShellEnv, resolveOctopHome } from "./supervisor/shell-env";
 import { reserveRandomPort } from "./supervisor/random-port";
 import {
@@ -134,6 +140,9 @@ interface PortableManifestFile {
 
 let supervisor: SidecarSupervisor | null = null;
 let settingsStore: ClientSettingsStore;
+// Configured external applications (CLI / MCP). Built during boot, once the
+// user-data directory is known.
+let externalApps: ExternalAppManager;
 // §7 accounts: renews the Dashboard session without a password. Registered by
 // the renderer once it holds a JWT; used whenever that JWT has expired.
 let deviceSession: DeviceSessionClient | null = null;
@@ -420,12 +429,149 @@ async function runShellUpdate(
   }
 }
 
+/**
+ * External applications (CLI / MCP) configured by the user.
+ *
+ * The renderer never names a path of its own: it edits a config list and the
+ * shell resolves, validates and runs the entry. Failures come back as a
+ * stable error code so the sidebar can show a readable message.
+ */
+function registerExternalAppsIpc(): void {
+  ipcMain.handle(IPC_CHANNELS.externalAppsList, () => externalApps.list());
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsSave,
+    (_event, entry: unknown): ExternalAppEntry[] => {
+      const parsed = parseExternalAppEntry(entry);
+      if (!parsed) {
+        throw new Error("INVALID_CONFIG");
+      }
+      return externalApps.save(parsed);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsDelete,
+    (_event, id: unknown): ExternalAppEntry[] => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      return externalApps.remove(id);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsValidate,
+    (_event, path: unknown) => {
+      if (typeof path !== "string") {
+        throw new Error("INVALID_CONFIG");
+      }
+      return validatePath(path);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsInvoke,
+    async (_event, id: unknown, args: unknown) => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      const options = args && typeof args === "object"
+        ? (args as { tool?: unknown; payload?: unknown })
+        : {};
+      return externalApps.invoke(id, {
+        tool: typeof options.tool === "string" ? options.tool : undefined,
+        payload:
+          options.payload && typeof options.payload === "object"
+            ? (options.payload as Record<string, unknown>)
+            : {},
+      });
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsTools,
+    async (_event, id: unknown) => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      return externalApps.listTools(id);
+    },
+  );
+}
+
+/**
+ * Accept an entry from the renderer.
+ *
+ * A missing id means "create a new entry", so the shell assigns one. Every
+ * other field is validated here — the renderer may not smuggle an arbitrary
+ * shape into the store.
+ */
+function parseExternalAppEntry(raw: unknown): ExternalAppConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const entry = raw as Record<string, unknown>;
+
+  const id = typeof entry.id === "string" && entry.id.trim()
+    ? entry.id.trim()
+    : newExternalAppId();
+  const name = typeof entry.name === "string" ? entry.name.trim() : "";
+  if (!name) return null;
+
+  const kind = entry.kind === "mcp" ? "mcp" : entry.kind === "cli" ? "cli" : null;
+  if (!kind) return null;
+
+  const path = typeof entry.path === "string" ? entry.path.trim() : "";
+  if (!path) return null;
+
+  const command = typeof entry.command === "string" ? entry.command.trim() : "";
+  if (!command) return null;
+
+  const args = Array.isArray(entry.args)
+    ? entry.args.filter((arg): arg is string => typeof arg === "string")
+    : [];
+
+  const cwd = typeof entry.cwd === "string" ? entry.cwd.trim() : "";
+  const description =
+    typeof entry.description === "string" ? entry.description.trim() : "";
+
+  return {
+    id,
+    name,
+    kind,
+    path,
+    command,
+    args,
+    cwd: cwd || null,
+    description: description || null,
+    enabled: entry.enabled !== false,
+  };
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.getPlatformInfo, (): PlatformInfo => ({
     platform: process.platform as PlatformInfo["platform"],
     arch: process.arch,
     isDesktop: true,
   }));
+
+  // Folder chooser used by the external-application configuration. The
+  // contract and the preload already expose this channel; the handler was
+  // missing, so every call used to hang.
+  ipcMain.handle(
+    IPC_CHANNELS.openDirectoryPicker,
+    async (event): Promise<string | null> => {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const options = {
+        title: "选择应用目录",
+        properties: ["openDirectory", "createDirectory"] as ("openDirectory" | "createDirectory")[],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, { ...options })
+        : await dialog.showOpenDialog({ ...options });
+      const picked = result.filePaths[0];
+      return result.canceled || !picked ? null : picked;
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.windowsMenuModel, () => {
     if (!usesCaptionOverlay()) return null;
@@ -1011,6 +1157,16 @@ async function boot(): Promise<void> {
   installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
+  // Configured external applications live in the user-data directory, next to
+  // the other client settings. The manager owns the list and is the only
+  // place that starts an external process.
+  externalApps = new ExternalAppManager({
+    store: new ExternalAppStore(
+      defaultExternalAppsPath(app.getPath("userData")),
+    ),
+    logger: desktopLog(),
+  });
+
   // Restore the video-environment bridge. The old Go shell injected it into
   // the page; the Electron shell must expose the same contract through IPC.
   const runtimeDir = resolveVideoRuntimeDir({
@@ -1137,6 +1293,7 @@ async function boot(): Promise<void> {
 
   registerProtocol(dashboardRoot(portableDir));
   registerIpcHandlers();
+  registerExternalAppsIpc();
 
   // §5.2: the page learns only this relay's ephemeral port, never the sidecar's.
   // A bind failure must not abort the launch — the Dashboard then finds no
