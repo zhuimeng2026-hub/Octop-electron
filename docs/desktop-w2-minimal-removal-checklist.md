@@ -19,7 +19,7 @@
 | G1 视频桥 8 动作 | ✅ 完成 | 提交 `7638bc31`，11 文件 +1960 行，29/29 测试通过，已 push origin/main |
 | G2a 公共类型 + 存储层 | ✅ 完成（本地） | 提交 `6652c61f`，library-types.ts + store.ts，typecheck 0 错，未推 |
 | G2b 渲染桥接 render.ts | 🚀 已推分支待实现 | 分支 `g2/render`（cnb.cool）= `9174116e`，含 `docs/g2-render-task.md` 完整任务说明 |
-| G2c 识别客户端 recognize.ts | ⬜ 本地分支待实现 | 本地分支 `g2/recognize`（基于 6652c61f），未推 |
+| G2c 识别客户端 recognize.ts | ✅ 完成（本地） | 提交 `7bc94331`，recognize.ts + test，7/7 用例通过，全量 265 tests / 0 fail，本地分支 `g2/recognize`，未推 |
 | G2d 接线（契约+preload+IPC+index） | ⬜ 主线待做 | 依赖 G2b/G2c 的导出接口，合并后做 |
 | G3 thin 分片 | ⬜ 未开始 | Python 运行时 thin 分片未迁进 Electron main |
 | G4 SSO / dev 登录 | ⬜ 未开始 | 本地 dev SSO 去留未定；`OCTOP_BIND_HOST` 硬编码待改 |
@@ -40,7 +40,7 @@
 - **开工入口**：分支内 `docs/g2-render-task.md`，含精确接口签名 / Go 参考 / 渲染工艺 / 验收标准
 - 其他机器：`git clone` 后 `git checkout g2/render`，按任务文档实现 `main/library/render.ts` + `render.test.ts`，提交后 push 本分支
 - 合并：主线在 render/recognize 都完成后，按 `g2/render` → `g2/recognize` → G2d 接线 顺序合回 main；接线层依赖两者导出接口，最后做
-- 本地 worktree：`.worktrees/recognize`（分支 g2/recognize）、`.worktrees/render`（分支 g2/render），主线在 `C:/Octop-electron`
+- 本地 worktree：`.worktrees/recognize`（分支 g2/recognize = `7bc94331`，已实现完成、按用户要求未推）、`.worktrees/render`（分支 g2/render = `9174116e`，已推、待其他机器实现），主线在 `C:/Octop-electron`
 - 注意：origin/main 仍是 `7638bc31`，G2 公共基线 `6652c61f` 尚未推 main——合并完成前不要单独推 main，避免半截状态上主干
 
 ---
