@@ -118,7 +118,7 @@
 
 | 文档 | 说明 |
 |---|---|
-| [deployment-pitfalls.md](./deployment-pitfalls.md) | 部署踩坑清单（路径前缀、代理、agent-running 等） |
+| [deployment-pitfalls.md](./deployment-pitfalls.md) | 部署踩坑清单（路径前缀、代理、agent-running、依赖索引源等） |
 | [deployment-boundary.md](./deployment-boundary.md) | 前后端部署边界契约（**唯一权威**：后端环境永不构建前端，`src/octop/dashboard/` 是唯一交接物） |
 | [base-path-deployment.md](./base-path-deployment.md) | 子路径部署（`base_path` / `base_url`） |
 | [windows-deploy-script.md](./windows-deploy-script.md) | Windows 一键部署前端产物（PowerShell） |
