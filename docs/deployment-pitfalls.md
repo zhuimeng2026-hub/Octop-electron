@@ -331,7 +331,6 @@ systemd 默认 5 次：连续重启几次就会彻底放弃启动，unit 卡在 
 ---
 
 ## 11. Windows 上部署：PowerShell 脚本的坑单独成文
-
 在 **Windows 开发机**跑部署会遇到一批只在 Windows 出现的坑（UTF-8 BOM、原生命令 stderr
 被当异常、rsync 源路径冒号、rsync 必须配 MSYS ssh、MSYS ssh 的 HOME 退化、远端命令引号被吃），
 外加两个运维型事故：
@@ -343,6 +342,35 @@ systemd 默认 5 次：连续重启几次就会彻底放弃启动，unit 卡在 
 
 完整清单（含症状/原因/修法、事故复盘、脚本参数与执行流程）见
 **[windows-deploy-script.md](windows-deploy-script.md)**。
+
+---
+
+## 12. 依赖索引源写死在仓库里：uv.lock 被改写成一堆内网 URL
+
+**症状**：本机装完依赖，`git status` 里 `uv.lock` 整片变红，几千行 diff 全是
+`registry = "http://192.168.20.173:4874/simple/"` 和文件 URL 的主机名变化；
+合并别的分支时 lock 反复冲突。
+
+**原因**：uv.lock 记的是**解析时用的那个索引的 URL**。索引一换，uv 就认为 lock
+过期，重新解析并把 lock 里每个包的 `source.registry` 和文件 URL 全部改写。而 uv
+的配置优先级是 CLI > 环境变量 > **项目级** > 用户级 > 系统级——项目级
+`pyproject.toml` 的 `[tool.uv] index-url` 会压过用户级 `~/.config/uv/uv.toml`，
+本地开发机想换内网镜像却改不动，只能去改仓库里那个文件。
+
+**修法**：索引源不进仓库，由环境变量 `UV_INDEX_URL` 决定，各环境各取所需：
+
+| 环境 | `UV_INDEX_URL` |
+|------|----------------|
+| 本地开发 | `http://192.168.20.173:4874/simple/`（机房内网镜像） |
+| 生产（CVM） | `https://mirrors.tencentyun.com/pypi/simple`（腾讯云内网源） |
+| CI / 公网 | 不设，走 uv 默认的 PyPI |
+
+仓库里保留**一份规范形态**的 uv.lock（公网 PyPI），CI 与生产都能直接用。
+本机换源装依赖走 `bash scripts/sync-deps.sh`——它用内网镜像装完会把 lock 还原成
+规范形态；之后日常跑命令用 `uv run --frozen`（或 `--no-sync`），不会再改写 lock。
+
+> 生产安装不走这条路：`scripts/install.sh` 用 `uv pip install` 装已构建的 wheel，
+> 选源逻辑在脚本自己的镜像列表里（腾讯云镜像优先），与 uv.lock 无关。
 
 ---
 

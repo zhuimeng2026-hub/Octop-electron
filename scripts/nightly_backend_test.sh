@@ -171,9 +171,11 @@ fi
 PYTHON="/opt/Octop/.venv/bin/python"
 RUNNER="$WORKTREE/scripts/run_backend_full_test.py"
 
-# 工作树里的依赖：允许重解析（锁文件 URL 写死的 tencentyun 地址在本机 DNS 不通）
-# 重写只发生在**工作树这份** uv.lock 上，仓库里的那份原封不动
-# （工作树是 scratch，nightly 不读它的 git 状态）。
+# 工作树里的依赖：允许重解析（工作树是 scratch，nightly 不读它的 git 状态，
+# 重写只发生在**工作树这份** uv.lock 上，仓库里的那份原封不动）。
+# 索引源由环境变量给：cron 的环境比交互 shell 干净得多，不能指望 ~/.config/uv/uv.toml
+# 或 pyproject 里的默认值——各环境各取所需，见 pyproject.toml [tool.uv] 的注释。
+export UV_INDEX_URL="${UV_INDEX_URL:-http://192.168.20.173:4874/simple/}"
 ( cd "$WORKTREE" && "$UV" sync --python 3.14 ) >/dev/null 2>&1 \
     || die "工作树依赖装不上（$WORKTREE）"
 
