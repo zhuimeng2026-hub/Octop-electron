@@ -127,12 +127,14 @@
 | [cnb-openapi.md](./cnb-openapi.md) | CNB Open API 调用方法与踩坑 |
 | [cnb-branch-analysis.md](./cnb-branch-analysis.md) | CNB 分支情况每日分析机制（每日 01:30 自动出带日期的快照，活文档） |
 | [gitee-release.md](./gitee-release.md) | Gitee 发布通道 |
+| [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
 | [upstream-sync.md](./upstream-sync.md) | 与上游 TencentCloud/Octop 同步的基线、冲突面与固定流程 |
 | [memory-slim.md](./memory-slim.md) | 手动在线整理 `memory.sqlite` |
 | [superagent-remote.md](./superagent-remote.md) | superagent（dsh-superagent）远程 systemd 部署 |
 | [backend-nightly-repair.md](./backend-nightly-repair.md) | 后端 02:10 全量测试的隔离、失败归因、候选修复与报告交接（规范性；唯一运行手册） |
 | [release-1.5.2-verification.md](./release-1.5.2-verification.md) | v1.5.2 发布前的后端全量测试结果与判定依据（一次性验收记录；证据，非需求） |
+| [release-1.5.3-verification.md](./release-1.5.3-verification.md) | v1.5.3 发布前的验证结果与判定依据（一次性验收记录；证据，非需求） |
 
 ## 9. 研发规范与评测
 
