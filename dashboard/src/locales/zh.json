@@ -9065,7 +9065,11 @@
     "archived": "已归档：{{products}} 个产品、{{assets}} 个素材",
     "archiveFailed": "归档失败，请重试",
     "products": "本机产品（{{count}}）",
-    "inbox": "未归档（{{count}}）"
+    "inbox": "未归档（{{count}}）",
+    "importImages": "选择本机图片",
+    "browserTitle": "从本机选择图片，由服务器 AI 分类",
+    "browserDesc": "图片从当前机器临时上传，仅用于视觉识别；识别结果返回本机展示，服务器不保存图片。",
+    "emptyBrowser": "还没有素材，先从本机选择图片上传识别。"
   },
   "localVideoWizard": {
     "title": "制作视频",
@@ -9190,7 +9194,11 @@
       "rendering": "生成中",
       "completed": "已完成",
       "failed": "失败"
-    }
+    },
+    "browserTitle": "从本机选择图片，识别后生成分镜",
+    "browserDesc": "图片从当前机器临时上传，仅用于 AI 识别；服务器不保存图片。成片渲染需在本机桌面客户端进行。",
+    "browserRenderTitle": "本机渲染需要桌面客户端",
+    "browserRenderDesc": "当前浏览器可完成选图、AI 分类与分镜生成。请打开桌面客户端的本机渲染向导生成 MP4；本次会话中的素材与分镜会保留。"
   },
   "git": {
     "title": "Git",

@@ -27,9 +27,13 @@ import { useDesktopVideoJobs } from "../../context/DesktopVideoJobsContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { message } from "../../utils/antdMessage";
 import {
+  browserProducts,
   isLocalLibraryAvailable,
   localLibrary,
+  readBrowserLibrary,
+  recognizeFiles,
   supportsLocalRenderTargets,
+  writeBrowserLibrary,
   planLocal,
   type LocalAsset,
   type LocalPlanResult,
@@ -129,8 +133,15 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     () => (draftKey && !hasEntry ? readDraft(draftKey) : null),
     [draftKey, hasEntry],
   );
-  const [assets, setAssets] = useState<LocalAsset[]>([]);
-  const [products, setProducts] = useState<LocalProduct[]>([]);
+  const available = isLocalLibraryAvailable();
+  const browserMode = !available;
+  const browserSnapshot = browserMode ? readBrowserLibrary() : null;
+  const [assets, setAssets] = useState<LocalAsset[]>(
+    browserSnapshot?.assets ?? [],
+  );
+  const [products, setProducts] = useState<LocalProduct[]>(
+    browserSnapshot ? browserProducts(browserSnapshot.assets) : [],
+  );
   const [productId, setProductId] = useState(
     hasEntry ? entry.productId || "" : draft?.productId || "",
   );
@@ -141,7 +152,9 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     (hasEntry ? entry.assetIds || [] : draft?.assetIds || []).slice(0, 200),
   );
   const [draftId] = useState(() => draft?.draftId || newDraftId());
-  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [previews, setPreviews] = useState<Record<string, string>>(
+    browserSnapshot?.previews ?? {},
+  );
   const [title, setTitle] = useState(draft?.title || "");
   const [format, setFormat] = useState<"portrait" | "landscape" | "square">(
     draft?.format || "portrait",
@@ -185,13 +198,15 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     draft?.batchHistory || [],
   );
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [downloadBusy, setDownloadBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const browserUrlsRef = useRef<string[]>([]);
   const renderSubmitting = useRef(false);
   const submittedTargets = useRef(new Map<string, LocalVideoTarget[]>());
   const pendingTargets = useRef(new Map<string, LocalVideoTarget[]>());
   const [error, setError] = useState("");
   const [environmentError, setEnvironmentError] = useState(false);
-  const available = isLocalLibraryAvailable();
   const environmentReady =
     !desktopVideo.environmentSupported ||
     desktopVideo.environmentStatus.state === "ready";
@@ -200,9 +215,11 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     supportsLocalRenderTargets() &&
     desktopVideo.environmentStatus.outputBatchSupported === true;
   const product = products.find((p) => p.id === productId);
-  const visible = assets.filter((a) =>
-    sourceProductIds.includes(a.productId || ""),
-  );
+  // Browser-mode assets are not archived into products; all of them are
+  // eligible, while the desktop bridge keeps its product-based filtering.
+  const visible = browserMode
+    ? assets
+    : assets.filter((a) => sourceProductIds.includes(a.productId || ""));
   const chosen = assets.filter((a) => selected.includes(a.id));
   const name = (
     title.trim() ||
@@ -256,7 +273,15 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
   }, [job?.id, job?.targets]);
 
   useEffect(() => {
-    if (!available) return;
+    if (browserMode) {
+      const snapshot = readBrowserLibrary();
+      setAssets(snapshot.assets);
+      setProducts(browserProducts(snapshot.assets));
+      setPreviews(snapshot.previews);
+      if (entry.assetIds?.length)
+        setSelected(entry.assetIds.slice(0, 200));
+      return;
+    }
     let alive = true;
     Promise.all([localLibrary.list(), localLibrary.listProducts()])
       .then(([items, prods]) => {
@@ -296,7 +321,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     };
     // Entry state is consumed only on mount; a sidebar round-trip restores the draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [available]);
+  }, [browserMode]);
   useEffect(() => {
     try {
       if (!draftKey) return;
@@ -360,6 +385,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     batchHistory,
   ]);
   useEffect(() => {
+    if (browserMode) return;
     let alive = true;
     visible.forEach((a) => {
       if (a.mediaType.startsWith("image/") && !previews[a.id])
@@ -372,7 +398,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     };
   }, [assets, sourceProductIds, previews]);
   useEffect(() => {
-    if (!job || !activeStates.has(job.state)) return;
+    if (browserMode || !job || !activeStates.has(job.state)) return;
     let alive = true;
     const timer = window.setInterval(() => {
       void localLibrary
@@ -390,7 +416,8 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     };
   }, [job?.id, job?.state, t]);
   useEffect(() => {
-    if (!job || job.state !== "completed" || job.videoUrl) return;
+    if (browserMode || !job || job.state !== "completed" || job.videoUrl)
+      return;
     let alive = true;
     void localLibrary
       .jobStatus(job.id)
@@ -435,6 +462,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
 
   useEffect(() => {
     if (
+      browserMode ||
       step !== 3 ||
       !desktopVideo.environmentSupported ||
       desktopVideo.environmentStatus.state !== "unknown"
@@ -451,6 +479,65 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     desktopVideo.checkEnvironment,
     t,
   ]);
+
+  useEffect(() => {
+    const release = () => {
+      browserUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    };
+    window.addEventListener("pagehide", release);
+    return () => window.removeEventListener("pagehide", release);
+  }, []);
+
+  // Browser / remote-shell mode: the images stay on this machine; only the
+  // recognition call uploads bytes, and the metadata is shared with the local
+  // material library through the tab session.
+  const importImages = async (files: File[]) => {
+    if (!files.length) return;
+    setImporting(true);
+    setError("");
+    try {
+      const result = await recognizeFiles(files);
+      const nextAssets: LocalAsset[] = [];
+      const nextPreviews: Record<string, string> = {};
+      result.items.forEach((item, index) => {
+        const file = files[index];
+        const id = `web-${item.sha256.slice(0, 12)}-${Date.now()}-${index}`;
+        if (file?.type.startsWith("image/")) {
+          const url = URL.createObjectURL(file);
+          browserUrlsRef.current.push(url);
+          nextPreviews[id] = url;
+        }
+        nextAssets.push({
+          id,
+          filename: item.path || file?.name || `image-${index + 1}`,
+          mediaType: item.media_type || file?.type || "image/jpeg",
+          bytes: item.bytes ?? file?.size ?? 0,
+          sha256: item.sha256,
+          group: item.group,
+          category: item.category,
+          description: item.description,
+          tags: item.tags,
+          recognitionError: item.error,
+        });
+      });
+      const combined = [...assets, ...nextAssets];
+      const allPreviews = { ...previews, ...nextPreviews };
+      writeBrowserLibrary({ assets: combined, previews: allPreviews });
+      setAssets(combined);
+      setProducts(browserProducts(combined));
+      setPreviews(allPreviews);
+      setSelected((current) =>
+        Array.from(new Set([...current, ...nextAssets.map((a) => a.id)])).slice(
+          0,
+          200,
+        ),
+      );
+    } catch {
+      setError(t("localLibrary.importFailed"));
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const changeProduct = (id: string) => {
     setProductId(id);
@@ -532,6 +619,10 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     requestTargets?: LocalVideoTarget[],
     priorJob?: Job,
   ) => {
+    if (browserMode) {
+      setError(t("localVideoWizard.browserRenderRequired"));
+      return;
+    }
     if (!plan || renderSubmitting.current) {
       if (renderSubmitting.current) setError(t("localVideoWizard.busy"));
       return;
@@ -788,10 +879,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
       title={t("localVideoWizard.title")}
       subtitle={t("localVideoWizard.subtitle")}
     >
-      {!available ? (
-        <Alert type="warning" message={t("localVideoWizard.desktopOnly")} />
-      ) : (
-        <Space direction="vertical" size="large" style={{ width: "100%" }}>
+      <Space direction="vertical" size="large" style={{ width: "100%" }}>
           <Steps
             current={step}
             items={[
@@ -810,7 +898,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
               action={
                 environmentError ? (
                   envLink
-                ) : plan && step === 3 ? (
+                ) : !browserMode && plan && step === 3 ? (
                   <Button type="primary" onClick={() => void render()}>
                     {t("localVideoWizard.retryRender")}
                   </Button>
@@ -823,6 +911,34 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
           {step === 0 && (
             <Card title={t("localVideoWizard.steps.materials")}>
               <Space direction="vertical" style={{ width: "100%" }}>
+                {browserMode && (
+                  <>
+                    <Alert
+                      type="info"
+                      showIcon
+                      message={t("localVideoWizard.browserTitle")}
+                      description={t("localVideoWizard.browserDesc")}
+                    />
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      hidden
+                      onChange={(event) => {
+                        void importImages(Array.from(event.target.files ?? []));
+                        event.target.value = "";
+                      }}
+                    />
+                    <Button
+                      type="primary"
+                      loading={importing}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      {t("localVideoWizard.importImages")}
+                    </Button>
+                  </>
+                )}
                 {assets.length > 0 && (
                   <Space direction="vertical" style={{ width: "100%" }}>
                     <Typography.Text strong>
@@ -841,30 +957,34 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                         { value: "", label: t("localVideoWizard.inbox") },
                       ]}
                     />
-                    <Typography.Text strong>
-                      {t("localVideoWizard.materialSources")}
-                    </Typography.Text>
-                    <Space wrap>
-                      {[
-                        ...products,
-                        { id: "", name: t("localVideoWizard.inbox") },
-                      ].map((source) => (
-                        <Checkbox
-                          key={source.id || "inbox"}
-                          aria-label={source.name}
-                          checked={sourceProductIds.includes(source.id)}
-                          onChange={(event) =>
-                            setSourceProductIds((old) =>
-                              event.target.checked
-                                ? Array.from(new Set([...old, source.id]))
-                                : old.filter((id) => id !== source.id),
-                            )
-                          }
-                        >
-                          {source.name}
-                        </Checkbox>
-                      ))}
-                    </Space>
+                    {!browserMode && (
+                      <>
+                        <Typography.Text strong>
+                          {t("localVideoWizard.materialSources")}
+                        </Typography.Text>
+                        <Space wrap>
+                          {[
+                            ...products,
+                            { id: "", name: t("localVideoWizard.inbox") },
+                          ].map((source) => (
+                            <Checkbox
+                              key={source.id || "inbox"}
+                              aria-label={source.name}
+                              checked={sourceProductIds.includes(source.id)}
+                              onChange={(event) =>
+                                setSourceProductIds((old) =>
+                                  event.target.checked
+                                    ? Array.from(new Set([...old, source.id]))
+                                    : old.filter((id) => id !== source.id),
+                                )
+                              }
+                            >
+                              {source.name}
+                            </Checkbox>
+                          ))}
+                        </Space>
+                      </>
+                    )}
                   </Space>
                 )}
                 <Typography.Text type="secondary">
@@ -913,13 +1033,21 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                     ))}
                   </div>
                 ) : (
-                  <Empty description={t("localVideoWizard.noMaterials")}>
-                    <Button
-                      type="primary"
-                      onClick={() => navigate("/local-library")}
-                    >
-                      {t("localVideoWizard.importImages")}
-                    </Button>
+                  <Empty
+                    description={t(
+                      browserMode
+                        ? "localLibrary.emptyBrowser"
+                        : "localVideoWizard.noMaterials",
+                    )}
+                  >
+                    {!browserMode && (
+                      <Button
+                        type="primary"
+                        onClick={() => navigate("/local-library")}
+                      >
+                        {t("localVideoWizard.importImages")}
+                      </Button>
+                    )}
                   </Empty>
                 )}
                 {chosen.length > 0 && (
@@ -1363,11 +1491,20 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                     count: plan.script.scenes.length,
                   })}
                 </Typography.Text>
-                <Typography.Text>
-                  {t("localVideoWizard.localRender")}
-                </Typography.Text>
-                <Collapse
-                  items={[
+                {browserMode ? (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    message={t("localVideoWizard.browserRenderTitle")}
+                    description={t("localVideoWizard.browserRenderDesc")}
+                  />
+                ) : (
+                  <>
+                    <Typography.Text>
+                      {t("localVideoWizard.localRender")}
+                    </Typography.Text>
+                    <Collapse
+                      items={[
                     {
                       key: "batch",
                       label: t("localVideoWizard.multiOutputToggle"),
@@ -1424,20 +1561,22 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                       );
                     }
                   }}
-                />
-                {environmentReady && envLink}
-                {!environmentReady && (
-                  <Alert
-                    type="warning"
-                    message={t("localVideoWizard.environmentNotReady")}
-                    action={envLink}
-                  />
-                )}
+                      />
+                      {environmentReady && envLink}
+                      {!environmentReady && (
+                        <Alert
+                          type="warning"
+                          message={t("localVideoWizard.environmentNotReady")}
+                          action={envLink}
+                        />
+                      )}
+                    </>
+                  )}
                 <Space>
                   <Button onClick={() => setStep(2)}>
                     {t("localVideoWizard.back")}
                   </Button>
-                  {environmentReady && (
+                  {!browserMode && environmentReady && (
                     <Button
                       type="primary"
                       loading={busy}
@@ -1543,8 +1682,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
               )}
             </Card>
           )}
-        </Space>
-      )}
+      </Space>
     </PageShell>
   );
 }

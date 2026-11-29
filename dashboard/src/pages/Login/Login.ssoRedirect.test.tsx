@@ -6,6 +6,14 @@ vi.mock("../../context/ThemeContext", () => ({
   useTheme: () => ({ isDark: false }),
 }));
 
+// Current Login initializes passkey state via webauthn helpers; jsdom has no
+// hostname here, so stub them to keep this SSO-redirect test focused.
+vi.mock("../../utils/webauthn", () => ({
+  isWebAuthnAvailable: () => false,
+  isWebAuthnIpHost: () => false,
+  isConditionalMediationAvailable: async () => false,
+}));
+
 const replaceSpy = vi.fn();
 
 // A sub-path deployment: `withBase` is the only thing that can add the prefix,

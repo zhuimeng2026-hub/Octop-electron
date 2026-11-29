@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
@@ -14,7 +14,7 @@ import {
   Tag,
   Typography,
 } from "antd";
-import { ArrowLeft, FolderOpen, ImagePlus, RefreshCw } from "lucide-react";
+import { FolderOpen, ImagePlus, RefreshCw } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import PageShell from "../../layouts/PageShell";
 import { message } from "../../utils/antdMessage";
@@ -22,6 +22,9 @@ import {
   groupPlan,
   isLocalLibraryAvailable,
   localLibrary,
+  readBrowserLibrary,
+  recognizeFiles,
+  writeBrowserLibrary,
   type LocalAsset,
   type LocalProduct,
 } from "../../api/localLibrary";
@@ -47,10 +50,15 @@ export default function LocalLibraryPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const available = isLocalLibraryAvailable();
+  const browserSnapshot = available ? null : readBrowserLibrary();
 
-  const [assets, setAssets] = useState<LocalAsset[]>([]);
+  const [assets, setAssets] = useState<LocalAsset[]>(
+    browserSnapshot?.assets ?? [],
+  );
   const [products, setProducts] = useState<LocalProduct[]>([]);
-  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [previews, setPreviews] = useState<Record<string, string>>(
+    browserSnapshot?.previews ?? {},
+  );
   const [importing, setImporting] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [grouping, setGrouping] = useState(false);
@@ -61,6 +69,19 @@ export default function LocalLibraryPage() {
   >({});
   const [batchIds, setBatchIds] = useState<string[] | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const webFilesRef = useRef<Record<string, File>>({});
+  const webUrlsRef = useRef<string[]>([]);
+
+  // Object URLs must survive SPA navigation into the video wizard. Release
+  // them only when the document itself goes away.
+  useEffect(() => {
+    const release = () => {
+      webUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    };
+    window.addEventListener("pagehide", release);
+    return () => window.removeEventListener("pagehide", release);
+  }, []);
 
   const assetById = useCallback(
     (id: string) => assets.find((a) => a.id === id),
@@ -90,7 +111,9 @@ export default function LocalLibraryPage() {
   }, [available, t]);
 
   // Load local preview data URLs for images (bytes never hit the server).
+  // Browser mode already holds object URLs for its picked files.
   useEffect(() => {
+    if (!available) return;
     let active = true;
     assets.forEach((asset) => {
       if (!asset.mediaType.startsWith("image/") || previews[asset.id]) return;
@@ -101,10 +124,11 @@ export default function LocalLibraryPage() {
     return () => {
       active = false;
     };
-  }, [assets, previews]);
+  }, [assets, previews, available]);
 
   const buildReview = useCallback(
     async (source: LocalAsset[]) => {
+      if (!available) return;
       const unarchived = source.filter(
         (a) => !a.productId && !a.recognitionError && (a.category || a.group),
       );
@@ -144,7 +168,7 @@ export default function LocalLibraryPage() {
         setGrouping(false);
       }
     },
-    [t],
+    [t, available],
   );
 
   useEffect(() => {
@@ -191,6 +215,61 @@ export default function LocalLibraryPage() {
     } catch (err) {
       const code = (err as { code?: string })?.code;
       if (code !== "CANCELLED") message.error(t("localLibrary.importFailed"));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  // Browser / remote-shell mode: pick files from this machine and spend a
+  // stateless vision call on them. Nothing is written to the server.
+  const importImages = async (files: File[]) => {
+    if (!files.length) return;
+    setImporting(true);
+    try {
+      const result = await recognizeFiles(files);
+      const nextAssets: LocalAsset[] = [];
+      const nextPreviews: Record<string, string> = {};
+      result.items.forEach((item, index) => {
+        const file = files[index];
+        const id = `web-${item.sha256.slice(0, 12)}-${index}`;
+        if (file) {
+          webFilesRef.current[id] = file;
+          const url = URL.createObjectURL(file);
+          webUrlsRef.current.push(url);
+          nextPreviews[id] = url;
+        }
+        nextAssets.push({
+          id,
+          filename: item.path || file?.name || `image-${index + 1}`,
+          mediaType: item.media_type || file?.type || "image/jpeg",
+          bytes: item.bytes ?? file?.size ?? 0,
+          sha256: item.sha256,
+          group: item.group,
+          category: item.category,
+          description: item.description,
+          tags: item.tags,
+          recognitionError: item.error,
+        });
+      });
+      const combined = [...assets, ...nextAssets];
+      const nextPreviewsAll = { ...previews, ...nextPreviews };
+      writeBrowserLibrary({ assets: combined, previews: nextPreviewsAll });
+      setAssets(combined);
+      setPreviews(nextPreviewsAll);
+      setBatchIds(nextAssets.map((a) => a.id));
+      setRecognitionErrors((cur) => ({
+        ...cur,
+        ...Object.fromEntries(
+          nextAssets
+            .filter((a) => a.recognitionError)
+            .map((a) => [a.id, a.recognitionError!]),
+        ),
+      }));
+      message.success(t("localLibrary.imported", { count: nextAssets.length }));
+      if (!review.length) await buildReview(combined);
+      else message.info(t("localLibrary.regroupAfterRetry"));
+    } catch {
+      message.error(t("localLibrary.importFailed"));
     } finally {
       setImporting(false);
     }
@@ -283,6 +362,38 @@ export default function LocalLibraryPage() {
   const retryRecognition = async (ids: string[]) => {
     setRetrying(true);
     try {
+      if (!available) {
+        const picked = ids
+          .map((id) => ({ id, file: webFilesRef.current[id] }))
+          .filter(
+            (entry): entry is { id: string; file: File } => Boolean(entry.file),
+          );
+        if (!picked.length) throw new Error("no local files to retry");
+        const result = await recognizeFiles(picked.map((entry) => entry.file));
+        const updated = assets.map((asset) => {
+          const index = picked.findIndex((entry) => entry.id === asset.id);
+          const item = index >= 0 ? result.items[index] : undefined;
+          if (!item) return asset;
+          return {
+            ...asset,
+            group: item.group ?? asset.group,
+            category: item.category ?? asset.category,
+            description: item.description ?? asset.description,
+            tags: item.tags ?? asset.tags,
+            recognitionError: item.error,
+          };
+        });
+        writeBrowserLibrary({ assets: updated, previews });
+        setAssets(updated);
+        setRecognitionErrors(
+          Object.fromEntries(
+            updated
+              .filter((a) => a.recognitionError)
+              .map((a) => [a.id, a.recognitionError!]),
+          ),
+        );
+        return;
+      }
       const results = await localLibrary.recognizeExisting(ids);
       setRecognitionErrors((current) => {
         const next = { ...current };
@@ -302,30 +413,6 @@ export default function LocalLibraryPage() {
       setRetrying(false);
     }
   };
-
-  if (!available) {
-    return (
-      <PageShell
-        title={t("localLibrary.title")}
-        subtitle={t("localLibrary.subtitle")}
-        actions={
-          <Button
-            icon={<ArrowLeft size={14} />}
-            onClick={() => navigate("/product-library")}
-          >
-            {t("localLibrary.back")}
-          </Button>
-        }
-      >
-        <Alert
-          type="info"
-          showIcon
-          message={t("localLibrary.desktopOnlyTitle")}
-          description={t("localLibrary.desktopOnlyDesc")}
-        />
-      </PageShell>
-    );
-  }
 
   const renderCard = (asset: LocalAsset) => (
     <Card
@@ -413,6 +500,117 @@ export default function LocalLibraryPage() {
     </Card>
   );
 
+  const recognitionAlert =
+    batchIds !== null || pendingIds.length > 0 ? (
+      <Alert
+        type={pendingIds.length > 0 ? "warning" : "success"}
+        showIcon
+        message={
+          batchIds
+            ? t(
+                batchIds.some((id) => recognitionErrors[id])
+                  ? "localLibrary.batchResult"
+                  : "localLibrary.batchSuccess",
+                {
+                  count: batchIds.length,
+                  failed: batchIds.filter((id) => recognitionErrors[id]).length,
+                },
+              )
+            : t("localLibrary.pending", { count: pendingIds.length })
+        }
+        description={
+          pendingIds.length > 0
+            ? t("localLibrary.pendingHint", { count: pendingIds.length })
+            : undefined
+        }
+        action={
+          pendingIds.length > 0 ? (
+            <Button
+              loading={retrying}
+              onClick={() => void retryRecognition(pendingIds)}
+            >
+              {t("localLibrary.retryPending", { count: pendingIds.length })}
+            </Button>
+          ) : undefined
+        }
+      />
+    ) : null;
+
+  if (!available) {
+    return (
+      <PageShell
+        title={t("localLibrary.title")}
+        subtitle={t("localLibrary.subtitle")}
+        actions={
+          <Space size={8}>
+            <Button
+              type="primary"
+              icon={<FolderOpen size={14} />}
+              loading={importing}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {t("localLibrary.importImages")}
+            </Button>
+            {selected.size > 0 && (
+              <Button
+                onClick={() =>
+                  navigate("/local-video-wizard", {
+                    state: {
+                      assetIds: assets
+                        .filter((a) => selected.has(a.id))
+                        .map((a) => a.id),
+                    },
+                  })
+                }
+              >
+                {t("localLibrary.makeVideo")}
+              </Button>
+            )}
+          </Space>
+        }
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            void importImages(Array.from(event.target.files ?? []));
+            event.target.value = "";
+          }}
+        />
+        <Space direction="vertical" size={16} style={{ width: "100%" }}>
+          <Alert
+            type="info"
+            showIcon
+            message={t("localLibrary.browserTitle")}
+            description={t("localLibrary.browserDesc")}
+          />
+          {recognitionAlert}
+          <Card title={t("localLibrary.materials", { count: assets.length })}>
+            {assets.length === 0 ? (
+              <Empty description={t("localLibrary.emptyBrowser")}>
+                <Button
+                  type="primary"
+                  icon={<FolderOpen size={14} />}
+                  loading={importing}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  {t("localLibrary.importImages")}
+                </Button>
+              </Empty>
+            ) : (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+                {assets.map(renderCard)}
+              </div>
+            )}
+          </Card>
+        </Space>
+      </PageShell>
+    );
+  }
+
   return (
     <PageShell
       title={t("localLibrary.title")}
@@ -436,41 +634,7 @@ export default function LocalLibraryPage() {
       }
     >
       <Space direction="vertical" size={16} style={{ width: "100%" }}>
-        {batchIds !== null || pendingIds.length > 0 ? (
-          <Alert
-            type={pendingIds.length > 0 ? "warning" : "success"}
-            showIcon
-            message={
-              batchIds
-                ? t(
-                    batchIds.some((id) => recognitionErrors[id])
-                      ? "localLibrary.batchResult"
-                      : "localLibrary.batchSuccess",
-                    {
-                      count: batchIds.length,
-                      failed: batchIds.filter((id) => recognitionErrors[id])
-                        .length,
-                    },
-                  )
-                : t("localLibrary.pending", { count: pendingIds.length })
-            }
-            description={
-              pendingIds.length > 0
-                ? t("localLibrary.pendingHint", { count: pendingIds.length })
-                : undefined
-            }
-            action={
-              pendingIds.length > 0 ? (
-                <Button
-                  loading={retrying}
-                  onClick={() => void retryRecognition(pendingIds)}
-                >
-                  {t("localLibrary.retryPending", { count: pendingIds.length })}
-                </Button>
-              ) : undefined
-            }
-          />
-        ) : null}
+        {recognitionAlert}
         <Card
           title={t("localLibrary.reviewTitle")}
           extra={

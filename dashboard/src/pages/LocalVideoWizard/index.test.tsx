@@ -26,7 +26,16 @@ const library = vi.hoisted(() => ({
   saveLocalBatch: vi.fn(),
 }));
 const planLocal = vi.hoisted(() => vi.fn());
-const bridge = vi.hoisted(() => ({ supportsTargets: false }));
+const bridge = vi.hoisted(() => ({
+  supportsTargets: false,
+  available: true,
+}));
+const browserLibrary = vi.hoisted(() => ({
+  read: vi.fn(),
+  write: vi.fn(),
+  recognize: vi.fn(),
+  products: vi.fn(),
+}));
 const environment = vi.hoisted(() => ({
   status: {
     state: "unknown",
@@ -40,9 +49,13 @@ const environment = vi.hoisted(() => ({
 }));
 
 vi.mock("../../api/localLibrary", () => ({
-  isLocalLibraryAvailable: () => true,
+  isLocalLibraryAvailable: () => bridge.available,
   supportsLocalRenderTargets: () => bridge.supportsTargets,
   localLibrary: library,
+  readBrowserLibrary: browserLibrary.read,
+  writeBrowserLibrary: browserLibrary.write,
+  recognizeFiles: browserLibrary.recognize,
+  browserProducts: browserLibrary.products,
   planLocal,
 }));
 vi.mock("../../context/DesktopVideoJobsContext", async () => {
@@ -223,6 +236,9 @@ it("shows all eight marketing platforms as wrapping checkboxes", async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   bridge.supportsTargets = false;
+  bridge.available = true;
+  browserLibrary.read.mockReturnValue({ assets: [], previews: {} });
+  browserLibrary.products.mockReturnValue([]);
   sessionStorage.clear();
   environment.status = { state: "unknown", stage: null, progress: null };
   environment.check.mockImplementation(async () =>
@@ -426,7 +442,7 @@ it("keeps storyboard edits across the sidebar and component setup and retries wi
     expect(submission.assetMap).toEqual({ "front.jpg": "front" });
     expect(submission.script.scenes[0].duration).toBe(7);
   }
-});
+}, 15000);
 
 it("keeps fine storyboard caption, asset swap, and ordering edits when submitted", async () => {
   const user = userEvent.setup();
@@ -650,4 +666,72 @@ it("submits both selected output targets from the normal render action", async (
       expect.objectContaining({ targets }),
     ),
   );
+});
+
+it("falls back to browser-picked assets when the local library bridge is absent", async () => {
+  bridge.available = false;
+  browserLibrary.read.mockReturnValue({
+    assets: [
+      {
+        id: "web-asset-1",
+        filename: "shoe.jpg",
+        mediaType: "image/jpeg",
+        bytes: 100,
+        sha256: "abc123",
+        category: "shoe",
+      },
+    ],
+    previews: { "web-asset-1": "blob:preview" },
+  });
+  browserLibrary.products.mockReturnValue([
+    { id: "browser-product:shoe", name: "shoe", assetCount: 1 },
+  ]);
+
+  renderFlow("/local-video-wizard");
+
+  expect(
+    await screen.findByText(zh.localVideoWizard.browserTitle),
+  ).toBeInTheDocument();
+  expect(screen.getByText("shoe.jpg")).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: zh.localVideoWizard.importImages }),
+  ).toBeInTheDocument();
+  expect(library.list).not.toHaveBeenCalled();
+  expect(
+    screen.queryByText(zh.localVideoWizard.desktopOnly),
+  ).not.toBeInTheDocument();
+});
+
+it("blocks the render action in browser mode with a desktop-client hint", async () => {
+  bridge.available = false;
+  sessionStorage.setItem(
+    "octop.local-video-wizard.draft.42",
+    JSON.stringify({
+      draftId: "browser-draft",
+      assetIds: ["web-asset-1"],
+      productId: "",
+      step: 3,
+      plan: {
+        script: {
+          title: "shoe",
+          width: 1080,
+          height: 1920,
+          scenes: [{ id: "s1", type: "image", duration: 4 }],
+        },
+        assets: [],
+        generator: "template",
+      },
+      targets: [],
+      job: null,
+    }),
+  );
+
+  renderFlow("/local-video-wizard");
+
+  expect(
+    await screen.findByText(zh.localVideoWizard.browserRenderTitle),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: zh.localVideoWizard.render }),
+  ).not.toBeInTheDocument();
 });

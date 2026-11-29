@@ -5,6 +5,8 @@ import {
   type IssuedSession,
   type PlatformInfo,
   type UpdateCheckResult,
+  type VideoBridgeAction,
+  type VideoBridgeInfo,
   type WindowChromeTheme,
   type WsRelayEndpoint,
 } from "../shared/ipc-contract";
@@ -135,6 +137,21 @@ const bridge = {
 export type OctopDesktopBridge = typeof bridge;
 
 contextBridge.exposeInMainWorld("octopDesktop", bridge);
+
+// The dashboard's video page calls this bridge directly. Keep its shape stable
+// with the retired Go shell: version + environmentVersion + request(action).
+const videoInfo = ipcRenderer.sendSync(IPC_CHANNELS.videoBridgeInfo) as VideoBridgeInfo;
+const videoBridge = {
+  version: videoInfo.version,
+  outputBatchVersion: videoInfo.outputBatchVersion,
+  minimalMode: videoInfo.minimalMode,
+  environmentVersion: videoInfo.environmentVersion,
+  environmentInstallerURL: videoInfo.environmentInstallerURL,
+  request<T = unknown>(action: VideoBridgeAction, payload: Record<string, unknown> = {}): Promise<T> {
+    return ipcRenderer.invoke(IPC_CHANNELS.videoRequest, action, payload);
+  },
+} as const;
+contextBridge.exposeInMainWorld("octopDesktopVideo", videoBridge);
 
 // The failure page's Retry lives in this same window (the splash is not a
 // second BrowserWindow). Restart stays off `octopDesktop`. The channel string
