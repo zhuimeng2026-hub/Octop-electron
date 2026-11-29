@@ -113,6 +113,22 @@ def pytest_failures(out: str) -> list[str]:
     )
 
 
+def pytest_nodeid(failure: str) -> str:
+    """把失败项还原成 pytest 的 nodeid（去掉 ``FAILED `` / ``ERROR `` 前缀）。
+
+    ``pytest_failures()`` 收的是 pytest 短摘要行，**带** ``FAILED `` / ``ERROR `` 前缀
+    （前缀要留着：收集期错误报的是 ``ERROR`` 而不是 ``FAILED``）。但复跑时这个前缀
+    必须在外面——pytest 收到 ``"FAILED test_x.py::test_a"`` 会当成一个不存在的路径，
+    报 ``file or directory not found``，一个用例都没跑，失败集自然是空。
+    空失败集会被当成「复跑通过 = 抖动」，真回归就被静默洗掉了（2026-11-30 自测发现）。
+    """
+    s = failure.strip()
+    for prefix in ("FAILED ", "ERROR "):
+        if s.startswith(prefix):
+            return s[len(prefix):].strip()
+    return s
+
+
 def vitest_failure_items(out: str) -> list[tuple[str, str]]:
     """取 vitest 失败用例的 (文件, 用例)。
 
@@ -143,9 +159,28 @@ def vitest_failures(out: str) -> list[str]:
     return sorted({case for _file, case in vitest_failure_items(out)})
 
 
+def rerun_usable(name: str, rc: int, out: str, failure_count: int) -> bool:
+    """判定这次**复跑**是不是真跑起来了。
+
+    复跑是判定「真回归 vs 抖动」的唯一依据。复跑自己没跑起来时，失败集自然是空的，
+    而「空失败集」会被读成「复跑通过 = 抖动」——真回归就这么被静默洗掉了。
+    口径与 ``classify_env`` 一致：
+
+    - rc 124/125：超时 / 进程起不来 → 不可用
+    - uv 的 ``Failed to spawn``、npm 的 ``un-installed packages`` → 不可用
+    - pytest / vitest：rc≠0 但一条失败用例都没解析出来 → 没跑起来 → 不可用
+      （rc==0 且无失败 = 真的复跑通过了，那是抖动，不是不可用）
+    """
+    if rc in (124, 125):
+        return False
+    if any(sig in out for sig in ENV_SIGNATURES):
+        return False
+    return not (rc != 0 and failure_count == 0)
+
+
 def confirm_failures(name: str, new_failures: list[str], items: list[tuple[str, str]],
                      cand: Path, uv: str, env: dict[str, str],
-                     run_id: str) -> tuple[list[str], list[str]]:
+                     run_id: str) -> tuple[list[str], list[str], list[str]]:
     """复跑候选新增的失败用例，分出「真回归」与「抖动」。
 
     候选树与基线树**并行**跑，12 核上两条 vitest + 两条 pytest 抢核，
@@ -156,45 +191,61 @@ def confirm_failures(name: str, new_failures: list[str], items: list[tuple[str, 
     复跑只跑新增的那一条（组），独占机器：
       * 复跑仍失败 → 真回归，记入 regressions
       * 复跑通过   → 抖动，记入 flaky（**不算失败**，但要在结果卡里留痕）
+      * 复跑**自己没跑起来** → 判不了，记入 unusable（结论不可信，不是「通过」）
 
-    返回 (复现的, 没复现的)。
+    返回 (真回归, 抖动, 复跑不可用)。
     """
     if not new_failures:
-        return [], []
+        return [], [], []
     if name == "pytest":
-        # pytest 的失败项本身就是 nodeid，可以直接点名复跑。
-        nodeids = list(new_failures)
+        # pytest 的失败项本身带 FAILED/ERROR 前缀，复跑要的是**去掉前缀的 nodeid**。
+        nodeids = [pytest_nodeid(n) for n in new_failures]
         cmd = [uv, "run", "--no-sync", "python", "-m", "pytest", *nodeids,
                "-q", "-p", "no:cacheprovider"]
         scope_env = dict(env)
         scope_env["PYTEST_ADDOPTS"] = f"--basetemp={BASETEMP}-{run_id}-confirm"
         log(f"[{name}] 复跑候选新增的 {len(nodeids)} 条（独占机器，判抖动）…")
-        _, out = run(cmd, cwd=cand, env=scope_env, timeout=1800)
-        still = set(pytest_failures(out))
-        confirmed = [n for n in nodeids if n in still]
-        flaky = [n for n in nodeids if n not in still]
-        return confirmed, flaky
+        rc, out = run(cmd, cwd=cand, env=scope_env, timeout=1800)
+        still = {pytest_nodeid(f) for f in pytest_failures(out)}
+        if not rerun_usable(name, rc, out, len(still)):
+            log(f"[{name}] 复跑自己没跑起来（rc={rc}）——判不了，不当成抖动")
+            return [], [], [f"[{name}] 复跑没跑起来（rc={rc}），新增失败判不了"]
+        confirmed = [n for n in new_failures if pytest_nodeid(n) in still]
+        flaky = [n for n in new_failures if pytest_nodeid(n) not in still]
+        return confirmed, flaky, []
 
     # vitest：按文件分组，一个文件一次（一个文件一次 = 不与别的树抢核）。
-    file_of = dict(items)          # 用例名 -> 文件名
+    # items 是 (文件, 用例) 的列表，要反查成 用例 -> 文件：
+    # 正着建 dict 会得到 文件 -> 用例，拿用例名去查必然查不到 → rel 恒为 "" →
+    # 所有新增失败都被当成「定位不到文件」记成抖动，从不真正复跑（2026-11-30 自测发现）。
+    file_of = {case: file for file, case in items}
     by_file: dict[str, list[str]] = {}
     for case in new_failures:
         by_file.setdefault(file_of.get(case, ""), []).append(case)
     bin_dir = cand / "dashboard" / "node_modules" / ".bin"
     confirmed: list[str] = []
     flaky: list[str] = []
+    unusable: list[str] = []
     for rel, cases in by_file.items():
         if not rel:
             # 定位不到文件 → 复不了：既不算回归，也不能当通过。
             flaky.extend(cases)
             continue
         log(f"[{name}] 复跑候选新增的 {len(cases)} 条（{rel}，独占机器，判抖动）…")
-        _, out = run([str(bin_dir / "vitest"), "run", "--reporter=default", "--silent", rel],
-                     cwd=cand / "dashboard", env=env, timeout=1800)
+        # --silent 必须写成 --silent=true：vitest 用的 cac 解析器会把
+        # 「--silent 后面跟位置参数」吃成 --silent=路径 的值并直接抛 TypeError，
+        # 命令起不来 → 输出里没有 FAIL 行 → 全被判成抖动（2026-11-30 自测发现）。
+        rc, out = run([str(bin_dir / "vitest"), "run", "--reporter=default",
+                       "--silent=true", rel],
+                      cwd=cand / "dashboard", env=env, timeout=1800)
         still = {case for _f, case in vitest_failure_items(out)}
+        if not rerun_usable(name, rc, out, len(still)):
+            log(f"[{name}] 复跑自己没跑起来（rc={rc}，{rel}）——判不了，不当成抖动")
+            unusable.extend(f"[{name}] 复跑没跑起来（rc={rc}，{rel}）" for _ in cases)
+            continue
         for case in cases:
             (confirmed if case in still else flaky).append(case)
-    return confirmed, flaky
+    return confirmed, flaky, unusable
 
 
 def pick_summary(out: str) -> str:
@@ -452,10 +503,14 @@ def main() -> int:
         if not new:
             continue
         # 新增的失败逐条复跑一次：并行抢核拖出来的抖动不算回归。
-        confirmed, flakes = confirm_failures(name, new, cc.items, cand, args.uv, env, run_id)
+        confirmed, flakes, unusable = confirm_failures(
+            name, new, cc.items, cand, args.uv, env, run_id)
         regressions.extend(f"[{name}] {f}" for f in confirmed)
         flaky.extend(f"[{name}] {f}" for f in flakes)
-        log(f"[{name}] 复跑后：真回归 {len(confirmed)} 条、抖动 {len(flakes)} 条")
+        # 复跑自己没跑起来 → 判不了，**不是**「零回归」：结论不可信。
+        env_problems.extend(unusable)
+        log(f"[{name}] 复跑后：真回归 {len(confirmed)} 条、抖动 {len(flakes)} 条"
+            + (f"、判不了 {len(unusable)} 条" if unusable else ""))
 
     # 静态检查：只有**候选树**的红算本轮失败；基线自身的红是既有状态，只记警告。
     static_tools = ("ruff-check", "ruff-format", "mypy", "tsc")
