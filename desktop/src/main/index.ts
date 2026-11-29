@@ -65,7 +65,7 @@ import {
   resolveVideoRuntimeDir,
 } from "./video/environment";
 import { firstNonEmpty } from "./video/urls";
-import { bridgeErrorCode } from "./video/types";
+import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import {
   dashboardDevOrigin,
   readDashboardDev,
@@ -418,21 +418,6 @@ async function runShellUpdate(
     win?.setProgressBar(-1);
     updateInFlight = false;
   }
-}
-
-function registerVideoBridgeIpc(manager: VideoEnvironmentManager): void {
-  ipcMain.handle(IPC_CHANNELS.videoBridgeInfo, () => manager.bridgeInfo());
-  ipcMain.handle(IPC_CHANNELS.videoRequest, async (_event, action: unknown, payload: unknown) => {
-    try {
-      if (typeof action !== "string") throw new Error("RUNTIME_UNAVAILABLE");
-      return await manager.request(action as Parameters<VideoEnvironmentManager["request"]>[0], {
-        ...(payload && typeof payload === "object" ? payload as Record<string, unknown> : {}),
-      });
-    } catch (error) {
-      // The dashboard bridge maps Error.message to a localized error code.
-      throw new Error(bridgeErrorCode(error));
-    }
-  });
 }
 
 function registerIpcHandlers(): void {
@@ -1040,7 +1025,7 @@ async function boot(): Promise<void> {
     authBaseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
     logger: (line) => desktopLog().info(line),
   });
-  registerVideoBridgeIpc(videoEnvironment);
+  registerVideoBridgeIpc(ipcMain, videoEnvironment);
 
   // Remote thin shell: full remote Dashboard, no local backend and no
   // octop:// protocol. API/WS traffic stays same-origin on the remote service;

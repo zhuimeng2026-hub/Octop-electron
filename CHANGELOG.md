@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+### 修复
+- 桌面端 Electron 壳白屏：`preload/index.ts` 用 `ipcRenderer.sendSync` 同步读取视频桥信息，而主进程只用 `ipcMain.handle` 注册了该频道——`handle` 只应答 `invoke`，`sendSync` 打在这样的频道上会**永久阻塞渲染进程主线程**，preload 后续的 `contextBridge.exposeInMainWorld` 全部不执行，窗口停在灰底且后端收不到任何请求。现为同一频道补上同步监听器（`ipcMain.on` + `event.returnValue`），并把视频桥的 IPC 注册抽到 `desktop/src/main/video/bridge-ipc.ts` 配回归用例
+
 ## [1.5.2] - 2026-11-29
 
 ### 新增
