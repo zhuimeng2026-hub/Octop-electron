@@ -168,7 +168,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
   );
   const [instructions, setInstructions] = useState(draft?.instructions || "");
   const [generator, setGenerator] = useState<"template" | "llm">(
-    draft?.generator || "template",
+    available ? "template" : draft?.generator || "template",
   );
   const [purpose, setPurpose] = useState(draft?.purpose || "");
   const [audience, setAudience] = useState(draft?.audience || "");
@@ -1138,10 +1138,10 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                                     value: "template",
                                     label: t("localVideoWizard.template"),
                                   },
-                                  {
+                                  ...(browserMode ? [{
                                     value: "llm",
                                     label: t("localVideoWizard.ai"),
-                                  },
+                                  }] : []),
                                 ]}
                               />
                             </label>

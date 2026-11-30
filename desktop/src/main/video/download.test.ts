@@ -21,10 +21,11 @@ test("manifestURLs keeps valid mirrors in order and drops bad entries", () => {
     " https://a.example/m.json , http://b.example/m.json , ftp://bad/m.json , https://a.example/m.json ",
   );
   assert.deepEqual(urls, ["https://a.example/m.json", "http://b.example/m.json"]);
+  assert.deepEqual(manifestURLs("http://a.example/m.json,https://b.example/m.json", true), ["https://b.example/m.json"]);
 });
 
 test("loadComponentManifest fails over to the next mirror", async () => {
-  const manifest = { version: "1", parts: [{ id: "core", urls: ["https://a/core.zip"], required: true }] };
+  const manifest = { version: "1", parts: [{ id: "core", urls: ["https://a/core.zip"], sha256: "a".repeat(64), required: true }] };
   const fetched: string[] = [];
   const result = await loadComponentManifest(
     ["https://bad.example/manifest.json", "https://good.example/manifest.json"],
@@ -37,6 +38,16 @@ test("loadComponentManifest fails over to the next mirror", async () => {
   );
   assert.equal(result.version, "1");
   assert.deepEqual(fetched, ["https://bad.example/manifest.json", "https://good.example/manifest.json"]);
+});
+
+test("loadComponentManifest rejects missing and malformed part SHA256", async () => {
+  for (const sha256 of [undefined, "xyz", "a".repeat(63)]) {
+    const body = JSON.stringify({ version: "1", parts: [{ id: "core", urls: ["https://a/core.zip"], sha256 }] });
+    await assert.rejects(
+      loadComponentManifest(["https://a/manifest.json"], async () => ({ status: 200, body }), () => undefined),
+      /manifest unavailable/,
+    );
+  }
 });
 
 test("planChunks splits evenly and gives the remainder to the last range", () => {

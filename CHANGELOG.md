@@ -8,6 +8,7 @@
 
 ### 修复
 - 主机环境设置了 SOCKS 代理（如 `ALL_PROXY=socks5h://127.0.0.1:7890`）时，httpx 因缺少 `socksio` 在创建客户端时直接报 `ImportError`，专家启动、模型调用和模型服务商连通性测试全部失败；现在随 `httpx[socks]` 一起安装（Fixes #3111，上游 `59b3ed5d`）。
+- 桌面 slim 制品上传步骤一次命中两个文件而失败：`upload-artifact` 在 `archive: false` 下只接受单个文件，而通配 `Octop-desktop-slim-<plat>-<ver>.*` 同时命中 slim 安装器（`.exe`）与 slim 绿色包（`.zip`）——slim 绿色包修好文件名之后（此前误写成 thin 的文件名）才暴露出来，Windows 两个作业在这一步报「Found 2 files」而失败。按 develop 线的口径收口：**不再产出 slim NSIS 安装器**（产品线只发绿色包，见 [RELEASE-MATRIX §1.2](./docs/RELEASE-MATRIX.md)），CI 相应删掉 slim 安装器的打包与上传步骤；slim 形态以绿色包交付，由它自己的上传步骤（点名具体文件）处理
 
 ## [1.5.3] - 2026-11-30
 

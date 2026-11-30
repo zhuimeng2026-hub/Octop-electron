@@ -169,11 +169,17 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.sessionRevoke, accessToken);
     },
   },
+  octopDevSso: {
+    request(kind: string): Promise<string> {
+      return ipcRenderer.invoke(IPC_CHANNELS.devSsoRequest, kind);
+    },
+  },
 } as const;
 
 export type OctopDesktopBridge = typeof bridge;
 
 contextBridge.exposeInMainWorld("octopDesktop", bridge);
+contextBridge.exposeInMainWorld("octopDevSso", bridge.octopDevSso);
 
 // The dashboard's video page calls this bridge directly. Keep its shape stable
 // with the retired Go shell: version + environmentVersion + request(action).

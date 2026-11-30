@@ -32,6 +32,7 @@ import { resolveAppVersion } from "./app-version";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
 import { DeviceCredentialStore } from "./session/device-credential";
 import { DeviceSessionClient } from "./session/device-session";
+import { requestDesktopSso } from "./dev-sso";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
 import { ExternalAppManager } from "./external-apps/manager";
@@ -70,7 +71,7 @@ import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
-import { LibraryError } from "./library/library-types";
+import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
   jobStatus as libraryJobStatus,
@@ -825,6 +826,13 @@ function registerIpcHandlers(): void {
     return runDesktopSso(backendBase, kind).then((result) => result.code);
   });
 
+  ipcMain.handle(IPC_CHANNELS.devSsoRequest, (event, kind: unknown): Promise<string> =>
+    requestDesktopSso(event, kind, {
+      backendBase: () => backendBase,
+      dashboardOrigin: () => dashboardOrigin,
+    }),
+  );
+
   // The page reports its theme so the native controls follow it; window buttons
   // themselves are native and never cross this bridge. The preference is also
   // the device setting the next Early Window paints from — the splash cannot
@@ -1245,7 +1253,7 @@ async function boot(): Promise<void> {
   });
   const chromeTheme = resolveWindowChromeTheme(settings.themeBackground);
 
-  const remoteUrl = resolveRemoteDashboardUrl(process.env);
+  const remoteUrl = resolveRemoteDashboardUrl(process.env, app.isPackaged);
   // Resolve OCTOP_HOME before either shell path: the video component cache and
   // log must live in the same per-user root for remote and local builds.
   const loginShellEnv =
@@ -1257,7 +1265,7 @@ async function boot(): Promise<void> {
   // S7: the shell hosts no backend. The green build talks to this external
   // service; it is read once here so every bridge below closes over the same
   // value. The remote branch returns before the bridges are wired.
-  backendBase = resolveBackendUrl(process.env);
+  backendBase = resolveBackendUrl(process.env, app.isPackaged);
 
   // Configured external applications live in the user-data directory, next to
   // the other client settings. The manager owns the list and is the only
@@ -1293,6 +1301,8 @@ async function boot(): Promise<void> {
     octopHome,
     runtimeDir,
     authBaseURL: () => backendBase,
+    requireHttps: app.isPackaged,
+    minimalMode: app.isPackaged || process.env.OCTOP_DESKTOP_MINIMAL !== "0",
     logger: (line) => desktopLog().info(line),
     jobs: jobManager,
   });
@@ -1303,24 +1313,8 @@ async function boot(): Promise<void> {
   // call. The owner is resolved from the page's bearer token, so two accounts
   // on one machine never share a library directory.
   // Resolve the owner from the token, never from the page's claim.
-  const libraryOwner = async (token: string): Promise<string> => {
-    if (!token) throw new LibraryError("AUTH_REQUIRED");
-    const base = backendBase;
-    if (!base) throw new LibraryError("INTERNAL");
-    const response = await fetch(`${base.replace(/\/$/, "")}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(20_000),
-    }).catch(() => {
-      throw new LibraryError("INTERNAL");
-    });
-    if (response.status === 401 || response.status === 403) throw new LibraryError("AUTH_REQUIRED");
-    if (!response.ok) throw new LibraryError("INTERNAL");
-    const who = (await response.json().catch(() => null)) as { id?: unknown } | null;
-    if (!who || who.id === undefined || who.id === null) {
-      throw new LibraryError("AUTH_REQUIRED");
-    }
-    return String(who.id);
-  };
+  const libraryOwner = (token: string): Promise<string> =>
+    verifiedLibraryOwner(token, backendBase);
   registerLibraryBridgeIpc(ipcMain, {
     owner: libraryOwner,
     onStore: (owner, store) => {

@@ -369,6 +369,7 @@ export interface LocalPlanResult {
     }>;
   };
   assets: Array<{ id: string; export_name: string; media_type: string }>;
+  brief?: { instructions: string; language: "zh" | "en"; format: "landscape" | "portrait" | "square"; product_name: string };
   generator: string;
 }
 
@@ -399,6 +400,47 @@ export function groupPlan(input: {
   });
 }
 
+type LocalPlanningInput = Parameters<typeof planLocal>[0];
+
+/** Pure deterministic planner shared by desktop rendering and its harness. */
+export function buildLocalTemplatePlan(input: LocalPlanningInput): LocalPlanResult {
+  const product = input.product;
+  const dimensions = { landscape: [1920, 1080], portrait: [1080, 1920], square: [1080, 1080] } as const;
+  const format = input.request?.format ?? "portrait";
+  const [width, height] = dimensions[format];
+  const scenes: LocalPlanResult["script"]["scenes"] = [{ id: "product-title", type: "title", duration: 3, text: product.name, subtitle: product.model ?? "" }];
+  if (input.request?.include_selling_points !== false && product.selling_points?.length) {
+    scenes.push({ id: "selling-points", type: "bullets", duration: 4, bullets: product.selling_points });
+  }
+  const assets: LocalPlanResult["assets"] = [];
+  for (const [index, asset] of input.assets.entries()) {
+    if (!asset.media_type.startsWith("image/") && !asset.media_type.startsWith("video/")) continue;
+    const rawFilename = asset.filename;
+    const rawDot = rawFilename.lastIndexOf(".");
+    const rawExtension = rawDot > 0 && rawFilename.length - rawDot <= 24 && /^[A-Za-z0-9]+$/.test(rawFilename.slice(rawDot + 1))
+      ? rawFilename.slice(rawDot)
+      : "";
+    const rawStem = rawExtension ? rawFilename.slice(0, rawDot) : rawFilename;
+    const safeStem = rawStem.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._]+|[._]+$/g, "") || `asset-${index}`;
+    const rawName = `${safeStem}${rawExtension}`;
+    // Keep the generated basename under common Windows path component limits,
+    // accounting for the asset id prefix, while retaining the file extension.
+    const maxName = Math.max(1, 220 - asset.id.length - 1);
+    const extension = rawExtension;
+    const stem = extension ? rawName.slice(0, -extension.length) : rawName;
+    const name = rawName.length <= maxName ? rawName : `${stem.slice(0, Math.max(1, maxName - extension.length))}${extension}`;
+    const exportName = `${asset.id}-${name}`;
+    scenes.push({ id: `asset-${index + 1}`, type: asset.media_type.startsWith("video/") ? "video" : "image", duration: input.request?.seconds_per_asset ?? 4, asset: exportName });
+    assets.push({ id: asset.id, export_name: exportName, media_type: asset.media_type });
+  }
+  scenes.push({ id: "endcard", type: "endcard", duration: 2, text: product.name });
+  return {
+    script: { title: product.name, fps: 30, width, height, scenes }, assets,
+    brief: { instructions: input.request?.instructions ?? "", language: input.request?.language ?? "zh", format, product_name: product.name },
+    generator: "template-v1",
+  };
+}
+
 /** Stateless template plan for local material — no server-side material needed. */
 export function planLocal(input: {
   product: {
@@ -426,6 +468,8 @@ export function planLocal(input: {
     include_selling_points?: boolean;
   };
 }): Promise<LocalPlanResult> {
+  // Desktop planning is deterministic and fully on-device. Web retains the hosted planner.
+  if (isLocalLibraryAvailable()) return Promise.resolve(buildLocalTemplatePlan(input));
   return request<LocalPlanResult>("/product-library/plan-local", {
     method: "POST",
     body: JSON.stringify({
