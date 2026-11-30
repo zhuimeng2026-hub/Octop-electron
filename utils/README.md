@@ -1,7 +1,44 @@
 # utils/
 
-运维/自测用的一次性脚本。与 `scripts/` 的分工：`scripts/` 是产品与部署链路的一部分
-（安装、发版、同步），`utils/` 只放"拿来做检查、不参与交付"的工具。
+运维/自测用脚本。与 `scripts/` 的分工：`scripts/` 是产品与部署链路的一部分
+（安装、发版、同步）；`utils/` 放本地自测工具，以及**唯一打绿色执行版的入口**。
+
+## build-green.ps1 —— 打绿色版的唯一入口
+
+S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；本仓库所有
+「打绿色客户端」需求都走这一个脚本，不再另起 `build-*.ps1` / `pack-*.ps1`。
+它复用根目录 `build-exe.ps1`（唯一底层打包实现），在其上加固化后台与验收闸门：
+
+```powershell
+# 仓库根目录执行
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1
+  # ↑ 默认一步到位：国内镜像打包 + 打完直接启动（六项验收通过后拉起 Octop.exe）
+
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Check     # 只查前置，不构建
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Verify    # 只验收现有产物（只读，不启动）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoRun     # 打完不启动
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoMirror  # 不走镜像
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full      # 加打 NSIS 安装包
+```
+
+> `-Run` / `-Mirror` 仍兼容（默认已开启，显式写等价）。`-Check` / `-Verify` 是只读模式，永不启动 exe。
+
+默认参数即满足六项能力，且逐条做进包校验（缺一即失败）：
+
+| 能力 | 实现 / 校验点 |
+|------|------|
+| 绿色直接运行 | `release\win-unpacked\Octop.exe`（免安装、双击即跑、不写注册表）+ PE 头断言 |
+| 连远程真实后台 | 构建期把 `BACKEND_URL` 烘焙为 `https://ocbot.aixifs.com/videogen`（`-BackendUrl` 可覆盖），并校验字符串进 main bundle；S7 禁壳内本机后台 |
+| 本机视频渲染 | `octopDesktopVideo` + `octop:video-bridge:request` + runtime 分片通道全部进包 |
+| 本机素材管理 | `octopDesktopLibrary` + `octop:library-bridge:request` 进包 |
+| 微信开放平台登录 | `octopDevSso` + `octop:sso:request` + code 回调拦截进包；桌面桥 code 交换，登录页只显示微信一种途径 |
+| 不误打远程 thin 壳 | 只走 `build-exe.ps1`；后台必须 `https://`；Dashboard 首屏 + S7 红线校验 |
+
+后台地址默认值与覆盖优先级：`-BackendUrl` → 壳内 `OCTOP_DESKTOP_BACKEND_URL` → 固化默认
+（见 `desktop/src/electron.vite.config.ts`）。完整构建交 Windows 打包机 / CI，本地只跑 `-Check`。
+
+> 边界：`build-remote-exe.ps1`（远程 thin 壳，冻结）与 `pack-green.ps1`（绿色服务端包，
+> 含 Python runtime 起本机后台）**不是**本脚本产物，不要拿它们的验收标准要求绿色执行版。
 
 ## linux_full_test_llm_review.py
 

@@ -108,7 +108,17 @@ export default function LoginPage() {
           .getOauthStatus()
           .then((next) => {
             if (!cancelled) {
-              setProviders(next.providers.filter((item) => item.enabled));
+              // Desktop client policy: WeChat Open Platform is the only login
+              // route. Other providers may exist on the backend but must not
+              // surface in the packaged shell's login page. The desktop SSO
+              // bridge is present only in the packaged shell (never in a
+              // browser), which also makes this rule unit-testable.
+              const desktopSso = desktopSsoBridge();
+              setProviders(
+                next.providers.filter(
+                  (item) => item.enabled && (!desktopSso || item.kind === "wechat_open"),
+                ),
+              );
             }
           })
           .catch(() => {});

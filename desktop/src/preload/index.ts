@@ -225,3 +225,13 @@ contextBridge.exposeInMainWorld("octopShell", {
     ipcRenderer.send("octop:early-restart");
   },
 });
+
+// WeChat SSO bridge (S7). The Dashboard reads `window.octopDevSso.request(kind)`
+// and expects a one-time exchange code; keeping this shape means the renderer
+// needs no change. The shell owns the OAuth window so no cross-origin
+// postMessage is involved — see main/sso/desktop-sso.ts.
+contextBridge.exposeInMainWorld("octopDevSso", {
+  request(kind: string): Promise<string> {
+    return ipcRenderer.invoke(IPC_CHANNELS.ssoRequest, kind);
+  },
+});

@@ -97,6 +97,7 @@ import {
   type WindowsMenuCommandId,
 } from "./windows/app-menu";
 import { createEarlyWindow } from "./windows/early-window";
+import { runDesktopSso, SsoError } from "./sso/desktop-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
@@ -813,6 +814,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.sessionRevoke, (_event, accessToken: unknown): Promise<boolean> => {
     if (!isUsableAccessToken(accessToken)) return Promise.resolve(false);
     return deviceSession?.revoke(accessToken) ?? Promise.resolve(false);
+  });
+
+  // WeChat SSO (S7): the shell owns the OAuth window and returns only the
+  // one-time exchange code. The renderer then calls /auth/oidc/exchange itself;
+  // no token, cookie or cross-origin postMessage crosses this bridge.
+  ipcMain.handle(IPC_CHANNELS.ssoRequest, (_event, kind: unknown): Promise<string> => {
+    if (typeof kind !== "string") return Promise.reject(new SsoError("start"));
+    if (!backendBase) return Promise.reject(new SsoError("start"));
+    return runDesktopSso(backendBase, kind).then((result) => result.code);
   });
 
   // The page reports its theme so the native controls follow it; window buttons

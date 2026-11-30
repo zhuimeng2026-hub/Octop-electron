@@ -1,0 +1,143 @@
+import { BrowserWindow } from "electron";
+
+import { DESKTOP_SSO_KIND, isCodeCompleteUrl, SsoError } from "./sso-url";
+
+export { DESKTOP_SSO_KIND, SsoError } from "./sso-url";
+
+/**
+ * Desktop WeChat SSO bridge (S7 / PRD §4.1.1.2).
+ *
+ * The packaged Dashboard runs on `octop://app` while the OAuth callback lands
+ * on the external backend. A renderer `window.open` popup therefore cannot
+ * postMessage the token back: targetOrigin and opener origin differ. Instead
+ * the shell owns the authorization window, waits for the backend's
+ * `/login/oidc/complete#code=<one-time code>` redirect, and hands only that
+ * one-time code back over IPC. The Dashboard exchanges it through the normal
+ * `/auth/oidc/exchange` path — the shell never sees or stores a JWT.
+ *
+ * Security: the window gets no preload and no node integration; navigation is
+ * confined to the backend origin plus the identity provider's authorization
+ * URL. The renderer can only trigger a login for the single allowed kind and
+ * only receives the short-lived exchange code.
+ */
+
+const SSO_WINDOW_TITLE = "Octop 微信登录";
+const SSO_TIMEOUT_MS = 5 * 60 * 1000;
+
+export type SsoResult = {
+  code: string;
+};
+
+/**
+ * Run the authorization-code flow in an isolated window and resolve with the
+ * one-time exchange code. Rejects with `SsoError` codes understood by the
+ * Dashboard (`cancelled`, `timeout`, `start`).
+ */
+export function runDesktopSso(backendBase: string, kind: string): Promise<SsoResult> {
+  return new Promise<SsoResult>((resolve, reject) => {
+    if (!backendBase) {
+      reject(new SsoError("start"));
+      return;
+    }
+    if (kind !== DESKTOP_SSO_KIND) {
+      reject(new SsoError("start"));
+      return;
+    }
+
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+
+    const win = new BrowserWindow({
+      title: SSO_WINDOW_TITLE,
+      width: 480,
+      height: 720,
+      autoHideMenuBar: true,
+      show: false,
+      webPreferences: {
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+        // No preload: the OAuth window never receives any octopDesktop bridge.
+      },
+    });
+
+    const timer = setTimeout(() => {
+      finish(() => {
+        if (!win.isDestroyed()) win.destroy();
+        reject(new SsoError("timeout"));
+      });
+    }, SSO_TIMEOUT_MS);
+
+    win.once("closed", () => {
+      finish(() => reject(new SsoError("cancelled")));
+    });
+
+    const onNavigate = (event: { preventDefault(): void }, url: string) => {
+      const code = isCodeCompleteUrl(url, backendBase);
+      if (!code) return;
+      event.preventDefault();
+      finish(() => {
+        if (!win.isDestroyed()) win.destroy();
+        resolve({ code });
+      });
+    };
+    // Code arrives on the backend's callback redirect (hash fragment).
+    win.webContents.on("will-navigate", onNavigate);
+    win.webContents.on("will-redirect", onNavigate);
+
+    // The backend sets an HttpOnly+SameSite=Lax state cookie on /oauth/start.
+    // It MUST be set in the authorization window's own session, otherwise the
+    // IdP callback fails state validation. So load a same-origin backend page
+    // first, then start the flow from inside that page (credentials:
+    // same-origin) — a Node-side fetch would drop the Set-Cookie.
+    const base = backendBase.replace(/\/+$/, "");
+    const failStart = () =>
+      finish(() => {
+        if (!win.isDestroyed()) win.destroy();
+        reject(new SsoError("start"));
+      });
+
+    void win.loadURL(`${base}/login`).then(
+      () => {
+        if (settled || win.isDestroyed()) return;
+        win.once("ready-to-show", () => win.show());
+        // Run inside the backend origin: the state cookie lands in this
+        // window's session, and the subsequent navigation carries it back.
+        const startScript = `
+          (async () => {
+            const res = await fetch(${JSON.stringify(`${base}/api/auth/oauth/start`)}, {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ kind: ${JSON.stringify(kind)}, redirect_after: "/chat" }),
+            });
+            if (!res.ok) return "";
+            const data = await res.json();
+            return typeof data.authorization_url === "string" ? data.authorization_url : "";
+          })()
+        `;
+        void win.webContents.executeJavaScript(startScript, true).then(
+          (authorizationUrl: unknown) => {
+            if (settled || win.isDestroyed()) return;
+            if (typeof authorizationUrl !== "string" || !/^https:\/\//.test(authorizationUrl)) {
+              failStart();
+              return;
+            }
+            // Navigate inside the same window; the callback redirect is
+            // captured by onNavigate above (the state cookie set by the
+            // same-origin fetch travels with the IdP round trip).
+            void win.loadURL(authorizationUrl).catch(failStart);
+          },
+          failStart,
+        );
+      },
+      failStart,
+    );
+  });
+}

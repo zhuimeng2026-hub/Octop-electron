@@ -63,6 +63,7 @@ const WECHAT = {
 describe("Login page SSO entry (S2)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
     authApi.getAuthStatus.mockResolvedValue({ setup_required: false });
     authApi.getLdapStatus.mockResolvedValue({ enabled: false });
     authApi.getOauthStatus.mockResolvedValue({ providers: [WECHAT] });
@@ -131,6 +132,30 @@ describe("Login page SSO entry (S2)", () => {
     expect(authApi.exchangeOidcCode).not.toHaveBeenCalled();
     expect(setAuthToken).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalledWith("/chat", expect.anything());
+
+    delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
+  });
+
+  it("desktop shell shows only the WeChat Open Platform provider", async () => {
+    (window as unknown as { octopDevSso?: unknown }).octopDevSso = {
+      request: vi.fn().mockResolvedValue("auth-code-1"),
+    };
+    authApi.getOauthStatus.mockResolvedValue({
+      providers: [
+        WECHAT,
+        { kind: "feishu", enabled: true, display_name: "飞书" },
+        { kind: "google", enabled: true, display_name: "Google" },
+      ],
+    });
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    await screen.findByRole("button", { name: /wechat_open|微信/ });
+    // WeChat is the only login route in the packaged client.
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /飞书|feishu/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /google/i })).toBeNull();
 
     delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
   });

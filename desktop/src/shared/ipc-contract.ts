@@ -236,6 +236,8 @@ export const IPC_CHANNELS = {
   sessionRegister: "octop:session:register",
   sessionRenew: "octop:session:renew",
   sessionRevoke: "octop:session:revoke",
+  /** Desktop WeChat SSO: shell owns the OAuth window, renderer gets a one-time code. */
+  ssoRequest: "octop:sso:request",
   videoBridgeInfo: "octop:video-bridge:info",
   videoRequest: "octop:video-bridge:request",
   /** Optional Python runtime shards (S7 render worker deps; no local backend). */
