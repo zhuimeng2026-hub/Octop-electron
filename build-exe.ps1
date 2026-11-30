@@ -48,6 +48,25 @@ function Fail([string]$m) {
     exit 1
 }
 
+# Run a native command and stream its output verbatim.
+#
+# PowerShell 5.1 wraps a native command's stderr into a NativeCommandError
+# record once 2>&1 merges it into the success stream. With
+# $ErrorActionPreference = "Stop" that record becomes a terminating error and
+# kills the script — electron-builder writes plenty to stderr (downloading
+# NSIS, makensis output, progress bars), so a perfectly healthy build aborted
+# mid-way. Temporarily relaxing the preference keeps the output intact while
+# the real failure signal stays the native exit code.
+function Invoke-Native([string]$Exe, [string[]]$ArgList) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Exe @ArgList 2>&1 | ForEach-Object { Write-Host $_ }
+        return $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $prev }
+}
+
 # ---------------------------------------------------------------- 0. 路径与版本
 $shellDir      = Join-Path $repo "desktop\src"
 $dashboardSrc  = Join-Path $repo "src\octop\dashboard"
@@ -139,8 +158,7 @@ $savedUrl = $env:OCTOP_DESKTOP_URL
 $env:OCTOP_DESKTOP_URL = ""
 Push-Location $shellDir
 try {
-    & $node $evCli build 2>&1 | ForEach-Object { Write-Host $_ }
-    $rc = $LASTEXITCODE
+    $rc = Invoke-Native $node @($evCli, "build")
 }
 finally { Pop-Location }
 if ($savedUrl) { $env:OCTOP_DESKTOP_URL = $savedUrl }
@@ -214,8 +232,15 @@ $env:WIN_CSC_LINK = ""
 $env:WIN_CSC_KEY_PASSWORD = ""
 if ($Mirror) {
     $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
-    Info "使用国内镜像下载 NSIS / winCodeSign 二进制"
+    Info "使用国内镜像下载 electron 本体"
 }
+# The domestic mirror does not carry winCodeSign-2.6.0.7z (cdn.npmmirror.com
+# answers 404), so the builder's request hangs until the 600s timeout and the
+# build dies with a misleading "Timeout awaiting 'request'". Prefetch that
+# toolchain from the GitHub release into electron-builder's cache instead —
+# once cached the builder never reaches for the mirror.
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "prefetch-builder-tools.ps1")
+if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete
@@ -233,13 +258,12 @@ Push-Location $shellDir
 try {
     if ($DirOnly) {
         Info "electron-builder --win --x64 --dir（免安装目录）"
-        & $node $ebCli --config electron-builder.config.ts --win --x64 --dir --publish never 2>&1 | ForEach-Object { Write-Host $_ }
+        $rc = Invoke-Native $node @($ebCli, "--config", "electron-builder.config.ts", "--win", "--x64", "--dir", "--publish", "never")
     }
     else {
         Info "electron-builder --win --x64（NSIS 安装包）"
-        & $node $ebCli --config electron-builder.config.ts --win --x64 --publish never 2>&1 | ForEach-Object { Write-Host $_ }
+        $rc = Invoke-Native $node @($ebCli, "--config", "electron-builder.config.ts", "--win", "--x64", "--publish", "never")
     }
-    $rc = $LASTEXITCODE
 }
 finally {
     Pop-Location

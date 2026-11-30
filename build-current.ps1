@@ -74,10 +74,10 @@ if ($BackendUrl) {
 }
 
 # ---------------------------------------------------------------- 3. 构建
+# -SkipCheck 只跳过本脚本的前置检查；build-exe.ps1 没有这个参数，不要传过去。
 $buildArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $buildScript)
 if ($Quick) { $buildArgs += "-DirOnly" }
 if ($Mirror) { $buildArgs += "-Mirror" }
-if ($SkipCheck) { $buildArgs += "-SkipCheck" }
 Info "开始构建（这可能几分钟，日志见上）..."
 & powershell @buildArgs
 if ($LASTEXITCODE -ne 0) { Fail "build-exe.ps1 失败（exit $LASTEXITCODE）" }
