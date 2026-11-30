@@ -10,6 +10,42 @@
 
 ---
 
+## ⚠️ 架构现状（2026-11-30 复核，先读这段）
+
+**桌面壳已从 Go/Wails 迁移到 Electron 45**（`desktop/src/main/index.ts`）。
+本文档是迁移前的原文，**大量 `wails3 task` / `go build -ldflags` / `Taskfile.yml` 命令已不适用**。
+
+| 章节 | 状态 |
+|---|---|
+| §3.5 组件打包（`windows:components:*`） | ⚠️ 遗留 task 仍在 `desktop/src/build/windows/Taskfile.yml`，但整条链是 Go 时代的 |
+| §3.5.1 组件发布状态 / 节点表 | ✅ **仍然有效**，组件版本已更新到 1.4.4 |
+| §3.6 绿色版打包（`wails3 task` + Go ldflags） | ❌ 已不适用，见 §3.6「当前 Electron 壳的烘焙方式」 |
+| 组件 manifest URL / 多节点容灾 | ✅ **仍然有效**，且是当前壳的核心机制 |
+
+**当前可用的打包入口**（仓库根目录）：
+
+```powershell
+# 远程薄壳（默认交付物，直连远程后台，单文件 portable exe）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Mirror
+
+# 本地完整版（自带 Python 运行时，NSIS 安装器）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1
+
+# 真 1.0.3b8/1.4.0 绿色目录（裸目录，双击 start.bat）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
+```
+
+> **版本号有两个维度，别混**：
+> - **产品版本** = `pyproject.toml` 的 `version`（当前 1.4.0），决定 exe / zip 文件名
+> - **组件版本** = 视频渲染引擎包（当前 **1.4.4**），路径 `video-components/<组件版本>/win-x64/`
+>
+> 组件版本落后会**丢功能**：1.4.0 只能单目标渲染，1.4.4 才支持 PRD §3.2 要求的
+> 「多输出一次性提交」。详见 §3.5.1。
+
+---
+
+---
+
 ## 一、三种变体，先选对
 
 | 变体 | 命令里给什么 | 安装器体积 | 行为 | 适合 Gitee |
@@ -136,9 +172,9 @@ ARM64：`ARCH=arm64`，其余不变。**arm64 只能出远程版**——`psycopg
 
 ```bash
 cd desktop/src
-wails3 task windows:components:installer VERSION=1.4.0 \
+wails3 task windows:components:installer VERSION=1.4.4 \
   MAKENSIS="C:\Users\huawei\AppData\Local\tauri\NSIS\makensis.exe"
-# 产物：desktop/src/bin/Octop-video-components-windows-x64-1.4.0.exe  (~72 MB)
+# 产物：desktop/src/bin/Octop-video-components-windows-x64-1.4.4.exe  (~72 MB)
 ```
 
 需要从零重建 runtime 时才用 `windows:components:package`（它会跑
@@ -146,9 +182,15 @@ wails3 task windows:components:installer VERSION=1.4.0 \
 
 打客户端时把组件 **manifest.json** 地址编译进去，界面才会出现「下载视频环境」按钮并执行安装：
 
+> ⚠️ **2026-11-30 架构变更：当前桌面壳已是 Electron（`desktop/src/main`），不再是 Go/Wails。**
+> 下面 §3.6 的 `wails3 task` / `go build -ldflags` 命令属于**历史记录**，当前项目不适用。
+> 现在组件 URL 通过**构建期环境变量**烘焙进壳（见 §3.6「当前 Electron 壳的烘焙方式」）。
+
+**历史命令（Wails 时代，已不适用）**：
+
 ```bash
-wails3 task package ARCH=amd64 VERSION=1.4.0 \
-  VIDEO_COMPONENTS_URL="https://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json"
+wails3 task package ARCH=amd64 VERSION=1.4.4 \
+  VIDEO_COMPONENTS_URL="https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
 ```
 
 > ⚠️ **2026-11-20 修正（曾导致「构建进去却报 NO_INSTALLER」）**：这里必须是
@@ -183,7 +225,7 @@ wails3 task package ARCH=amd64 VERSION=1.4.0 \
 > 客户端的 `componentsDownloadClient` 会逐 IP 探测并自动避开坏节点，所以只要 URL 列表里
 > 含有可达节点即可。**推荐烘焙双 scheme（同域名）**：
 > ```bash
-> VIDEO_COMPONENTS_URL="https://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json"
+> VIDEO_COMPONENTS_URL="https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
 > ```
 >
 > **探测按 (host, scheme) 分别进行**：只探 HTTPS 会把「只服务 HTTP」的好节点误判为死节点，
@@ -205,22 +247,32 @@ wails3 task package ARCH=amd64 VERSION=1.4.0 \
 > 2 路 HTTPS + 2 路 HTTP（3 台机器）≈1.66~1.96 MB/s；6 路反而更慢。
 > **4 路是当前链路的上限**，且链路带宽本身在 0.5~2 MB/s 间波动。
 
-### 3.5.1 已发布状态（2026-11-20 18:00）
+### 3.5.1 已发布状态（2026-11-30 复核，当前版本 **1.4.4**）
 
 | 项 | 值 |
 |---|---|
-| 组件目录 | `/opt/dw.mengxa.com/video-components/1.4.0/win-x64`（三台各自独立磁盘） |
+| 组件目录 | `/opt/dw.mengxa.com/video-components/1.4.4/win-x64`（三台各自独立磁盘） |
 | 节点 | `175.178.192.87` / `1.14.182.208` / `175.178.33.107` |
-| core.zip | 104.7 MB，`sha256=0648c57866d4…`，`connections: 4` |
-| browser.zip | 120.1 MB，`sha256=b75cdbf6ede0…`，`connections: 4` |
+| core.zip | 104.7 MB（109801646 B），`sha256=addf39a13dde…`，`connections: 4` |
+| browser.zip | 120.1 MB（125919250 B），`sha256=b75cdbf6ede0…`，`connections: 4` |
 | manifest 镜像 | `https://dw.mengxa.com/…` + `http://dw.mengxa.com/…`（同域名双 scheme） |
+
+> **1.4.0 → 1.4.4 差异**：17926 个文件中**仅 5 个不同**，browser 分片完全相同。
+> core 分片 +1443 B，实质变更三处：
+> ① **多目标输出渲染**（`desktop-worker.mjs` 新增 `--targets` + `validateTargets()`，
+>    支持一次任务多 profile/尺寸，最长 32 个目标，含 id/filename/profile/宽高/fps 全量校验）；
+> ② **渲染规格预设**（`render.mjs` 新增 `RENDER_PROFILES`：short_vertical 1080×1920@30、
+>    landscape 1920×1080@30、square 1080×1080@30）；
+> ③ **画面样式**（图片场景改全屏 cover、字幕改用 `MediaCaption`、转场加 `transitionMotion={false}`）。
+> `runtime.json` 新增 `outputBatchVersion: 1` 标记批量输出能力。
+> **1.4.4 是实现 PRD §3.2「多输出提交不回退」的前置条件** —— 1.4.0 只能单目标渲染。
 
 发布命令（会逐台上传 + SSH 比对 sha256）：
 
 ```bash
 bash scripts/release-video-components.sh \
-  --base-url https://dw.mengxa.com/video-components/1.4.0/win-x64 \
-  --mirror http://dw.mengxa.com/video-components/1.4.0/win-x64 \
+  --base-url https://dw.mengxa.com/video-components/1.4.4/win-x64 \
+  --mirror http://dw.mengxa.com/video-components/1.4.4/win-x64 \
   --connections 4 \
   --host 175.178.192.87 --host 1.14.182.208 --host 175.178.33.107 \
   --key "D:/.ssh/id_ed25519" --upload
@@ -241,6 +293,11 @@ bash scripts/release-video-components.sh \
 
 thin 壳编译完后，用仓库脚本组装成**免安装绿色包**（裸 exe + README，无 NSIS）：
 
+> ⚠️ **以下命令是 Go/Wails 时代的写法，当前项目（Electron 壳）已不适用。**
+> 当前做法见下方「当前 Electron 壳的烘焙方式」。
+
+**历史命令（Wails 时代，已不适用）**：
+
 ```bash
 # 1) 先编译 thin 壳，烘焙后端地址与多节点 manifest URL
 cd desktop/src
@@ -248,7 +305,7 @@ wails3 task windows:generate:syso ARCH=amd64 VERSION=1.4.1
 GOOS=windows CGO_ENABLED=0 GOARCH=amd64 go build -tags production,thin -trimpath -buildvcs=false \
   -ldflags="-w -s -H windowsgui \
     -X main.defaultServerURL=https://ocbot.aixifs.com/videogen \
-    -X main.defaultVideoComponentsURL=https://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json" \
+    -X main.defaultVideoComponentsURL=https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json" \
   -o bin/Octop.exe .
 
 # 2) 组装绿色包
@@ -257,6 +314,36 @@ python scripts/pack_green_client.py \
   --exe desktop/src/bin/Octop.exe --out-dir desktop/src/bin --version 1.4.1
 # 产物：Octop-green-windows-amd64-1.4.1.zip (5.3 MB) 与 .7z (4.1 MB)
 ```
+
+#### 当前 Electron 壳的烘焙方式（2026-11-30 起适用）
+
+Electron 壳不再用 Go 的 `-ldflags -X`。组件 URL 与远程后台地址改为**构建期环境变量**
+→ `desktop/src/electron.vite.config.ts` 的 `define` → 固化进 `out/main/index.js`：
+
+| 变量 | 作用 | 默认值 |
+|---|---|---|
+| `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` | 组件 manifest URL（逗号分隔多节点） | `https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json` |
+| `OCTOP_DESKTOP_URL` | 远程瘦壳加载的后台地址 | 空（空则走本地后端模式） |
+
+运行时仍可用同名环境变量覆盖（`environment.ts` 里 `firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL)`）。
+
+打包成远程薄壳单文件 exe：
+
+```powershell
+cd D:\Octop-electron
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Mirror
+# 产物：desktop/src/release-remote/Octop-remote-windows-amd64-<版本>.exe
+```
+
+换组件版本时改 `desktop/src/electron.vite.config.ts` 里的默认值，或在打包前显式传环境变量：
+
+```powershell
+$env:OCTOP_DESKTOP_VIDEO_COMPONENTS_URL = "https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
+```
+
+> ⚠️ **测多节点域名时必须绕开本机代理**（`curl --noproxy '*'` 或直连）。
+> 否则代理会重新解析 DNS，让 `--resolve` 失效，把所有节点误判为不可用。
+
 
 > **绿色包里没有 `video-runtime/` 骨架，这是有意的**：已发布的 `core.zip` 本身就带
 > node.exe、worker 脚本与 Remotion 依赖树，`bootstrap.Run` 会把它解到 exe 同级的
