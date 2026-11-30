@@ -78,6 +78,11 @@ coverage.xml
 
 # Node / frontend
 node_modules/
+# Prevent re-committing the stray Linux symlinks (mode 120000 -> /opt/...) that
+# used to shadow these trees: `node_modules/` only matches directories, not a
+# symlink sitting at the same path. These explicit rules cover both forms.
+/dashboard/node_modules
+/desktop/src/node_modules
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

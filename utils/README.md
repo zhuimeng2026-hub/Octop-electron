@@ -3,6 +3,25 @@
 运维/自测用脚本。与 `scripts/` 的分工：`scripts/` 是产品与部署链路的一部分
 （安装、发版、同步）；`utils/` 放本地自测工具，以及**唯一打绿色执行版的入口**。
 
+## bootstrap-local.ps1 —— 一键自举本机依赖（打包前的入口）
+
+依赖坏掉（node_modules 被换成占位文件、系统找不到 Node/npm/pnpm/uv）时先跑它。
+所有依赖、工具与缓存都落在**应用目录内** `<repo>\.tools\`，不写全局、不依赖系统 PATH / 注册表：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -Check  # 只检测，不改任何文件
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1         # 一键修复+安装+验证
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -NoBuild # 只装依赖，跳过前端/壳构建
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -UseSystemNode  # 复用系统 Node（默认用项目内）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -ForceNode     # 强制重下项目内 Node
+```
+
+它做四件事：① 把“文件形态/断链”的 `node_modules` 隔离到 `.tools\quarantine\<时间戳>\`
+（包管理器不会自己清理这类文件，这是此前失败的根源）；② 项目内自举 Node 24 + uv；
+③ 把所有缓存（npm/uv/Electron/electron-builder/Playwright）重定向到应用目录；
+④ 复用根目录 `setup-local-deps.ps1` 完成安装，最后用 `build-green.ps1 -Check` 验证。
+只准备依赖，不打包不启动。
+
 ## build-green.ps1 —— 打绿色版的唯一入口
 
 S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；本仓库所有
