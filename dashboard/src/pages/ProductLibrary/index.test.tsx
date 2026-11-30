@@ -182,8 +182,17 @@ describe("product library MVP", () => {
     await screen.findByText("productLibrary.assets");
     await waitFor(() => expect(api.assets).toHaveBeenCalledWith(product.id));
 
-    const duplicateOne = new File(["one"], "duplicate.pdf", { type: "" });
-    const duplicateTwo = new File(["two"], "duplicate.pdf", { type: "" });
+    // Two different files that share a name: the import queue keys on
+    // path::size::lastModified, so they need different timestamps to stay
+    // two entries — otherwise the ms boundary decides the outcome.
+    const duplicateOne = new File(["one"], "duplicate.pdf", {
+      type: "",
+      lastModified: 1,
+    });
+    const duplicateTwo = new File(["two"], "duplicate.pdf", {
+      type: "",
+      lastModified: 2,
+    });
     const photo = new File(["image"], "photo.png", { type: "" });
     const document = new File(["document"], "brief.pdf", { type: "" });
     const picker = screen.getByLabelText(

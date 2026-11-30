@@ -175,7 +175,10 @@ export async function registerProductionSW(): Promise<void> {
 
 async function registerNotifySW(): Promise<void> {
   const scope = import.meta.env.BASE_URL || "/";
-  await navigator.serviceWorker.register(withBase("notify-sw.js"), {
+  // Root-absolute: withBase prefixes the deployment sub-path and, on a root
+  // deployment, leaves the leading slash alone. A relative "notify-sw.js"
+  // would resolve against the current page (/chat/thread/x → wrong path).
+  await navigator.serviceWorker.register(withBase("/notify-sw.js"), {
     scope,
     updateViaCache: "none",
   });

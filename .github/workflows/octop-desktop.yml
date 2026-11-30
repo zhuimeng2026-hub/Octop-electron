@@ -282,7 +282,14 @@ jobs:
       - name: Install Wails v3 CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13
 
-      - name: Install NSIS
+      # Best effort only. The artifacts this pipeline publishes (the green
+      # zip, the slim zip) do not need makensis, and electron-builder brings
+      # its own NSIS. The community Chocolatey feed served 503/504 for days,
+      # and that outage used to fail the whole Windows job before a single
+      # artifact was produced — so a missing NSIS is a warning here, not an
+      # error. The retry count stays low: when the feed is down, five
+      # attempts only add minutes to every Windows job.
+      - name: Install NSIS (best effort)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -292,8 +299,8 @@ jobs:
 
           if (-not (Test-Makensis)) {
             $installed = $false
-            for ($i = 1; $i -le 5; $i++) {
-              Write-Host "choco install nsis (attempt $i/5)"
+            for ($i = 1; $i -le 3; $i++) {
+              Write-Host "choco install nsis (attempt $i/3)"
               try {
                 choco install nsis --yes --no-progress --execution-timeout=600
               } catch {
@@ -323,16 +330,18 @@ jobs:
                 }
               }
               if (-not $downloaded) {
-                throw "NSIS install failed (Chocolatey and direct download)"
+                Write-Warning "NSIS install failed (Chocolatey and direct download); continuing without it"
+              } else {
+                Start-Process -FilePath $setup -ArgumentList "/S" -Wait
               }
-              Start-Process -FilePath $setup -ArgumentList "/S" -Wait
             }
           }
 
           if (-not (Test-Makensis)) {
-            throw "makensis.exe missing after NSIS install"
+            Write-Warning "makensis.exe missing; electron-builder uses its own NSIS"
+          } else {
+            Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
           }
-          Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
 
       - name: Package desktop app with bundled portable runtime
         working-directory: desktop/src

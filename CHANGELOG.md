@@ -17,11 +17,16 @@
 - Docker 镜像构建打 wheel 时报 `FileNotFoundError: Forced include not found: /app/remotion/launch.mjs`：wheel 把 `remotion/*` 强制打进去，两份 Dockerfile 却都没把 `remotion/` 拷进构建上下文，hatchling 直接失败。`deploy/docker/Dockerfile` 与 `fnos/docker/Dockerfile` 补 `COPY remotion/ ./remotion/`，且必须早于装项目那一层，另加回归用例守住这个顺序
 - Windows 桌面打包报 `ERROR task: Task "package:green" does not exist`：CI 在 `desktop/src` 目录下调用根任务名，而 `package:green` / `package:green:slim` 定义在 `windows:` 命名空间里。根 Taskfile 补两个别名转发过去
 - 下载链接的回归用例在 fork 上误判失败：`scripts/release_download_links.py` 在 import 时读环境变量 `GITHUB_REPOSITORY`，Actions 里它是 fork 名，用例却断言上游域名。用例先钉住 `GITHUB_REPOSITORY=TencentCloud/Octop` 再加载模块
+- Windows 绿色版的 slim 变体写出的是 thin 的文件名：`create:green:zip` 自己声明的 `vars` 优先于调用时传入的 `vars`（go-task 的取值规则），slim 变体因此写出 `Octop-desktop-windows-<arch>-<ver>.zip`，CI 上传步骤找不到 `Octop-desktop-slim-windows-<arch>-<ver>.zip` 直接失败。改成先读调用方传入的值、缺省才回落 thin 默认值
+- Windows 作业在产出任何制品之前就失败：Chocolatey 社区源连续返回 503/504，NSIS 安装步骤的 `throw` 直接把作业打红。NSIS 只对 Wails 时代的安装器有用（绿色包不需要 `makensis`，electron-builder 自带 NSIS），改为尽力而为——装不上只告警，重试次数从 5 降到 3
+- 通知 worker 的注册路径在根部署下会解析错位：`sw-register.ts` 用 `withBase("notify-sw.js")`，根部署时得到相对路径，浏览器按当前页面解析（`/chat/thread/x` → `/chat/thread/notify-sw.js`）。改成根绝对路径 `withBase("/notify-sw.js")`，带前缀部署仍是 `/videogen/notify-sw.js`
+- 产品库导入队列的两条前端用例没钉住文件时间戳：去重键是 `path::size::lastModified`，`new File()` 的 `lastModified` 取构造时刻的毫秒数，两条用例在同一毫秒内构造「同一个文件」时键相同、跨过毫秒边界时键不同——CI 上恰好跨了边界，把「同一个文件选了两次」判成两个（`importFiles.test.ts`），反向的「同名不同文件」也有同样的隐患（`index.test.tsx`）。两条用例都显式钉住 `lastModified`，不再由毫秒边界决定结果
 
 ### 变更
 - 版本基线统一到 1.5.3：对外版本是 1.5.3，而 `pyproject.toml` 还停在 1.4.0，桌面制品文件名因此带 1.4.0，与按 tag 版本渲染的下载链接对不上（Release 说明与 Gitee 下载页都会指向不存在的文件名）。`pyproject.toml` 的 version 提到 1.5.3；此后 **tag 版本必须等于 `pyproject.toml` 的 version**（见 [RELEASE-MATRIX §4](./docs/RELEASE-MATRIX.md)）
 - Gitee 下载页的资产名过时：模板写的是 Wails 时代的 `Octop-green-windows-amd64-{{VERSION}}.zip`，而 CI 实际产出的是 Electron 时代的 `Octop-desktop-windows-amd64-{{VERSION}}.zip`，链接是死链。中英文模板同步改名
 - 夜间全量套件修掉两处**测试自身**的隔离缺陷（与产品代码无关）：`OCTOP_DATABASE_SQLITE_PATH` 被写死到 `/tmp` 下的全局共享文件（别的账号留下的 0600 文件会让非 root 跑全量时 `sqlite3.OperationalError: unable to open database file`），改为每用例唯一的 `tmp_path` 并加一条 AST 回归守卫挡住回潮；浏览器 profile 改名残留的 mode 0000 目录会毒化 pytest 的 basetemp（同一 checkout 第二次跑直接在 fixture setup 阶段 `FileExistsError` 崩掉），改为清理残留并加断言守住「本用例不留下属主进不去的目录」
+- 前端用例与现状对齐（4 个文件 20 条红点，全部是口径漂移，不是业务回归）：`MainLayout` 共享顶栏用例守的是已被 Electron 壳取代的 Wails 壳标记（删）；登录页通行密钥用例守的是登录页收敛为第三方 SSO 单一入口后已不存在的入口（删）；`Sidebar` 聊天历史导轨用例从 `ChatSidebarPanel` 导入事件常量，而常量早已移到 `pages/Chat/chatRailEvents`——esbuild 不校验具名导出，导入拿到 `undefined`，监听器挂在无效事件名上（改导入处）
 
 ### 文档
 - PRD 新增 §5.1「分发侧踩坑清单」：只记产品结论（一个功能只有一个下载入口、一个发版只有一个脚本来源、视频组件是独立发布单元），机制一列指向本仓真实入口
