@@ -12,11 +12,16 @@
 
 ---
 
+> ⚠️ **实现已迁到 Electron（2026-12）。** 下表的 Go 文件路径是当时的实现记录，现已从
+> `desktop/src/` 移除；同一套能力（manifest、Range 续传、sha256 校验、zip/tar.gz 解压、
+> 断点 `state.json`、多镜像 fallback）由 `desktop/src/main/runtime/` 与
+> `desktop/src/main/video/download.ts` 承担。本页其余内容仍可用于理解设计口径与坑位。
+
 ## 零、已实现范围
 
 ### 0.1 已经做了什么
 
-| 环节 | 实现 | 位置 |
+| 环节 | 实现（当时为 Go 壳，现由 Electron main 承接） | 位置 |
 |---|---|---|
 | 瘦变体构建 | `package:slim` 任务（Windows / Linux / macOS），不内嵌 portable | `desktop/src/build/*/Taskfile.yml` |
 | 跳过 embed | 新增 build tag `downloadruntime` | `desktop/src/embed_portable_embedded.go` / `embed_portable.go` |

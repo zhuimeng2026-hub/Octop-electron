@@ -1,8 +1,13 @@
 # Develop 分支专有：PC 桌面客户端热加载开发与调试环境
 
-> 适用范围：**仅 `develop` 分支**。本文记录在 Windows 本机从「同步远端 → 建独立测试实例 → 配 LLM → 启动热加载 PC 客户端 → 调试登录 → 排障」的完整可复现流程。
+> 适用范围：**仅 `develop` 分支**。
+> ⚠️ 文中出现的 `wails3` / `go build` / `task build` 命令与 `desktop/src/*.go` 路径属于
+> 迁 Electron 前的写法，已随 Go 壳删除；当前流程看 [desktop/README.md](../desktop/README.md)
+> 的 Developer mode 一节（`pnpm run dev` + `desktop/package-dev-remote.*`）。
 >
-> 背景：桌面壳是 Wails v3（`desktop/src/`），前端是 `dashboard/`（Vite + React）。二者是独立进程：桌面壳通过 `OCTOP_DESKTOP_URL` 指向前端地址，前端通过 Vite 代理把 `/api/*` 转发到后端。调试登录（D7）是 develop-only 功能，**发布候选不包含**（DSK-006 仍需真实微信扫码）。
+> 本文记录在 Windows 本机从「同步远端 → 建独立测试实例 → 配 LLM → 启动热加载 PC 客户端 → 调试登录 → 排障」的完整可复现流程。
+>
+> 背景：桌面壳是 Electron（`desktop/src/main`），前端是 `dashboard/`（Vite + React）。二者是独立进程：桌面壳通过 `OCTOP_DESKTOP_URL` 指向前端地址，前端通过 Vite 代理把 `/api/*` 转发到后端。调试登录（D7）是 develop-only 功能，**发布候选不包含**（DSK-006 仍需真实微信扫码）。
 >
 > 相关必读：[PRD §4.3 微信登录调试开关](PRD.md#43-微信登录调试开关d7)、[桌面验收用例](eval/examples/desktop-login-debug.yaml)、[Windows 桌面构建说明](desktop-windows-build.md)、[部署边界](../AGENTS.md)。
 

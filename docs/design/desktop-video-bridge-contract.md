@@ -3,7 +3,9 @@
 > 类型：规范
 > 状态：活文档
 > 最新核实：2026-11-26
-> 代码基线：`/opt/Octop` @ `develop`（`desktop/src/video.go`、`desktop/src/video_bridge.go`、`desktop/src/library_bridge.go`）
+> 代码基线：Electron 壳 `desktop/src/`（`main/video/`、`main/library/`、`preload/`）。
+> 文中 `desktop/src/video.go` / `library_bridge.go` 是迁移前的 Go 实现，已随 Go 壳删除，
+> 仅作为语义对照的出处保留。
 > 取代关系：取代 [archive/desktop-auto-video-2026-10/](./../archive/desktop-auto-video-2026-10/) 下的
 > `contract.md` / `environment-contract.md` / `manual-components.md`——那三份记录的是**已被代码推翻**的
 > 旧分发与桥接形态（随包分发运行时 → 手动安装组件 → 一键自动安装，三轮反转），继续沿用会误导实现。
@@ -38,7 +40,7 @@ window.octopDesktopVideo = {
 
 ## 2. 动作清单
 
-### 2.1 视频桥（`desktop/src/video.go`）
+### 2.1 视频桥（原 `desktop/src/video.go`，现 `desktop/src/main/video/`）
 
 | action | payload | result | 说明 |
 |---|---|---|---|
@@ -55,7 +57,7 @@ window.octopDesktopVideo = {
 | `save` | `{token, jobId}` | `{saved: boolean}` | 原生保存对话框导出单个 MP4 |
 | `save_batch` | `{token, jobId}` | `{saved: boolean}` | 原生保存对话框导出多目标 ZIP |
 
-### 2.2 素材桥（`desktop/src/library_bridge.go`）
+### 2.2 素材桥（原 `desktop/src/library_bridge.go`，现 `desktop/src/main/library/`）
 
 | action | 说明 |
 |---|---|

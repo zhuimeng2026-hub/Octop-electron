@@ -268,9 +268,9 @@ jobs:
             verify_no_homebrew_dylibs "${staging}/packages" "${{ matrix.plat }}"
           fi
 
-      # Wails/Go desktop packaging was retired; the Electron build below needs
-      # neither the Go toolchain, the Wails CLI, nor GTK/WebKit dev packages.
-      # NSIS is kept only for electron-builder's Windows NSIS target.
+      # Desktop packaging is Electron only; the build below needs no Go
+      # toolchain and no Wails CLI. NSIS is kept only for electron-builder's
+      # Windows NSIS target.
       #
       # Best effort only. The artifacts this pipeline publishes (the green
       # zip, the slim zip) do not need makensis, and electron-builder brings
@@ -444,8 +444,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # The retired Wails slim NSIS installer and its wildcard upload are
-      # intentionally absent. Each Electron upload names one artifact.
+      # Each Electron upload names exactly one artifact.
 
   # PR-1: split the Windows portable zip into runtime shards + manifest.
   # Artifact-only on purpose — the release job below does not depend on this

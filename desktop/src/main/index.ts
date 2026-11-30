@@ -52,6 +52,7 @@ import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager }
 import { sha256File } from "./supervisor/sha256";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
 import { isApiPath, sanitizeForwardHeaders, toBackendUrl } from "./protocol/stream-proxy";
+import { serveDrop } from "./drop/protocol";
 import { parseWsUpstream, WsRelay } from "./protocol/ws-relay";
 import {
   channelHeadTag,
@@ -381,6 +382,11 @@ function registerProtocol(staticRootDir: string): void {
     if (pathname.startsWith("/video/")) {
       return serveVideoStream(pathname, request);
     }
+
+    // A chat attachment dropped on the window: the shell mints an unguessable
+    // URL per file, so the page gets bytes without ever seeing a path.
+    const drop = serveDrop(pathname);
+    if (drop) return drop;
 
     if (isApiPath(pathname)) {
       if (apiAdmissionClosed) return new Response("update in progress", { status: 503 });

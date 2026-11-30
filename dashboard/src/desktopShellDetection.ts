@@ -16,12 +16,11 @@
  *     registered. It is therefore the signal that actually prevents the
  *     problem.
  *
- *  2. The injected bridges (`window.octopDesktop`, `window.octopDesktopShell`,
- *     `window.octopDesktopVideo`) — the shell injects them *after* the page
- *     starts loading (every 250ms for ~10s), so a first render can
- *     legitimately see none of them. They identify older shells as well
- *     (`window.octopDesktopVideo` exists in every shell since v1.4.0), which
- *     lets an old client recognise itself and repair its own profile.
+ *  2. The injected bridges (`window.octopDesktop`, `window.octopDesktopVideo`)
+ *     — the shell injects them *after* the page starts loading, so a first
+ *     render can legitimately see none of them. They identify older shells as
+ *     well (`window.octopDesktopVideo` exists in every shell since v1.4.0),
+ *     which lets an old client recognise itself and repair its own profile.
  */
 
 /** Query flag the shell appends to the Dashboard URL. */
@@ -80,14 +79,13 @@ export function markDesktopProfile(): void {
 export function isDesktopShellPage(): boolean {
   if (typeof window === "undefined") return false;
   if (window.octopDesktop) return true;
-  if (window.octopDesktopShell) return true;
   return window.octopDesktopVideo?.version === 1;
 }
 
 /**
  * True when the page runs inside the Octop desktop shell.
  *
- * The three signals become available at different moments, so all of them are
+ * The signals become available at different moments, so all of them are
  * combined: the URL flag is there on the very first navigation, the persisted
  * profile marker survives later navigations that lost the flag, and the
  * injected bridges identify older shells as well.
