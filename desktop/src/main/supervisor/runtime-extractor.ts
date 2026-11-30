@@ -28,6 +28,24 @@ export function bundledDashboardDir(portableDir: string): string {
   return join(portableDir, "packages", "octop", "dashboard");
 }
 
+/**
+ * Resolve the Dashboard root from Electron's `resources` directory.
+ *
+ * The static bundle lives one level below `resources` (`portable/`), while
+ * `bundledDashboardDir` expects the portable root itself. Always go through
+ * this helper at call sites — passing `resources` straight to
+ * `bundledDashboardDir` yields a path that does not exist and the first
+ * document 404s.
+ */
+export function resolveBundledDashboardDir(
+  resourcesDir: string,
+  override?: string,
+): string {
+  const value = (override ?? "").trim();
+  if (value) return value;
+  return bundledDashboardDir(join(resourcesDir, "portable"));
+}
+
 export function installedRuntimeDir(
   resourcesRoot: string,
   platform: string,
