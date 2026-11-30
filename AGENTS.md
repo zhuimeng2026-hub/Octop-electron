@@ -460,6 +460,7 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
 | Engineering backlog / night-batch work items | `docs/backlog.md` (normative) |
 | Human or environment-specific todos | `docs/todo.md` |
 | Product requirement docs (PRD) | `docs/PRD.md`; per-topic requirement docs indexed in `docs/README.md` |
+| Desktop sidebar action rows + external-app MCP | `dashboard/src/layouts/sidebarNav.tsx` (`NavAction`), `dashboard/src/api/capsuleCinema.ts`, `desktop/src/main/external-apps/`; handbook: `docs/desktop-external-apps-mcp.md` (authoritative for the sidebar/external-app chain and the "exe built from a stale frontend" trap) |
 
 ## 10. Change workflow
 
@@ -484,6 +485,23 @@ area live here:
 - Engineering slices for this area are **not** in the PRD — they live in `docs/backlog.md` B-006.
 - Local vs remote frontend/backend build boundaries are governed by `docs/deployment-boundary.md`
   (§2 decision table) — a frontend change is a NO-OP + report in a backend environment.
+
+**Touching the desktop sidebar (action rows) or external-app MCP?** Read
+`docs/desktop-external-apps-mcp.md` first — it is authoritative for that chain. Two traps bite
+here and both look like "the feature was never implemented":
+
+- **`build-exe.ps1` does not build the frontend.** It consumes whatever is already in
+  `src/octop/dashboard/`, and its preflight only checks that the artifact *exists* — never that
+  it is *fresh*. After editing `dashboard/`, run `cd dashboard && npm run build` **before**
+  packaging, then prove the artifact carries the change:
+  `grep -c "<feature marker>" desktop/src/release/win-unpacked/resources/portable/packages/octop/dashboard/assets/*.js`.
+- **A new sidebar key must be synced in four places** (`SIDEBAR_NAV_KEYS` and
+  `SIDEBAR_GROUPED_NAV_KEYS` in `dashboard/src/layouts/sidebarNav.tsx`, `NEWLY_ADDED_NAV_KEYS`
+  in `sidebarNavLayout.ts`, and `SIDEBAR_NAV_KEYS` in `src/octop/infra/users/preferences.py`).
+  Miss `NEWLY_ADDED_NAV_KEYS` and every existing user's saved sidebar layout hides the new row.
+- External-app configuration lives in the **Electron userData** directory
+  (`%APPDATA%\octop-desktop\external-apps.json`), **not** in the repo and **not** in `~/.octop/`.
+  It is per-machine and never shipped with the installer.
 
 ### Branching & release
 

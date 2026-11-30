@@ -1,0 +1,419 @@
+# 桌面端外部应用（MCP）接入手册
+
+> **面向对象**：AI Agent / LLM，以及要改桌面端「侧栏动作行」或「外部应用」相关代码的开发者。
+>
+> **这份文档要解决什么**：桌面端左侧栏可以通过 MCP 调用本机的其他应用（如胶囊影棚
+> Capsule Cinema）。这条链路涉及**前端动作行 → 桌面端 MCP 代理 → 外部应用进程**三段，
+> 以及一份**位于用户数据目录**的外部应用配置。这几处的任何一环缺失，用户看到的都是
+> 「入口不见了」或「点了没反应」，但根因完全不同。本文给出**判定表**，让 LLM 一次定位。
+>
+> 关联：[PRD §3.2.1](./PRD.md#321-pc-桌面端视频制作能力范围入口与打包义务2026-11-30-补入)、
+> [桌面 Windows 构建](./desktop-windows-build.md)、[交付矩阵](./RELEASE-MATRIX.md)。
+
+---
+
+## 0. 三十秒速查（先看这张表）
+
+**症状 → 根因 → 判据**：
+
+| 症状 | 最可能的根因 | 一句话判据 |
+|---|---|---|
+| 侧栏**完全没有**这个入口 | 打包吃进了**旧的前端产物** | `grep video-rerender <exe 内嵌 dashboard>/assets/*.js` → 0 处 |
+| 入口在，但**点了提示「未找到 XX 外部应用」** | 外部应用**未配置** | `%APPDATA%\octop-desktop\external-apps.json` 不存在或无匹配条目 |
+| 入口在，点了**报 MCP 握手失败** | 配置的**命令/参数错**，或解释器没装依赖 | 直接用配置里的 command+args 手动跑一遍 |
+| 入口在，点了**超时** | 渲染类调用耗时 > 默认预算 | 确认走的是 `timeoutMs` 长预算（渲染 1 小时） |
+| 入口在，点了**路径报错 workspace_dir does not exist** | 工作区路径解析口径不一致 | 见 §4.3 |
+| 入口在，但**老用户看不到** | 存量侧栏布局把新 key 当隐藏项 | `NEWLY_ADDED_NAV_KEYS` 是否含该 key |
+
+---
+
+## 1. 架构：三段链路，各司其职
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  dashboard（前端，React）                                     │
+│  ├─ layouts/sidebarNav.tsx      声明侧栏项，区分「路由行」与「动作行」│
+│  ├─ layouts/Sidebar.tsx         渲染 + onAction 回调          │
+│  ├─ components/VideoReRenderModal.tsx  动作对话框            │
+│  └─ api/capsuleCinema.ts        MCP 客户端（定位外部应用、组装参数）│
+└────────────────────────┬────────────────────────────────────┘
+                         │ preload IPC
+                         │ externalApps.invoke(id, {tool, payload, timeoutMs})
+┌────────────────────────▼────────────────────────────────────┐
+│  desktop（Electron 壳，主进程）                                │
+│  └─ main/external-apps/                                        │
+│     ├─ manager.ts     入口持有者，唯一允许起外部进程的地方        │
+│     ├─ mcp-client.ts  手写 JSON-RPC 2.0 over stdio            │
+│     ├─ validate.ts    校验 path/command 是否可用                │
+│     └─ store.ts       读写 external-apps.json                  │
+└────────────────────────┬────────────────────────────────────┘
+                         │ spawn(command, args, {cwd, env})
+┌────────────────────────▼────────────────────────────────────┐
+│  外部应用（例：胶囊影棚 capsule-cinema）                          │
+│  └─ scripts/mcp_server.py → lib/src/mcp_server/server.py        │
+│     FastMCP，11 个工具，stdio 传输                              │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**职责边界（重要）**：
+
+- **桌面端不硬编码任何工具名**。`mcp-client.ts` 只提供通用的 `tools/call`，
+  工具名（如 `reassemble_workspace`）由前端传入。
+  → **新增一个 MCP 工具不需要改桌面端**，只改前端即可。
+- **前端不自己起进程**。它只通过 preload 的 IPC 通道喊桌面端代劳。
+- **外部应用不感知 Octop**。它是一个独立 MCP server，能被任何 MCP 客户端调用。
+
+---
+
+## 2. 侧栏「动作行」与「路由行」的区别
+
+侧栏有两种行，**不要混淆**：
+
+| |路由行 | 动作行（NavAction） |
+|---|---|---|
+| 有 `path` | ✅ | ❌（**必须没有**） |
+| 点击行为 | 路由跳转 | 执行 `onAction(action)` |
+| 典型例子 | 「视频制作」「本机素材库」 | 「重新渲染视频」 |
+| 定义位置 | `sidebarNav.tsx` 的 `NavItem` | 同上，额外带 `action` 字段 |
+
+```ts
+// dashboard/src/layouts/sidebarNav.tsx
+export type NavAction = "video-rerender";
+
+export interface NavItem {
+  key: string;
+  path?: string;          // 动作行必须省略
+  labelKey: string;
+  action?: NavAction;     // 动作行走这个
+  disabled?: boolean;
+  disabledReasonKey?: string;
+}
+```
+
+### ⚠️ 改侧栏必须同步的四处
+
+漏掉任何一处，入口都可能「存在但看不见」：
+
+| # | 位置 | 漏了会怎样 |
+|---|---|---|
+| 1 | `dashboard/src/layouts/sidebarNav.tsx` → `SIDEBAR_NAV_KEYS` | 侧栏自定义器不认识该 key |
+| 2 | 同上 → `SIDEBAR_GROUPED_NAV_KEYS` | 分组归属判定失败 |
+| 3 | 同上 → `NEWLY_ADDED_NAV_KEYS` | **老用户保存过的布局会把新 key 当成"用户删掉的项"而隐藏** |
+| 4 | `src/octop/infra/users/preferences.py` → `SIDEBAR_NAV_KEYS` | 后端保存布局时抛 `unknown sidebar nav item` |
+
+> **第 3 条是最隐蔽的**：`sidebarNavLayout.ts` 的 `editorFromCatalog()` 把「存储的布局里没提到的
+> key」一律视为隐藏。**新版本新增的 key 必须显式加进 `NEWLY_ADDED_NAV_KEYS`**，
+> 才会回落到默认位置而不是消失。
+> 现成例子：`export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender"] as const;`
+
+### ⚠️ 临时隐藏名单
+
+`sidebarNav.tsx` 里的 `TEMP_HIDDEN_NAV_KEYS` 是产品侧主动隐藏某些入口的开关。
+**新入口不要加进去**——加进去等于功能写了但永远看不见。当前内容：
+
+```ts
+export const TEMP_HIDDEN_NAV_KEYS: readonly string[] = [
+  "personalization", "channels", "connectors",
+  "skill-packages", "knowledge-bases", "bridge",
+];
+```
+
+---
+
+## 3. 外部应用配置（最常见的「入口在但用不了」）
+
+### 3.1 配置文件在哪
+
+**不在仓库里，不在 `~/.octop/`**。位置是 Electron 的 userData 目录：
+
+| 平台 | 路径 |
+|---|---|
+| Windows | `%APPDATA%\octop-desktop\external-apps.json` |
+| macOS | `~/Library/Application Support/octop-desktop/external-apps.json` |
+| Linux | `~/.config/octop-desktop/external-apps.json` |
+
+> 目录名 `octop-desktop` 来自 Electron 应用的 `name` 字段。
+> 代码落点：`desktop/src/main/external-apps/store.ts` → `defaultExternalAppsPath(app.getPath("userData"))`。
+>
+> **注意**：这台机器上还存在 `Octopus8/`、`Octop.exe/`、`Octop (1).exe/` 等历史目录，
+> 那是旧版本残留，**不是**当前配置的落点。写错目录 = 配置不生效。
+
+### 3.2 配置格式
+
+```json
+[
+  {
+    "id": "ext_capsule_cinema",
+    "name": "胶囊影棚 (Capsule Cinema)",
+    "kind": "mcp",
+    "path": "D:\\capsule-cinema",
+    "command": "D:\\capsule-cinema\\.venv\\Scripts\\python.exe",
+    "args": ["D:\\capsule-cinema\\scripts\\mcp_server.py"],
+    "cwd": "D:\\capsule-cinema",
+    "description": "可选备注，显示在侧栏条目旁",
+    "enabled": true
+  }
+]
+```
+
+字段规则（`store.ts` → `sanitizeEntry()` 强制）：
+
+| 字段 | 必填 | 约束 |
+|---|---|---|
+| `id` | ✅ | 非空字符串，≤64 字符。**稳定 ID**，编辑时不要变 |
+| `kind` | ✅ | `"mcp"` 或 `"cli"`，其它值整条丢弃 |
+| `path` | ✅ | 应用目录绝对路径，≤512 字符 |
+| `command` | ✅ | 启动命令，≤512 字符。绝对路径原样用；裸名先查 `path` 再查 `PATH` |
+| `args` | — | 字符串数组，≤32 项，每项 ≤512 字符 |
+| `cwd` | — | 工作目录，缺省用 `path` |
+| `name` | — | ≤60 字符，缺省用 `id` |
+| `description` | — | ≤200 字符 |
+| `enabled` | — | `false` 则从侧栏隐藏但保留配置 |
+
+### 3.3 前端如何识别「胶囊影棚」条目
+
+`dashboard/src/api/capsuleCinema.ts` → `findCapsuleCinemaEntry()`：
+
+1. 先筛出 `kind === "mcp"` **且** `enabled === true` 的条目；
+2. 再按顺序匹配：
+   - `path` 含 `capsule-cinema`（不区分大小写）← **最可靠，推荐让 studio 目录名带上这个**
+   - 或 `name` 含 `capsule`
+   - 或 `name` 含 `胶囊`
+
+> ⚠️ **命名建议**：外部应用目录名请保留 `capsule-cinema` 这类稳定标识。
+> 改名成 `studio` 或 `video-tool` 会让 `path` 匹配失效，只能靠 `name` 兜底。
+
+### 3.4 配置怎么写才安全
+
+- **JSON 里的反斜杠要转义**：Windows 路径写 `D:\\capsule-cinema`，不是 `D:\capsule-cinema`。
+  （用编辑器生成 JSON 时通常自动处理；手写容易漏。）
+- **`command` 用绝对路径**：`resolveCommand()` 对裸名会先查 `path` 目录再查 `PATH`，
+  但桌面应用的 `PATH` 往往和交互式终端不同（GUI 应用继承的环境变量更少），
+  **裸名 `python3.12` 很可能解析不到**。用绝对路径最稳。
+- **先手动验证命令能跑**：把 `command` + `args` 拼起来在终端执行，
+  应该看到 MCP server 的 stderr 启动横幅（或 `--check` 的 ready 消息），而不是报错。
+
+---
+
+## 4. MCP 调用协议要点
+
+### 4.1 桌面端用的是手写 JSON-RPC（不是 SDK）
+
+`desktop/src/main/external-apps/mcp-client.ts` 刻意**不依赖 MCP SDK**：
+外部应用可能没装对应运行时，桌面壳不能因此产生依赖。
+
+- 传输：**stdio**，一行一个 JSON-RPC 2.0 消息
+- 握手：`initialize` → `notifications/initialized` → `tools/list` / `tools/call`
+- 协议版本：客户端硬编码 `2025-06-18`（与服务端 FastMCP 协商结果一致）
+
+### 4.2 超时预算
+
+| 场景 | 预算 | 常量 |
+|---|---|---|
+| 握手 | 20 秒 | `HANDSHAKE_TIMEOUT_MS` |
+| 普通工具调用 | 180 秒 | `CALL_TIMEOUT_MS` |
+| **渲染类调用** | **1 小时** | `LONG_CALL_TIMEOUT_MS` / 前端 `REASSEMBLE_TIMEOUT_MS` |
+
+渲染要跑 ffmpeg 和供应商 SDK，几分钟起步，**必须走长预算**。
+前端在 `invokeExternalApp(..., { timeoutMs })` 里显式传，桌面端 `manager.ts` 透传给 `mcp-client.ts`。
+
+### 4.3 ⚠️ 路径解析：前端与服务端口径不同（但实际等价）
+
+这是最容易误判的一处。
+
+**MCP 服务端**（`lib/src/mcp_server/tools.py`）把相对路径解析到**项目根**：
+
+```python
+workspace = Path(workspace_dir).expanduser()
+if not workspace.is_absolute():
+    workspace = (PROJECT_ROOT / workspace).resolve()
+```
+
+**前端**（`dashboard/src/api/capsuleCinema.ts` → `resolveWorkspaceDir()`）解析到 **`<studio>/output/`**：
+
+```
+"run3"        →  D:/capsule-cinema/output/run3
+"output/run3" →  D:/capsule-cinema/output/run3
+绝对路径       →  原样透传
+```
+
+**为什么不等价却不出错**：前端主动补齐了 `output/` 前缀（因为 `output_guard` 强制
+工作区必须在 `output/` 下），所以两边最终都命中 `output/<name>`。
+
+**但要注意**：如果你**绕过前端**直接用 MCP 客户端调 `reassemble_workspace`，
+必须传 `output/run3` 而不是 `run3`，否则会报 `workspace_dir does not exist`。
+
+### 4.4 路径守卫在哪一层
+
+文档常说「产出目录被限制在 `output/` 下」，但**拦截点比想象的深一层**：
+
+- MCP 工具层 `reassemble_workspace` **只校验目录是否存在**，不校验是否在 `output/` 下；
+- 越界拦截发生在它调用的**子脚本** `scripts/run_concat.py` 里
+  （`require_workspace_under_output` → `require_under_output`）。
+
+行为正确（越界会报错），但错误是经子进程 stdout 回传的，**错误信息形态不同**——
+排查时别以为是 MCP 层拒绝的。
+
+### 4.5 失败语义
+
+MCP 层与 CLI 层用**同一套 envelope**（`ok` / `status` / `data` / `issues`）：
+
+- MCP：`result.isError === true` 表示失败，文本在 `result.content[].text`
+- CLI：exit code 0 = 成功，1 = 失败，JSON 打到 stdout
+
+服务端的铁律：**失败是数据，不是异常**——工具永不抛 traceback，因为抛异常的���具
+对 Agent 来说很难恢复。
+
+---
+
+## 5. 打包：最容易踩的坑（务必读）
+
+### 5.1 ⚠️ `build-exe.ps1` **不构建前端**
+
+这是「入口不见了」的第一号根因。
+
+`src/octop/dashboard` 是**唯一**的 Dashboard 来源（由 `make build-frontend` 产出）。
+`build-exe.ps1` 的第 4 步只做 `robocopy /MIR`，把**已有**的产物同步进安装目录：
+
+```
+src\octop\dashboard  --robocopy /MIR-->  <stage>\packages\octop\dashboard
+```
+
+**它自己不跑 `npm run build`。**
+
+而打包前置检查只校验 `src/octop/dashboard/index.html` **是否存在**，
+**不校验新鲜度** → 旧产物在即放行 → **静默产出缺少新功能的 EXE**。
+
+> **铁律：改完 `dashboard/` 后，必须先重建前端再打包。**
+> ```bash
+> cd dashboard && npm run build     # 产出到 ../src/octop/dashboard
+> # 或
+> make build-frontend
+> ```
+> 不重建 = 打出来的还是旧前端 = 白打包。
+
+### 5.2 打包版加载的是**内嵌**前端
+
+`resolveRemoteDashboardUrl()` 在 `packaged === true` 时返回 `null`，
+所以打包版**必然**加载内嵌 dashboard（`registerProtocol(dashboardDir)`）。
+
+→ **内嵌资源是否更新，直接决定用户能否看到新入口。**
+
+（打包版仍连远程后台 `https://ocbot.aixifs.com/videogen`，那是 S7 架构，
+只影响 API，不影响前端来源。）
+
+### 5.3 验证产物确实带新代码
+
+打包后**必须**验证，不要只看时间戳：
+
+```bash
+# 1. 内嵌 dashboard 的索引哈希应与源产物一致
+grep -o 'assets/index\.[A-Za-z0-9_-]*\.js' \
+  desktop/src/release/win-unpacked/resources/portable/packages/octop/dashboard/index.html
+grep -o 'assets/index\.[A-Za-z0-9_-]*\.js' src/octop/dashboard/index.html
+
+# 2. 直接搜新功能的特征串
+grep -rc "video-rerender" \
+  desktop/src/release/win-unpacked/resources/portable/packages/octop/dashboard/assets/*.js | grep -v ":0"
+
+# 3. 桌面壳的 MCP 链路是否完整（asar 内）
+asar extract <resources/app.asar> <临时目录>
+grep -c "timeoutMs" <临时目录>/out/main/index.js      # 期望 ≥1
+grep -c "tools/call" <临时目录>/out/main/index.js      # 期望 ≥1
+```
+
+> **asar 工具的坑**：`asar extract-file` 在本仓库会**静默失败**，并把文件写到
+> **当前工作目录**（曾误生成 `desktop/src/index.js`）。用 `asar extract <asar> <目标目录>`
+> 解到独立目录再 grep，用完清理，并检查 `git status` 有没有冒出新文件。
+
+### 5.4 打包命令
+
+```powershell
+# 预检（工具链是否齐全）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Check
+
+# 完整打包
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
+```
+
+> **在 Bash 里调 `powershell` 会被安全策略拦截**，请用 PowerShell 工具执行。
+
+产物：
+- `desktop/src/release/Octop-desktop-windows-amd64-<version>.exe`（NSIS 安装包）
+- `desktop/src/release/win-unpacked/Octop.exe`（免安装目录）
+
+### 5.5 环境变量陷阱
+
+本机 shell 里存在 `ELECTRON_RUN_AS_NODE=1`。它会让 Electron **以纯 Node 模式运行**：
+`require("electron").app` 变成 `undefined`，应用静默不启动、日志不写。
+
+**跑桌面端相关探针/调试前先 `unset ELECTRON_RUN_AS_NODE`。**
+
+---
+
+## 6. LLM 排障决策树
+
+```
+侧栏看不到入口
+  │
+  ├─ grep 新功能特征串 <exe 内嵌 dashboard>/assets/*.js
+  │    ├─ 0 处 → 打包吃了旧前端
+  │    │    └─ 修复：cd dashboard && npm run build  →  再跑 build-exe.ps1
+  │    └─ 有 → 继续往下
+  │
+  ├─ 检查 TEMP_HIDDEN_NAV_KEYS 是否含该 key
+  │    └─ 含 → 产品主动隐藏（正常，勿"修复"）
+  │
+  ├─ 检查 NEWLY_ADDED_NAV_KEYS 是否含该 key
+  │    └─ 不含 → 老用户布局会隐藏它 → 加进去
+  │
+  ├─ 检查四处 SIDEBAR_NAV_KEYS 是否同步
+  │    └─ 漏 → 按 §2 的表补齐
+  │
+  └─ 入口在但点了报错
+       │
+       ├─ 「未找到 XX 外部应用」
+       │    └─ 查 %APPDATA%\octop-desktop\external-apps.json 是否存在、是否匹配
+       │       （注意目录名，不是 ~/.octop/，也不是历史的 Octopus8/）
+       │
+       ├─ MCP 握手失败
+       │    └─ 手动跑配置里的 command+args，看 stderr
+       │
+       ├─ 超时
+       │    └─ 确认走 timeoutMs 长预算（渲染 1 小时）
+       │
+       └─ workspace_dir does not exist
+            └─ 相对路径要带 output/ 前缀（见 §4.3）
+```
+
+---
+
+## 7. 改完之后
+
+按仓库规范（见 `AGENTS.md`）：
+
+- **本地只做冒烟**，不跑全量测试套件；全量交给 CI。
+- 前端改动至少跑：`npx tsc -b` + 受影响的那一个测试文件。
+- 桌面端改动至少跑：`pnpm run typecheck` + 受影响的那一个测试文件
+  （`node --test`，注意 TS 导入无扩展名，需要 `--import ./scripts/register-extensionless-ts.mjs`）。
+- 改了 `dashboard/` → **记得重建前端**，否则打包等于没改（§5.1）。
+
+---
+
+## 8. 快速参考：关键文件
+
+| 关注点 | 文件 |
+|---|---|
+| 侧栏项声明 | `dashboard/src/layouts/sidebarNav.tsx` |
+| 侧栏渲染 + 动作回调 | `dashboard/src/layouts/Sidebar.tsx` |
+| 动作行按钮 / 折叠态图标 | `dashboard/src/layouts/SidebarNavItemButton.tsx`、`SidebarCollapsedIconNav.tsx` |
+| 布局合并（新老 key 处理） | `dashboard/src/layouts/sidebarNavLayout.ts` |
+| MCP 客户端（前端侧） | `dashboard/src/api/capsuleCinema.ts` |
+| 外部应用 API 封装 | `dashboard/src/api/externalApps.ts`、`dashboard/src/utils/desktopBridge.ts` |
+| 动作对话框 | `dashboard/src/components/VideoReRenderModal.tsx` |
+| 桌面端 MCP 代理 | `desktop/src/main/external-apps/mcp-client.ts`、`manager.ts` |
+| 配置校验 / 存储 | `desktop/src/main/external-apps/validate.ts`、`store.ts` |
+| IPC 契约 | `desktop/src/shared/ipc-contract.ts` |
+| 后端侧栏键 | `src/octop/infra/users/preferences.py` |
+| 打包脚本 | `build-exe.ps1`（**注意不构建前端**） |
+| 外部应用自身文档 | `D:\capsule-cinema\docs\mcp.md` |
