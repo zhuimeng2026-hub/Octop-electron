@@ -38,6 +38,11 @@ uv run utils/linux_full_test_llm_review.py --no-sync     # 依赖已装好，跳
 其它可调：`TEST_PYTEST_ARGS`、`TEST_TIMEOUT`（pytest 超时，默认 7200s）、
 `TEST_LLM_TIMEOUT`（默认 600s）、`TEST_JOBS`（并行进程数，默认自动，上限 4）。
 
+> `TEST_PYTEST_ARGS` **必须给 marker 加引号**：`-m "not live" -q`。
+> 这串会被 `shlex.split` 切开再交给 pytest，写成 `-m not live -q` 会被切成
+> `["-m", "not", "live", "-q"]` —— marker 变成 `not`、`live` 被当成路径，
+> 结果 pytest 退出码 5 且一条测试都收集不到。
+
 退出码：`0` 全绿且复核未点出真回归；`1` 有失败用例或复核判定有真回归；
 `2` 跑不起来（环境、依赖、模型不可用）。
 

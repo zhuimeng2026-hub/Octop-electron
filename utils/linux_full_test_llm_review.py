@@ -62,7 +62,11 @@ REPORT_DIR = REPO_DIR / "utils" / ".test-reports"
 # 沙箱工作目录：测试的 cwd / HOME，跟真实数据目录完全隔离。
 SANDBOX_DIR = REPORT_DIR / "sandbox"
 
-DEFAULT_PYTEST_ARGS = "-m not live -q"
+# pytest 参数。**引号是必须的**：这串会被 shlex.split 切开再交给 pytest，
+# 写成 "-m not live -q" 会被切成 ["-m", "not", "live", "-q"] —— marker 变成
+# "not"、"live" 被当成路径，于是 pytest 退出码 5 且一条测试都收集不到
+# （表现为 "no tests ran"，很容易被当成"全绿"）。
+DEFAULT_PYTEST_ARGS = '-m "not live" -q'
 # 门禁工具版本与 CI 钉的一致，避免"本地绿、CI 红"。
 PINNED_TOOLS = ("ruff==0.15.20", "mypy==2.1.0")
 PYPROJECT = REPO_DIR / "pyproject.toml"
