@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type Socket } from "node:net";
+import { connect as tlsConnect, type TLSSocket } from "node:tls";
 
 import type { WsRelayEndpoint } from "../../shared/ipc-contract";
 import { isApiPath } from "./stream-proxy";
@@ -12,11 +13,15 @@ import { isApiPath } from "./stream-proxy";
  * bypasses the protocol handler, and `webRequest.onBeforeRequest` may not
  * redirect one (measured: the request is visible, the redirect is dropped). So
  * the page is told to dial a loopback relay instead, which forwards the
- * handshake to the sidecar that is actually listening.
+ * handshake to the backend that is actually listening.
  *
  * The renderer learns the relay's ephemeral port and a per-launch token, never
- * the backend port: the relay re-reads it on every connection, so a sidecar
- * restart after an update needs no new URL in the page.
+ * the backend host: the relay re-reads it on every connection, so a backend
+ * change needs no new URL in the page.
+ *
+ * S7: the shell hosts no backend of its own, so the upstream is always an
+ * external service. It may be TLS (``wss://``), which is why the handshake is
+ * forwarded over a TLS socket rather than plain TCP.
  *
  * URL shape: ``ws://127.0.0.1:<port>/<token>/api/<path>?<query>`` — the token is
  * a path segment rather than a query parameter so callers can keep appending
@@ -26,9 +31,23 @@ import { isApiPath } from "./stream-proxy";
 const MAX_HEAD_BYTES = 16 * 1024;
 const HANDSHAKE_TIMEOUT_MS = 5_000;
 
+/** Where the relay forwards a handshake to. */
+export interface WsUpstream {
+  /** Host name of the external backend, used for DNS, SNI and the Host header. */
+  host: string;
+  /** TCP port — 443 for ``wss://``, 80 for ``ws://``. */
+  port: number;
+  /** True when the upstream speaks TLS. */
+  secure: boolean;
+  /** Origin the backend expects, e.g. ``https://ocbot.aixifs.com``. */
+  origin: string;
+  /** Sub-path the backend is mounted under, e.g. ``/videogen``. May be empty. */
+  prefix: string;
+}
+
 export interface WsRelayOptions {
-  /** Current sidecar port, or 0 while it is down / being replaced. */
-  backendPort: () => number;
+  /** Current upstream, or null while the backend is unconfigured / unreachable. */
+  upstream: () => WsUpstream | null;
   /** Origin the shell's own pages report, e.g. ``octop://app``. */
   allowedOrigin: string;
 }
@@ -58,6 +77,28 @@ const FORWARD_REQUEST_HEADERS = [
   ["sec-websocket-protocol", "Sec-WebSocket-Protocol"],
   ["sec-websocket-extensions", "Sec-WebSocket-Extensions"],
 ] as const;
+
+/** Parse an external backend base URL into the pieces the relay needs. */
+export function parseWsUpstream(base: string): WsUpstream | null {
+  const trimmed = base.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const secure = parsed.protocol === "https:" || parsed.protocol === "wss:";
+  if (!secure && parsed.protocol !== "http:" && parsed.protocol !== "ws:") return null;
+  const port = parsed.port ? Number(parsed.port) : secure ? 443 : 80;
+  return {
+    host: parsed.hostname,
+    port,
+    secure,
+    origin: `${secure ? "https" : "http"}://${parsed.host}`,
+    prefix: parsed.pathname.replace(/\/+$/, ""),
+  };
+}
 
 export class WsRelay {
   private readonly options: WsRelayOptions;
@@ -140,9 +181,9 @@ export class WsRelay {
       return;
     }
 
-    const port = this.options.backendPort();
-    if (!port) {
-      reject(client, 503, "Service Unavailable", "backend not ready");
+    const upstreamConfig = this.options.upstream();
+    if (!upstreamConfig) {
+      reject(client, 503, "Service Unavailable", "backend not configured");
       return;
     }
 
@@ -153,7 +194,13 @@ export class WsRelay {
       return;
     }
 
-    const upstream = connect({ host: "127.0.0.1", port });
+    const upstream: Socket | TLSSocket = upstreamConfig.secure
+      ? tlsConnect({
+          host: upstreamConfig.host,
+          port: upstreamConfig.port,
+          servername: upstreamConfig.host,
+        })
+      : connect({ host: upstreamConfig.host, port: upstreamConfig.port });
     upstream.setNoDelay(true);
     this.sockets.add(upstream);
 
@@ -168,7 +215,7 @@ export class WsRelay {
       client.destroy();
     });
 
-    // An unreachable sidecar must not hang the page's reconnect loop.
+    // An unreachable backend must not hang the page's reconnect loop.
     const timer = setTimeout(() => {
       if (upstream.connecting) {
         reject(client, 504, "Gateway Timeout", "backend unreachable");
@@ -176,13 +223,19 @@ export class WsRelay {
       }
     }, HANDSHAKE_TIMEOUT_MS);
     upstream.once("connect", () => clearTimeout(timer));
+    upstream.once("secureConnect", () => clearTimeout(timer));
 
+    const defaultPort = upstreamConfig.secure ? 443 : 80;
+    const hostHeader =
+      upstreamConfig.port === defaultPort
+        ? upstreamConfig.host
+        : `${upstreamConfig.host}:${upstreamConfig.port}`;
     const headers = [
-      `${req.method ?? "GET"} ${target.path}${target.search} HTTP/1.1`,
-      `Host: 127.0.0.1:${port}`,
+      `${req.method ?? "GET"} ${upstreamConfig.prefix}${target.path}${target.search} HTTP/1.1`,
+      `Host: ${hostHeader}`,
       "Connection: Upgrade",
       "Upgrade: websocket",
-      `Origin: http://127.0.0.1:${port}`,
+      `Origin: ${upstreamConfig.origin}`,
       "x-octop-proxy: 1",
     ];
     for (const [header, canonical] of FORWARD_REQUEST_HEADERS) {
@@ -208,7 +261,7 @@ export class WsRelay {
       const statusLine = response.subarray(0, response.indexOf("\r\n")).toString("latin1");
       client.write(response);
       if (!statusLine.includes(" 101 ")) {
-        // The sidecar refused (401/404/…): pass its answer through, then close.
+        // The backend refused (401/404/…): pass its answer through, then close.
         teardown();
         return;
       }

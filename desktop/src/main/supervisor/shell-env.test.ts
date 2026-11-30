@@ -75,8 +75,22 @@ test("isExternalLink only allows real http(s) links", () => {
 test("api path + backend url mapping", () => {
   assert.equal(isApiPath("/api/health"), true);
   assert.equal(isApiPath("/assets/app.js"), false);
-  assert.equal(toBackendUrl(4321, "/api/health", ""), "http://127.0.0.1:4321/api/health");
-  assert.equal(toBackendUrl(4321, "/api/agents", "?q=1"), "http://127.0.0.1:4321/api/agents?q=1");
+  // S7: the upstream is an external service, not a loopback sidecar.
+  assert.equal(
+    toBackendUrl("https://ocbot.aixifs.com/videogen", "/api/health", ""),
+    "https://ocbot.aixifs.com/videogen/api/health",
+  );
+  assert.equal(
+    toBackendUrl("https://ocbot.aixifs.com/videogen", "/api/agents", "?q=1"),
+    "https://ocbot.aixifs.com/videogen/api/agents?q=1",
+  );
+  // A trailing slash on the base must not double up.
+  assert.equal(
+    toBackendUrl("https://ocbot.aixifs.com/", "/api/health", ""),
+    "https://ocbot.aixifs.com/api/health",
+  );
+  // No backend configured → fail closed instead of forwarding anywhere.
+  assert.equal(toBackendUrl(null, "/api/health", ""), null);
 });
 
 test("sanitizeForwardHeaders strips connection-level headers", () => {

@@ -124,7 +124,8 @@ fi
 echo "desktop shell target: ${TARGET}"
 echo "  (developer mode: no local Python runtime, remote backend drives the API)"
 
-# Electron reads OCTOP_DESKTOP_URL (resolveRemoteDashboardUrl in
-# main/windows/chrome.ts); the Wails-era DEV / AUTH_URL vars are no longer used.
+# Electron reads OCTOP_DESKTOP_URL (remote Dashboard) and OCTOP_DESKTOP_BACKEND_URL
+# (API/WS upstream, S7) in main/windows/chrome.ts; the Wails-era DEV / AUTH_URL
+# variables are no longer used.
 cd "$SHELL_DIR"
-OCTOP_DESKTOP_URL="$TARGET" "$ELECTRON_EXE" .
+OCTOP_DESKTOP_URL="$TARGET" OCTOP_DESKTOP_BACKEND_URL="$REMOTE" "$ELECTRON_EXE" .

@@ -25,15 +25,23 @@
 **当前可用的打包入口**（仓库根目录）：
 
 ```powershell
-# 远程薄壳（默认交付物，直连远程后台，单文件 portable exe）
+# 绿色执行版（默认/唯一主推交付物，内嵌静态 Dashboard + 外部后台 + 本机渲染，NSIS 单文件）
+#   pack-once.ps1 是 build-exe.ps1 -Mirror 的包装，等价
+powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1
+#   或直接调 build-exe.ps1（可加 -DirOnly 出免安装目录验证）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
+
+# 远程薄壳（冻结形态，仅历史留存；直连远程后台，单文件 portable exe，不打包 runtime）
+#   按 PRD §4.1.1.1 不再发版、不修缺陷
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Mirror
 
-# 本地完整版（自带 Python 运行时，NSIS 安装器）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1
-
-# 真 1.0.3b8/1.4.0 绿色目录（裸目录，双击 start.bat）
+# 绿色服务端部署包（裸目录，双击 start.bat 起本机后台对外服务；含 runtime，非桌面壳）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
 ```
+
+> **三种产物别混**：绿色执行版（`build-exe.ps1`/`pack-once.ps1`，主推）与远程薄壳
+> （`build-remote-exe.ps1`，冻结）都是**桌面客户端**，都不含 Python runtime；
+> 绿色服务端包（`pack-green.ps1`）含 runtime 是因为它要在服务端起后台，属 S7 允许范畴。
 
 > **版本号有两个维度，别混**：
 > - **产品版本** = `pyproject.toml` 的 `version`（当前 1.4.0），决定 exe / zip 文件名
@@ -48,9 +56,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
 
 ## 一、三种变体，先选对
 
+> ⚠️ 本节为 **Wails 时代历史记录**（`Taskfile.yml` / `DEFAULT_SERVER_URL` /
+> `PORTABLE_RUNTIME_URL` 均已不适用）。当前 Electron 壳见本章首的「当前可用的打包入口」；
+> 远程版按 PRD §4.1.1.1 已**冻结**，不再是默认交付物。
+
 | 变体 | 命令里给什么 | 安装器体积 | 行为 | 适合 Gitee |
 |---|---|---|---|---|
-| **远程版**（thin） | 什么都不给（默认） | ~18 MB | 连已部署的 Octop 服务，本机不装运行时 | ✅ |
+| **远程版**（thin，已冻结） | 什么都不给 | ~18 MB | 连已部署的 Octop 服务，本机不装运行时 | ✅（历史） |
 | **本地版**（slim） | `PORTABLE_RUNTIME_URL=<地址>` | ~20 MB | 本机跑完整运行时，**首启**下载 ~290 MB 运行时 | ✅ |
 | 完整版（full） | `DEFAULT_SERVER_URL=`（置空） | ~300 MB | 本机跑完整运行时，离线包 | ❌ 超 100 MB |
 
@@ -143,7 +155,7 @@ ARM64 版同理，把平台换成 `windows-arm64`。
 
 ### 3.4 打安装包
 
-**远程版（thin，默认）：**
+**远程版（thin，已冻结 —— 历史 Wails 命令，仅留存；实际请用本章首的 `build-remote-exe.ps1`）：**
 
 ```bash
 cd desktop/src
@@ -673,6 +685,31 @@ grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
 > **别把渲染 worker 当成本机后台**：渲染引擎（Node + Remotion + Chromium，落 `video-runtime/`）
 > 是按需下载的**本机执行器**，进程形态是 `node.exe`，**允许且必须保留**（见 S4/S6）。
 > 判据是「是否提供 `/api/*`、WebSocket、认证与业务数据」——**是后台则必须外部，是渲染则仍在本机**。
+
+**打包注意事项（2026-11-30 已剥离 Python runtime）**：桌面壳产物**不再携带**便携 Python
+runtime，`resources/portable` 下只有内嵌 Dashboard 静态前端。具体改动：
+
+| 位置 | 剥离前 | 剥离后 |
+|---|---|---|
+| `build-exe.ps1` | 校验 `runtime\python.exe` / `launch.py`，把整个绿色目录压成 `Octop-portable-*.zip` 放进 `resources/portable` | 只把 `src/octop/dashboard` 同步到 `resources/portable/packages/octop/dashboard`；构建前清除旧 zip / `portable-version.json` / `resources/sidecar`；断言产物无 `python.exe` / `launch.py` / `start.*` |
+| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；注释改为纯客户端口径 |
+| `installer.nsh` | `customInstall` 用 tar.exe 把 zip 解压到 `resources\sidecar` 并 `compileall` | `customInstall` 只保留静默快捷方式；卸载时兼容清理旧版 sidecar 残留 |
+| `pack-green.ps1` | 桌面壳打包链路的一部分 | **不再调用**；它产出的绿色服务端包仍含 runtime（属服务端部署范畴，合法） |
+
+**为什么这样做**：S7 收口后壳读 `<resources>/portable/packages/octop/dashboard`（展开目录），
+而旧打包链只往该目录放 zip、靠 NSIS 解压到 `resources/sidecar`——路径已错位。剥离顺带
+消除了这个错位：dashboard 直接以展开目录进包，壳无需任何解压即可读到。
+
+**实测验证**（`build-exe.ps1 -DirOnly`）：`win-unpacked/resources/portable` 下仅
+`packages/octop/dashboard`（50.1 MB 静态资源），全产物无 `python.exe` / `launch.py` /
+`sidecar`，`BACKEND_URL` 已固化进 `app.asar`。
+
+> 绿色**服务端**部署包（`pack-green.ps1` → `Octop-portable-*.zip`）仍含 runtime，
+> 因为 `start.bat` 要起本机后台对外提供服务——这是 S7 允许的**服务端部署**，与桌面壳无关。
+> 不要把这两种「绿色包」混为一谈。
+
+> **本节不阻塞 S7 成立**：S7 的判定是「壳运行期间不出现本机后台进程」，
+> 冗余文件在包里但不被启动，不违反 S7；但违反 §5 的「绿色版更小」目标，属后续优化项。
 
 ---
 

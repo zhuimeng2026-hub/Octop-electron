@@ -3,9 +3,12 @@
     Octop Windows 桌面安装包（NSIS exe）本地打包脚本
 
 .DESCRIPTION
-    复用本机重建的真 1.0.3b8 绿色目录（desktop\portable\release\Octop-windows-amd64，
-    由 pack-green.ps1 从当前源码产出），把最新 Dashboard 构建产物同步进去，
-    打成 portable zip，再用 electron-builder 打 NSIS exe。
+    S7 后桌面壳是纯客户端：只内嵌 Dashboard 静态前端（src\octop\dashboard），
+    不再携带、解包或启动 Python 运行时。业务 API/WS 一律指向外部后台
+    （构建期烘焙 BACKEND_URL，运行期可用 OCTOP_DESKTOP_BACKEND_URL 覆盖）。
+
+    绿色服务端部署包由 pack-green.ps1 单独产出（start.bat 起本机后台，
+    属服务端部署范畴）；本脚本不依赖它，也不生成 portable zip。
 
     产物：
       desktop\src\release\Octop-desktop-windows-amd64-<version>.exe
@@ -24,7 +27,6 @@
 param(
     [string]$NodePath,
     [switch]$SkipDashboardSync,
-    [switch]$SkipZip,
     [switch]$DirOnly,
     [switch]$Mirror,
     [switch]$Check
@@ -49,16 +51,13 @@ function Fail([string]$m) {
 # ---------------------------------------------------------------- 0. 路径与版本
 $shellDir      = Join-Path $repo "desktop\src"
 $dashboardSrc  = Join-Path $repo "src\octop\dashboard"
-# 真 1.0.3b8 绿色包（含产品库 A 组 + B/C 组），由 pack-green.ps1 从当前源码重建。
-# 旧 .octop\portable 是 1.4.0 遗留，不要用它打本地完整版。
-$greenRoot     = Join-Path $repo "desktop\portable\release\Octop-windows-amd64"
+# S7：壳只读内嵌 Dashboard 静态前端，不再从绿色包解包 Python runtime。
+# src\octop\dashboard 是唯一的 Dashboard 来源（由 make build-frontend 构建）。
 $stage         = Join-Path $shellDir "resources\portable"
 $releaseDir    = Join-Path $shellDir "release"
-$venvPython    = Join-Path $repo ".venv\Scripts\python.exe"
 $ebCli         = Join-Path $shellDir "node_modules\electron-builder\cli.js"
 $shellOut      = Join-Path $shellDir "out\main\index.js"
 $electronExe   = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
-$tmpDir        = Join-Path $repo ".build-tmp"
 
 $pyproject = Get-Content (Join-Path $repo "pyproject.toml") -Raw
 $verMatch = [regex]::Match($pyproject, '(?m)^version\s*=\s*"([^"]+)"')
@@ -107,14 +106,10 @@ Info "version   = $appVersion"
 
 # ---------------------------------------------------------------- 2. 前置检查
 $checks = @(
-    @{ p = $venvPython;                                  l = "Python venv" },
     @{ p = (Join-Path $dashboardSrc "index.html");        l = "Dashboard 构建产物" },
     @{ p = $shellOut;                                     l = "Electron 壳构建产物" },
     @{ p = $electronExe;                                  l = "Electron 二进制" },
     @{ p = $ebCli;                                        l = "electron-builder" },
-    @{ p = (Join-Path $greenRoot "runtime\python.exe");   l = "绿色 Python runtime" },
-    @{ p = (Join-Path $greenRoot "launch.py");            l = "绿色 launch.py" },
-    @{ p = (Join-Path $greenRoot "packages\octop\dashboard\index.html"); l = "绿色包内 Dashboard" },
     @{ p = (Join-Path $shellDir "resources\icon.ico");    l = "应用图标" },
     @{ p = (Join-Path $shellDir "build\installer.nsh");   l = "NSIS 安装脚本" }
 )
@@ -131,10 +126,61 @@ if ($Check) {
     exit 0
 }
 
-# ---------------------------------------------------------------- 3. 同步 Dashboard
-$dashboardDest = Join-Path $greenRoot "packages\octop\dashboard"
+# ---------------------------------------------------------------- 2.5 重建壳产物
+# out/ 可能是在 OCTOP_DESKTOP_URL 环境下构建的：electron.vite.config.ts 会把
+# 远程地址通过 REMOTE_DASHBOARD_URL define 固化进 out\main\index.js，完整版
+# 就会被错打成远程薄壳。这里清掉相关环境变量后强制重建（约 3 秒）。
+$evCli = Join-Path $shellDir "node_modules\electron-vite\bin\electron-vite.js"
+if (-not (Test-Path -LiteralPath $evCli)) { Fail "找不到 electron-vite：$evCli" }
+Info "重建 Electron 壳产物（清 OCTOP_DESKTOP_URL，确保本地完整版）..."
+$savedUrl = $env:OCTOP_DESKTOP_URL
+# 显式赋空串而不是 Remove-Item：定义处是 process.env.OCTOP_DESKTOP_URL ?? ""，
+# 空串即可让 REMOTE_DASHBOARD_URL 固化为 ""，且不受 Remove-Item 行为差异影响。
+$env:OCTOP_DESKTOP_URL = ""
+Push-Location $shellDir
+try {
+    & $node $evCli build 2>&1 | ForEach-Object { Write-Host $_ }
+    $rc = $LASTEXITCODE
+}
+finally { Pop-Location }
+if ($savedUrl) { $env:OCTOP_DESKTOP_URL = $savedUrl }
+if ($rc -ne 0) { Fail "electron-vite build 失败（exit $rc）" }
+# 断言：产物中不得残留被固化的远程 URL define（typeof "https://..." 形态）
+$shellOutText = Get-Content $shellOut -Raw
+if ($shellOutText -match 'typeof\s+"https?://') {
+    Fail "out\main\index.js 中残留固化的远程 Dashboard URL，请清空 OCTOP_DESKTOP_URL 后重试。"
+}
+Good "壳产物已重建（本地完整版模式）"
+
+# ---------------------------------------------------------------- 3. 清掉旧绿色运行时残留
+# S7 前 resources\portable 放的是完整绿色 zip（含 Python runtime），由 NSIS
+# 解压到 resources\sidecar。S7 后壳只读展开的 Dashboard 静态前端，这些都是
+# 冗余，且会让 NSIS 重复打进 172MB 的死重量。必须在同步前清干净。
+$staleZip = Join-Path $stage "Octop-portable-windows-amd64-*.zip"
+$staleManifest = Join-Path $stage "portable-version.json"
+$staleSidecar = Join-Path $shellDir "resources\sidecar"
+foreach ($stale in @($staleZip, $staleManifest)) {
+    Get-ChildItem -LiteralPath $stage -Filter (Split-Path -Leaf $stale) -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+}
+if (Test-Path -LiteralPath $staleSidecar) {
+    Info "清理旧 sidecar（Python runtime 解压目录）..."
+    Remove-Item -LiteralPath $staleSidecar -Recurse -Force
+    Good "旧 sidecar 已清理"
+}
+
+# ---------------------------------------------------------------- 4. 内嵌 Dashboard 静态前端
+# 壳从 <resources>/portable/packages/octop/dashboard 读静态文件（见
+# main/index.ts bundledDashboardDir）。这是 S7 后桌面壳携带的唯一绿色包内容。
+$dashboardDest = Join-Path $stage "packages\octop\dashboard"
+New-Item -ItemType Directory -Force -Path $stage | Out-Null
 if (-not $SkipDashboardSync) {
     Info "同步 Dashboard -> $dashboardDest"
+    # 先清空目标，避免上次构建的文件残留（robocopy /MIR 会处理，但目标目录
+    # 若被手工塞入 python 文件，/MIR 也会删除——这正是我们要的收敛效果）。
+    if (Test-Path -LiteralPath $dashboardDest) {
+        Remove-Item -LiteralPath $dashboardDest -Recurse -Force
+    }
     & robocopy.exe $dashboardSrc $dashboardDest /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
     $rc = $LASTEXITCODE
     if ($rc -ge 8) { Fail "robocopy 同步 Dashboard 失败（exit $rc）" }
@@ -142,61 +188,22 @@ if (-not $SkipDashboardSync) {
 }
 else {
     Info "跳过 Dashboard 同步（-SkipDashboardSync）"
+    if (-not (Test-Path -LiteralPath $dashboardDest)) {
+        Fail "SkipDashboardSync 但找不到 $dashboardDest"
+    }
 }
 
-# ---------------------------------------------------------------- 4. staging + 绿色 zip
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
-$zipName = "Octop-portable-windows-amd64-$appVersion.zip"
-$zipPath = Join-Path $stage $zipName
-$manifest = Join-Path $stage "portable-version.json"
-
-if (-not $SkipZip) {
-    Info "压缩绿色运行时（约 4 万文件，可能需要几分钟）..."
-    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
-    $packScript = Join-Path $tmpDir "pack_green_zip.py"
-    @'
-import hashlib, json, pathlib, sys, zipfile
-
-root = pathlib.Path(sys.argv[1])
-out = pathlib.Path(sys.argv[2])
-version = sys.argv[3]
-manifest_path = pathlib.Path(sys.argv[4])
-base = "Octop-windows-amd64"
-
-tmp = out.with_name(out.name + ".tmp")
-if tmp.exists():
-    tmp.unlink()
-count = 0
-with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-    z.writestr(base + "/", b"")
-    for p in root.rglob("*"):
-        if p.is_symlink():
-            continue
-        rel = p.relative_to(root).as_posix()
-        if p.is_dir():
-            z.writestr(base + "/" + rel + "/", b"")
-        elif p.is_file():
-            z.write(p, base + "/" + rel)
-            count += 1
-tmp.replace(out)
-digest = hashlib.sha256(out.read_bytes()).hexdigest()
-manifest_path.write_text(
-    json.dumps({"version": version, "sha256": digest}) + "\n", encoding="utf-8"
-)
-print("files=%d size=%d sha256=%s" % (count, out.stat().st_size, digest))
-'@ | Set-Content -Path $packScript -Encoding UTF8
-
-    & $venvPython $packScript $greenRoot $zipPath $appVersion $manifest
-    if ($LASTEXITCODE -ne 0) { Fail "生成绿色 zip 失败" }
-    Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+# 断言：内嵌树不得含 Python runtime / 后台启动脚本（S7 硬约束）。
+$forbidden = @("runtime\python.exe", "launch.py", "start.bat", "start.sh")
+foreach ($f in $forbidden) {
+    if (Test-Path -LiteralPath (Join-Path $stage $f)) {
+        Fail "resources\portable 中残留 Python runtime 文件：$f（S7 禁止桌面壳携带本机后台）"
+    }
 }
-else {
-    if (-not (Test-Path -LiteralPath $zipPath)) { Fail "SkipZip 但找不到 $zipPath" }
-    if (-not (Test-Path -LiteralPath $manifest)) { Fail "SkipZip 但找不到 $manifest" }
-    Info "复用已有 zip：$zipPath"
-}
-
-Good "绿色包就绪：$zipName"
+$dashIndex = Join-Path $dashboardDest "index.html"
+if (-not (Test-Path -LiteralPath $dashIndex)) { Fail "内嵌 Dashboard 缺 index.html：$dashIndex" }
+$stageSize = [math]::Round(((Get-ChildItem -LiteralPath $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
+Good "内嵌前端就绪：$dashboardDest（$stageSize MB，仅静态资源）"
 
 # ---------------------------------------------------------------- 5. electron-builder
 $env:OCTOP_VERSION = $appVersion

@@ -103,10 +103,12 @@ if (-not $Direct) {
 Write-Host "desktop shell target: $target"
 Write-Host "  (developer mode: no local Python runtime, remote backend drives the API)"
 
-# Electron contract: OCTOP_DESKTOP_URL is resolved by resolveRemoteDashboardUrl()
-# (desktop/src/main/windows/chrome.ts). The Wails-era OCTOP_DESKTOP_DEV /
-# OCTOP_DESKTOP_AUTH_URL variables are no longer read by the shell.
+# Electron contract: OCTOP_DESKTOP_URL is the remote Dashboard (resolveRemoteDashboardUrl),
+# OCTOP_DESKTOP_BACKEND_URL is the API/WS upstream (resolveBackendUrl, S7). In Vite
+# mode both point at the local dev server; in -Direct mode both point at $Remote.
+# The Wails-era OCTOP_DESKTOP_DEV / OCTOP_DESKTOP_AUTH_URL are no longer read.
 $env:OCTOP_DESKTOP_URL = $target
+$env:OCTOP_DESKTOP_BACKEND_URL = $Remote
 Remove-Item Env:OCTOP_DESKTOP_AUTH_URL -ErrorAction SilentlyContinue
 
 try {

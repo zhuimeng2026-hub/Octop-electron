@@ -46,11 +46,11 @@ test("开发模式要求仪表盘源码目录和合法端口", () => {
   );
 });
 
-test("Vite 只监听本机，并把接口代理到 sidecar 端口", () => {
+test("Vite 只监听本机，并把接口代理到外部后台（S7）", () => {
   const launch = viteLaunch({
     sourceDir: "/repo/dashboard",
     port: 5173,
-    apiPort: 59999,
+    apiTarget: "https://ocbot.aixifs.com/videogen",
     baseEnv: { PATH: "/usr/bin" },
   });
   assert.equal(launch.cwd, "/repo/dashboard");
@@ -58,7 +58,9 @@ test("Vite 只监听本机，并把接口代理到 sidecar 端口", () => {
   assert.match(launch.args[0], /vite[\\/]bin[\\/]vite\.js$/);
   assert.deepEqual(launch.args.slice(1), ["--host", "127.0.0.1", "--port", "5173", "--strictPort"]);
   assert.equal(launch.env.ELECTRON_RUN_AS_NODE, "1");
-  assert.equal(launch.env.VITE_API_PORT, "59999");
+  // S7: the dev server proxies to the external backend, not a local port.
+  assert.equal(launch.env.VITE_API_TARGET, "https://ocbot.aixifs.com/videogen");
+  assert.equal(launch.env.VITE_API_PORT, undefined);
   assert.equal(launch.env.VITE_DEV_PORT, "5173");
   assert.equal(launch.env.VITE_HMR_CLIENT_PORT, "5173");
   assert.equal(launch.env.PATH, "/usr/bin");

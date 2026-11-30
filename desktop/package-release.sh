@@ -150,6 +150,7 @@ echo "[desktop-release] building Electron shell + native installer"
   fi
   if [[ -n "$default_server_url" ]]; then
     export OCTOP_DESKTOP_URL="$default_server_url"
+    export OCTOP_DESKTOP_BACKEND_URL="$default_server_url"
   fi
   # CSC_* empties avoid electron-builder attempting to sign unsigned runners.
   CSC_LINK="" CSC_KEY_PASSWORD="" WIN_CSC_LINK="" WIN_CSC_KEY_PASSWORD="" \
