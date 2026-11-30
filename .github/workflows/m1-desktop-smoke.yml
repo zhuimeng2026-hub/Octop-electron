@@ -7,7 +7,7 @@ on:
       - "dashboard/**"
       - "src/octop/api/routers/product_library.py"
       - "src/octop/infra/product_library/**"
-      - "src/octop/infra/db/migrations/022_product_library*"
+      - "src/octop/infra/db/migrations/*product_library*"
       - "remotion/**"
       - ".github/workflows/m1-desktop-smoke.yml"
   workflow_dispatch:
@@ -25,20 +25,23 @@ jobs:
         os: [windows-latest, macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-node@v5
         with:
-          go-version: "1.25.x"
-          cache-dependency-path: desktop/src/go.sum
-      - name: Install Linux Wails build requirements
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
-      - name: Build and focused desktop tests
+          node-version: "24"
+      # The desktop shell is Electron now (desktop/src/main), not Go/Wails.
+      # pnpm is pinned by the shell's packageManager field; v6 of the action
+      # runs on node24, and run_install:false keeps the explicit
+      # `pnpm install --frozen-lockfile` below the single install step.
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.15.0
+          run_install: false
+      - name: Install and check Electron shell
         working-directory: desktop/src
         run: |
-          go build ./...
-          go test . -run 'TestDesktopSingleInstanceLock|TestRestoreMainAfterDockClick|Test.*Webview|Test.*Navigation' -count=1
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm run test
 
   dashboard:
     name: Dashboard production build

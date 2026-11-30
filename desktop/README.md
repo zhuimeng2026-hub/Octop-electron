@@ -1,14 +1,24 @@
-# Octop desktop (Wails v3)
+# Octop desktop (Electron)
 
 All desktop-client code lives here. This is **not** `src/octop/infra/control/desktop`
 (remote desktop streaming). Windows remote releases use a small thin client;
 local/full builds retain the green portable backend.
 
+> **⚠️ Migrated from Wails v3 to Electron (2026-11).** The shell source is now
+> `desktop/src/main/` + `desktop/src/electron.vite.config.ts` (TypeScript), and
+> packaging uses `electron-builder` instead of `wails3 task package`. The Go shell
+> (`desktop/src/*.go`, `Taskfile.yml`, Wails NSIS chain) is retired — sections below
+> that still mention Wails/`wails3` are historical. Current entry points:
+> repo-root `build-exe.ps1` (Windows full), `build-remote-exe.ps1` (remote thin shell),
+> `dev-hot.ps1` (local Vite HMR), and `desktop/package-release.sh` (native matrix).
+> The component URL is baked via `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL`
+> (see `deploy/desktop/README.md`).
+
 | Path | Role |
 |------|------|
 | [`portable/`](portable/) | Green zip packaging (was `scripts/green/`) |
-| [`src/`](src/) | Wails v3 shell: load bundled zip, spawn Octop, tray/settings |
-| [`package-release.sh`](package-release.sh) | Native end-to-end portable + Wails release build |
+| [`src/`](src/) | Electron shell (`main/` TS sources) + legacy Go files (retired) |
+| [`package-release.sh`](package-release.sh) | Native end-to-end portable + Electron release build |
 
 ## Data directory
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build one native Octop desktop release: Dashboard → portable runtime → Wails package.
+# Build one native Octop desktop release: Dashboard → portable runtime → Electron package.
 # Run once per native platform; the GitHub Actions matrix runs all six variants.
+# The Wails/Go shell was retired; packaging now goes through electron-builder.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,16 +53,17 @@ if ! is_known_plat "$plat"; then
 fi
 host="$(host_plat)"
 if [[ "$plat" != "$host" ]]; then
-  echo "Wails release packages require a native runner: requested=${plat}, host=${host}" >&2
+  echo "Electron release packages require a native runner: requested=${plat}, host=${host}" >&2
   exit 2
 fi
-if ! command -v wails3 >/dev/null 2>&1; then
-  echo "wails3 is required: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13" >&2
+# Electron shell prerequisites: pnpm-installed deps and electron-builder config.
+shell_dir="${REPO_ROOT}/desktop/src"
+if [[ ! -d "$shell_dir/node_modules" ]]; then
+  echo "desktop/src/node_modules is missing — run 'cd desktop/src && pnpm install' first." >&2
   exit 1
 fi
-makensis="${OCTOP_DESKTOP_MAKENSIS-makensis}"
-if [[ "$plat" == windows-* && ! -f "$makensis" ]] && ! command -v "$makensis" >/dev/null 2>&1; then
-  echo "NSIS compiler is required (set OCTOP_DESKTOP_MAKENSIS to its workspace-local executable)." >&2
+if [[ ! -f "$shell_dir/electron-builder.config.ts" ]]; then
+  echo "electron-builder.config.ts is missing in desktop/src." >&2
   exit 1
 fi
 
@@ -112,15 +114,57 @@ else
     "${REPO_ROOT}/desktop/portable/verify_imports.py" "${verify_args[@]}"
 fi
 
-echo "[desktop-release] packaging Wails application"
+# ---------------------------------------------------------------- Electron shell
+# The Electron shell reads extraResources from desktop/src/resources/portable.
+# Stage the portable runtime there (CI's "Stage Electron runtime" step does the
+# same), then build the shell and let electron-builder produce the native
+# installer for this platform — matching the octop-desktop.yml package job.
+if [[ "$thin_windows" == 0 ]]; then
+  echo "[desktop-release] staging portable runtime into resources/portable"
+  rm -rf "${shell_dir}/resources/portable"
+  mkdir -p "${shell_dir}/resources/portable"
+  if [[ "$plat" == windows-* ]]; then
+    cp "$portable_zip" "${shell_dir}/resources/portable/"
+  else
+    inner="${REPO_ROOT}/desktop/portable/release/Octop-${plat}"
+    shopt -s dotglob nullglob
+    cp -a "$inner"/. "${shell_dir}/resources/portable/"
+    shopt -u dotglob nullglob
+  fi
+fi
+
+echo "[desktop-release] building Electron shell + native installer"
 (
-  cd "${REPO_ROOT}/desktop/src"
-  wails3 task package "ARCH=${arch}" "PORTABLE_ZIP=${portable_zip}" "VERSION=${ver}" "DEFAULT_SERVER_URL=${default_server_url}" "VIDEO_COMPONENTS_URL=${video_components_url}" "MAKENSIS=${makensis}"
+  cd "$shell_dir"
+  pnpm run build
+  case "$plat" in
+    darwin-*) target=--mac ;;
+    windows-*) target=--win ;;
+    linux-*) target=--linux ;;
+    *) echo "Unsupported Electron target: $plat" >&2; exit 1 ;;
+  esac
+  if [[ "$arch" == amd64 ]]; then eb_arch=--x64; else eb_arch=--arm64; fi
+  # Bake URLs when provided (electron.vite.config.ts reads these envs at build).
+  if [[ -n "$video_components_url" ]]; then
+    export OCTOP_DESKTOP_VIDEO_COMPONENTS_URL="$video_components_url"
+  fi
+  if [[ -n "$default_server_url" ]]; then
+    export OCTOP_DESKTOP_URL="$default_server_url"
+    export OCTOP_DESKTOP_BACKEND_URL="$default_server_url"
+  fi
+  # CSC_* empties avoid electron-builder attempting to sign unsigned runners.
+  CSC_LINK="" CSC_KEY_PASSWORD="" WIN_CSC_LINK="" WIN_CSC_KEY_PASSWORD="" \
+    pnpm exec electron-builder --config electron-builder.config.ts \
+      "$target" "$eb_arch" --publish never
 )
 
-output="${REPO_ROOT}/desktop/src/bin/$(desktop_pkg_basename "$plat")"
+# electron-builder artifactName: Octop-desktop-<plat>-<version>.<ext>
+ext="exe"; [[ "$plat" == darwin-* ]] && ext="dmg"; [[ "$plat" == linux-* ]] && ext="deb"
+output="${shell_dir}/release/Octop-desktop-${plat}-${ver}.${ext}"
 if [[ ! -s "$output" ]]; then
   echo "desktop release was not created: ${output}" >&2
+  echo "release dir listing:" >&2
+  ls -la "${shell_dir}/release/" >&2 || true
   exit 1
 fi
 

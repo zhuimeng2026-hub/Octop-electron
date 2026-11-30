@@ -268,20 +268,9 @@ jobs:
             verify_no_homebrew_dylibs "${staging}/packages" "${{ matrix.plat }}"
           fi
 
-      - uses: actions/setup-go@v6
-        with:
-          go-version: "1.25.x"
-          cache-dependency-path: desktop/src/go.sum
-
-      - name: Install Linux desktop build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
-
-      - name: Install Wails v3 CLI
-        run: go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13
-
+      # Wails/Go desktop packaging was retired; the Electron build below needs
+      # neither the Go toolchain, the Wails CLI, nor GTK/WebKit dev packages.
+      # NSIS is kept only for electron-builder's Windows NSIS target.
       - name: Install NSIS
         if: runner.os == 'Windows'
         shell: pwsh
@@ -334,63 +323,9 @@ jobs:
           }
           Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
 
-      - name: Package desktop app with bundled portable runtime
-        working-directory: desktop/src
-        run: >-
-          wails3 task package
-          ARCH=${{ matrix.arch }}
-          VERSION=${{ env.OCTOP_VERSION }}
-          PORTABLE_ZIP=../portable/release/Octop-portable-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.zip
-
-      # Slim variant: no embedded runtime (~20 MB instead of ~300 MB). The first
-      # launch downloads the portable zip. Used by the Gitee release, whose
-      # attachments are capped at 100 MB.
-      - name: Package slim desktop app (runtime fetched on first launch)
-        if: steps.runtime.outputs.url != ''
-        working-directory: desktop/src
-        run: >-
-          wails3 task package
-          ARCH=${{ matrix.arch }}
-          VERSION=${{ env.OCTOP_VERSION }}
-          PORTABLE_RUNTIME_URL=${{ steps.runtime.outputs.url }}
-
-      # No-install zip: Windows blocks unsigned NSIS installers (SmartScreen /
-      # AV heuristics on the installer packer). The zip carries the bare exe
-      # plus an unblock helper, so end users unpack and run — no installer.
-      - name: Package no-install zip (Windows)
-        if: runner.os == 'Windows'
-        working-directory: desktop/src
-        run: >-
-          wails3 task package:green
-          ARCH=${{ matrix.arch }}
-          VERSION=${{ env.OCTOP_VERSION }}
-
-      - name: Package no-install zip, slim variant (Windows)
-        if: runner.os == 'Windows' && steps.runtime.outputs.url != ''
-        working-directory: desktop/src
-        run: >-
-          wails3 task package:green:slim
-          ARCH=${{ matrix.arch }}
-          VERSION=${{ env.OCTOP_VERSION }}
-          PORTABLE_RUNTIME_URL=${{ steps.runtime.outputs.url }}
-
-      - name: Upload no-install zip (Windows)
-        if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
-        with:
-          path: desktop/src/bin/Octop-desktop-windows-${{ matrix.arch }}-${{ env.OCTOP_VERSION }}.zip
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload no-install zip, slim variant (Windows)
-        if: runner.os == 'Windows' && steps.runtime.outputs.url != ''
-        uses: actions/upload-artifact@v7
-        with:
-          path: desktop/src/bin/Octop-desktop-slim-windows-${{ matrix.arch }}-${{ env.OCTOP_VERSION }}.zip
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
+      # Wails/Go packaging steps were removed. The Electron build below stages
+      # the same portable runtime into resources/portable and produces the
+      # native installers (dmg/zip/nsis/deb/rpm) for every platform.
 
       # archive: false — upload the prebuilt zip as-is. Default archive=true would
       # wrap it again, so Actions UI / "Download artifact" becomes zip-in-zip.
@@ -534,13 +469,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload slim desktop package
+      # Legacy slim zip came from the retired Wails build (desktop/src/bin/).
+      # Electron produces native installers above instead; keep this upload
+      # non-fatal so the release job is not blocked when no Wails slim zip exists.
+      - name: Upload slim desktop package (legacy Wails zip)
         if: steps.runtime.outputs.url != ''
         uses: actions/upload-artifact@v7
         with:
           path: desktop/src/bin/Octop-desktop-slim-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.*
           archive: false
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
 
   # PR-1: split the Windows portable zip into runtime shards + manifest.

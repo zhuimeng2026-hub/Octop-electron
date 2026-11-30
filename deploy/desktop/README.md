@@ -1,5 +1,37 @@
 # Desktop client: "no component download address configured"
 
+> ## ⚠️ Migrated to Electron (since 2026-11)
+>
+> **The body of this document is a historical Go/Wails-era write-up; its commands no
+> longer apply.** The desktop shell is now Electron (`desktop/src/main` +
+> `desktop/src/electron.vite.config.ts`). The component URL is no longer injected via
+> `-ldflags -X main.defaultVideoComponentsURL`. Current mechanism:
+>
+> | Item | Now |
+> |---|---|
+> | Bake point | `main.define.VIDEO_COMPONENTS_URL` in `desktop/src/electron.vite.config.ts` |
+> | Default | Built-in **dual scheme + component version 1.4.4** (the 1.4.0 below is stale): `https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://…/1.4.4/…` |
+> | Override | Set `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` before build; comma-separate URLs |
+> | Server URL | `OCTOP_DESKTOP_URL` → bakes `REMOTE_DASHBOARD_URL` |
+> | Build entry | `build-remote-exe.ps1` (remote thin shell) / `build-exe.ps1` (local full) / `pack-once.ps1` |
+> | Verify | Grep `desktop/src/out/main/index.js` for both URLs (**not** `bin/Octop.exe`) |
+>
+> ```bash
+> # Inject (unset = built-in default 1.4.4 / dual scheme)
+> $env:OCTOP_DESKTOP_VIDEO_COMPONENTS_URL = "https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
+> .\build-remote-exe.ps1 -Mirror
+> # Verify baked values
+> grep -oE 'https?://dw\.mengxa\.com/video-components/[^"'"'"']*' desktop/src/out/main/index.js | sort -u
+> ```
+>
+> **Still valid below**: §4 multi-node failover table (`dw.mengxa.com` has four nodes with
+> inconsistent TLS/HTTP health; dual scheme is mandatory; probes do not follow redirects) —
+> the client's `ComponentNetwork` in `desktop/src/main/video/network.ts` implements exactly
+> this, probing each IP and skipping unhealthy ones.
+> **Obsolete below**: all `go build` / `-ldflags` / `wails3 task` / `Taskfile.yml` / `main.go` commands and code locations.
+>
+> ---
+>
 > A real-world pitfall: the client compiled fine and reached the remote server,
 > but clicking **"Install components"** reported that no component download
 > address was configured. The cause is not the detection module — it is **one

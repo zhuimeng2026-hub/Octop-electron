@@ -10,8 +10,8 @@
 
 > 每次阶段结束更新本表 + 提交信息。下次会话先读这里，再从「当前阶段」继续。
 
-- **当前提交**：本地 main `665d19fb`，**已推主干**（`git status -sb` 显示 `## main...origin/main`，无 ahead/behind）；含 G2 四块 + 两处遗留缺陷修复 + 交接文档
-- **当前阶段**：G2 已完结并推主干；下一闸门 G3 thin 分片（需 manifest/CDN 与平台命名等决策输入）
+- **当前提交**：G2 已推主干（`665d19fb`）；本次 D4 脚本/CI Electron 化改造见下方 D4 行（待提交）
+- **当前阶段**：G2 已完结；**D4（活跃调用点改写）已完成**；下一闸门 G3 thin 分片（需 manifest/CDN 与平台命名等决策输入）
 - **最后更新**：2026-11-30
 - **📋 交接文档**：[`desktop-w2-handover-2026-11-30.md`](./desktop-w2-handover-2026-11-30.md) —— 含本次会话全部待办、遗留项优先级、技术约定
 
@@ -27,9 +27,9 @@
 | G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音 / 单实例锁 / Dock 重开 待逐项决定迁移或下线 |
 | D1 Go 源码 89 文件 | ⬜ 阻塞于 G1–G5 | 未删 |
 | D2 Go 嵌入资源 / go.mod | ⬜ 阻塞 | 未删 |
-| D3 Wails 构建链 | ⬜ 阻塞 | 未删 |
-| D4 活跃调用点改写 | ⬜ 阻塞 | 未改 |
-| D5 打包配置 nsis→portable | ⬜ 阻塞 | 未改 |
+| D3 Wails 构建链 | ⬜ 阻塞 | 未删（Go 源码/Taskfile，等 G3–G5 闸门） |
+| D4 活跃调用点改写 | ✅ 完成（2026-11-30） | 两个 workflow + 5 个 desktop 脚本 + AGENTS.md + 文档，均已清掉 `wails3`/`go build`/`go test` 活跃调用；YAML/bash/PowerShell 语法校验通过，Electron `pnpm build` 冒烟通过 |
+| D5 打包配置 nsis→portable | ⬜ 阻塞 | 未改（改交付物形态，等 G3–G5 闸门） |
 
 **断点续做命令**：先 `git fetch && git status -sb`，读本表确认当前阶段；每个闸门完成后更新本表并提交，再进入下一项。任何闸门未过不要执行 D1–D5。
 
@@ -94,6 +94,53 @@
 - 注意：origin/main 仍是 `7638bc31`，G2 公共基线 `6652c61f` 尚未推 main——合并完成前不要单独推 main，避免半截状态上主干
 - ✅ **已完结**：远端 `feature/g2-render-impl`（`765cc468` + `8513af06`）已核对并合入 main（merge `5a424731`）；
   recognize 已合入（merge `1b98ce1c`）；G2d 接线已完成（`1c2132d4`）。
+
+---
+
+### D4 执行结果（2026-11-30）
+
+**遵循原则**：只清活跃调用点，不删 Go 源码/D3 构建链（D1–D3 仍阻塞于 G3–G5 闸门）。
+清理后清单第 3 节的两条验证命令均无输出，Electron `pnpm build` 成功（main/preload 产物齐全；
+renderer 只有 error.html/splash.html 属正常——主界面走远程 Dashboard，无本地 index.html）。
+
+| 文件 | 改动 |
+|---|---|
+| `.github/workflows/m1-desktop-smoke.yml` | desktop job 改 `setup-node` + `pnpm install` + `typecheck` + `test`；paths 同步 |
+| `.github/workflows/octop-desktop.yml` | 删 `setup-go` + Wails CLI 安装 + 4 个 `wails3 task package*` + Wails zip 上传；保留 Electron job（独立出包）；遗留 slim 上传改 `if-no-files-found: warn` 避免发布链断裂 |
+| `desktop/package-release.sh` | runtime staging → `pnpm build` → `electron-builder`（参照 CI Electron job 的 target/arch 映射）；URL 烘焙改 `OCTOP_DESKTOP_URL` / `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` 环境变量 |
+| `desktop/package-dev.sh` / `package-dev-remote.sh` | wails3 依赖检查改 Electron 二进制/产物检查；启动改 `electron.exe .` + `OCTOP_DESKTOP_URL` |
+| `desktop/package-dev-remote.ps1` | 同上（PowerShell）；清理失效的 `OCTOP_DESKTOP_DEV` / `OCTOP_DESKTOP_AUTH_URL` |
+| `desktop/start-desktop.bat` | 改启动 `node_modules\electron\dist\electron.exe`，保留 Vite HMR 走根目录 `dev-hot.ps1` 的说明 |
+| `AGENTS.md` | 本地验证表 Desktop 行改 `pnpm typecheck` + 单文件 `node --test` |
+| `deploy/desktop/README.md` / `README_CN.md` | 顶部加 Electron 迁移说明（烘焙点改 `electron.vite.config.ts`、默认组件版本 1.4.4、验证查 `out/main/index.js`） |
+| `desktop/README.md` | 标题/入口表改 Electron，旧 Wails 段落标注为历史 |
+| `scripts/release-video-components.sh` | 错误提示里的 `wails3 task` 文案改为中性表述 |
+
+**契约要点**：Electron 壳只读 `OCTOP_DESKTOP_URL`（`resolveRemoteDashboardUrl`，chrome.ts），
+不再读 Wails 的 `OCTOP_DESKTOP_DEV` / `OCTOP_DESKTOP_AUTH_URL`；本地 HMR 用
+`OCTOP_DASHBOARD_DEV=1` + `OCTOP_DASHBOARD_SOURCE`（见 `dev-hot.ps1`）。
+
+### S7 合并后 runtime 补齐（2026-11-30）
+
+远端 S7 主提交 `df8c78f6` 在 `main/index.ts` 新增了对 `./runtime/{types,download,manager}`
+与 `IPC_CHANNELS.runtimeRequest` 的引用，但这三模块从未在任何提交/分支存在（G3 并行会话
+工作未纳入），导致合并后 `pnpm build` / `typecheck` 全部失败。本次补齐：
+
+| 文件 | 内容 |
+|---|---|
+| `desktop/src/main/runtime/types.ts`（新增） | `RuntimeErrorCode` / `RuntimeInstallError` / `RuntimePart` / `RuntimeManifest` / `RuntimeSnapshot` / `RuntimePlatform` |
+| `desktop/src/main/runtime/download.ts`（新增） | `runtimeReady` 同步就绪判定（读 state.json，坏文件不抛错）+ 路径 helper |
+| `desktop/src/main/runtime/manager.ts`（新增） | `RuntimeManager`（复用 `video/download.ts` 的分片下载/校验/解压）+ `get/setRuntimeManager` 单例 + `runtimePlatform`；懒加载默认实例消费烘焙的 `RUNTIME_MANIFEST_URL` |
+| `desktop/src/main/runtime/manager.test.ts`（新增） | 6 个单测：平台 token、ready 三态+坏文件、错误码 |
+| `desktop/src/shared/ipc-contract.ts` | 加 `runtimeRequest: "octop:runtime:request"` |
+| `desktop/src/preload/index.ts` | 暴露 `window.octopDesktopRuntime`（version + request），对齐 dashboard `vite-env.d.ts` 既有声明 |
+
+**边界**：S7 禁的是本机后台；本模块只装渲染 worker 的可选依赖 / SDK 分片，不启动 Python。
+bridge 对渲染进程只暴露 `{version, ready, parts}`，manifest URL/sha256/路径全留在主进程。
+
+**验证**：`pnpm typecheck` 0 错；`pnpm build` 成功且 `octop:runtime:request` /
+`octopDesktopRuntime` 进入 main/preload 产物；runtime 单测 6/6、video downloader 7/7、
+dashboard `request.runtimeParts` 3/3 通过。全量测试交 CI。
 
 ---
 

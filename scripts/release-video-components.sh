@@ -235,7 +235,7 @@ if [ "$DO_PACK" -eq 1 ]; then
     PART_DIR="$OUT_DIR/$local_plat"
     MANIFEST="$PART_DIR/manifest.json"
   else
-    [ -d "$RUNTIME_DIR" ] || die "staged runtime 不存在: $RUNTIME_DIR（用 --build-runtime 或在 Windows 跑 wails3 task windows:components:package）"
+    [ -d "$RUNTIME_DIR" ] || die "staged runtime 不存在: $RUNTIME_DIR（用 --build-runtime 或 desktop/src 下的组件打包 task）"
     say "打包组件 (pack_video_components.py)"
     PACK_ARGS=(--target "$TARGET" --version "$VERSION" --base-url "$BASE_URL")
     for mirror in "${MIRROR_URLS[@]}"; do
