@@ -47,7 +47,7 @@ jobs:
         run: npm test
 
   quality:
-    name: "Python ${{ matrix.python-version }}"
+    name: "Backend checks (Ubuntu)"
     runs-on: ubuntu-latest
     # Post-release main → develop sync PRs carry main's already-tested tree and
     # are auto-merged by the bot before checks finish. See sync-main-to-develop.
@@ -85,18 +85,56 @@ jobs:
       - name: Test
         run: make test PYTEST_JOBS=logical
 
+  # 上游 #3221 把桌面壳检查放在它自己的 dashboard job 里；CNB 的 dashboard
+  # job 是二开的完整构建版（见上方注释），同名会造成 YAML 重复键并让整个
+  # 工作流失效。这里用独立 job 承接上游新增的桌面壳检查。
+  desktop-shell:
+    name: Desktop shell checks
+    runs-on: ubuntu-latest
+    if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Electron 壳单独用 Node 24 + pnpm 12，与桌面构建工作流一致。
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.15.0
+          run_install: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: desktop/src/pnpm-lock.yaml
+
+      - name: Install desktop shell dependencies
+        working-directory: desktop/src
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check desktop shell
+        working-directory: desktop/src
+        run: pnpm run typecheck
+
+      - name: Test desktop shell
+        working-directory: desktop/src
+        run: pnpm run test
+
   # `make install` follows uv.lock. A merged PR can still fail
   # `pip install octop` when dependency ranges resolve differently in a clean
   # environment. Build the wheel, install it with pip, and verify the
   # published console command from an empty environment.
   command-install:
-    name: Command install (${{ matrix.os }})
+    name: Command install (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            platform: Ubuntu
+          - os: windows-latest
+            platform: Windows
     steps:
       - uses: actions/checkout@v7
 
@@ -170,7 +208,7 @@ jobs:
           fi
 
   test-windows:
-    name: Windows / Python 3.12
+    name: Backend checks (Windows)
     runs-on: windows-latest
     if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') }}
     steps:
