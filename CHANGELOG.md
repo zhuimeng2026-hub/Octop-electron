@@ -14,8 +14,13 @@
 - Gitee 发布脚本在 Windows 上的假失败：`EXIT` 陷阱里用 `rm -f` 删 `mktemp` 出来的文件，会撞上宿主的安全删除守卫（mktemp 返回的 `/tmp/...` 在 Windows 上映射成带盘符的原生路径），清理失败被当成发布失败——正文已经发出去了，退出码却是非零。改用 Python 删除并吞掉异常
 - 下载页的裸 exe 下载入口是死链：本仓对外发布的 Windows 产物只有绿色 zip，页面却仍挂着一条裸 `Octop.exe` 的链接；而且 zip 内的文件也叫 `Octop.exe`，两个入口指向不同批次时用户会得出「同一版本功能不一样」的结论。下载页改为只提供这一个压缩包（中英文模板同步）
 - 视频组件打包的并发数默认是 1，与客户端实际使用的 4 路 Range 并发不一致，同一份包被拉长到数倍时间；默认值改为 4 并在帮助文本里写明要与客户端的 `videoComponentConnections` 保持一致
+- Docker 镜像构建打 wheel 时报 `FileNotFoundError: Forced include not found: /app/remotion/launch.mjs`：wheel 把 `remotion/*` 强制打进去，两份 Dockerfile 却都没把 `remotion/` 拷进构建上下文，hatchling 直接失败。`deploy/docker/Dockerfile` 与 `fnos/docker/Dockerfile` 补 `COPY remotion/ ./remotion/`，且必须早于装项目那一层，另加回归用例守住这个顺序
+- Windows 桌面打包报 `ERROR task: Task "package:green" does not exist`：CI 在 `desktop/src` 目录下调用根任务名，而 `package:green` / `package:green:slim` 定义在 `windows:` 命名空间里。根 Taskfile 补两个别名转发过去
+- 下载链接的回归用例在 fork 上误判失败：`scripts/release_download_links.py` 在 import 时读环境变量 `GITHUB_REPOSITORY`，Actions 里它是 fork 名，用例却断言上游域名。用例先钉住 `GITHUB_REPOSITORY=TencentCloud/Octop` 再加载模块
 
 ### 变更
+- 版本基线统一到 1.5.3：对外版本是 1.5.3，而 `pyproject.toml` 还停在 1.4.0，桌面制品文件名因此带 1.4.0，与按 tag 版本渲染的下载链接对不上（Release 说明与 Gitee 下载页都会指向不存在的文件名）。`pyproject.toml` 的 version 提到 1.5.3；此后 **tag 版本必须等于 `pyproject.toml` 的 version**（见 [RELEASE-MATRIX §4](./docs/RELEASE-MATRIX.md)）
+- Gitee 下载页的资产名过时：模板写的是 Wails 时代的 `Octop-green-windows-amd64-{{VERSION}}.zip`，而 CI 实际产出的是 Electron 时代的 `Octop-desktop-windows-amd64-{{VERSION}}.zip`，链接是死链。中英文模板同步改名
 - 夜间全量套件修掉两处**测试自身**的隔离缺陷（与产品代码无关）：`OCTOP_DATABASE_SQLITE_PATH` 被写死到 `/tmp` 下的全局共享文件（别的账号留下的 0600 文件会让非 root 跑全量时 `sqlite3.OperationalError: unable to open database file`），改为每用例唯一的 `tmp_path` 并加一条 AST 回归守卫挡住回潮；浏览器 profile 改名残留的 mode 0000 目录会毒化 pytest 的 basetemp（同一 checkout 第二次跑直接在 fixture setup 阶段 `FileExistsError` 崩掉），改为清理残留并加断言守住「本用例不留下属主进不去的目录」
 
 ### 文档

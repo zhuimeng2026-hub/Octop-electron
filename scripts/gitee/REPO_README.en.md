@@ -28,7 +28,7 @@ Windows build only; macOS and Linux are not published yet.
 
 | System | Download | Size |
 |---|---|---|
-| Windows 10/11 x64 | [Octop-green-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-green-windows-amd64-{{VERSION}}.zip) | 5.3 MB |
+| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) | 5.3 MB |
 
 The folder holds two files after unzipping: `Octop.exe` (the program) and
 `README.txt`.
