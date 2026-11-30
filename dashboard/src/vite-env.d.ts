@@ -9,13 +9,6 @@ declare module "*.less" {
 declare global {
   interface Window {
     /**
-     * Set by the Octop desktop shell (Wails) on every navigation. The thin
-     * build loads the Dashboard from the server, so this marker is the only
-     * reliable way for the page to know it is not a browser — and therefore
-     * must not register a Service Worker that would cache a stale frontend.
-     */
-    octopDesktopShell?: boolean;
-    /**
      * The shell's video bridge. Every shell since v1.4.0 injects it, so it is
      * the signal that also identifies *older* shells.
      */

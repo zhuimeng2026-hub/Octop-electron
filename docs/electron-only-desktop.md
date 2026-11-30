@@ -24,6 +24,11 @@
 
 ## 迁移清单
 
+> 下表是迁移前的对照基线，保留以便审核时逐项核对；「Go/Wails 基线入口」一列的文件已在本轮删除，
+> 表中路径只作为历史索引。
+
+
+
 | Go/Wails 基线入口 | Electron 实施入口 | 验收要点 |
 |---|---|---|
 | `main.go`、`settings*.go`、单实例与托盘代码 | `desktop/src/main/index.ts`、`main/windows/`、`main/storage/client-settings.ts` | 第二次启动唤醒已有窗口。关闭、托盘恢复、退出及后台任务清理符合现有行为。用旧配置验证服务地址和显示偏好。 |
@@ -48,4 +53,26 @@
 
 Windows 绿色包必须跑通微信登录、本机中文配音、首次组件安装、聊天附件和双画幅导出。发布记录还需确认目标包的 Dashboard、运行时及版本信息符合当前交付矩阵。任一必测项失败，保留上一正式包与更新入口，修复后重新出包。升级实测前复制用户数据到测试目录，并验证旧包读取副本的能力。涉及不可逆的数据迁移时，在完成兼容性验证前暂停发布。
 
-本文记录实施与验收要求。远端本次提交只交付方案。实施者应核对本地已有改动和远端最新提交，再按功能、打包、清理三个批次提交，给审核人留下每批验证结果及待实机确认项。
+## 实施状态（2026-12 本轮）
+
+本分支 `refactor/electron-only-desktop` 只做**第 4 步「清理并盘点残留」**：Go/Wails 源码、
+模块清单、旧构建目标与 Go 专用嵌入资源已从 `desktop/src/` 清空，活跃入口全部指向 Electron。
+
+| 项 | 结果 |
+|---|---|
+| `git ls-files '*.go' 'go.mod' 'go.sum' '**/go.mod' '**/go.sum' '**/Taskfile.yml'` | 无输出 |
+| 删除范围 | 89 个 `.go`（含 `bootstrap/` 9 个、`cmd/devserver` 1 个）、`go.mod`/`go.sum`、`Taskfile.yml`、`build/{Taskfile,config}.yml` + `build/{darwin,linux,windows}/` + `build/stamp_version.py` + `build/appicon*.png`、`assets/`（托盘图标与内嵌页）、`navprobe.js`、`dev_sso_*.js`、`bundled/` |
+| 保留的共享资源 | `desktop/src/resources/*`（`electron-builder` 的 `extraResources` / `buildResources`）、`build/installer.nsh`（NSIS `include`）、`build/linux-after-*.sh` + `linux-desktop-shortcut.sh`（deb/rpm 维护脚本）、`desktop/portable/`（发布链仍在用） |
+| 补齐的功能缺口 | 聊天附件拖放：新增 `desktop/src/main/drop/`，复用 Dashboard 既有的 `octop:desktop-file-drop` 契约；沙箱页拿不到 `File.path`，由 dom-ready 脚本上报路径、主进程铸一次性 URL |
+| 清理的失效探测 | Dashboard 侧 `DesktopWindowControls`（只发 `_wails.invoke`）、`utils/desktopExternalLinks.ts`、`octopDesktopShell` 标记位 |
+| 同步的活跃引用 | `.gitignore`（去掉 Wails 产物规则）、`desktop/src/.gitignore`、`.github/CODEOWNERS` 注释、两个桌面 workflow 注释、`AGENTS.md` 本地验证表、`desktop/README.md`（整篇改为 Electron 现状）、`desktop/portable/AGENT_ELECTRON_INTEGRATION.md` |
+
+**未在本轮完成（仍按上文验收）**：功能验收表里的 Windows 实机项（微信登录同机快捷确认、
+SAPI 本机配音、绿色包首启与升级）标为**待验收**；`build-exe.ps1` 仍走 NSIS 目标，改成
+portable 属产品口径变更（PRD §4.1.1.1），不在本轮清理范围内。
+
+本地验证：`desktop/src` 的 `pnpm run typecheck`、`pnpm run build`、`main/drop/*.test.ts`（9 例）
+通过；`dashboard` 的 `npx tsc -b` 与 `desktopShellDetection` / `desktopFileDrop` /
+`useChatAttachments`（28 例）通过。跨平台真机与完整套件交 CI。
+
+本文记录实施与验收要求。方案落地按功能、打包、清理三个批次提交，每批在 PR 里留下验证结果与待实机确认项；本轮已交付「清理」批次，功能与打包批次的实机验收仍未执行。

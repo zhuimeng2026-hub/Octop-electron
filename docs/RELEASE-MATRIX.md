@@ -70,8 +70,9 @@
 
 slim 首启下载运行时，采用**分层 + 多分片 + 多节点**策略：
 
-- **下载器无需开发**：`desktop/src/bootstrap/` 已支持多分片、断点续传、SHA256 校验、
-  多 URL failover（并在视频组件上生产验证）。
+- **下载器无需开发**：这套能力由 Electron 主进程承担 —— `desktop/src/main/runtime/`
+  与 `desktop/src/main/video/download.ts` 已支持多分片、断点续传、SHA256 校验、
+  多 URL failover（并在视频组件上生产验证）；Go 时代的 `desktop/src/bootstrap/` 已删除。
 - **真正减体积靠依赖瘦身**（PR-0），单纯切分片不减总下载量 —— 详见
   [分层下载任务书](./desktop-runtime-layered-download-task.md) 与设计权威文档
   [桌面引导安装器](./desktop-bootstrap-installer.md)。
@@ -104,7 +105,7 @@ http://dw.mengxa.com/...    （兜底）
 > server → 404；现已改为 80 端口直接提供 `/video-components/`、`/runtime-shards/` 文件。
 
 **容错能力**：任意一个 scheme 失效时，客户端自动从仍有效的源下载。该行为由
-`bootstrap_test.go` 中「坏源自动切好源」的用例保护。
+`desktop/src/main/video/download.test.ts` 与 `network.test.ts` 中「坏源自动切好源」的用例保护。
 
 ### 2.4 节点现状（dw.mengxa.com）
 

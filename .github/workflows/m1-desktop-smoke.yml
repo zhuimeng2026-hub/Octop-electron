@@ -28,7 +28,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
-      # The desktop shell is Electron now (desktop/src/main), not Go/Wails.
+      # The desktop shell is Electron (desktop/src/main); the Go/Wails shell
+      # is gone from the tree.
       # pnpm is pinned by the shell's packageManager field; v6 of the action
       # runs on node24, and run_install:false keeps the explicit
       # `pnpm install --frozen-lockfile` below the single install step.

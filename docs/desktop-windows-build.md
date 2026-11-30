@@ -17,7 +17,7 @@
 
 | 章节 | 状态 |
 |---|---|
-| §3.5 组件打包（`windows:components:*`） | ⚠️ 遗留 task 仍在 `desktop/src/build/windows/Taskfile.yml`，但整条链是 Go 时代的 |
+| §3.5 组件打包（`windows:components:*`） | ❌ Go 时代的 task 已随 `desktop/src/build/` 一并移除；组件现由壳运行时下载安装 |
 | §3.5.1 组件发布状态 / 节点表 | ✅ **仍然有效**，组件版本已更新到 1.4.4 |
 | §3.6 绿色版打包（`wails3 task` + Go ldflags） | ❌ 已不适用，见 §3.6「当前 Electron 壳的烘焙方式」 |
 | 组件 manifest URL / 多节点容灾 | ✅ **仍然有效**，且是当前壳的核心机制 |
@@ -384,7 +384,7 @@ PORTABLE_RUNTIME_URL=https://github.com/zhuimeng2026-hub/Octop/releases/download
 **这个 zip 必须先上传到该 Release，客户端才能用**——URL 里的 tag 和文件名要跟实际
 上传的对得上。先传 zip，再打客户端（打客户端不用等 zip，但发布顺序要对）。
 
-> 客户端支持逗号分隔的多个地址、按顺序 fallback（`download.go` 的 `runtimeURLs`），
+> 客户端支持逗号分隔的多个地址、按顺序 fallback（`main/runtime/download.ts` 的按序 fallback），
 > 将来要加对象存储/CDN 镜像时再补第二个地址，不用改客户端。
 
 > **如果只是想让国内用户用起来**：优先发**远程版**（thin）——它不下载运行时，
@@ -503,8 +503,8 @@ bash scripts/gitee/publish_from_github.sh \
 
 | 位置 | 判据 | 不满足时的后果 |
 |---|---|---|
-| `desktop/src/video_environment.go` `videoOutputBatchSupported()` | `runtime.json` 的 `schema` / `templateVersion` / `outputBatchVersion` 都对 | `environmentStatus.outputBatchSupported=false` → 前端隐藏批量面板 |
-| `desktop/src/video.go` `startVariants()` | 同上 | 批量渲染直接返回 `BATCH_UNAVAILABLE` |
+| `desktop/src/main/video/environment.ts` `runtimeSupportsBatch()` | `runtime.json` 的 `schema` / `templateVersion` / `outputBatchVersion` 都对 | `environmentStatus.outputBatchSupported=false` → 前端隐藏批量面板 |
+| `desktop/src/main/video/job-manager.ts` 批量渲染 | 同上 | 批量渲染直接返回 `BATCH_UNAVAILABLE` |
 | `desktop/src/main/video/environment.ts`（Electron 壳） | `manifest.outputBatchVersion === 1` | 同上（Electron 侧同判据） |
 
 前端还有第三道闸门 `supportsLocalRenderTargets()`（读 `window.octopDesktopLibrary.renderTargetsVersion`），
@@ -733,9 +733,9 @@ windows-arm64**。Windows 相关的两个额外动作：
 
 | 主题 | 位置 |
 |---|---|
-| 打包任务（三种变体的选择逻辑） | `desktop/src/build/windows/Taskfile.yml` |
+| 打包配置（Electron Builder） | `desktop/src/electron-builder.config.ts` |
 | portable 运行时构建 | `desktop/portable/package.sh`、`bootstrap-runtime.sh` |
 | 一键发布脚本 | `desktop/package-release.sh` |
-| 运行时下载实现（客户端侧） | `desktop/src/download.go` |
+| 运行时下载实现（客户端侧） | `desktop/src/main/runtime/`、`desktop/src/main/video/download.ts` |
 | Gitee 发布 | `docs/gitee-release.md`、`scripts/gitee/` |
 | 瘦安装器方案与未实现项 | `docs/desktop-bootstrap-installer.md` |
