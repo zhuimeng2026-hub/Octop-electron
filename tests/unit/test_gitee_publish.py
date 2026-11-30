@@ -167,7 +167,7 @@ def test_download_page_offers_one_entry_only(gitee: GiteeMock, python3_shim: Pat
     assert result.returncode == 0, result.stderr
 
     page = gitee.page_text()
-    assert "Octop-green-windows-amd64-1.5.0.zip" in page
+    assert "Octop-desktop-windows-amd64-1.5.0.zip" in page
     # Both templates (zh + en): no second download entry for the exe.
     assert "/Octop.exe" not in page
 
