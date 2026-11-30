@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+### 修复
+- 桌面 slim 制品上传步骤一次命中两个文件而失败：`upload-artifact` 在 `archive: false` 下只接受单个文件，而通配 `Octop-desktop-slim-<plat>-<ver>.*` 同时命中 slim 安装器（`.exe`）与 slim 绿色包（`.zip`）——slim 绿色包修好文件名之后（此前误写成 thin 的文件名）才暴露出来，Windows 两个作业在这一步报「Found 2 files」而失败。按 develop 线的口径收口：**不再产出 slim NSIS 安装器**（产品线只发绿色包，见 [RELEASE-MATRIX §1.2](./docs/RELEASE-MATRIX.md)），CI 相应删掉 slim 安装器的打包与上传步骤；slim 形态以绿色包交付，由它自己的上传步骤（点名具体文件）处理
+
 ## [1.5.3] - 2026-11-30
 
 ### 修复
@@ -21,7 +24,6 @@
 - Windows 作业在产出任何制品之前就失败：Chocolatey 社区源连续返回 503/504，NSIS 安装步骤的 `throw` 直接把作业打红。NSIS 只对 Wails 时代的安装器有用（绿色包不需要 `makensis`，electron-builder 自带 NSIS），改为尽力而为——装不上只告警，重试次数从 5 降到 3
 - 通知 worker 的注册路径在根部署下会解析错位：`sw-register.ts` 用 `withBase("notify-sw.js")`，根部署时得到相对路径，浏览器按当前页面解析（`/chat/thread/x` → `/chat/thread/notify-sw.js`）。改成根绝对路径 `withBase("/notify-sw.js")`，带前缀部署仍是 `/videogen/notify-sw.js`
 - 产品库导入队列的两条前端用例没钉住文件时间戳：去重键是 `path::size::lastModified`，`new File()` 的 `lastModified` 取构造时刻的毫秒数，两条用例在同一毫秒内构造「同一个文件」时键相同、跨过毫秒边界时键不同——CI 上恰好跨了边界，把「同一个文件选了两次」判成两个（`importFiles.test.ts`），反向的「同名不同文件」也有同样的隐患（`index.test.tsx`）。两条用例都显式钉住 `lastModified`，不再由毫秒边界决定结果
-- 桌面 slim 制品上传步骤一次命中两个文件而失败：`upload-artifact` 在 `archive: false` 下只接受单个文件，而通配 `Octop-desktop-slim-<plat>-<ver>.*` 同时命中 slim 安装器（`.exe`）与 slim 绿色包（`.zip`）——slim 绿色包修好文件名之后（此前误写成 thin 的文件名）才暴露出来。改为点名上传 slim 安装器本身，绿色包仍由它自己的上传步骤处理
 
 ### 变更
 - 版本基线统一到 1.5.3：对外版本是 1.5.3，而 `pyproject.toml` 还停在 1.4.0，桌面制品文件名因此带 1.4.0，与按 tag 版本渲染的下载链接对不上（Release 说明与 Gitee 下载页都会指向不存在的文件名）。`pyproject.toml` 的 version 提到 1.5.3；此后 **tag 版本必须等于 `pyproject.toml` 的 version**（见 [RELEASE-MATRIX §4](./docs/RELEASE-MATRIX.md)）
