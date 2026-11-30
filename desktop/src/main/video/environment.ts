@@ -18,6 +18,8 @@ import { VideoJobManager, readTargets } from "./job-manager";
 import { VideoJobError, type VideoTargetRequest } from "./job-types";
 import { ComponentNetwork } from "./network";
 import { firstNonEmpty } from "./urls";
+import { verifiedLibraryOwner } from "../library/owner-cache";
+import { LibraryError } from "../library/library-types";
 import {
   VideoBridgeError,
   bridgeErrorCode,
@@ -52,6 +54,8 @@ export interface VideoBridgeOptions {
   runtimeDir: string;
   /** Base URL used only to validate the page token via /api/auth/me. */
   authBaseURL: () => string | null;
+  requireHttps?: boolean;
+  minimalMode?: boolean;
   logger: VideoLogger;
   /**
    * The render job manager. Optional so the environment-only tests can build
@@ -117,6 +121,8 @@ export class VideoEnvironmentManager {
   private readonly octopHome: string;
   private readonly runtimeDir: string;
   private readonly authBaseURL: () => string | null;
+  private readonly requireHttps: boolean;
+  private readonly minimalMode: boolean;
   private readonly logger: VideoLogger;
   private readonly jobs: VideoJobManager | null;
   private status: VideoEnvironmentStatus = { state: "unknown", stage: null, progress: null };
@@ -130,6 +136,8 @@ export class VideoEnvironmentManager {
     this.octopHome = options.octopHome;
     this.runtimeDir = options.runtimeDir;
     this.authBaseURL = options.authBaseURL;
+    this.requireHttps = options.requireHttps ?? false;
+    this.minimalMode = options.minimalMode ?? process.env.OCTOP_DESKTOP_MINIMAL !== "0";
     this.logger = options.logger;
     this.jobs = options.jobs ?? null;
   }
@@ -139,8 +147,8 @@ export class VideoEnvironmentManager {
       version: 1,
       environmentVersion: 1,
       outputBatchVersion: 1,
-      minimalMode: process.env.OCTOP_DESKTOP_MINIMAL !== "0",
-      environmentInstallerURL: manifestURLs(this.manifestURL)[0] ?? "",
+      minimalMode: this.minimalMode,
+      environmentInstallerURL: manifestURLs(this.manifestURL, this.requireHttps)[0] ?? "",
     };
   }
 
@@ -156,15 +164,10 @@ export class VideoEnvironmentManager {
     if (typeof token !== "string" || !token) throw new VideoBridgeError("AUTH_REQUIRED");
     const base = this.authBaseURL();
     if (!base) throw new VideoBridgeError("RUNTIME_UNAVAILABLE");
-    const url = `${base.replace(/\/$/, "")}/api/auth/me`;
     try {
-      const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (response.status === 401 || response.status === 403) throw new VideoBridgeError("AUTH_REQUIRED");
-      if (!response.ok) throw new VideoBridgeError("INTERNAL");
+      await verifiedLibraryOwner(token, base);
     } catch (error) {
+      if (error instanceof LibraryError && error.code === "AUTH_REQUIRED") throw new VideoBridgeError("AUTH_REQUIRED");
       throw error instanceof VideoBridgeError ? error : new VideoBridgeError("INTERNAL");
     }
   }
@@ -373,7 +376,7 @@ export class VideoEnvironmentManager {
   private startInstall(): VideoEnvironmentStatus {
     if (this.installRunning || this.running) throw new VideoBridgeError("BUSY");
     const raw = firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, this.manifestURL);
-    const urls = manifestURLs(raw);
+    const urls = manifestURLs(raw, this.requireHttps);
     if (urls.length === 0) throw new VideoBridgeError("NO_INSTALLER");
 
     this.installRunning = true;
@@ -398,6 +401,12 @@ export class VideoEnvironmentManager {
         (url) => fetchManifestText(url, manifestNetwork),
         (line) => this.logger(line),
       );
+      if (this.requireHttps) {
+        for (const part of manifest.parts) {
+          part.urls = manifestURLs(part.urls.join(","), true);
+          if (part.urls.length === 0) throw new VideoBridgeError("PACKAGE_INVALID");
+        }
+      }
       const partURLs = manifest.parts.flatMap((part) => part.urls);
       const installNetwork = new ComponentNetwork(
         [...urls, ...partURLs],

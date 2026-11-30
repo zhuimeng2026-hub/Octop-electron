@@ -36,13 +36,11 @@ export function isDesktopMinimalPath(pathname: string): boolean {
 /**
  * Customer-facing desktop shells use the dashboard's compact video navigation.
  *
- * Ctrl+Shift+F9 keeps the shell's troubleshooting shortcut: restore the full
- * navigation for this page session. The marker stays in place so the shell's
- * own (now disabled) injection cannot hide the restored rail again.
+ * Packaged desktop builds keep the compact three-entry navigation throughout
+ * the session; a keyboard shortcut cannot expose unrelated product routes.
  */
 export function useDesktopMinimalMode(): boolean {
   const [bridgeReady, setBridgeReady] = useState(desktopMinimalBridge);
-  const [navRestored, setNavRestored] = useState(false);
 
   useEffect(() => {
     if (desktopMinimalBridge()) {
@@ -67,17 +65,7 @@ export function useDesktopMinimalMode(): boolean {
     document.documentElement.setAttribute(NATIVE_MARKER, "1");
   }, [bridgeReady]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.shiftKey && event.key === "F9") {
-        setNavRestored((restored) => !restored);
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
-
-  return bridgeReady && !navRestored;
+  return bridgeReady;
 }
 
 /**

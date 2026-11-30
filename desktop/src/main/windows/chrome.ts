@@ -112,7 +112,8 @@ export function dashboardEntryUrl(
  *
  * Frozen in the MVP (PRD §4.1.1): the remote shell is no longer shipped.
  */
-export function resolveRemoteDashboardUrl(env: NodeJS.ProcessEnv): string | null {
+export function resolveRemoteDashboardUrl(env: NodeJS.ProcessEnv, packaged = false): string | null {
+  if (packaged) return null;
   const candidates = [
     env.OCTOP_DESKTOP_URL,
     // Injected at build time by electron.vite.config.ts for remote builds.
@@ -142,7 +143,7 @@ export function resolveRemoteDashboardUrl(env: NodeJS.ProcessEnv): string | null
  * (``BACKEND_URL``) and may be overridden per launch through the environment,
  * which is how a developer points the shell at a different deployment.
  */
-export function resolveBackendUrl(env: NodeJS.ProcessEnv): string | null {
+export function resolveBackendUrl(env: NodeJS.ProcessEnv, requireHttps = false): string | null {
   const candidates = [
     env.OCTOP_DESKTOP_BACKEND_URL,
     env.OCTOP_DESKTOP_URL,
@@ -155,6 +156,11 @@ export function resolveBackendUrl(env: NodeJS.ProcessEnv): string | null {
     try {
       const parsed = new URL(url);
       if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+      const host = parsed.hostname.toLowerCase();
+      const loopback = host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(host);
+      if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+      if (requireHttps && (parsed.protocol !== "https:" || loopback)) return null;
+      if (parsed.protocol === "http:" && !loopback) return null;
       return url.replace(/\/+$/, "");
     } catch {
       return null;

@@ -58,7 +58,7 @@ export interface ComponentPart {
   id: string;
   urls: string[];
   size?: number;
-  sha256?: string;
+  sha256: string;
   format?: string;
   target?: string;
   stripRoot?: boolean;
