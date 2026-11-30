@@ -1,29 +1,22 @@
 #!/bin/bash
-# Desktop shell against a source Octop (hot reload). Not ~/.octop/portable.
-# Starts Octop in this shell and stops it when wails3 / this script exits.
+# Electron desktop shell against a source Octop (hot reload). Not ~/.octop/portable.
+# Starts Octop in this shell and stops it when Electron / this script exits.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 PORT="${OCTOP_PORT:-8088}"
 URL="${OCTOP_DESKTOP_URL:-http://127.0.0.1:${PORT}}"
 HEALTH="${URL%/}/api/health"
-WAILS3_PKG="github.com/wailsapp/wails/v3/cmd/wails3@latest"
+SHELL_DIR="$REPO/desktop/src"
+ELECTRON_EXE="$SHELL_DIR/node_modules/electron/dist/electron.exe"
 
-missing=0
-if ! command -v go >/dev/null 2>&1; then
-  missing=1
-  echo "go is not installed (need Go 1.25+)." >&2
-  echo "  macOS:  brew install go" >&2
-  echo "  Linux:  https://go.dev/dl/" >&2
-  echo "  then:   export PATH=\"\$(go env GOPATH)/bin:\$PATH\"" >&2
+if [[ ! -x "$ELECTRON_EXE" ]] && [[ ! -f "$SHELL_DIR/node_modules/electron/dist/electron" ]]; then
+  echo "Electron is not installed in desktop/src." >&2
+  echo "  cd desktop/src && pnpm install  (pnpm via 'corepack enable pnpm')" >&2
+  exit 1
 fi
-if ! command -v wails3 >/dev/null 2>&1; then
-  missing=1
-  echo "wails3 is not installed." >&2
-  echo "  go install ${WAILS3_PKG}" >&2
-  echo "  export PATH=\"\$(go env GOPATH)/bin:\$PATH\"" >&2
-fi
-if [[ "$missing" -eq 1 ]]; then
+if [[ ! -f "$SHELL_DIR/out/main/index.js" ]]; then
+  echo "Electron shell is not built — run 'cd desktop/src && pnpm run build' first." >&2
   exit 1
 fi
 
@@ -71,5 +64,6 @@ if ! curl -sf -o /dev/null --max-time 1 "$HEALTH"; then
   exit 1
 fi
 
-cd "$REPO/desktop/src"
-OCTOP_DESKTOP_URL="$URL" wails3 dev
+# Electron reads OCTOP_DESKTOP_URL to load the source backend directly.
+cd "$SHELL_DIR"
+OCTOP_DESKTOP_URL="$URL" "$ELECTRON_EXE" .

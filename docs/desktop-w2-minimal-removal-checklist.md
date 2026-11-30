@@ -10,8 +10,8 @@
 
 > 每次阶段结束更新本表 + 提交信息。下次会话先读这里，再从「当前阶段」继续。
 
-- **当前提交**：本地 main `665d19fb`，**已推主干**（`git status -sb` 显示 `## main...origin/main`，无 ahead/behind）；含 G2 四块 + 两处遗留缺陷修复 + 交接文档
-- **当前阶段**：G2 已完结并推主干；下一闸门 G3 thin 分片（需 manifest/CDN 与平台命名等决策输入）
+- **当前提交**：G2 已推主干（`665d19fb`）；本次 D4 脚本/CI Electron 化改造见下方 D4 行（待提交）
+- **当前阶段**：G2 已完结；**D4（活跃调用点改写）已完成**；下一闸门 G3 thin 分片（需 manifest/CDN 与平台命名等决策输入）
 - **最后更新**：2026-11-30
 - **📋 交接文档**：[`desktop-w2-handover-2026-11-30.md`](./desktop-w2-handover-2026-11-30.md) —— 含本次会话全部待办、遗留项优先级、技术约定
 
@@ -27,9 +27,9 @@
 | G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音 / 单实例锁 / Dock 重开 待逐项决定迁移或下线 |
 | D1 Go 源码 89 文件 | ⬜ 阻塞于 G1–G5 | 未删 |
 | D2 Go 嵌入资源 / go.mod | ⬜ 阻塞 | 未删 |
-| D3 Wails 构建链 | ⬜ 阻塞 | 未删 |
-| D4 活跃调用点改写 | ⬜ 阻塞 | 未改 |
-| D5 打包配置 nsis→portable | ⬜ 阻塞 | 未改 |
+| D3 Wails 构建链 | ⬜ 阻塞 | 未删（Go 源码/Taskfile，等 G3–G5 闸门） |
+| D4 活跃调用点改写 | ✅ 完成（2026-11-30） | 两个 workflow + 5 个 desktop 脚本 + AGENTS.md + 文档，均已清掉 `wails3`/`go build`/`go test` 活跃调用；YAML/bash/PowerShell 语法校验通过，Electron `pnpm build` 冒烟通过 |
+| D5 打包配置 nsis→portable | ⬜ 阻塞 | 未改（改交付物形态，等 G3–G5 闸门） |
 
 **断点续做命令**：先 `git fetch && git status -sb`，读本表确认当前阶段；每个闸门完成后更新本表并提交，再进入下一项。任何闸门未过不要执行 D1–D5。
 
@@ -94,6 +94,31 @@
 - 注意：origin/main 仍是 `7638bc31`，G2 公共基线 `6652c61f` 尚未推 main——合并完成前不要单独推 main，避免半截状态上主干
 - ✅ **已完结**：远端 `feature/g2-render-impl`（`765cc468` + `8513af06`）已核对并合入 main（merge `5a424731`）；
   recognize 已合入（merge `1b98ce1c`）；G2d 接线已完成（`1c2132d4`）。
+
+---
+
+### D4 执行结果（2026-11-30）
+
+**遵循原则**：只清活跃调用点，不删 Go 源码/D3 构建链（D1–D3 仍阻塞于 G3–G5 闸门）。
+清理后清单第 3 节的两条验证命令均无输出，Electron `pnpm build` 成功（main/preload 产物齐全；
+renderer 只有 error.html/splash.html 属正常——主界面走远程 Dashboard，无本地 index.html）。
+
+| 文件 | 改动 |
+|---|---|
+| `.github/workflows/m1-desktop-smoke.yml` | desktop job 改 `setup-node` + `pnpm install` + `typecheck` + `test`；paths 同步 |
+| `.github/workflows/octop-desktop.yml` | 删 `setup-go` + Wails CLI 安装 + 4 个 `wails3 task package*` + Wails zip 上传；保留 Electron job（独立出包）；遗留 slim 上传改 `if-no-files-found: warn` 避免发布链断裂 |
+| `desktop/package-release.sh` | runtime staging → `pnpm build` → `electron-builder`（参照 CI Electron job 的 target/arch 映射）；URL 烘焙改 `OCTOP_DESKTOP_URL` / `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` 环境变量 |
+| `desktop/package-dev.sh` / `package-dev-remote.sh` | wails3 依赖检查改 Electron 二进制/产物检查；启动改 `electron.exe .` + `OCTOP_DESKTOP_URL` |
+| `desktop/package-dev-remote.ps1` | 同上（PowerShell）；清理失效的 `OCTOP_DESKTOP_DEV` / `OCTOP_DESKTOP_AUTH_URL` |
+| `desktop/start-desktop.bat` | 改启动 `node_modules\electron\dist\electron.exe`，保留 Vite HMR 走根目录 `dev-hot.ps1` 的说明 |
+| `AGENTS.md` | 本地验证表 Desktop 行改 `pnpm typecheck` + 单文件 `node --test` |
+| `deploy/desktop/README.md` / `README_CN.md` | 顶部加 Electron 迁移说明（烘焙点改 `electron.vite.config.ts`、默认组件版本 1.4.4、验证查 `out/main/index.js`） |
+| `desktop/README.md` | 标题/入口表改 Electron，旧 Wails 段落标注为历史 |
+| `scripts/release-video-components.sh` | 错误提示里的 `wails3 task` 文案改为中性表述 |
+
+**契约要点**：Electron 壳只读 `OCTOP_DESKTOP_URL`（`resolveRemoteDashboardUrl`，chrome.ts），
+不再读 Wails 的 `OCTOP_DESKTOP_DEV` / `OCTOP_DESKTOP_AUTH_URL`；本地 HMR 用
+`OCTOP_DASHBOARD_DEV=1` + `OCTOP_DASHBOARD_SOURCE`（见 `dev-hot.ps1`）。
 
 ---
 

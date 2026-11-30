@@ -38,13 +38,14 @@ if [[ "$DEBUG_LOGIN" == "1" ]]; then
   }
 fi
 
-if ! command -v go >/dev/null 2>&1; then
-  echo "go is not installed (need Go 1.25+)." >&2
+SHELL_DIR="$REPO/desktop/src"
+ELECTRON_EXE="$SHELL_DIR/node_modules/electron/dist/electron.exe"
+if [[ ! -x "$ELECTRON_EXE" ]] && [[ ! -f "$SHELL_DIR/node_modules/electron/dist/electron" ]]; then
+  echo "Electron is not installed in desktop/src — run 'cd desktop/src && pnpm install' first." >&2
   exit 1
 fi
-if ! command -v wails3 >/dev/null 2>&1; then
-  echo "wails3 is not installed." >&2
-  echo "  go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13" >&2
+if [[ ! -f "$SHELL_DIR/out/main/index.js" ]]; then
+  echo "Electron shell is not built — run 'cd desktop/src && pnpm run build' first." >&2
   exit 1
 fi
 
@@ -123,9 +124,7 @@ fi
 echo "desktop shell target: ${TARGET}"
 echo "  (developer mode: no local Python runtime, remote backend drives the API)"
 
-cd "$REPO/desktop/src"
-if [[ "$USE_VITE" -eq 1 ]]; then
-  OCTOP_DESKTOP_URL="$TARGET" OCTOP_DESKTOP_AUTH_URL="$REMOTE" OCTOP_DESKTOP_DEV=1 wails3 dev
-else
-  OCTOP_DESKTOP_URL="$TARGET" OCTOP_DESKTOP_AUTH_URL="" OCTOP_DESKTOP_DEV=1 wails3 dev
-fi
+# Electron reads OCTOP_DESKTOP_URL (resolveRemoteDashboardUrl in
+# main/windows/chrome.ts); the Wails-era DEV / AUTH_URL vars are no longer used.
+cd "$SHELL_DIR"
+OCTOP_DESKTOP_URL="$TARGET" "$ELECTRON_EXE" .
