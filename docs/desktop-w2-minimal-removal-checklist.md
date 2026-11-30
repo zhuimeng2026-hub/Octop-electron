@@ -10,17 +10,17 @@
 
 > 每次阶段结束更新本表 + 提交信息。下次会话先读这里，再从「当前阶段」继续。
 
-- **当前提交**：本地 main `6652c61f`（G2 公共基线，未推）；origin/main `7638bc31`
-- **当前阶段**：G2 — 素材库桥，已拆成 3 个可并行分支
+- **当前提交**：本地 main `1b98ce1c`（G2 三块代码已合并）+ G2d 接线提交（未推）
+- **当前阶段**：G2 — 素材库桥，代码齐备，G2d 接线完成，待推主干
 - **最后更新**：2026-11-30
 
 | 步骤 | 状态 | 证据 / 提交 |
 |---|---|---|
 | G1 视频桥 8 动作 | ✅ 完成 | 提交 `7638bc31`，11 文件 +1960 行，29/29 测试通过，已 push origin/main |
-| G2a 公共类型 + 存储层 | ✅ 完成（本地） | 提交 `6652c61f`，library-types.ts + store.ts，typecheck 0 错，未推 |
-| G2b 渲染桥接 render.ts | 🚀 已推分支待实现 | 分支 `g2/render`（cnb.cool）= `9174116e`，含 `docs/g2-render-task.md` 完整任务说明 |
-| G2c 识别客户端 recognize.ts | ✅ 完成（本地） | 提交 `7bc94331`，recognize.ts + test，7/7 用例通过，全量 265 tests / 0 fail，本地分支 `g2/recognize`，未推 |
-| G2d 接线（契约+preload+IPC+index） | ⬜ 主线待做 | 依赖 G2b/G2c 的导出接口，合并后做 |
+| G2a 公共类型 + 存储层 | ✅ 完成 | 提交 `6652c61f`，library-types.ts + store.ts，typecheck 0 错 |
+| G2b 渲染桥接 render.ts | ✅ 完成 | 远端分支 `feature/g2-render-impl` = `765cc468`（实现 `8513af06`），已合入 main = `5a424731` |
+| G2c 识别客户端 recognize.ts | ✅ 完成 | 提交 `7bc94331`，recognize.ts + test，7/7 用例通过，已合入 main = `1b98ce1c` |
+| G2d 接线（契约+preload+IPC+index） | ✅ 完成 | 新增 `main/library/bridge.ts` + `bridge-ipc.ts` + `bridge-ipc.test.ts`（6/6）；ipc-contract 加 `libraryRequest` 通道 + `LibraryBridge` 类型；preload 暴露 `window.octopDesktopLibrary`；main/index.ts 装配 owner 解析（/api/auth/me）+ 两个选择器 + 保存对话框 |
 | G3 thin 分片 | ⬜ 未开始 | Python 运行时 thin 分片未迁进 Electron main |
 | G4 SSO / dev 登录 | ⬜ 未开始 | 本地 dev SSO 去留未定；`OCTOP_BIND_HOST` 硬编码待改 |
 | G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音待逐项决定迁移或下线 |
@@ -31,6 +31,38 @@
 | D5 打包配置 nsis→portable | ⬜ 阻塞 | 未改 |
 
 **断点续做命令**：先 `git fetch && git status -sb`，读本表确认当前阶段；每个闸门完成后更新本表并提交，再进入下一项。任何闸门未过不要执行 D1–D5。
+
+### G2 合并结果（2026-11-30）
+
+远端分支 `feature/g2-render-impl`（`765cc468`，实现提交 `8513af06`）已核对并合入：
+
+- 合并前先 `git rebase origin/main` 把本地两个进度表提交移到远端 `c0bcd82d` 之上（本地原 ahead 2 / behind 2，库基线 `store.ts` + `library-types.ts` 两边完全一致，合并无冲突）
+- 合并顺序按约定：`feature/g2-render-impl` → `g2/recognize` → G2d 接线
+- 实现方按 **renderer 口径** 用 snake_case 写 manifest（`template_version` / `project_id` / `script_sha256`），
+  与 `remotion/project.mjs:validatePackage` 的校验一致 —— 这是对的，任务书里的 camelCase 描述有误
+
+### 合并后修掉的三个真实缺陷
+
+1. **批量渲染必然失败（render.ts + G1 同源）**：worker 在 `--targets` 模式下把 `--out` 当**目录**用
+   （`remotion/desktop-worker.mjs:289-293`），Go 参考实现也传目录（`desktop/src/video.go:819-822`），
+   但 Electron 的 `job-manager.ts:526` 与 `render.ts` 都传了 `final.mp4` **文件**，
+   于是产物落成 `out/final.mp4/<filename>`，而校验期望 `out/<filename>` → 永远不匹配 → `RENDER_FAILED`。
+   render.ts 已改为批量传 `outDir`。**G1 `job-manager.ts` 同一处缺陷尚未修**（本次范围外）。
+2. **target 状态永不更新（render.ts）**：批量完成后只把 `status` 写进了磁盘 manifest，
+   没有回写 `record.job.targets`，而 `jobStatus` 读的是后者 → 页面永远看到 `queued`。
+3. **Windows 下测试夹具无法执行（render.test.ts）**：原夹具把 `.cmd` 内容写成 `node.exe`，
+   Windows spawn 报 `UNKNOWN`。改为**硬链接真实 node** + 协议一致的 stub worker，
+   顺带让夹具能覆盖批量路径（否则缺陷 1 不会被测出来）。
+
+### 已知遗留（未修）
+
+- **G1 批量渲染同样有缺陷 1**：`desktop/src/main/video/job-manager.ts:526` 批量模式仍传 `final.mp4`。
+  影响：dashboard 的「批量/多变体」视频导出在 Electron 壳里会失败。需与 render.ts 一起修。
+- **跨链路 busy 互斥未解决**：`render.ts` 自带进程级 `activeLocalJob` 锁，与 G1 `VideoJobManager.active`
+  互相独立 —— 服务端渲染与本地渲染并发时没有全局门禁。接线层暂未统一。
+- **local 渲染 job 不进 G1 job-store**：`render.ts` 自持注册表 + `library-jobs/<id>.json` 落盘，
+  因此 `/video/<jobId>/<capability>` 的流路由（`main/index.ts:serveVideoStream` 走 G1 `resolveStream`）
+  **取不到本地渲染的产物** —— `jobStatus` 返回的 `videoUrl` 目前不可播放。需在 G2d 接线里补一条本地流路由。
 
 ### G2 并行分支协作约定（2026-11-30）
 

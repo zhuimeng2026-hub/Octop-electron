@@ -240,9 +240,14 @@ async function runWorker(
     const workerPath = join(deps.runtimeDir, "desktop-worker.mjs");
     const outDir = join(jobDir, "out");
     await mkdir(outDir, { recursive: true, mode: 0o700 });
-    const output = join(outDir, "final.mp4");
+    // The worker treats `--out` as the *directory* it writes targets into when
+    // `--targets` is present, and as the single output file otherwise. Passing
+    // the file in batch mode would nest the products under `final.mp4/` and
+    // break the path check in handleEvent (Go passes the directory too).
+    const batch = record.targets !== undefined && record.targets.length > 0;
+    const output = batch ? outDir : join(outDir, "final.mp4");
     const args = [workerPath, "--project", record.dataDir, "--out", output];
-    if (record.targets && record.targets.length > 0) {
+    if (batch && record.targets) {
       args.push("--targets", JSON.stringify(record.targets));
     }
 
@@ -327,6 +332,11 @@ async function runWorker(
         record.targetCapabilities[id] = libraryToken();
       }
       record.capability = libraryToken();
+      // The per-target status must reach the job snapshot too — `jobStatus`
+      // reads `record.job.targets`, not the manifest on disk.
+      for (const target of record.job.targets ?? []) {
+        target.status = completedTargets[target.id] ? "completed" : "failed";
+      }
     } else {
       const info = await stat(output).catch(() => null);
       if (!info?.isFile() || info.size === 0) throw new Error("RENDER_FAILED");
@@ -504,6 +514,52 @@ export async function saveLocal(
   } finally {
     await rm(zipPath, { force: true });
   }
+}
+
+/**
+ * Resolve one finished local render to a playable file.
+ *
+ * The G1 video bridge keeps its own job table, so a local render is invisible
+ * to `VideoJobManager.resolveStream`. The shell's `/video/<jobId>/<capability>`
+ * route asks both, and the capability token is what stops a page from reading
+ * a file it was not given.
+ *
+ * `stores` are the per-owner stores the shell knows about; the job lives under
+ * the owner's own directory, so each is tried in turn.
+ */
+export async function resolveStream(
+  stores: LocalLibraryStore[],
+  runtimeDir: string,
+  jobId: string,
+  capability: string,
+  targetId?: string,
+): Promise<{ path: string; fileName: string } | null> {
+  for (const store of stores) {
+    const deps: LocalRenderDeps = {
+      store,
+      jobs: undefined as unknown as LocalRenderDeps["jobs"],
+      runtimeDir,
+      logger: () => undefined,
+    };
+    let record: VideoJobRecord;
+    try {
+      record = await findRecord(deps, jobId);
+    } catch {
+      continue;
+    }
+    if (record.job.state !== "completed") continue;
+    if (targetId) {
+      if (record.targetCapabilities?.[targetId] !== capability) continue;
+      const path = record.targetOutputs?.[targetId];
+      if (!path) continue;
+      const target = record.job.targets?.find((item) => item.id === targetId);
+      return { path, fileName: target?.filename ?? "video.mp4" };
+    }
+    if (record.capability !== capability) continue;
+    if (!record.output) continue;
+    return { path: record.output, fileName: `${record.job.name || "video"}.mp4` };
+  }
+  return null;
 }
 
 /** Read the status of one local render job. */

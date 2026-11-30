@@ -73,6 +73,15 @@ import {
 import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
+import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
+import { LibraryError } from "./library/library-types";
+import { LocalLibraryStore } from "./library/store";
+import {
+  jobStatus as libraryJobStatus,
+  renderLocal as libraryRenderLocal,
+  resolveStream as resolveLibraryStream,
+  saveLocal as librarySaveLocal,
+} from "./library/render";
 import {
   dashboardDevOrigin,
   readDashboardDev,
@@ -169,6 +178,16 @@ let backendPort = 0;
 // The render jobs. Created during boot; the protocol handler reads it per
 // request, so the file is only ever touched after the job manager exists.
 let videoJobs: VideoJobManager | null = null;
+
+/**
+ * The per-owner local libraries the shell has seen this session.
+ *
+ * The library bridge creates one store per owner (resolved from the page's
+ * bearer token); the video stream route needs the same list to find a local
+ * render, because those jobs live under the owner's own directory rather than
+ * in the G1 job table.
+ */
+const localLibraryStores = new Map<string, LocalLibraryStore>();
 // §5.2: WebSockets cannot ride the custom scheme, so the page dials this relay.
 let wsRelay: WsRelay | null = null;
 let videoEnvironment: VideoEnvironmentManager | null = null;
@@ -279,6 +298,31 @@ async function writeLocalVersion(octopHome: string, version: string): Promise<vo
 }
 
 /**
+ * Export a finished video through the native save dialog.
+ *
+ * Shared by the G1 video bridge and the local library bridge: both hand a
+ * finished file to the same dialog, and the copy is the only place the shell
+ * writes outside its own directories.
+ */
+async function saveVideoToDisk(fileName: string, sourcePath: string): Promise<boolean> {
+  const win = BrowserWindow.getAllWindows()[0] ?? null;
+  const options: Electron.SaveDialogOptions = {
+    title: "保存视频",
+    defaultPath: fileName,
+    filters:
+      fileName.toLowerCase().endsWith(".zip")
+        ? [{ name: "ZIP 压缩包", extensions: ["zip"] }]
+        : [{ name: "MP4 视频", extensions: ["mp4"] }],
+  };
+  const result = win
+    ? await dialog.showSaveDialog(win, options)
+    : await dialog.showSaveDialog(options);
+  if (result.canceled || !result.filePath) return false;
+  await fs.copyFile(sourcePath, result.filePath);
+  return true;
+}
+
+/**
  * Serve one finished video over the custom scheme.
  *
  * The path is `/video/<jobId>/<capability>[/<targetId>]`. The capability is
@@ -286,8 +330,26 @@ async function writeLocalVersion(octopHome: string, version: string): Promise<vo
  * guesses a job id still cannot read the file. Nothing else is reachable:
  * there is no path that turns into a directory listing.
  */
+async function resolveLocalVideoStream(
+  jobId: string,
+  capability: string,
+  targetId?: string,
+): Promise<{ path: string; fileName: string } | null> {
+  if (localLibraryStores.size === 0) return null;
+  return resolveLibraryStream(
+    [...localLibraryStores.values()],
+    resolveVideoRuntimeDir({
+      env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
+      executableDir: dirname(process.execPath),
+      userDataDir: app.getPath("userData"),
+    }),
+    jobId,
+    capability,
+    targetId,
+  );
+}
+
 async function serveVideoStream(pathname: string, request: Request): Promise<Response> {
-  if (!videoJobs) return new Response("not found", { status: 404 });
   const parts = pathname.replace(/^\/+/, "").split("/").filter(Boolean);
   if (parts.length !== 3 && parts.length !== 4) return new Response("not found", { status: 404 });
   if (request.method !== "GET" && request.method !== "HEAD") {
@@ -295,7 +357,12 @@ async function serveVideoStream(pathname: string, request: Request): Promise<Res
   }
   const [jobId, capability, targetId] = parts;
   if (!jobId || !capability) return new Response("not found", { status: 404 });
-  const resolved = videoJobs.resolveStream(jobId, capability, targetId);
+  // Two job tables live behind this route: the G1 server-side renders and the
+  // local-library renders, which keep their own registry. Both guard the file
+  // with the capability token, so a guess still reaches nothing.
+  const resolved =
+    videoJobs?.resolveStream(jobId, capability, targetId) ??
+    (await resolveLocalVideoStream(jobId, capability, targetId));
   if (!resolved) return new Response("not found", { status: 404 });
 
   // Range support lets the page seek without downloading the whole file.
@@ -1229,25 +1296,7 @@ async function boot(): Promise<void> {
     runtimeDir,
     serverScope: remoteUrl ?? `local:${backendPort}`,
     logger: (line) => desktopLog().info(line),
-    exporter: {
-      save: async (fileName, sourcePath) => {
-        const win = BrowserWindow.getAllWindows()[0] ?? null;
-        const options: Electron.SaveDialogOptions = {
-          title: "保存视频",
-          defaultPath: fileName,
-          filters:
-            fileName.toLowerCase().endsWith(".zip")
-              ? [{ name: "ZIP 压缩包", extensions: ["zip"] }]
-              : [{ name: "MP4 视频", extensions: ["mp4"] }],
-        };
-        const result = win
-          ? await dialog.showSaveDialog(win, options)
-          : await dialog.showSaveDialog(options);
-        if (result.canceled || !result.filePath) return false;
-        await fs.copyFile(sourcePath, result.filePath);
-        return true;
-      },
-    },
+    exporter: { save: saveVideoToDisk },
   });
   videoJobs = jobManager;
   await jobManager.loadRuntimeManifest();
@@ -1260,6 +1309,115 @@ async function boot(): Promise<void> {
     jobs: jobManager,
   });
   registerVideoBridgeIpc(ipcMain, videoEnvironment);
+
+  // The local-first product library. Material bytes and their classification
+  // live on this machine; the server is only used for the stateless vision
+  // call. The owner is resolved from the page's bearer token, so two accounts
+  // on one machine never share a library directory.
+  // Resolve the owner from the token, never from the page's claim.
+  const libraryOwner = async (token: string): Promise<string> => {
+    if (!token) throw new LibraryError("AUTH_REQUIRED");
+    const base = remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null);
+    if (!base) throw new LibraryError("INTERNAL");
+    const response = await fetch(`${base.replace(/\/$/, "")}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => {
+      throw new LibraryError("INTERNAL");
+    });
+    if (response.status === 401 || response.status === 403) throw new LibraryError("AUTH_REQUIRED");
+    if (!response.ok) throw new LibraryError("INTERNAL");
+    const who = (await response.json().catch(() => null)) as { id?: unknown } | null;
+    if (!who || who.id === undefined || who.id === null) {
+      throw new LibraryError("AUTH_REQUIRED");
+    }
+    return String(who.id);
+  };
+  registerLibraryBridgeIpc(ipcMain, {
+    owner: libraryOwner,
+    onStore: (owner, store) => {
+      localLibraryStores.set(owner, store);
+    },
+    apiBaseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
+    octopHome,
+    runtimeDir,
+    logger: (line) => desktopLog().info(line),
+    pickFiles: async () => {
+      const win = BrowserWindow.getAllWindows()[0] ?? null;
+      const options = {
+        title: "选择素材文件",
+        properties: ["openFile", "multiSelections"] as ("openFile" | "multiSelections")[],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, { ...options })
+        : await dialog.showOpenDialog({ ...options });
+      return result.canceled ? null : result.filePaths;
+    },
+    pickDirectory: async () => {
+      const win = BrowserWindow.getAllWindows()[0] ?? null;
+      const options = {
+        title: "选择素材目录",
+        properties: ["openDirectory"] as ("openDirectory")[],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, { ...options })
+        : await dialog.showOpenDialog({ ...options });
+      const picked = result.filePaths[0];
+      return result.canceled || !picked ? null : picked;
+    },
+    save: async (fileName, sourcePath) => {
+      const win = BrowserWindow.getAllWindows()[0] ?? null;
+      const options: Electron.SaveDialogOptions = {
+        title: "保存视频",
+        defaultPath: fileName,
+        filters:
+          fileName.toLowerCase().endsWith(".zip")
+            ? [{ name: "ZIP 压缩包", extensions: ["zip"] }]
+            : [{ name: "MP4 视频", extensions: ["mp4"] }],
+      };
+      const result = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) return false;
+      await fs.copyFile(sourcePath, result.filePath);
+      return true;
+    },
+    render: {
+      renderLocal: async (store, body) =>
+        libraryRenderLocal(
+          {
+            store,
+            jobs: jobManager,
+            runtimeDir,
+            logger: (line) => desktopLog().info(line),
+            exporter: { save: saveVideoToDisk },
+          },
+          body,
+        ),
+      saveLocal: async (store, id, batch) =>
+        librarySaveLocal(
+          {
+            store,
+            jobs: jobManager,
+            runtimeDir,
+            logger: (line) => desktopLog().info(line),
+            exporter: { save: saveVideoToDisk },
+          },
+          id,
+          batch,
+        ),
+      jobStatus: async (store, id) =>
+        libraryJobStatus(
+          {
+            store,
+            jobs: jobManager,
+            runtimeDir,
+            logger: (line) => desktopLog().info(line),
+          },
+          id,
+        ),
+    },
+  });
 
   // Remote thin shell: full remote Dashboard, no local backend and no
   // octop:// protocol. API/WS traffic stays same-origin on the remote service;

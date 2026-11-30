@@ -190,6 +190,22 @@ const videoBridge = {
 } as const;
 contextBridge.exposeInMainWorld("octopDesktopVideo", videoBridge);
 
+// The product-library page calls this bridge directly. The material bytes and
+// their classification live on this machine; the page only ever passes its
+// bearer token so the shell can resolve the owner.
+const libraryBridge = {
+  version: 1,
+  renderTargetsVersion: 1,
+  request<T = unknown>(
+    action: string,
+    token: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<T> {
+    return ipcRenderer.invoke(IPC_CHANNELS.libraryRequest, action, token, payload);
+  },
+} as const;
+contextBridge.exposeInMainWorld("octopDesktopLibrary", libraryBridge);
+
 // The failure page's Retry lives in this same window (the splash is not a
 // second BrowserWindow). Restart stays off `octopDesktop`. The channel string
 // matches `EARLY_IPC.restart`; importing that module would split this preload.
