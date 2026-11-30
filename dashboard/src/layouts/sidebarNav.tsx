@@ -23,6 +23,7 @@ import {
   Wrench,
   FileVideo,
   Clapperboard,
+  RefreshCw,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
 import { isPaidTierUser, navAllowed, userCan } from "../utils/permissions";
@@ -49,12 +50,24 @@ function personalizationNavPath(user: OctopUser | null): string {
   return PERSONALIZATION_NAV_TABS[0].path;
 }
 
+/**
+ * What a nav row does instead of navigating to a route.
+ *
+ * Action rows keep their place in the sidebar but run a job when they are
+ * clicked — re-rendering a video through the Capsule Cinema MCP server, for
+ * example. They carry no `path`, so the router never sees them.
+ */
+export type NavAction = "video-rerender";
+
 export interface NavItem {
   key: string;
-  path: string;
+  /** Route to open. Absent for {@link NavAction} rows. */
+  path?: string;
   icon: ReactNode;
   labelKey: string;
   badge?: string;
+  /** Runs a job on click instead of navigating. */
+  action?: NavAction;
   /** Paid/unavailable entry: dimmed, with a tooltip explaining why. */
   disabled?: boolean;
   disabledReasonKey?: string;
@@ -88,6 +101,7 @@ export const SIDEBAR_NAV_KEYS = [
   "remote-desktop",
   "acp",
   "video-wizard",
+  "video-rerender",
   "video-environment",
   "video-analysis",
   "admin-users",
@@ -152,6 +166,7 @@ export const SIDEBAR_GROUPED_NAV_KEYS = [
   "remote-desktop",
   "acp",
   "video-wizard",
+  "video-rerender",
   "video-environment",
   "video-analysis",
   "admin-users",
@@ -263,6 +278,14 @@ export function buildNavSections(
       path: isDesktop ? "/local-video-wizard" : "/product-library/video-wizard",
       icon: <Clapperboard size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.videoProduction",
+    });
+    // Action row: it re-renders through the Capsule Cinema MCP server
+    // instead of opening a route.
+    videoItems.push({
+      key: "video-rerender",
+      icon: <RefreshCw size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.videoReRender",
+      action: "video-rerender",
     });
   }
   videoItems.push(

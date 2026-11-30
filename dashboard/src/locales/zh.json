@@ -378,6 +378,7 @@
     "videoAnalysisLockedHint": "付费功能 · 当前账号类型不可用，升级后解锁",
     "video": "视频",
     "videoProduction": "视频制作",
+    "videoReRender": "重新渲染视频",
     "tokens": "终端接入",
     "moreSettings": "更多设置",
     "adminMemory": "记忆设置"
@@ -9369,5 +9370,22 @@
     "skipRulesHint": "例如：一次性查询问答、寒暄闲聊、临时草稿或不需要沉淀的中间调试内容。",
     "skipRulesPlaceholder": "描述不需要沉淀为长期记忆的信息类型，留空表示仅使用内置默认规则",
     "saveHint": "修改后，采用「继承全局」的专家会自动采用新配置；已显式自定义相应项目的专家不受影响。"
+  },
+  "videoReRender": {
+    "title": "重新渲染视频",
+    "start": "开始渲染",
+    "cancel": "取消",
+    "workspaceLabel": "工作区目录",
+    "workspacePlaceholder": "例如 run_20250101_120000 或其绝对路径",
+    "pickFolder": "选择工作区目录",
+    "studioFound": "已连接胶囊影棚（{{name}}）",
+    "hint": "通过胶囊影棚 MCP 服务重新执行配音、字幕与合成，无需重新生成画面。",
+    "workspaceRequired": "请填写工作区目录。",
+    "appMissing": "未找到胶囊影棚外部应用",
+    "appMissingHint": "请先在「外部应用」中配置胶囊影棚的 MCP 服务（路径指向 capsule-cinema 目录）。",
+    "desktopOnly": "当前环境不支持外部应用调用，请在桌面客户端中使用该功能。",
+    "notSupported": "当前环境不支持外部应用调用。",
+    "failed": "重新渲染失败。",
+    "succeeded": "重新渲染完成。"
   }
 }

@@ -123,6 +123,21 @@ export interface ExternalAppTool {
   inputSchema?: Record<string, unknown> | null;
 }
 
+/** How one external application is invoked. */
+export interface ExternalAppInvokeOptions {
+  /** MCP tool to call. Required for MCP-backed entries. */
+  tool?: string;
+  /** Tool arguments, passed to the server as-is. */
+  payload?: Record<string, unknown>;
+  /**
+   * Budget for the call, in milliseconds.
+   *
+   * A tool that renders media needs minutes, so the caller may raise the
+   * default one.
+   */
+  timeoutMs?: number;
+}
+
 /** Outcome of invoking an external application. */
 export interface ExternalAppInvokeResult {
   ok: boolean;
@@ -153,7 +168,7 @@ export interface ExternalAppsBridge {
   validate(path: string): Promise<ExternalAppValidation>;
   invoke(
     id: string,
-    options?: { tool?: string; payload?: Record<string, unknown> },
+    options?: ExternalAppInvokeOptions,
   ): Promise<ExternalAppInvokeResult>;
   /** Tools exposed by an MCP-backed entry. */
   tools(id: string): Promise<ExternalAppTool[]>;

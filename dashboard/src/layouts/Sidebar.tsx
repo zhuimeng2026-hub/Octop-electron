@@ -46,11 +46,13 @@ import {
   buildNavSections,
   hideTempNavItems,
   navSectionLabel,
+  type NavAction,
   type NavSection,
 } from "./sidebarNav";
 import { sectionsFromLayout, type SidebarNavLayout } from "./sidebarNavLayout";
 import SidebarNavCustomizer from "./SidebarNavCustomizer";
 import OnboardingGuide from "../components/OnboardingGuide";
+import VideoReRenderModal from "../components/VideoReRenderModal";
 import styles from "./Sidebar.module.less";
 
 const NAV_GROUPS_STORAGE_KEY = "octop:sidebar-nav-groups";
@@ -140,6 +142,7 @@ function NavList({
   sections,
   selectedKey,
   onNavigate,
+  onAction,
   onToggleChatRail,
   showChatRailToggle,
   chatRailOpen,
@@ -153,6 +156,8 @@ function NavList({
   sections: NavSection[];
   selectedKey: string;
   onNavigate: (path: string) => void;
+  /** Runs an action row instead of navigating. */
+  onAction?: (action: NavAction) => void;
   onToggleChatRail?: () => void;
   showChatRailToggle?: boolean;
   chatRailOpen?: boolean;
@@ -211,6 +216,7 @@ function NavList({
                     active={selectedKey === item.key}
                     isMobile={isMobile}
                     onNavigate={onNavigate}
+                    onAction={onAction}
                     onToggleChatRail={onToggleChatRail}
                     showChatRailToggle={showChatRailToggle}
                     chatRailOpen={chatRailOpen}
@@ -255,6 +261,7 @@ function NavList({
                     active={selectedKey === item.key}
                     isMobile={isMobile}
                     onNavigate={onNavigate}
+                    onAction={onAction}
                     onToggleChatRail={onToggleChatRail}
                     showChatRailToggle={showChatRailToggle}
                     chatRailOpen={chatRailOpen}
@@ -307,6 +314,7 @@ export default function Sidebar({
   const [savedLayout, setSavedLayout] = useState<SidebarNavLayout | null>(null);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [reRenderOpen, setReRenderOpen] = useState(false);
   const onboardingChecked = useRef(false);
   const navSections = useMemo(
     () => sectionsFromLayout(catalog, savedLayout),
@@ -408,6 +416,13 @@ export default function Sidebar({
     if (isMobile) onToggle();
   };
 
+  // Action rows run a job instead of opening a route.
+  const handleNavAction = useCallback((action: NavAction) => {
+    if (action === "video-rerender") {
+      setReRenderOpen(true);
+    }
+  }, []);
+
   const brandInner = (
     <>
       <img
@@ -475,6 +490,13 @@ export default function Sidebar({
     />
   );
 
+  const reRender = (
+    <VideoReRenderModal
+      open={reRenderOpen}
+      onClose={() => setReRenderOpen(false)}
+    />
+  );
+
   const primaryItems = navSections.find((section) => !section.id)?.items ?? [];
   const namedSections = navSections.filter((section) => section.id);
   const firstNamed = namedSections[0];
@@ -519,6 +541,7 @@ export default function Sidebar({
         })}
         selectedKey={selectedKey}
         onNavigate={handleNavigate}
+        onAction={handleNavAction}
         role={role}
         hasUpdate={hasUpdate}
         t={t}
@@ -531,6 +554,7 @@ export default function Sidebar({
         sections={navSections}
         selectedKey={selectedKey}
         onNavigate={handleNavigate}
+        onAction={handleNavAction}
         onToggleChatRail={handleToggleChatRail}
         showChatRailToggle={showChatRailToggle}
         chatRailOpen={chatRailOpen}
@@ -550,6 +574,7 @@ export default function Sidebar({
             items={primaryItems}
             selectedKey={selectedKey}
             onNavigate={handleNavigate}
+            onAction={handleNavAction}
             role={role}
             hasUpdate={hasUpdate}
             t={t}
@@ -560,6 +585,7 @@ export default function Sidebar({
               items={groupedItems}
               selectedKey={selectedKey}
               onNavigate={handleNavigate}
+              onAction={handleNavAction}
               role={role}
               hasUpdate={hasUpdate}
               t={t}
@@ -573,6 +599,7 @@ export default function Sidebar({
               sections={navSections}
               selectedKey={selectedKey}
               onNavigate={handleNavigate}
+              onAction={handleNavAction}
               isMobile={isMobile}
               isGroupCollapsed={isGroupCollapsed}
               toggleGroup={toggleGroup}
@@ -588,6 +615,7 @@ export default function Sidebar({
               sections={navSections}
               selectedKey={selectedKey}
               onNavigate={handleNavigate}
+              onAction={handleNavAction}
               isMobile={isMobile}
               isGroupCollapsed={isGroupCollapsed}
               toggleGroup={toggleGroup}
@@ -707,6 +735,7 @@ export default function Sidebar({
           {userFooter}
           {customizer}
           {onboarding}
+          {reRender}
         </div>
       </div>
     );
@@ -793,6 +822,7 @@ export default function Sidebar({
         {userFooter}
         {customizer}
         {onboarding}
+        {reRender}
       </div>
     </div>
   );

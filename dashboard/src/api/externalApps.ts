@@ -2,6 +2,7 @@ import { getDesktopBridge } from "../utils/desktopBridge";
 import type {
   ExternalAppConfig,
   ExternalAppEntry,
+  ExternalAppInvokeOptions,
   ExternalAppInvokeResult,
   ExternalAppTool,
   ExternalAppValidation,
@@ -61,7 +62,7 @@ export async function validateExternalAppPath(
 /** Run an entry. MCP entries need a tool name. */
 export async function invokeExternalApp(
   id: string,
-  options?: { tool?: string; payload?: Record<string, unknown> },
+  options?: ExternalAppInvokeOptions,
 ): Promise<ExternalAppInvokeResult | null> {
   const api = bridge();
   if (!api) return null;

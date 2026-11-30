@@ -587,7 +587,11 @@ function registerExternalAppsIpc(): void {
         throw new Error("INVALID_CONFIG");
       }
       const options = args && typeof args === "object"
-        ? (args as { tool?: unknown; payload?: unknown })
+        ? (args as {
+            tool?: unknown;
+            payload?: unknown;
+            timeoutMs?: unknown;
+          })
         : {};
       return externalApps.invoke(id, {
         tool: typeof options.tool === "string" ? options.tool : undefined,
@@ -595,6 +599,10 @@ function registerExternalAppsIpc(): void {
           options.payload && typeof options.payload === "object"
             ? (options.payload as Record<string, unknown>)
             : {},
+        timeoutMs:
+          typeof options.timeoutMs === "number" && options.timeoutMs > 0
+            ? options.timeoutMs
+            : undefined,
       });
     },
   );

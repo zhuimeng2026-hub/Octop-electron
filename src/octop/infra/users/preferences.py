@@ -38,6 +38,7 @@ SIDEBAR_NAV_KEYS = frozenset(
         "remote-desktop",
         "acp",
         "video-wizard",
+        "video-rerender",
         "video-environment",
         "video-analysis",
         "admin-users",

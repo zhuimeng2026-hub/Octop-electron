@@ -4,6 +4,7 @@ import {
   type ClientSettings,
   type ExternalAppConfig,
   type ExternalAppEntry,
+  type ExternalAppInvokeOptions,
   type ExternalAppInvokeResult,
   type ExternalAppTool,
   type ExternalAppValidation,
@@ -145,7 +146,7 @@ const bridge = {
     },
     invoke(
       id: string,
-      options?: { tool?: string; payload?: Record<string, unknown> },
+      options?: ExternalAppInvokeOptions,
     ): Promise<ExternalAppInvokeResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsInvoke, id, options ?? {});
     },

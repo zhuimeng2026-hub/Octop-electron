@@ -378,6 +378,7 @@
     "videoAnalysisLockedHint": "Paid feature - not available for your current account type. Upgrade to unlock.",
     "video": "Video",
     "videoProduction": "Make video",
+    "videoReRender": "Re-render video",
     "tokens": "Terminal access",
     "moreSettings": "More settings",
     "adminMemory": "Memory Settings"
@@ -9369,5 +9370,22 @@
     "skipRulesHint": "For example: one-off queries, casual small talk, temporary drafts, or noisy debugging output.",
     "skipRulesPlaceholder": "Describe what should be skipped during extraction (leave blank for built-in defaults)",
     "saveHint": "Saving applies immediately to experts set to \"Inherit global\" without affecting experts with custom overrides."
+  },
+  "videoReRender": {
+    "title": "Re-render video",
+    "start": "Start render",
+    "cancel": "Cancel",
+    "workspaceLabel": "Workspace directory",
+    "workspacePlaceholder": "e.g. run_20250101_120000 or an absolute path",
+    "pickFolder": "Pick workspace directory",
+    "studioFound": "Capsule Cinema connected ({{name}})",
+    "hint": "Re-runs voice, subtitles and the final assembly through the Capsule Cinema MCP server. No frames are regenerated.",
+    "workspaceRequired": "Please enter a workspace directory.",
+    "appMissing": "Capsule Cinema external app not found",
+    "appMissingHint": "Add the Capsule Cinema MCP server under External Apps first (point it at the capsule-cinema folder).",
+    "desktopOnly": "External app calls are not available here. Please use the desktop client.",
+    "notSupported": "External apps are not available in this environment.",
+    "failed": "Re-render failed.",
+    "succeeded": "Re-render finished."
   }
 }
