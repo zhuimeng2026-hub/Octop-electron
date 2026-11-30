@@ -8,7 +8,10 @@ import {
 } from "./importFiles";
 
 function makeFile(name: string, body = "x"): File {
-  return new File([body], name, { type: "image/jpeg" });
+  // Pin lastModified: the de-dup key is path::size::lastModified, and two
+  // files built a millisecond apart would otherwise get different keys —
+  // the "same file picked twice" case would flake into "kept twice".
+  return new File([body], name, { type: "image/jpeg", lastModified: 1 });
 }
 
 function withRelativePath(file: File, path: string): File {

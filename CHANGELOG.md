@@ -20,6 +20,7 @@
 - Windows 绿色版的 slim 变体写出的是 thin 的文件名：`create:green:zip` 自己声明的 `vars` 优先于调用时传入的 `vars`（go-task 的取值规则），slim 变体因此写出 `Octop-desktop-windows-<arch>-<ver>.zip`，CI 上传步骤找不到 `Octop-desktop-slim-windows-<arch>-<ver>.zip` 直接失败。改成先读调用方传入的值、缺省才回落 thin 默认值
 - Windows 作业在产出任何制品之前就失败：Chocolatey 社区源连续返回 503/504，NSIS 安装步骤的 `throw` 直接把作业打红。NSIS 只对 Wails 时代的安装器有用（绿色包不需要 `makensis`，electron-builder 自带 NSIS），改为尽力而为——装不上只告警，重试次数从 5 降到 3
 - 通知 worker 的注册路径在根部署下会解析错位：`sw-register.ts` 用 `withBase("notify-sw.js")`，根部署时得到相对路径，浏览器按当前页面解析（`/chat/thread/x` → `/chat/thread/notify-sw.js`）。改成根绝对路径 `withBase("/notify-sw.js")`，带前缀部署仍是 `/videogen/notify-sw.js`
+- 产品库导入队列的两条前端用例没钉住文件时间戳：去重键是 `path::size::lastModified`，`new File()` 的 `lastModified` 取构造时刻的毫秒数，两条用例在同一毫秒内构造「同一个文件」时键相同、跨过毫秒边界时键不同——CI 上恰好跨了边界，把「同一个文件选了两次」判成两个（`importFiles.test.ts`），反向的「同名不同文件」也有同样的隐患（`index.test.tsx`）。两条用例都显式钉住 `lastModified`，不再由毫秒边界决定结果
 
 ### 变更
 - 版本基线统一到 1.5.3：对外版本是 1.5.3，而 `pyproject.toml` 还停在 1.4.0，桌面制品文件名因此带 1.4.0，与按 tag 版本渲染的下载链接对不上（Release 说明与 Gitee 下载页都会指向不存在的文件名）。`pyproject.toml` 的 version 提到 1.5.3；此后 **tag 版本必须等于 `pyproject.toml` 的 version**（见 [RELEASE-MATRIX §4](./docs/RELEASE-MATRIX.md)）
