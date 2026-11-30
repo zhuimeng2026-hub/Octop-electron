@@ -4,6 +4,9 @@ import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
 /** Build-time URL for the thin remote shell; injected via electron.vite define. */
 declare const REMOTE_DASHBOARD_URL: string | undefined;
 
+/** Build-time backend URL for the green build; injected via electron.vite define. */
+declare const BACKEND_URL: string | undefined;
+
 /**
  * Native window chrome. The shell does not draw caption buttons.
  *
@@ -104,8 +107,10 @@ export function dashboardEntryUrl(
 
 /**
  * Remote thin-shell target. When set (build-time define or runtime env), the
- * shell loads this URL directly instead of spawning a local sidecar. The page
- * must be a complete Dashboard build whose API/WS endpoints are same-origin.
+ * shell loads this URL directly instead of embedding a Dashboard bundle. The
+ * page must be a complete Dashboard build whose API/WS endpoints are same-origin.
+ *
+ * Frozen in the MVP (PRD §4.1.1): the remote shell is no longer shipped.
  */
 export function resolveRemoteDashboardUrl(env: NodeJS.ProcessEnv): string | null {
   const candidates = [
@@ -121,6 +126,35 @@ export function resolveRemoteDashboardUrl(env: NodeJS.ProcessEnv): string | null
       if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
       // Normalise to origin + path, no trailing slash — isAppNavigation matches
       // `${origin}/`, so a bare origin must still admit "/?...".
+      return url.replace(/\/+$/, "");
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * External backend the shell talks to (S7).
+ *
+ * The green build hosts no backend of its own: its API and WebSocket traffic
+ * goes to this external service. The address is baked in at build time
+ * (``BACKEND_URL``) and may be overridden per launch through the environment,
+ * which is how a developer points the shell at a different deployment.
+ */
+export function resolveBackendUrl(env: NodeJS.ProcessEnv): string | null {
+  const candidates = [
+    env.OCTOP_DESKTOP_BACKEND_URL,
+    env.OCTOP_DESKTOP_URL,
+    // Injected at build time by electron.vite.config.ts for the green build.
+    typeof BACKEND_URL === "string" ? BACKEND_URL : "",
+  ];
+  for (const value of candidates) {
+    const url = (value ?? "").trim();
+    if (!url) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
       return url.replace(/\/+$/, "");
     } catch {
       return null;

@@ -9,14 +9,17 @@
 #                                         hosts — see "Why the flags" in README)
 #   bash scripts/run-dev.sh -- <args>     extra args passed to the Electron binary
 #
-# Requires: `uv sync` in the repo, `npm install` in dashboard/, and
-# `pnpm install` in desktop/src/ (pnpm via `corepack enable pnpm`).
+# S7: the shell hosts no backend. Every API/WS call goes to an external service,
+# so this script does NOT start a local Python runtime. Point the shell at a
+# deployment with OCTOP_DESKTOP_BACKEND_URL (defaults to the production one).
+#
+# Requires: `npm install` in dashboard/, and `pnpm install` in desktop/src/
+# (pnpm via `corepack enable pnpm`).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHELL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$SHELL_DIR/../.." && pwd)"
-DEV_RUNTIME="$SHELL_DIR/.dev-runtime"
 DASHBOARD_DIR="$REPO_ROOT/src/octop/dashboard"
 
 BUILD=1
@@ -65,8 +68,6 @@ if ((BUILD)); then
     exit 1
   fi
 
-  bash "$SCRIPT_DIR/make-dev-runtime.sh" >/dev/null
-
   # The window loads the Vite dev server (see OCTOP_DASHBOARD_DEV below), so a
   # production Dashboard build is not part of this launch. The static bundle
   # under src/octop/dashboard stays for packaged and server deploys.
@@ -81,18 +82,11 @@ else
     echo "[dev] out/main/index.js missing — run 'pnpm build' first (or drop --no-build)" >&2
     exit 1
   fi
-  if [[ ! -x "$DEV_RUNTIME/runtime/bin/python3" ]]; then
-    echo "[dev] $DEV_RUNTIME missing — run 'pnpm dev:runtime' first (or drop --no-build)" >&2
-    exit 1
-  fi
-  # The shell reports this file's version as the product version (update
-  # selection, portable zip name). A stale placeholder here shows up as a wrong
-  # version in the update dialogs, so point at the fix instead of failing.
-  dev_version="$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$DEV_RUNTIME/version.json" 2>/dev/null | head -1)"
-  if [[ -z "$dev_version" || "$dev_version" == "0.0.0-dev" ]]; then
-    echo "[dev] warning: $DEV_RUNTIME/version.json has no real version — run 'pnpm dev:runtime'" >&2
-  fi
 fi
+
+# S7: the shell talks to an external backend and starts no local one. The
+# address can be overridden per launch; the default is the production service.
+BACKEND_URL="${OCTOP_DESKTOP_BACKEND_URL:-https://ocbot.aixifs.com/videogen}"
 
 ELECTRON_BIN="$SHELL_DIR/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
 if [[ ! -x "$ELECTRON_BIN" ]]; then
@@ -115,14 +109,16 @@ if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
   launch+=("${EXTRA_ARGS[@]}")
 fi
 
-echo "[dev] launching (port from OS, loopback only; dashboard via Vite)…"
+echo "[dev] launching (dashboard via Vite; backend: $BACKEND_URL)…"
 
 # Replace the build shell so the supervisor owns the actual Electron PID.
 # No background shell/watchdog: the supervisor waits for the entire observed
-# tree, including Python's detached group, on signals and unexpected exits.
+# tree on signals and unexpected exits.
 # OCTOP_DASHBOARD_DEV makes the shell load Vite instead of the static build,
 # so dashboard source hot-reloads. The port must match the relay's allowed origin.
-exec env OCTOP_PORTABLE_DIR="$DEV_RUNTIME" \
+# OCTOP_DESKTOP_BACKEND_URL is where every API/WS call goes — S7: the shell
+# starts no local backend of its own.
+exec env OCTOP_DESKTOP_BACKEND_URL="$BACKEND_URL" \
   OCTOP_DASHBOARD_DIR="$DASHBOARD_DIR" \
   OCTOP_DASHBOARD_DEV=1 \
   OCTOP_DASHBOARD_SOURCE="$REPO_ROOT/dashboard" \

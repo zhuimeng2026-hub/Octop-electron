@@ -39,23 +39,19 @@ import { newExternalAppId } from "./external-apps/ids";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
 import { readLoginShellEnv, resolveOctopHome } from "./supervisor/shell-env";
-import { reserveRandomPort } from "./supervisor/random-port";
 import {
   bundledDashboardDir,
-  classifyRuntime,
   portableZipName,
-  extractPortableZip,
-  installedRuntimeDir,
   type BundledPortable,
   type LocalRuntime,
 } from "./supervisor/runtime-extractor";
-import { compareVersions } from "./supervisor/version";
+import { RuntimeInstallError, type RuntimeErrorCode } from "./runtime/types";
+import { runtimeReady } from "./runtime/download";
+import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager } from "./runtime/manager";
 import { sha256File } from "./supervisor/sha256";
-import { buildSidecarEnv } from "./supervisor/process-tree";
-import { SidecarSupervisor } from "./supervisor/sidecar";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
 import { isApiPath, sanitizeForwardHeaders, toBackendUrl } from "./protocol/stream-proxy";
-import { WsRelay } from "./protocol/ws-relay";
+import { parseWsUpstream, WsRelay } from "./protocol/ws-relay";
 import {
   channelHeadTag,
   manifestFromDownloadsResponse,
@@ -123,6 +119,7 @@ import {
   PACKAGED_APP_ORIGIN,
   parseWindowChromeTheme,
   remoteAppOrigin,
+  resolveBackendUrl,
   resolveRemoteDashboardUrl,
   resolveWindowChromeTheme,
   usesCaptionOverlay,
@@ -131,6 +128,8 @@ import {
 
 /** Baked at build time; a runtime env var may still override it. */
 declare const VIDEO_COMPONENTS_URL: string;
+/** Runtime shard manifest URL (or base URL). Version-decoupled by design. */
+declare const RUNTIME_MANIFEST_URL: string;
 
 const UPDATE_ENDPOINT = "https://octop.cloud/api/downloads";
 // Packaged renderer origin. Local dev replaces this with the Vite origin before
@@ -148,7 +147,6 @@ interface PortableManifestFile {
   sha256: string;
 }
 
-let supervisor: SidecarSupervisor | null = null;
 let settingsStore: ClientSettingsStore;
 // Configured external applications (CLI / MCP). Built during boot, once the
 // user-data directory is known.
@@ -172,9 +170,10 @@ let tray: Tray | null = null;
 let trayIcon: NativeImage | null = null;
 // Set once the Dashboard has opened, so a later Dock click can open it again.
 let dashboardOrigin: string | null = null;
-// Current loopback port of the sidecar. Read per request (not captured), so a
-// restart after a failed install can hand the proxy a new port.
-let backendPort = 0;
+// S7: the shell hosts no backend of its own. `backendBase` is the external
+// service every API/WS call goes to — read per request (not captured), so a
+// configuration change takes effect without a relaunch.
+let backendBase: string | null = null;
 // The render jobs. Created during boot; the protocol handler reads it per
 // request, so the file is only ever touched after the job manager exists.
 let videoJobs: VideoJobManager | null = null;
@@ -191,14 +190,8 @@ const localLibraryStores = new Map<string, LocalLibraryStore>();
 // §5.2: WebSockets cannot ride the custom scheme, so the page dials this relay.
 let wsRelay: WsRelay | null = null;
 let videoEnvironment: VideoEnvironmentManager | null = null;
-// Everything needed to (re)spawn the sidecar for this launch.
-let backend: {
-  interpreter: string;
-  launchScript: string;
-  cwd: string;
-  octopHome: string;
-  portableDir: string;
-} | null = null;
+// Python runtime shards: first boot and the dashboard bridge share one manager.
+let runtimeInstallManager: RuntimeManager | null = null;
 
 // A custom scheme used as the renderer origin must be declared privileged
 // BEFORE the app is ready, otherwise `octop://app/` is not treated as a
@@ -395,7 +388,10 @@ function registerProtocol(staticRootDir: string): void {
 
     if (isApiPath(pathname)) {
       if (apiAdmissionClosed) return new Response("update in progress", { status: 503 });
-      const target = toBackendUrl(backendPort, pathname, url.search);
+      const target = toBackendUrl(backendBase, pathname, url.search);
+      if (!target) {
+        return new Response("backend not configured", { status: 503 });
+      }
       const headers = sanitizeForwardHeaders(request.headers);
       headers["x-octop-proxy"] = "1";
       return net.fetch(target, {
@@ -495,11 +491,15 @@ async function handOffToInstaller(kind: InstallerKind, path: string): Promise<vo
   if (failure) throw new Error(failure);
 }
 
-/** Stop Python cleanly and restart it when the installer never took over. */
-async function restartBackend(win: BrowserWindow | null): Promise<void> {
+/**
+ * Re-open API admissions after the installer failed to take over.
+ *
+ * S7: there is no local backend to restart — the external service was never
+ * stopped. Only the admission gate is reopened, then the page reloads.
+ */
+async function reopenApiAdmissions(win: BrowserWindow | null): Promise<void> {
   apiAdmissionClosed = false;
-  const ready = await startBackend();
-  if (ready) win?.webContents.reload();
+  win?.webContents.reload();
 }
 
 async function runShellUpdate(
@@ -527,14 +527,14 @@ async function runShellUpdate(
       // download.octop.cloud by isValidAssetUrl() before it reaches this point.
       verify: async () => true,
       stopSidecar: async () => {
-        // §6.3 step 1 — refuse new API admissions, then ask Python to exit.
+        // §6.3 step 1 — refuse new API admissions. S7: the shell hosts no
+        // backend, so there is no local process to stop.
         apiAdmissionClosed = true;
-        if (!supervisor) return { clean: true, exitCode: null };
-        return supervisor.stop();
+        return { clean: true, exitCode: null };
       },
       handOff: handOffToInstaller,
       onHandOffFailure: async () => {
-        await restartBackend(win);
+        await reopenApiAdmissions(win);
       },
     });
   } finally {
@@ -783,6 +783,30 @@ function registerIpcHandlers(): void {
     app.quit();
   });
 
+  // Python runtime shards. The bridge never sees a URL or manifest; it can only
+  // ask for a named part and read the current snapshot.
+  ipcMain.handle(
+    IPC_CHANNELS.runtimeRequest,
+    async (_event, action: unknown, payload: unknown): Promise<unknown> => {
+      const manager = getRuntimeManager() ?? runtimeInstallManager;
+      const args = (payload ?? {}) as Record<string, unknown>;
+      const fail = (code: RuntimeErrorCode): never => {
+        throw new RuntimeInstallError(code);
+      };
+      if (action === "parts" || action === "status") {
+        return manager?.snapshot() ?? { version: 1, ready: false, parts: [] };
+      }
+      if (action === "install_part") {
+        if (!manager) fail("RUNTIME_UNAVAILABLE");
+        const part = args.part;
+        if (typeof part !== "string" || !part.trim()) fail("NOT_FOUND");
+        await (manager as RuntimeManager).installPart(String(part).trim());
+        return (manager as RuntimeManager).snapshot();
+      }
+      fail("NOT_FOUND");
+    },
+  );
+
   ipcMain.handle(IPC_CHANNELS.sessionRegister, (_event, accessToken: unknown): Promise<boolean> => {
     if (!isUsableAccessToken(accessToken)) return Promise.resolve(false);
     return deviceSession?.register(accessToken) ?? Promise.resolve(false);
@@ -817,51 +841,6 @@ function errorDetail(detail?: string): string | undefined {
   const path = desktopLog().path;
   const text = [detail, path ? `日志: ${path}` : ""].filter((line) => line).join("\n");
   return text || undefined;
-}
-
-/** Spawn the Python sidecar on a fresh loopback port and wait for health. */
-async function startBackend(): Promise<boolean> {
-  if (!backend) return false;
-  const port = await reserveRandomPort();
-  const env = buildSidecarEnv(process.env, {
-    octopHome: backend.octopHome,
-    portableDir: backend.portableDir,
-    port,
-    bindHost: "127.0.0.1",
-  });
-  backendPort = port;
-  const sidecar = new SidecarSupervisor({
-    executable: backend.interpreter,
-    args: [backend.launchScript, "run"],
-    env,
-    cwd: backend.cwd,
-    port,
-    onExit: ({ code, signal, output }) => {
-      const summary = `sidecar exited code=${code ?? "null"} signal=${signal ?? "null"}`;
-      // A clean exit, or a stop this shell already asked for, is not a crash.
-      if (quitting || (code === 0 && signal === null)) {
-        desktopLog().info(summary);
-        return;
-      }
-      desktopLog().error(summary);
-      const tail = output.trim();
-      if (tail) desktopLog().error(tail);
-    },
-  });
-  supervisor = sidecar;
-  desktopLog().info(`starting sidecar on 127.0.0.1:${port}`);
-  sidecar.start();
-  const ready = await sidecar.waitUntilReady();
-  if (!ready) {
-    desktopLog().error(`sidecar was not ready on 127.0.0.1:${port}`);
-    // The exit handler already kept the tail when the process died. A timeout
-    // leaves it running, so that tail still has to be written from here.
-    if (sidecar.isRunning()) {
-      const tail = sidecar.outputTail().trim();
-      if (tail) desktopLog().error(tail);
-    }
-  }
-  return ready;
 }
 
 function openExternal(url: string): void {
@@ -1271,6 +1250,11 @@ async function boot(): Promise<void> {
   installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
+  // S7: the shell hosts no backend. The green build talks to this external
+  // service; it is read once here so every bridge below closes over the same
+  // value. The remote branch returns before the bridges are wired.
+  backendBase = resolveBackendUrl(process.env);
+
   // Configured external applications live in the user-data directory, next to
   // the other client settings. The manager owns the list and is the only
   // place that starts an external process.
@@ -1291,10 +1275,10 @@ async function boot(): Promise<void> {
   // The render jobs live next to the component cache, so both survive a
   // restart of the shell.
   const jobManager = new VideoJobManager({
-    baseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
+    baseURL: () => backendBase,
     octopHome,
     runtimeDir,
-    serverScope: remoteUrl ?? `local:${backendPort}`,
+    serverScope: backendBase ?? "unconfigured",
     logger: (line) => desktopLog().info(line),
     exporter: { save: saveVideoToDisk },
   });
@@ -1304,7 +1288,7 @@ async function boot(): Promise<void> {
     manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
     octopHome,
     runtimeDir,
-    authBaseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
+    authBaseURL: () => backendBase,
     logger: (line) => desktopLog().info(line),
     jobs: jobManager,
   });
@@ -1317,7 +1301,7 @@ async function boot(): Promise<void> {
   // Resolve the owner from the token, never from the page's claim.
   const libraryOwner = async (token: string): Promise<string> => {
     if (!token) throw new LibraryError("AUTH_REQUIRED");
-    const base = remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null);
+    const base = backendBase;
     if (!base) throw new LibraryError("INTERNAL");
     const response = await fetch(`${base.replace(/\/$/, "")}/api/auth/me`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -1338,7 +1322,7 @@ async function boot(): Promise<void> {
     onStore: (owner, store) => {
       localLibraryStores.set(owner, store);
     },
-    apiBaseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
+    apiBaseURL: () => backendBase,
     octopHome,
     runtimeDir,
     logger: (line) => desktopLog().info(line),
@@ -1422,6 +1406,10 @@ async function boot(): Promise<void> {
   // Remote thin shell: full remote Dashboard, no local backend and no
   // octop:// protocol. API/WS traffic stays same-origin on the remote service;
   // only the narrow video bridge is injected so components can still install.
+  //
+  // FROZEN in the MVP (PRD §4.1.1): the remote shell is no longer shipped and
+  // its capability gaps (no local library bridge, no local render artifacts)
+  // are accepted rather than fixed. The code stays for reference only.
   if (remoteUrl) {
     await installSystemTray();
     desktopLog().info(`desktop ${appVersion} remote shell -> ${remoteUrl}`);
@@ -1441,73 +1429,28 @@ async function boot(): Promise<void> {
   watchLinuxCaptionState(early.browserWindow);
   await installSystemTray();
 
-  // Local dev escape hatch: point at an already-extracted runtime (e.g. the one
-  // `pnpm dev:runtime` writes to .dev-runtime) and skip bundling/extraction.
-  // Packaged Windows (NSIS → resources/sidecar) and macOS (expanded before
-  // signing → resources/portable) already contain the tree; do not unzip again.
-  const devPortableDir = (process.env.OCTOP_PORTABLE_DIR ?? "").trim();
-  let portableDir = devPortableDir;
-  if (!portableDir) {
-    const installed = installedRuntimeDir(resourcesRoot(), process.platform, existsSync);
-    if (installed) {
-      portableDir = installed;
-      desktopLog().info(`runtime installed at ${installed}`);
-    }
+  // S7: the shell hosts no backend of its own. Every API/WS call goes to the
+  // external service resolved above. The green build bakes the backend URL in;
+  // a developer may point the shell at another one through the environment.
+  //
+  // The embedded page (octop://app) still needs the octop:// protocol for
+  // local artifacts (finished videos) and for the WebSocket relay, but the
+  // API traffic behind it is now forwarded to the external backend.
+  if (!backendBase) {
+    desktopLog().error("no external backend configured — the shell does not host one (S7)");
+    early.showError({
+      message: "未配置后台地址，桌面客户端不会在本机启动后台服务。",
+      detail: errorDetail(
+        "请使用随包的绿色版（已内置后台地址），或在开发时设置 OCTOP_DESKTOP_BACKEND_URL。",
+      ),
+    });
+    return;
   }
+  desktopLog().info(`desktop ${appVersion} -> external backend ${backendBase}`);
 
-  // A package that still ships only the zip (not the Win/mac/Linux installers):
-  // version guard (§2.3) then atomic extract into OCTOP_HOME. Must run BEFORE spawning Python.
-  if (!portableDir) {
-    portableDir = join(octopHome, "portable");
-    try {
-      const bundled = await readBundledPortable();
-      const local = await readLocalRuntime(octopHome);
-      const decision = classifyRuntime(bundled, local, compareVersions);
-
-      desktopLog().info(
-        `runtime ${decision.action} (${decision.reason}) bundled=${bundled.version} local=${local.version ?? "none"}`,
-      );
-      if (decision.action === "stop") {
-        early.showError({
-          message: `检测到本机运行时版本为 ${decision.localVersion}，当前安装的是 ${bundled.version}。这是手动覆盖安装的旧版，已停止启动，并保留了现有运行时。`,
-          detail: errorDetail(`运行时目录: ${portableDir}`),
-        });
-        return;
-      }
-
-      if (decision.action === "extract" || decision.action === "replace") {
-        const zip = portableZipPath();
-        const digest = await sha256File(zip);
-        if (digest !== bundled.sha256) {
-          desktopLog().error(`portable zip sha256 mismatch file=${zip}`);
-          early.showError({
-            message: "随包运行时校验失败（SHA-256 不匹配），为避免执行被篡改的文件，已停止启动。",
-            detail: errorDetail(`文件: ${zip}\n期望: ${bundled.sha256}\n实际: ${digest}`),
-          });
-          return;
-        }
-        extractPortableZip(zip, portableDir);
-        await writeLocalVersion(octopHome, bundled.version);
-      }
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      desktopLog().error(`portable runtime preparation failed: ${detail}`);
-      early.showError({
-        message: "准备便携运行时（解压或校验）时出错，已停止启动。",
-        detail: errorDetail(detail),
-      });
-      return;
-    }
-  }
-
-  const interpreter = join(portableDir, "runtime", process.platform === "win32" ? "python.exe" : "bin/python3");
-  backend = {
-    interpreter,
-    launchScript: join(portableDir, "launch.py"),
-    cwd: portableDir,
-    octopHome,
-    portableDir,
-  };
+  // The Dashboard bundle ships inside the green package. It is a static
+  // frontend only; nothing here starts a Python runtime.
+  const dashboardDir = bundledDashboardDir(resourcesRoot());
 
   // §7 accounts: the device credential lives in the data root, next to the
   // database it unlocks, and only the main process ever sees it.
@@ -1523,21 +1466,22 @@ async function boot(): Promise<void> {
   }
   deviceSession = new DeviceSessionClient({
     store: credentialStore,
-    baseUrl: () => (apiAdmissionClosed || !backendPort ? null : `http://127.0.0.1:${backendPort}`),
+    baseUrl: () => (apiAdmissionClosed ? null : backendBase),
     label: `${process.platform}-${process.arch}`,
   });
 
-  registerProtocol(dashboardRoot(portableDir));
+  registerProtocol(dashboardDir);
   registerIpcHandlers();
   registerExternalAppsIpc();
 
-  // §5.2: the page learns only this relay's ephemeral port, never the sidecar's.
-  // A bind failure must not abort the launch — the Dashboard then finds no
-  // endpoint and falls back to its page-origin URLs, i.e. no live streams.
+  // §5.2: the page learns only this relay's ephemeral port, never the
+  // backend's address. A bind failure must not abort the launch — the
+  // Dashboard then finds no endpoint and falls back to its page-origin URLs,
+  // i.e. no live streams.
   const dashboardDev = app.isPackaged ? null : readDashboardDev(process.env);
   const windowOrigin = dashboardDev ? dashboardDevOrigin(dashboardDev.port) : WINDOW_ORIGIN;
   wsRelay = new WsRelay({
-    backendPort: () => (apiAdmissionClosed || !backendPort ? 0 : backendPort),
+    upstream: () => (apiAdmissionClosed ? null : parseWsUpstream(backendBase ?? "")),
     allowedOrigin: windowOrigin,
   });
   try {
@@ -1547,24 +1491,13 @@ async function boot(): Promise<void> {
     wsRelay = null;
   }
 
-  const ready = await startBackend();
-  if (!ready) {
-    early.showError({
-      message: "Python 后端未能就绪（健康检查超时或进程提前退出）。请查看日志后重试。",
-        detail: errorDetail(
-          backend ? `启动器: ${backend.launchScript}\n端口: 127.0.0.1:${backendPort}` : undefined,
-        ),
-    });
-    return;
-  }
-
   if (dashboardDev) {
     try {
       desktopLog().info(`[dev] dashboard hot reload at ${windowOrigin}`);
       await startDashboardDevServer({
         sourceDir: dashboardDev.sourceDir,
         port: dashboardDev.port,
-        apiPort: backendPort,
+        apiTarget: backendBase,
       });
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
@@ -1601,20 +1534,16 @@ app.on("activate", () => {
 app.on("before-quit", (event) => {
   if (quitting) return;
   destroySystemTray();
-  const sidecar = supervisor;
   const relay = wsRelay;
   videoEnvironment?.shutdown();
-  if (!sidecar && !relay) return;
-  // §3.4: the sidecar runs in its own process group, so quitting without
-  // waiting would orphan Python. Give it the grace window, then really quit.
+  if (!relay) return;
+  // The relay listens on a loopback socket, which would keep the process
+  // alive. Give it the grace window, then really quit.
   event.preventDefault();
   quitting = true;
-  // Close the relay first: nothing may attach to a sidecar that is shutting
-  // down, and its listening socket would keep the process alive otherwise.
   void (async () => {
     stopDashboardDevServer();
     await relay?.stop();
-    await sidecar?.stop();
   })()
     .catch((err) =>
       desktopLog().error(
@@ -1635,9 +1564,8 @@ app.on("window-all-closed", () => {
 /**
  * Terminal Ctrl+C, `kill`, an IDE stop button and a service manager all send a
  * signal rather than a quit event, and the default action kills the shell
- * outright — `before-quit` never runs, so the sidecar survives as an orphan.
- * Python is spawned detached (§3.1) precisely so it is not in the terminal's
- * process group, which means the shell is the only one who can reap it.
+ * outright — `before-quit` never runs, so the loopback relay would survive as
+ * an orphan holding its port open.
  */
 let signalReceived = 0;
 
@@ -1648,7 +1576,7 @@ async function shutdownFromSignal(signal: NodeJS.Signals): Promise<void> {
     app.exit(0);
     return;
   }
-  desktopLog().warn(`[desktop] ${signal} received — stopping the Python sidecar…`);
+  desktopLog().warn(`[desktop] ${signal} received — shutting down…`);
   // Keep `before-quit` from preventDefault-ing into a second stop attempt; the
   // exit below is deliberate and must not be deferred again.
   quitting = true;
@@ -1657,7 +1585,6 @@ async function shutdownFromSignal(signal: NodeJS.Signals): Promise<void> {
     stopDashboardDevServer();
     videoEnvironment?.shutdown();
     await wsRelay?.stop();
-    await supervisor?.stop();
   } catch (err) {
     desktopLog().error(
       `octop-desktop shutdown failed: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`,

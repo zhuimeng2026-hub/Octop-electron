@@ -674,6 +674,19 @@ grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
 > 是按需下载的**本机执行器**，进程形态是 `node.exe`，**允许且必须保留**（见 S4/S6）。
 > 判据是「是否提供 `/api/*`、WebSocket、认证与业务数据」——**是后台则必须外部，是渲染则仍在本机**。
 
+**打包注意事项（S7 收口后的遗留）**：壳已不再启动本机后台，但**绿色包仍携带便携 Python
+runtime**（`runtime/python.exe` + `packages/octop` + `launch.py`）。这部分现在是**纯冗余**，
+可从绿色包中剥离，产物体积会显著下降。剥离前注意：
+
+- `build-exe.ps1` 的前置检查目前**要求** `runtime\python.exe` 与 `launch.py` 存在
+  （`$greenRoot` 下），剥离时需同步调整这些检查；
+- 绿色包内还带 `packages/octop/dashboard/`（前端静态资源）——**这个必须保留**，内嵌页面靠它；
+- `pack-green.ps1` 的产物校验 `$keys` 同样包含 runtime/launch.py，需一并调整；
+- 剥离只影响**包体**，不影响 §7.4 的判定命令。
+
+> **本节不阻塞 S7 成立**：S7 的判定是「壳运行期间不出现本机后台进程」，
+> 冗余文件在包里但不被启动，不违反 S7；但违反 §5 的「绿色版更小」目标，属后续优化项。
+
 ---
 
 ## 八、参考：CI 里对应做什么

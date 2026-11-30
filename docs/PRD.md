@@ -337,7 +337,7 @@
 | **S4** | **依赖环境登录后按需探测/安装**：本机依赖环境（视频渲染 `video-runtime`、便携 Python、可选组件）的探测与安装，**发生在登录之后**，由用户在对应功能里**主动选择触发** | 未登录不探测、不下载；登录后用户点「检测环境/制作视频」等入口才触发探测；探测结果给出可操作的安装引导（如 `environment_install`），失败不阻塞其它功能 | 启动即后台下载 ~290MB 运行时/分片、首启强装 WebView2 之外的组件、缺环境时直接把用户挡在安装页、把下载器/进度面板作为启动第一屏 |
 | **S5** | **绿色版交付、免安装、双击即跑**：桌面客户端的默认交付物是**绿色版目录/压缩包**——一个文件夹内含 `Octop.exe`（可另含轻量的同级 `video-runtime/` 骨架），**双击 exe 直接运行**，不需要 NSIS/安装向导、不写 Program Files、不写注册表、不改系统 PATH | 解压/拷贝到任意目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；搬移/删除整个目录不留系统残留；`video-runtime`（若存在）位于 exe 同级并被 `videoRuntimeInstallDir()` 原生识别 | 产出 NSIS 安装器（`*-setup.exe` / `Octop-desktop-windows-*.exe`）、要求「下一步下一步」安装、装到 Program Files、写注册表卸载项；**把渲染引擎（Chromium + Remotion，约 550MB）打进绿色版**导致附件超限 |
 | **S6** | **双击即跑 = 界面可开、登录可用；不要求功能完整**：绿色版的「即跑」底线是**能显示界面、能正常登录、其余依赖按需联网下载**。渲染引擎等重依赖**默认剥离**，不随包分发 | 双击 exe 后数秒内出现登录页并完成微信开放平台登录；进入产品库、素材库、方案编辑等**服务端 UI 功能**均可正常使用；「视频环境」页显示「需要安装」，点「一键安装」从 manifest URL 拉取渲染引擎到 exe 同级 `video-runtime/` 后本机出片 | 把「双击即跑」误解为「全部功能离线可用」、为了「功能完整」把 550MB 渲染引擎塞进安装包导致超 Gitee 100MB 附件上限、或因渲染引擎缺失而让客户端启动即报错/挡住界面 |
-| **S7** | **一律使用外部后台，禁用本机后台**：桌面壳**在任何形态下都不启动本机 Python 后台**（无论调试还是正式部署）。业务 API / WebSocket / 认证一律指向**外部已部署后台**（正式为 `https://ocbot.aixifs.com/videogen`）；本机只保留**渲染工作进程**这类与后台无关的本机依赖 | 进程列表里**没有** `python.exe`/`octop run`/sidecar；壳日志无 `starting sidecar on 127.0.0.1:<port>`；本机只监听回环端口给渲染 worker，不监听后台 API 端口 | 调试时用 `OCTOP_PORTABLE_DIR`/`.dev-runtime` 起本机 `octop run`（`run-dev.sh`、`package-dev.sh`）；壳内起 sidecar 并把 API 指向 `127.0.0.1:<port>`；把本机后台当数据/账号来源 |
+| **S7** | **一律使用外部后台，禁用本机后台**：桌面壳**在任何形态下都不启动本机 Python 后台**（无论调试还是正式部署）。业务 API / WebSocket / 认证一律指向**外部已部署后台**（正式为 `https://ocbot.aixifs.com/videogen`）；本机只保留**渲染工作进程**这类与后台无关的本机依赖 | 进程列表里**没有** `python.exe`/`octop run`/sidecar；壳日志无 `starting sidecar on 127.0.0.1:<port>`；本机只监听回环端口给渲染 worker，不监听后台 API 端口 | 调试时用 `OCTOP_PORTABLE_DIR`/`.dev-runtime` 起本机 `octop run`（`run-dev.sh`、`package-dev.sh`）；壳内起 sidecar 并把 API 指向 `127.0.0.1:<port>`；把本机后台当数据/账号来源；**未配置外部后台时静默回落到本机后台** |
 
 > **S7 的边界（不要连本机渲染一起禁掉）**：S7 禁的是**本机后台（Python sidecar / `octop run`）**。
 > **本机视频渲染 worker 不属于本机后台**——它是按需下载的渲染引擎（Node + Remotion + Chromium，
@@ -355,7 +355,7 @@
 | S4 依赖登录后按需探测/安装 | 已实现·已验证 | 桥接动作 `environment_check` / `environment_install` 见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md) |
 | S5 绿色版免安装 | 已实现·已验证 | 绿色版产物 = `desktop/portable/release/Octop-portable-<platform>-<version>.zip`（`desktop/package-release.sh`）；NSIS 安装器不是默认交付物 |
 | S6 双击即跑只要求界面可开 + 登录可用 | 已实现·已验证 | 渲染引擎剥离出包，缺失时「视频环境」页按需从 manifest 安装（见 [桌面引导安装器设计](./desktop-bootstrap-installer.md)） |
-| S7 一律外部后台、禁用本机后台 | **部分实现·需收口** | 远程 thin 壳（`release-remote`）已满足：不 spawn sidecar，直接加载外部后台。**待收口**：Electron 壳在**未设** `OCTOP_DESKTOP_URL` 时仍会走本机 sidecar 分支（`desktop/src/main/index.ts` `startBackend()`）；调试入口 `desktop/src/scripts/run-dev.sh`（`OCTOP_PORTABLE_DIR=.dev-runtime`）与 `desktop/package-dev.sh`（`uv run octop run --reload`）也仍会起本机后台 |
+| S7 一律外部后台、禁用本机后台 | **已实现·已验证**（2026-11-30 收口） | 壳内已无本机后台启动点：`main/index.ts` 删除 `startBackend()`/`SidecarSupervisor` 与 portable 解包起后台的整段流程，未配置外部后台地址时**报错退出**；`protocol/stream-proxy.ts` 的 `toBackendUrl()` 改为转发到外部后台（无配置则 fail-closed 503）；`protocol/ws-relay.ts` 改为转发到外部后台的 WS 上游（支持 TLS）；调试入口 `run-dev.sh` / `package-dev.sh` / `start-local.ps1 -Mode electron` 均改为指向外部后台。验证：desktop typecheck 0 错；282 测试 0 失败；壳产物中无 `starting sidecar` 与 `launch.py` 启动逻辑，`BACKEND_URL` 已固化。**待办**：绿色包仍携带便携 Python runtime（打包剥离见 §4.1.1 待办） |
 
 > 状态词表见 [docs/README.md §文档维护规范](./README.md) 第 7 条；本表是 §4.1 七条红线在
 > `AGENTS.md` §12.2 DoR 下的「实现状态」落点。
@@ -407,6 +407,47 @@
 5. **仍然留在本机的**：渲染 worker（Node + Remotion + Chromium，落 `video-runtime/`）、
    浏览器运行时、文件与素材目录——这些是**执行器**，不是后台（见 S7 边界说明）。
 
+#### 4.1.1.1 MVP 口径：远程壳冻结，只推进绿色执行版（2026-11-30 拍板）
+
+> **本节是当前 MVP 的唯一有效口径**，与 §5 交付形态、§3.2.1 视频制作范围联动。
+
+**决策**：远程 thin 壳（`release-remote`）**版本冻结**，本轮**不再发版、不再维护**；
+MVP 只推进**绿色执行版**（`octop://app` 内嵌页面 + 完整 preload 桥）。
+
+**绿色执行版的形态定义**：
+
+| 维度 | 绿色执行版（MVP 唯一形态） |
+|---|---|
+| 页面来源 | **内嵌** `octop://app`（随包分发，不依赖服务器提供界面） |
+| 业务后台 | **外部后台**（`https://ocbot.aixifs.com/videogen`），壳**不 spawn** 本机 Python |
+| 本机视频渲染 | **本机执行**（`video-runtime/` 渲染引擎，按需下载）——本轮**只做本机视频渲染** |
+| 本机素材库 | 本机存储（§3.7），经 `octopDesktopLibrary` 桥 |
+| 交付物 | 绿色目录/压缩包（`Octop.exe` + 可选同级 `video-runtime/`），免安装（S5） |
+
+**为什么这样切**：S7 要求「壳只做客户端」，远程壳天然满足，但其 preload 按设计只注入视频桥，
+本机素材库与本机出片不可用（§3.2.1）。绿色版注入**完整桥**（`octopDesktop` /
+`octopDesktopVideo` / `octopDesktopLibrary` / `octopDesktopRuntime`），才具备本机出片能力；
+而 S7 收口后绿色版**不再需要携带本机 Python 后台**——业务接口与远端同源，
+本机只保留渲染引擎。**后台在远端、渲染在本机**，两者互不矛盾。
+
+**本轮范围（MVP）**：
+1. 绿色执行版**一律连外部后台**，壳内不再启动/托管 Python 后台（S7 收口）——**代码已完成**（2026-11-30）；
+2. 本机视频渲染链路打通：素材 → 分镜 → **本机出片** → 预览/下载；
+3. 远程 thin 壳**冻结**：保留代码与既有产物，不再发版、不修缺陷；
+4. 远程壳的「本机视频制作仅在桌面客户端中可用」提示**按预期保留**，不补桥、不修复。
+
+**绿色执行版的外部后台地址**：构建期由 `electron.vite.config.ts` 的 `BACKEND_URL` 固化进壳
+（默认 `https://ocbot.aixifs.com/videogen`），运行期可用 `OCTOP_DESKTOP_BACKEND_URL` 覆盖
+（开发时指向别的部署）。**壳不再有「不配置就回落本机后台」的分支**——未配置即报错退出。
+
+**明确不做（MVP 非目标）**：
+- 不修远程壳的任何能力缺口（含本机成片回传 `octop://app/video/...` 在远程形态下取不到）；
+- 不做本机后台自建能力（离线可用、内网私有部署），那是服务端部署的事；
+- 不把 `video-runtime/` 打进安装包（违反 S5/S6），仍按需下载。
+
+**冻结的处置方式**：远程壳的构建脚本（`build-remote-exe.ps1`）与产物保留在仓库，
+但**不再纳入发版清单**；后续若要重启远程壳，须先做产品决策并同步本文与 §5。
+
 **判定方法（两条，任一不满足即违反 S7）**：
 
 ```bash
@@ -418,27 +459,33 @@ tasklist | findstr /I "python.exe"
 grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
 ```
 
-**需要收口的现状（2026-11-30 记录）**：
+**收口状态（2026-11-30 已完成代码改造）**：
 
-| 位置 | 现状 | 收口方向 |
+| 位置 | 收口前 | 收口后 |
 |---|---|---|
-| `desktop/src/main/index.ts` | 未设 `OCTOP_DESKTOP_URL` 时仍走本机 sidecar 分支（`startBackend()`） | 未配置外部后台地址时应**明确报错并退出**，而不是静默起本机后台 |
-| `desktop/src/main/protocol/stream-proxy.ts` | 内嵌页面（`octop://app`）的 `/api/*` 硬编码转发到 `http://127.0.0.1:<backendPort>`（`toBackendUrl()`） | 转发目标改为**外部后台地址**，使内嵌页面也能走外部后台；本机 sidecar 通路随之作废 |
-| `desktop/src/main/protocol/ws-relay.ts` | WebSocket 中继同样只连 `127.0.0.1:<backendPort>` | 中继上游改为外部后台地址 |
-| `desktop/src/scripts/run-dev.sh` | 以 `OCTOP_PORTABLE_DIR=.dev-runtime` 起本机后台 | 调试改为指向外部后台（与 `package-dev-remote.sh` 合并为一条路径） |
-| `desktop/package-dev.sh` | `uv run octop run --reload` 起本机后台 | 同上；本机后台如需调试，另开终端手工启动 |
-| `desktop/src/dev_mode.go`（Go 壳） | `OCTOP_DESKTOP_DEV=1` 且未设 URL 时报错、不起本地运行时 | Electron 壳对齐同一语义：缺外部地址即报错 |
+| `desktop/src/main/index.ts` | 未设 `OCTOP_DESKTOP_URL` 时走本机 sidecar 分支（`startBackend()`） | **删除** `startBackend()` 与 `SidecarSupervisor`；未配置外部后台地址时**明确报错并退出**，不再静默起本机后台 |
+| `desktop/src/main/protocol/stream-proxy.ts` | `toBackendUrl()` 硬编码 `http://127.0.0.1:<port>` | 改为转发到**外部后台地址**（`backendBase`）；无配置时 fail-closed 返回 503 |
+| `desktop/src/main/protocol/ws-relay.ts` | 中继上游只连 `127.0.0.1:<port>` | 改为连**外部后台**的 WS 上游（新增 `parseWsUpstream()`，支持 TLS 与子路径前缀） |
+| `desktop/src/main/dev/dashboard-dev-server.ts` | 开发服务器以 `VITE_API_PORT` 指向本机端口 | 改为 `VITE_API_TARGET` 指向外部后台 |
+| `desktop/src/scripts/run-dev.sh` | 以 `OCTOP_PORTABLE_DIR=.dev-runtime` 起本机后台 | 改为 `OCTOP_DESKTOP_BACKEND_URL` 指向外部后台；不再需要 dev runtime |
+| `desktop/package-dev.sh` | `uv run octop run --reload` 起本机后台 | 改为**要求后台已在运行**，只做连通性检查后启动壳 |
+| `start-local.ps1 -Mode electron` | 依赖 `OCTOP_PORTABLE_DIR`（本机运行时） | 改为 `OCTOP_DESKTOP_BACKEND_URL`；`web` 模式仍起本机后台（那属服务端范畴） |
+| `desktop/src/main/supervisor/sidecar.ts`、`random-port.ts` | —— | **已删除**（本次改造后无人引用） |
 
 **S7 的架构含义（一句话）**：桌面壳从「客户端 + 后端宿主」收敛为**纯客户端**。
 壳侧不再需要携带、解包、启动 Python 运行时（`portable/`、`OCTOP_HOME/portable`、
-`startBackend()`、`SidecarSupervisor`），打包产物也随之变轻；**本机素材库/渲染桥等原生能力
-不受影响**——它们是渲染器侧的本地能力，与后台位置无关。
+`startBackend()`、`SidecarSupervisor`）；**本机素材库/渲染桥等原生能力不受影响**——
+它们是渲染器侧的本地能力，与后台位置无关。
 
 排障与判定命令见 [桌面 Windows 构建 §7.4](./desktop-windows-build.md#74-桌面壳起了本机后台违反-s7)。
 
-> **判定要点**：`desktop/src/main/protocol/stream-proxy.ts` 的 `toBackendUrl()` 目前把内嵌页面的
-> `/api` 固定指向本机 sidecar 端口，这是「壳内自建后台」的最后一处结构性依赖。
-> 收口后，内嵌页面与远程页面**共用同一个外部后台**，壳只负责转发与本地原生能力。
+> **判定要点**：`desktop/src/main/protocol/stream-proxy.ts` 的 `toBackendUrl()` 是「壳内自建后台」的
+> 最后一处结构性依赖，现已改为外部后台。内嵌页面与远程页面**共用同一个外部后台**，
+> 壳只负责转发与本地原生能力。
+
+**后续待办（不影响 S7 成立）**：绿色包目前仍携带便携 Python runtime（`runtime/python.exe` +
+`packages/octop` + `launch.py`）。壳已不再启动它，剥离属于**打包流程**工作，
+见 [桌面 Windows 构建 §7.4](./desktop-windows-build.md#74-桌面壳起了本机后台违反-s7) 的打包注意事项。
 
 
 ### 4.2 桌面端开发模式（Developer Mode）
