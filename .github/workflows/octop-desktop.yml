@@ -351,18 +351,12 @@ jobs:
           VERSION=${{ env.OCTOP_VERSION }}
           PORTABLE_ZIP=../portable/release/Octop-portable-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.zip
 
-      # Slim variant: no embedded runtime (~20 MB instead of ~300 MB). The first
-      # launch downloads the portable zip. Used by the Gitee release, whose
-      # attachments are capped at 100 MB.
-      - name: Package slim desktop app (runtime fetched on first launch)
-        if: steps.runtime.outputs.url != ''
-        working-directory: desktop/src
-        run: >-
-          wails3 task package
-          ARCH=${{ matrix.arch }}
-          VERSION=${{ env.OCTOP_VERSION }}
-          PORTABLE_RUNTIME_URL=${{ steps.runtime.outputs.url }}
-
+      # The slim **NSIS installer** is retired — the product line ships the
+      # no-install green packages only (see docs/RELEASE-MATRIX.md §1.2), and
+      # an unsigned NSIS installer is exactly what SmartScreen blocks on
+      # Windows. The slim variant now ships as the green zip below, which is
+      # uploaded by its own step.
+      #
       # No-install zip: Windows blocks unsigned NSIS installers (SmartScreen /
       # AV heuristics on the installer packer). The zip carries the bare exe
       # plus an unblock helper, so end users unpack and run — no installer.
@@ -543,14 +537,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload slim desktop package
-        if: steps.runtime.outputs.url != ''
-        uses: actions/upload-artifact@v7
-        with:
-          path: desktop/src/bin/Octop-desktop-slim-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.*
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
+      # Nothing to upload for the slim variant here: the slim no-install zip
+      # has its own upload step above, with an explicit path. The old wildcard
+      # "Octop-desktop-slim-<plat>-<ver>.*" matched that zip *and* the slim
+      # NSIS installer, and upload-artifact with archive:false accepts exactly
+      # one file — the upload failed with "Found 2 files". The installer is no
+      # longer built either (see above), so the wildcard is gone.
 
   # PR-1: split the Windows portable zip into runtime shards + manifest.
   # Artifact-only on purpose — the release job below does not depend on this
