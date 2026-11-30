@@ -2,6 +2,11 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
   type ClientSettings,
+  type ExternalAppConfig,
+  type ExternalAppEntry,
+  type ExternalAppInvokeResult,
+  type ExternalAppTool,
+  type ExternalAppValidation,
   type IssuedSession,
   type PlatformInfo,
   type UpdateCheckResult,
@@ -118,6 +123,38 @@ const bridge = {
     return ipcRenderer.invoke(IPC_CHANNELS.installUpdate);
   },
   /**
+   * Configured external applications (CLI / MCP).
+   *
+   * The renderer edits a config list; the shell resolves the paths, validates
+   * them and runs the entry. No path or command is executed from the
+   * renderer side.
+   */
+  externalApps: {
+    list(): Promise<ExternalAppEntry[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsList);
+    },
+    save(entry: ExternalAppConfig): Promise<ExternalAppEntry[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsSave, entry);
+    },
+    remove(id: string): Promise<ExternalAppEntry[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsDelete, id);
+    },
+    /** Check a directory the user picked, before it is saved. */
+    validate(path: string): Promise<ExternalAppValidation> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsValidate, path);
+    },
+    invoke(
+      id: string,
+      options?: { tool?: string; payload?: Record<string, unknown> },
+    ): Promise<ExternalAppInvokeResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsInvoke, id, options ?? {});
+    },
+    /** Tools exposed by an MCP-backed entry. */
+    tools(id: string): Promise<ExternalAppTool[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
+    },
+  },
+  /**
    * Device session (§7 accounts). The renderer can ask for a JWT, but the
    * credential behind it never crosses this bridge.
    */
@@ -132,11 +169,17 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.sessionRevoke, accessToken);
     },
   },
+  octopDevSso: {
+    request(kind: string): Promise<string> {
+      return ipcRenderer.invoke(IPC_CHANNELS.devSsoRequest, kind);
+    },
+  },
 } as const;
 
 export type OctopDesktopBridge = typeof bridge;
 
 contextBridge.exposeInMainWorld("octopDesktop", bridge);
+contextBridge.exposeInMainWorld("octopDevSso", bridge.octopDevSso);
 
 // The dashboard's video page calls this bridge directly. Keep its shape stable
 // with the retired Go shell: version + environmentVersion + request(action).
@@ -152,6 +195,33 @@ const videoBridge = {
   },
 } as const;
 contextBridge.exposeInMainWorld("octopDesktopVideo", videoBridge);
+
+// The Dashboard asks the shell to install an optional Python runtime shard when
+// the server answers FEATURE_DEPS_MISSING (S7: render-worker deps only, never a
+// local backend). Shape matches dashboard/src/vite-env.d.ts: version + request.
+const runtimeBridge = {
+  version: 1,
+  request<T = unknown>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return ipcRenderer.invoke(IPC_CHANNELS.runtimeRequest, action, payload);
+  },
+} as const;
+contextBridge.exposeInMainWorld("octopDesktopRuntime", runtimeBridge);
+
+// The product-library page calls this bridge directly. The material bytes and
+// their classification live on this machine; the page only ever passes its
+// bearer token so the shell can resolve the owner.
+const libraryBridge = {
+  version: 1,
+  renderTargetsVersion: 1,
+  request<T = unknown>(
+    action: string,
+    token: string,
+    payload: Record<string, unknown> = {},
+  ): Promise<T> {
+    return ipcRenderer.invoke(IPC_CHANNELS.libraryRequest, action, token, payload);
+  },
+} as const;
+contextBridge.exposeInMainWorld("octopDesktopLibrary", libraryBridge);
 
 // The failure page's Retry lives in this same window (the splash is not a
 // second BrowserWindow). Restart stays off `octopDesktop`. The channel string

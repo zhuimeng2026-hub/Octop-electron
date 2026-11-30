@@ -44,7 +44,8 @@ export function readDashboardDev(env: NodeJS.ProcessEnv): DashboardDev | null {
 export function viteLaunch(options: {
   sourceDir: string;
   port: number;
-  apiPort: number;
+  /** External backend the dev server proxies to (S7 — never a local sidecar). */
+  apiTarget: string;
   baseEnv: NodeJS.ProcessEnv;
 }): { command: string; args: [string, ...string[]]; cwd: string; env: NodeJS.ProcessEnv } {
   const entry = join(options.sourceDir, "node_modules", "vite", "bin", "vite.js");
@@ -55,7 +56,9 @@ export function viteLaunch(options: {
     env: {
       ...options.baseEnv,
       ELECTRON_RUN_AS_NODE: "1",
-      VITE_API_PORT: String(options.apiPort),
+      // S7: the Vite dev server proxies to the external backend, exactly like
+      // the packaged shell does. There is no local backend port to point at.
+      VITE_API_TARGET: options.apiTarget,
       VITE_DEV_PORT: String(options.port),
       VITE_HMR_CLIENT_PORT: String(options.port),
     },
@@ -92,7 +95,8 @@ let child: ChildProcess | null = null;
 export async function startDashboardDevServer(options: {
   sourceDir: string;
   port: number;
-  apiPort: number;
+  /** External backend the dev server proxies to (S7 — never a local sidecar). */
+  apiTarget: string;
 }): Promise<void> {
   if (child) return;
   const launch = viteLaunch({ ...options, baseEnv: process.env });

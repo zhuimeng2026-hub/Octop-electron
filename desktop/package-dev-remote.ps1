@@ -10,8 +10,8 @@
                     origin（子路径原样透传，远程后台正是挂在 /videogen 上）。
       -Direct     ：界面与 API 都来自远程后台，等价于「拿发行版的壳调试线上后台」。
 
-    两种模式都设置 OCTOP_DESKTOP_DEV=1，桌面壳据此进入开发模式：跳过本地
-    portable 运行时、打开开发者工具（Ctrl+Shift+D）、导航日志实时打到控制台。
+    两种模式都设置 OCTOP_DESKTOP_URL，Electron 壳据此直连远程 Dashboard：
+    跳过本地 portable 运行时、打开开发者工具（Ctrl+Shift+D）、导航日志实时打到控制台。
 
 .PARAMETER Remote
     远程后台地址，默认 https://ocbot.aixifs.com/videogen
@@ -51,11 +51,10 @@ if ($debugLogin) {
     }
 }
 
-if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
-    throw "go is not installed (need Go 1.25+)."
-}
-if (-not (Get-Command wails3 -ErrorAction SilentlyContinue)) {
-    throw "wails3 is not installed. go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13"
+$shellDir = Join-Path $Repo "desktop\src"
+$electronExe = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
+if (-not (Test-Path $electronExe)) {
+    throw "Electron is not installed in desktop/src. Run 'cd desktop/src && pnpm install' first."
 }
 
 # 远程地址拆成 origin 与子路径：
@@ -104,17 +103,17 @@ if (-not $Direct) {
 Write-Host "desktop shell target: $target"
 Write-Host "  (developer mode: no local Python runtime, remote backend drives the API)"
 
+# Electron contract: OCTOP_DESKTOP_URL is the remote Dashboard (resolveRemoteDashboardUrl),
+# OCTOP_DESKTOP_BACKEND_URL is the API/WS upstream (resolveBackendUrl, S7). In Vite
+# mode both point at the local dev server; in -Direct mode both point at $Remote.
+# The Wails-era OCTOP_DESKTOP_DEV / OCTOP_DESKTOP_AUTH_URL are no longer read.
 $env:OCTOP_DESKTOP_URL = $target
-if ($Direct) {
-    Remove-Item Env:OCTOP_DESKTOP_AUTH_URL -ErrorAction SilentlyContinue
-} else {
-    $env:OCTOP_DESKTOP_AUTH_URL = $Remote
-}
-$env:OCTOP_DESKTOP_DEV = "1"
+$env:OCTOP_DESKTOP_BACKEND_URL = $Remote
+Remove-Item Env:OCTOP_DESKTOP_AUTH_URL -ErrorAction SilentlyContinue
 
 try {
-    Push-Location (Join-Path $Repo "desktop\src")
-    & wails3 dev
+    Push-Location $shellDir
+    & $electronExe .
 } finally {
     Pop-Location
     if ($vite -and -not $vite.HasExited) {

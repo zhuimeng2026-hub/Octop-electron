@@ -9,12 +9,12 @@ import {
 import type { Socket } from "node:net";
 import { test } from "node:test";
 
-import { WsRelay } from "./ws-relay";
+import { parseWsUpstream, WsRelay, type WsUpstream } from "./ws-relay";
 
 /**
  * §5.2 — the relay is the only path a WebSocket can take out of the sandboxed
  * ``octop://app`` page. These cover what it refuses (wrong path, wrong origin,
- * sidecar down) and that a real handshake survives the rewrite, with bytes
+ * backend unavailable) and that a real handshake survives the rewrite, with bytes
  * flowing both ways afterwards.
  *
  * Everything here is hand-rolled over ``node:http``: the relay speaks the
@@ -36,7 +36,7 @@ function acceptFor(key: string): string {
     .digest("base64");
 }
 
-/** A sidecar stand-in: completes the handshake, then echoes every byte. */
+/** A backend stand-in: completes the handshake, then echoes every byte. */
 async function startUpstream(): Promise<{
   port: number;
   seen: Seen[];
@@ -121,11 +121,11 @@ function nextChunk(socket: Socket): Promise<string> {
 }
 
 async function withRelay(
-  options: { backendPort?: () => number; allowedOrigin?: string },
+  options: { upstream?: () => WsUpstream | null; allowedOrigin?: string },
   body: (context: { relay: WsRelay; baseUrl: string; token: string; port: number }) => Promise<void>,
 ): Promise<void> {
   const relay = new WsRelay({
-    backendPort: options.backendPort ?? (() => 0),
+    upstream: options.upstream ?? (() => null),
     allowedOrigin: options.allowedOrigin ?? ORIGIN,
   });
   const endpoint = await relay.start();
@@ -137,8 +137,19 @@ async function withRelay(
   }
 }
 
+/** Describe the local stand-in server as an upstream the relay can reach. */
+function upstreamFor(port: number): WsUpstream {
+  return {
+    host: "127.0.0.1",
+    port,
+    secure: false,
+    origin: `http://127.0.0.1:${port}`,
+    prefix: "",
+  };
+}
+
 test("no endpoint until the relay is listening", async () => {
-  const relay = new WsRelay({ backendPort: () => 0, allowedOrigin: ORIGIN });
+  const relay = new WsRelay({ upstream: () => null, allowedOrigin: ORIGIN });
   assert.equal(relay.endpoint, null);
 
   const endpoint = await relay.start();
@@ -150,19 +161,19 @@ test("no endpoint until the relay is listening", async () => {
   assert.equal(relay.endpoint, null);
 });
 
-test("a handshake reaches the sidecar with its path and query rewritten", async () => {
+test("a handshake reaches the backend with its path and query rewritten", async () => {
   const upstream = await startUpstream();
   try {
-    await withRelay({ backendPort: () => upstream.port }, async ({ baseUrl, token, port }) => {
+    await withRelay({ upstream: () => upstreamFor(upstream.port) }, async ({ baseUrl, token, port }) => {
       const result = await dial(port, `/${token}/api/agents/a%2Fb/terminal/ws?session_id=s1`);
       assert.equal(result.status, 101);
       result.socket?.destroy();
 
       assert.equal(upstream.seen.length, 1);
       const seen = upstream.seen[0];
-      assert.ok(seen, "the sidecar should have seen exactly one handshake");
+      assert.ok(seen, "the backend should have seen exactly one handshake");
       assert.equal(seen.requestLine, "GET /api/agents/a%2Fb/terminal/ws?session_id=s1 HTTP/1.1");
-      // The sidecar must see itself, not the relay, or its own origin checks fail.
+      // The backend must see itself, not the relay, or its own origin checks fail.
       assert.equal(seen.headers.host, `127.0.0.1:${upstream.port}`);
       assert.equal(seen.headers.origin, `http://127.0.0.1:${upstream.port}`);
       assert.equal(seen.headers["x-octop-proxy"], "1");
@@ -178,13 +189,13 @@ test("a handshake reaches the sidecar with its path and query rewritten", async 
 test("bytes flow in both directions after the upgrade", async () => {
   const upstream = await startUpstream();
   try {
-    await withRelay({ backendPort: () => upstream.port }, async ({ token, port }) => {
+    await withRelay({ upstream: () => upstreamFor(upstream.port) }, async ({ token, port }) => {
       const result = await dial(port, `/${token}/api/terminal/ws`);
       assert.equal(result.status, 101);
       const socket = result.socket!;
 
-      socket.write("hello sidecar");
-      assert.equal(await nextChunk(socket), "hello sidecar");
+      socket.write("hello backend");
+      assert.equal(await nextChunk(socket), "hello backend");
 
       socket.write("第二段");
       assert.equal(await nextChunk(socket), "第二段");
@@ -196,10 +207,10 @@ test("bytes flow in both directions after the upgrade", async () => {
   }
 });
 
-test("a wrong token is refused before the sidecar is contacted", async () => {
+test("a wrong token is refused before the backend is contacted", async () => {
   const upstream = await startUpstream();
   try {
-    await withRelay({ backendPort: () => upstream.port }, async ({ port }) => {
+    await withRelay({ upstream: () => upstreamFor(upstream.port) }, async ({ port }) => {
       const result = await dial(port, "/not-the-token/api/terminal/ws");
       assert.equal(result.status, 403);
       assert.equal(upstream.seen.length, 0);
@@ -212,7 +223,7 @@ test("a wrong token is refused before the sidecar is contacted", async () => {
 test("another origin cannot borrow the relay, even with the right path", async () => {
   const upstream = await startUpstream();
   try {
-    await withRelay({ backendPort: () => upstream.port }, async ({ token, port }) => {
+    await withRelay({ upstream: () => upstreamFor(upstream.port) }, async ({ token, port }) => {
       const foreign = await dial(port, `/${token}/api/terminal/ws`, {
         origin: "https://evil.example",
       });
@@ -230,7 +241,7 @@ test("another origin cannot borrow the relay, even with the right path", async (
 test("only /api paths are relayed", async () => {
   const upstream = await startUpstream();
   try {
-    await withRelay({ backendPort: () => upstream.port }, async ({ token, port }) => {
+    await withRelay({ upstream: () => upstreamFor(upstream.port) }, async ({ token, port }) => {
       for (const suffix of ["/assets/index.js", "/", "/api-something"]) {
         const result = await dial(port, `/${token}${suffix}`);
         assert.equal(result.status, 403, `expected 403 for ${suffix}`);
@@ -242,14 +253,14 @@ test("only /api paths are relayed", async () => {
   }
 });
 
-test("a sidecar that is not up yet answers 503 instead of hanging", async () => {
-  await withRelay({ backendPort: () => 0 }, async ({ token, port }) => {
+test("an unconfigured backend answers 503 instead of hanging", async () => {
+  await withRelay({ upstream: () => null }, async ({ token, port }) => {
     const result = await dial(port, `/${token}/api/terminal/ws`);
     assert.equal(result.status, 503);
   });
 });
 
-test("a refusal from the sidecar is passed back, not turned into a tunnel", async () => {
+test("a refusal from the backend is passed back, not turned into a tunnel", async () => {
   // 404 before the upgrade: the relay must forward the answer and close.
   const server = createHttpServer();
   server.on("upgrade", (_req, socket) => {
@@ -260,7 +271,7 @@ test("a refusal from the sidecar is passed back, not turned into a tunnel", asyn
   const port = typeof address === "object" && address ? address.port : 0;
 
   try {
-    await withRelay({ backendPort: () => port }, async ({ token, port: relayPort }) => {
+    await withRelay({ upstream: () => upstreamFor(port) }, async ({ token, port: relayPort }) => {
       const result = await dial(relayPort, `/${token}/api/terminal/ws`);
       assert.equal(result.status, 401);
       assert.equal(result.socket, null);
@@ -271,7 +282,7 @@ test("a refusal from the sidecar is passed back, not turned into a tunnel", asyn
 });
 
 test("stop() refuses connections afterwards", async () => {
-  const relay = new WsRelay({ backendPort: () => 1, allowedOrigin: ORIGIN });
+  const relay = new WsRelay({ upstream: () => upstreamFor(1), allowedOrigin: ORIGIN });
   const endpoint = await relay.start();
   const port = Number(new URL(endpoint.baseUrl).port);
   await relay.stop();

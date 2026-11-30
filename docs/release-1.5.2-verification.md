@@ -34,7 +34,7 @@
 | 项 | 值 |
 |---|---|
 | 命令 | `pytest -m "not live" -q -n auto`（等价于 `make test`，12 核并行） |
-| 被测树 | `/opt/octop-port/port-followup`，commit `79a68f4e` |
+| 被测树 | commit `79a68f4e`（当时的隔离工作树 `/opt/octop-port/port-followup` 已于 2026-11-30 清理，该 commit 仍在 `develop` 历史里） |
 | 原始输出 | `/tmp/pytest-parallel.txt` |
 | 报告目录 | `/opt/octop-test-reports/` |
 | 隔离 | `TEST_ISOLATED_HOME=/opt/octop-data-test-home`（不碰生产 `~/.octop`） |

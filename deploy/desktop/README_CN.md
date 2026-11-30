@@ -1,5 +1,35 @@
 # 桌面客户端「未配置组件下载地址」排查与预防
 
+> ## ⚠️ 架构已迁移到 Electron（2026-11 起）
+>
+> **本文主体是 Go/Wails 时代的历史排查记录，其中的命令已不适用。** 桌面壳现为
+> Electron（`desktop/src/main` + `desktop/src/electron.vite.config.ts`），组件地址不再靠
+> `-ldflags -X main.defaultVideoComponentsURL` 注入。当前机制：
+>
+> | 项 | 现状 |
+> |---|---|
+> | 烘焙点 | `desktop/src/electron.vite.config.ts` 的 `main.define.VIDEO_COMPONENTS_URL` |
+> | 默认值 | 已内置**双 scheme + 组件版本 1.4.4**（下文 1.4.0 已过时）：`https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://…/1.4.4/…` |
+> | 覆盖方式 | 构建前设 `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL`，多 URL 逗号分隔 |
+> | 后端地址 | `OCTOP_DESKTOP_URL` → 烘焙 `REMOTE_DASHBOARD_URL` |
+> | 打包入口 | `build-remote-exe.ps1`（远程瘦壳）/ `build-exe.ps1`（本地完整版）/ `pack-once.ps1` |
+> | 验证 | 检查 `desktop/src/out/main/index.js` 是否含两个 URL（**不是** `bin/Octop.exe`） |
+>
+> ```bash
+> # 注入（不设则用内置默认 1.4.4 / 双 scheme）
+> $env:OCTOP_DESKTOP_VIDEO_COMPONENTS_URL = "https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
+> .\build-remote-exe.ps1 -Mirror
+> # 验证烘焙结果
+> grep -oE 'https?://dw\.mengxa\.com/video-components/[^"'"'"']*' desktop/src/out/main/index.js | sort -u
+> ```
+>
+> **下文仍有效**：§4 多节点容灾表（`dw.mengxa.com` 四节点 TLS/HTTP 健康不一致、必须双
+> scheme、探测不跟随重定向）——客户端 `desktop/src/main/video/network.ts` 的 `ComponentNetwork`
+> 正是按此实现，逐 IP 探测并跳过坏节点。
+> **已失效**：所有 `go build` / `-ldflags` / `wails3 task` / `Taskfile.yml` / `main.go` 命令与代码位置。
+>
+> ---
+>
 > 记录一次真实踩坑：客户端编译成功、能连上远端服务端，但点「一键安装制作组件」报
 > **"当前客户端未配置组件下载地址"**。根因不在检测模块，而在**编译期少注入一个 ldflag**。
 >

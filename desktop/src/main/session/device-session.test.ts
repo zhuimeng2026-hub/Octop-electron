@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { DeviceCredentialStore } from "./device-credential";
-import { DeviceSessionClient } from "./device-session";
+import { DeviceSessionClient, isLoopbackBackendUrl } from "./device-session";
 
 /**
  * The renderer only ever asks the shell for a JWT. These cover the shell side of
@@ -209,4 +209,133 @@ test("revoke forgets the credential only after the server confirms", async () =>
   assert.equal(call.url, "http://127.0.0.1:51234/api/auth/device/revoke");
   assert.equal(call.authorization, "Bearer jwt-1");
   await ok.cleanup();
+});
+
+/**
+ * S7: the green build talks to `https://ocbot.aixifs.com/videogen`, where
+ * `/api/auth/device/*` is loopback-only and answers 403. The client has to
+ * refuse locally instead, so an expired WeChat JWT falls back to the login page
+ * (and a fresh SSO) rather than producing a guaranteed-to-fail request.
+ */
+
+const EXTERNAL_BACKEND = "https://ocbot.aixifs.com/videogen";
+
+test("isLoopbackBackendUrl accepts only plain-http loopback backends", () => {
+  for (const allowed of [
+    "http://127.0.0.1:8088",
+    "http://127.0.0.1:8088/videogen",
+    "http://[::1]:8088",
+    "http://[::ffff:127.0.0.1]:8088",
+  ]) {
+    assert.equal(isLoopbackBackendUrl(allowed), true, allowed);
+  }
+
+  for (const refused of [
+    EXTERNAL_BACKEND,
+    // Wrong scheme: the peer address would not be provably loopback.
+    "https://127.0.0.1:8088",
+    // `localhost` is not in the server's `_LOOPBACK_HOSTS`, so asking would
+    // still be a 403 — mirror the server's list rather than guessing.
+    "http://localhost:8088",
+    // Any other host is a remote backend, even a private one.
+    "http://192.168.1.10:8088",
+    "http://10.0.0.5:8088",
+    "http://ocbot.aixifs.com/videogen",
+    // Not a URL at all / nothing configured.
+    "127.0.0.1:8088",
+    "",
+    null,
+    undefined,
+  ]) {
+    assert.equal(isLoopbackBackendUrl(refused), false, String(refused));
+  }
+});
+
+test("a remote backend never sees an /api/auth/device request", async () => {
+  const fx = await makeFixture({
+    baseUrl: EXTERNAL_BACKEND,
+    seed: "stored-secret",
+    respond: () => jsonResponse(200, { access_token: "should-not-happen" }),
+  });
+
+  assert.equal(await fx.client.register("jwt-1"), false);
+  assert.equal(await fx.client.renew(), null);
+  assert.equal(await fx.client.revoke("jwt-1"), false);
+
+  assert.deepEqual(fx.calls, [], "no HTTP call may leave the shell");
+  // Nothing succeeded, so the credential stays for a later loopback session.
+  assert.equal(await fx.store.read(), "stored-secret");
+
+  await fx.cleanup();
+});
+
+test("the remote-backend refusal is independent of a configured credential", async () => {
+  const fresh = await makeFixture({
+    baseUrl: EXTERNAL_BACKEND,
+    respond: () => jsonResponse(200, {}),
+  });
+
+  // register() must not mint a credential for a backend it will never ask.
+  assert.equal(await fresh.client.register("jwt-1"), false);
+  assert.equal(await fresh.store.read(), null);
+  assert.deepEqual(fresh.calls, []);
+
+  await fresh.cleanup();
+});
+
+test("a loopback backend keeps the pre-S7 behaviour", async () => {
+  const fx = await makeFixture({
+    baseUrl: "http://127.0.0.1:8088",
+    seed: "stored-secret",
+    respond: () => jsonResponse(200, { access_token: "fresh-jwt", expires_in: 60 }),
+  });
+
+  assert.deepEqual(await fx.client.renew(), {
+    access_token: "fresh-jwt",
+    expires_in: 60,
+  });
+  assert.equal(callAt(fx.calls, 0).url, "http://127.0.0.1:8088/api/auth/device/token");
+
+  await fx.cleanup();
+});
+
+test("the base URL is re-read on every call", async () => {
+  const home = await fs.mkdtemp(join(tmpdir(), "octop-session-"));
+  const store = new DeviceCredentialStore(home, {
+    available: async () => true,
+    encrypt: async (plain) => `enc:${Buffer.from(plain, "utf8").toString("base64")}`,
+    decrypt: async (payload) =>
+      Buffer.from(payload.slice(4), "base64").toString("utf8"),
+  });
+  await store.write("stored-secret");
+
+  let base: string | null = EXTERNAL_BACKEND;
+  const calls: Call[] = [];
+  const client = new DeviceSessionClient({
+    store,
+    baseUrl: () => base,
+    label: "darwin-arm64",
+    fetchImpl: (async (input: string | URL | Request) => {
+      calls.push({
+        url: String(input),
+        body: null,
+        authorization: undefined,
+      });
+      return jsonResponse(200, { access_token: "fresh-jwt", expires_in: 60 });
+    }) as typeof fetch,
+  });
+
+  assert.equal(await client.renew(), null);
+  assert.equal(calls.length, 0);
+
+  // The developer repoints the shell at a loopback test backend: the same
+  // client instance starts working without being rebuilt.
+  base = "http://127.0.0.1:8088";
+  assert.deepEqual(await client.renew(), {
+    access_token: "fresh-jwt",
+    expires_in: 60,
+  });
+  assert.equal(calls.length, 1);
+
+  await fs.rm(home, { recursive: true, force: true });
 });

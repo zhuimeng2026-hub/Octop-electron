@@ -111,3 +111,11 @@ GET /{repo}/-/git/contents/{file_path}?ref={branch}
    ```
    并用 `curl --data-binary "@issue.json"` 发送（UTF-8 无 BOM），不要用 `-d`（部分 curl 版本对 `@file` 会做 CRLF/编码处理）。
 4. **`Accept` 头**：文档要求按接口 `produces` 设置（Issue 接口为 `application/vnd.cnb.api+json`，实测 `application/json` 也可）。
+5. **令牌按仓库授权，换仓库会 403**。同一把令牌不是全平台通用的：拿 A 仓的令牌读 B 仓会返回
+   `403 {"errcode":10024,"errmsg":"The token's resource does not match this request."}`，
+   容易被误判成「接口不对」。本机 `envctl creds` 里的 `CNB_TOKEN_OCTOP` 指向的是 `mengxa.com/Octop`，
+   读 `mengxa.com/Octop-electron` 要用 credential store 里那条（见 [git-credentials.md](./git-credentials.md)）。
+6. **查流水线状态用 `/-/build/*`，别猜路径**。构建历史、构建状态、stage 日志、停止/触发构建的端点见
+   [git-history-rewrite.md](./git-history-rewrite.md) §8；
+   `.cnb.yml` 注释里「token 只有 git scope 读不到 `/-/build/logs`」的说法已不成立——
+   credential store 里的 cnb.cool 令牌同时可用于 API。

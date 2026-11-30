@@ -3,9 +3,12 @@
     远程瘦壳 Windows 打包：单文件 portable.exe + 免安装目录版
 
 .DESCRIPTION
-    与 build-exe.ps1（本地 NSIS 完整版）完全独立。这个壳不打包本地 Python
-    运行时，运行时直接加载远程 Dashboard（API/WS 全部同源走远程服务），
-    不在本机起任何后端进程。
+    与 build-exe.ps1（本地 NSIS 绿色执行版）完全独立。两者都不打包本地 Python
+    运行时（S7：桌面壳一律连外部后台），差别只在 Dashboard 来源：
+      - 本脚本：远程 URL（构建期固化 REMOTE_DASHBOARD_URL），API/WS 同源走远端；
+      - build-exe.ps1：内嵌静态 Dashboard（resources/portable/packages/octop/dashboard）。
+    按 PRD §4.1.1.1，远程薄壳是**冻结形态**（保留代码与产物，不再发版、不修缺陷），
+    本脚本仅作历史留存；当前主推绿色执行版 build-exe.ps1。
 
     产物（desktop\src\release-remote\）：
       Octop-remote-windows-amd64-<version>.exe   单文件可执行
@@ -42,6 +45,25 @@ function Good([string]$m) {
 function Fail([string]$m) {
     Write-Host "[remote] ERROR: $m" -ForegroundColor Red
     exit 1
+}
+
+# Run a native command and stream its output verbatim.
+#
+# PowerShell 5.1 wraps a native command's stderr into a NativeCommandError
+# record once 2>&1 merges it into the success stream. With
+# $ErrorActionPreference = "Stop" that record becomes a terminating error and
+# kills the script — electron-builder writes plenty to stderr (downloading
+# NSIS, makensis output, progress bars), so a perfectly healthy build aborted
+# mid-way. Temporarily relaxing the preference keeps the output intact while
+# the real failure signal stays the native exit code.
+function Invoke-Native([string]$Exe, [string[]]$ArgList) {
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Exe @ArgList 2>&1 | ForEach-Object { Write-Host $_ }
+        return $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $prev }
 }
 
 # ---------------------------------------------------------------- 0. 路径与版本
@@ -122,8 +144,7 @@ if (-not $SkipBuild) {
     $env:OCTOP_DESKTOP_URL = $RemoteUrl
     Push-Location $shellDir
     try {
-        & $node $evCli build 2>&1 | ForEach-Object { Write-Host $_ }
-        $rc = $LASTEXITCODE
+        $rc = Invoke-Native $node @($evCli, "build")
     }
     finally { Pop-Location }
     if ($rc -ne 0) { Fail "electron-vite build 失败（exit $rc）" }
@@ -150,8 +171,14 @@ $env:WIN_CSC_LINK = ""
 $env:WIN_CSC_KEY_PASSWORD = ""
 if ($Mirror) {
     $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
-    Info "使用国内镜像下载 portable stub / winCodeSign 二进制"
+    Info "使用国内镜像下载 electron 本体"
 }
+# The domestic mirror does not carry winCodeSign-2.6.0.7z (cdn.npmmirror.com
+# answers 404), so the builder's request hangs until the 600s timeout and the
+# build dies with a misleading "Timeout awaiting 'request'". Prefetch that
+# toolchain from the GitHub release into electron-builder's cache instead.
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "prefetch-builder-tools.ps1")
+if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete
 # guard aborts electron-builder's cleanup of 50+ unused locale packs. The shim
@@ -163,8 +190,7 @@ Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
 Push-Location $shellDir
 try {
     Info "electron-builder --win --x64（portable 单文件 + dir 免安装目录）"
-    & $node $ebCli --config electron-builder.remote.config.ts --win --x64 --publish never 2>&1 | ForEach-Object { Write-Host $_ }
-    $rc = $LASTEXITCODE
+    $rc = Invoke-Native $node @($ebCli, "--config", "electron-builder.remote.config.ts", "--win", "--x64", "--publish", "never")
 }
 finally {
     Pop-Location

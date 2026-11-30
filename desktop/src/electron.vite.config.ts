@@ -32,13 +32,28 @@ export default defineConfig({
       ),
       // Remote thin-shell target. Baked in by build-exe.ps1 -RemoteUrl so the
       // packaged exe loads a full remote Dashboard with no local sidecar.
+      // Frozen in the MVP (PRD §4.1.1) — the remote shell is no longer shipped.
       REMOTE_DASHBOARD_URL: JSON.stringify(process.env.OCTOP_DESKTOP_URL ?? ""),
+      // External backend for the green build. S7: the shell hosts no backend
+      // of its own, so every API/WS call goes to this address. Baked in by
+      // build-exe.ps1 so the green package needs no configuration.
+      BACKEND_URL: JSON.stringify(
+        process.env.OCTOP_DESKTOP_BACKEND_URL ??
+          "https://ocbot.aixifs.com/videogen",
+      ),
       // Video component manifest. Two schemes are intentional: dw.mengxa.com
       // resolves to several nodes with different TLS/HTTP health, and the
       // installer probes them per scheme before opening parallel Range chunks.
       VIDEO_COMPONENTS_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL ??
           "https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json",
+      ),
+      // Python runtime shard manifest. Version-decoupled: the manifest carries
+      // its own version, and the shell appends <platform>/manifest.json when a
+      // base URL (rather than a full manifest URL) is configured.
+      RUNTIME_MANIFEST_URL: JSON.stringify(
+        process.env.OCTOP_DESKTOP_RUNTIME_MANIFEST_URL ??
+          "https://dw.mengxa.com/runtime-shards/1.4.0",
       ),
     },
     plugins: [externalizeDepsPlugin()],

@@ -179,7 +179,11 @@ export async function requestWithRedirects(
     if (!location || depth >= MAX_REDIRECTS) {
       throw new Error(`too many or invalid redirects: ${url}`);
     }
-    return requestWithRedirects(new URL(location, url).toString(), options, network, depth + 1);
+    const destination = new URL(location, url);
+    if (new URL(url).protocol === "https:" && destination.protocol !== "https:") {
+      throw new Error(`HTTPS downgrade redirect rejected: ${url}`);
+    }
+    return requestWithRedirects(destination.toString(), options, network, depth + 1);
   }
   return response;
 }

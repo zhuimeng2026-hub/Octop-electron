@@ -46,7 +46,7 @@ Navigation guide for AI coding agents working in this repository.
 |---|---|---|
 | Backend (`src/octop/**`) | Import the module, boot the service, call the 1–2 endpoints the change touches, run the **single** test file that covers it | `uv run pytest` (whole suite) |
 | Frontend (`dashboard/**`) | `npx tsc -b`, build the touched page, run the **one** test file | `npm test` (whole suite) |
-| Desktop (`desktop/**`) | `go build ./...`, `go vet ./...`, run the **changed** package's tests | `go test ./...` (all packages) |
+| Desktop (`desktop/**`) | `pnpm run typecheck` in `desktop/src`, run the **changed** test file via `node --test` | `go test ./...` (retired Go shell), `pnpm run test` (whole suite) |
 | Migrations | Apply against a scratch DB, check the version watermark | Migrating a shared database |
 
 - If a change spans several areas, run **one focused command per area** — never the union.

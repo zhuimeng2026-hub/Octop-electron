@@ -17,10 +17,11 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet("web", "electron")]
-    [string]$Mode = "web",
-    [int]$Port = 8088,
-    [switch]$Check
+[ValidateSet("web", "electron")]
+[string]$Mode = "web",
+[int]$Port = 8088,
+[string]$BackendUrl = "https://ocbot.aixifs.com/videogen",
+[switch]$Check
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,14 +37,12 @@ function Fail([string]$msg) {
 }
 
 $octopHome = Join-Path $repo ".octop"
-$devRuntime = Join-Path $repo "desktop\src\.dev-runtime"
 $dashboard = Join-Path $repo "src\octop\dashboard"
 $shellDir = Join-Path $repo "desktop\src"
 
-# 这几个变量必须在这里设置：日志、DB、配置、sidecar 运行时都从 OCTOP_HOME 解析。
+# 这几个变量必须在这里设置：日志、DB、配置都从 OCTOP_HOME 解析。
 $env:OCTOP_HOME = $octopHome
 $env:OCTOP_PORT = [string]$Port
-$env:OCTOP_PORTABLE_DIR = $devRuntime
 $env:OCTOP_DASHBOARD_DIR = $dashboard
 $env:OCTOP_DASHBOARD_DEV = "0"   # 加载已构建的静态 Dashboard，不启动 Vite
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
@@ -58,11 +57,13 @@ $py = Join-Path $repo ".venv\Scripts\python.exe"
 $electron = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
 $checks = @(
     @{ p = $py; label = "python venv" },
-    @{ p = (Join-Path $dashboard "index.html"); label = "dashboard build" },
-    @{ p = (Join-Path $devRuntime "runtime\python.exe"); label = "dev runtime" }
+    @{ p = (Join-Path $dashboard "index.html"); label = "dashboard build" }
 )
 if ($Mode -eq "electron") {
+    # S7: the desktop shell hosts no backend. It talks to an external one, so
+    # there is no local runtime to check for.
     $checks += @{ p = $electron; label = "electron binary" }
+    $env:OCTOP_DESKTOP_BACKEND_URL = $BackendUrl
 }
 $bad = $false
 foreach ($c in $checks) {

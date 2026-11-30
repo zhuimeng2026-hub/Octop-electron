@@ -26,7 +26,7 @@
 
 | 文档 | 说明 |
 |---|---|
-| [PRD.md](./PRD.md) | 产品需求文档（活文档，含桌面壳六条产品硬约束 §4.1） |
+| [PRD.md](./PRD.md) | 产品需求文档（活文档，含桌面壳七条产品硬约束 §4.1） |
 | [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 交付形态与渠道矩阵（活文档） |
 | [personas.md](./personas.md) | 用户画像与人格模板 |
 | [expert-teams.md](./expert-teams.md) | 专家团队模式（AgentTeams）的设计与决策 |

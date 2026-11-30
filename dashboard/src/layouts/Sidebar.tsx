@@ -1,14 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import AvatarDropdown from "../components/AvatarDropdown";
 import CurrentVersionBadge from "../components/CurrentVersionBadge";
-import { Tooltip } from "antd";
 import {
-  ArrowLeftRight,
   ChevronDown,
-  Lock,
   PanelLeftClose,
   X,
 } from "lucide-react";
@@ -20,7 +16,6 @@ import { useDesktopChromeStyle } from "../hooks/useDesktopChrome";
 import { useUserRole } from "../hooks/useUserRole";
 import { useCurrentUser, useSetCurrentUser } from "../hooks/useCurrentUser";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
-import { prefetchRoute } from "../routes/prefetch";
 import { useServerCapabilities } from "../hooks/useServerCapabilities";
 import { EXPAND_CHAT_RAIL_EVENT } from "../pages/Chat/chatRailEvents";
 import {
@@ -31,7 +26,9 @@ import {
 import type { MinimalNavPane } from "./layoutModeStorage";
 import MinimalRecordsHost from "./MinimalRecordsHost";
 import SidebarCollapsedIconNav from "./SidebarCollapsedIconNav";
+import SidebarExternalApps from "./SidebarExternalApps";
 import SidebarMinimalPaneToggle from "./SidebarMinimalPaneToggle";
+import SidebarNavItemButton from "./SidebarNavItemButton";
 import { useChatSidebarOpen } from "../pages/Chat/hooks/useChatSidebarState";
 import {
   isMacPlatform,
@@ -49,14 +46,12 @@ import {
   buildNavSections,
   hideTempNavItems,
   navSectionLabel,
-  type NavItem,
   type NavSection,
 } from "./sidebarNav";
 import { sectionsFromLayout, type SidebarNavLayout } from "./sidebarNavLayout";
 import SidebarNavCustomizer from "./SidebarNavCustomizer";
 import OnboardingGuide from "../components/OnboardingGuide";
 import styles from "./Sidebar.module.less";
-import { typeSize } from "../utils/mobileTypeScale";
 
 const NAV_GROUPS_STORAGE_KEY = "octop:sidebar-nav-groups";
 const LEGACY_COLLAPSED_GROUP_IDS: Record<string, string> = {
@@ -141,161 +136,6 @@ interface SidebarProps {
   isMobile?: boolean;
 }
 
-function historyRailLabels(
-  t: TFunction<"translation", undefined>,
-  open: boolean,
-) {
-  const label = open
-    ? t("chat.collapseHistorySidebar", "收起对话历史")
-    : t("chat.expandHistorySidebar", "展开对话历史");
-  return {
-    label,
-    hint: `${label} (${railShortcutLabel("toggle-history", isMacPlatform())})`,
-  };
-}
-
-function NavItemButton({
-  item,
-  active,
-  isMobile,
-  onNavigate,
-  onToggleChatRail,
-  showChatRailToggle,
-  chatRailOpen,
-  role,
-  hasUpdate,
-  t,
-}: {
-  item: NavItem;
-  active: boolean;
-  isMobile?: boolean;
-  onNavigate: (path: string) => void;
-  onToggleChatRail?: () => void;
-  showChatRailToggle?: boolean;
-  chatRailOpen?: boolean;
-  role: string | null;
-  hasUpdate: boolean;
-  t: TFunction<"translation", undefined>;
-}) {
-  const locked = Boolean(item.disabled);
-  const lockedHint = locked
-    ? t(item.disabledReasonKey ?? "nav.videoAnalysisLockedHint")
-    : undefined;
-  const showToggle = Boolean(
-    showChatRailToggle && item.key === "chat" && onToggleChatRail,
-  );
-  const { label: railLabel, hint: railHint } = historyRailLabels(
-    t,
-    Boolean(chatRailOpen),
-  );
-
-  return (
-    <div
-      className={styles.navItemRow}
-      data-nav-key={item.key}
-      style={{
-        background: active ? "var(--fn-sidebar-item-active-bg)" : "transparent",
-      }}
-      onMouseEnter={(e) => {
-        prefetchRoute(item.path);
-        if (!active && !locked) {
-          e.currentTarget.style.background = "var(--fn-sidebar-item-hover)";
-        }
-      }}
-      onMouseLeave={(e) => {
-        if (!active && !locked) {
-          e.currentTarget.style.background = "transparent";
-        }
-      }}
-    >
-      <Tooltip title={lockedHint} placement="right" mouseEnterDelay={0.2}>
-        <button
-          type="button"
-          aria-disabled={locked || undefined}
-          className={`${styles.navItemMain} ${
-            locked ? styles.navItemLocked : ""
-          }`}
-          onClick={() => onNavigate(item.path)}
-          style={{
-            color: active
-              ? "var(--fn-sidebar-item-active-text)"
-              : "var(--fn-text-secondary)",
-            fontSize: typeSize(14, isMobile),
-            fontWeight: active ? 500 : 400,
-            paddingRight: showToggle ? 4 : 12,
-          }}
-        >
-          <span
-            style={{
-              flexShrink: 0,
-              display: "flex",
-              alignItems: "center",
-              color: active
-                ? "var(--fn-sidebar-item-active-text)"
-                : "var(--fn-text-tertiary)",
-            }}
-          >
-            {item.icon}
-          </span>
-          <span
-            style={{
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              minWidth: 0,
-            }}
-          >
-            {t(item.labelKey)}
-            {locked && <Lock size={11} strokeWidth={1.8} aria-hidden />}
-            {item.key === "admin-advanced" && role === "admin" && hasUpdate ? (
-              <span className={styles.navUpdateBadge}>
-                {t("nav.newVersionBadge", "有新版本")}
-              </span>
-            ) : null}
-            {item.badge && (
-              <span
-                className="nav-badge-new"
-                style={{
-                  fontSize: typeSize(9, isMobile),
-                  fontWeight: 600,
-                  padding: "1px 4px",
-                  borderRadius: "2px",
-                  whiteSpace: "nowrap",
-                  flexShrink: 0,
-                  textTransform: "uppercase",
-                  lineHeight: 1.2,
-                  letterSpacing: "0.5px",
-                }}
-              >
-                {item.badge}
-              </span>
-            )}
-          </span>
-        </button>
-      </Tooltip>
-      {showToggle ? (
-        <button
-          type="button"
-          className={styles.chatRailExpandBtn}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleChatRail?.();
-          }}
-          aria-expanded={Boolean(chatRailOpen)}
-          aria-label={railLabel}
-          aria-keyshortcuts={railShortcutAria("toggle-history")}
-          title={railHint}
-        >
-          <ArrowLeftRight size={14} strokeWidth={1.8} aria-hidden />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 function NavList({
   sections,
   selectedKey,
@@ -365,7 +205,7 @@ function NavList({
             <div key={sectionKey} className={styles.navGroup}>
               <div className={styles.navGroupItems}>
                 {visibleItems.map((item) => (
-                  <NavItemButton
+                  <SidebarNavItemButton
                     key={item.key}
                     item={item}
                     active={selectedKey === item.key}
@@ -409,7 +249,7 @@ function NavList({
             {!groupCollapsed && (
               <div className={styles.navGroupItems}>
                 {visibleItems.map((item) => (
-                  <NavItemButton
+                  <SidebarNavItemButton
                     key={item.key}
                     item={item}
                     active={selectedKey === item.key}
@@ -669,31 +509,37 @@ export default function Sidebar({
   ) : null;
 
   const classicNavBody = isRailCollapsed ? (
-    <SidebarCollapsedIconNav
-      items={navSections.flatMap((section) => {
-        if (section.id && isGroupCollapsed(section.id)) {
-          return [];
-        }
-        return section.items;
-      })}
-      selectedKey={selectedKey}
-      onNavigate={handleNavigate}
-      role={role}
-      hasUpdate={hasUpdate}
-      t={t}
-    />
+    <>
+      <SidebarCollapsedIconNav
+        items={navSections.flatMap((section) => {
+          if (section.id && isGroupCollapsed(section.id)) {
+            return [];
+          }
+          return section.items;
+        })}
+        selectedKey={selectedKey}
+        onNavigate={handleNavigate}
+        role={role}
+        hasUpdate={hasUpdate}
+        t={t}
+      />
+      <SidebarExternalApps isMobile={isMobile} collapsed />
+    </>
   ) : (
-    <NavList
-      sections={navSections}
-      selectedKey={selectedKey}
-      onNavigate={handleNavigate}
-      onToggleChatRail={handleToggleChatRail}
-      showChatRailToggle={showChatRailToggle}
-      chatRailOpen={chatRailOpen}
-      isMobile={isMobile}
-      isGroupCollapsed={isGroupCollapsed}
-      toggleGroup={toggleGroup}
-    />
+    <>
+      <NavList
+        sections={navSections}
+        selectedKey={selectedKey}
+        onNavigate={handleNavigate}
+        onToggleChatRail={handleToggleChatRail}
+        showChatRailToggle={showChatRailToggle}
+        chatRailOpen={chatRailOpen}
+        isMobile={isMobile}
+        isGroupCollapsed={isGroupCollapsed}
+        toggleGroup={toggleGroup}
+      />
+      <SidebarExternalApps isMobile={isMobile} />
+    </>
   );
 
   const minimalNavBody = (
@@ -750,6 +596,7 @@ export default function Sidebar({
                 firstNamed?.id ? new Set([firstNamed.id]) : undefined
               }
             />
+            <SidebarExternalApps isMobile={isMobile} />
           </div>
         </>
       )}

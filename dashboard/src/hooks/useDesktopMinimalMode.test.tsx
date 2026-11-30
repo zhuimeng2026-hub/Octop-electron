@@ -88,15 +88,13 @@ describe("useDesktopMinimalMode", () => {
     expect(result.current).toBe(true);
   });
 
-  it("keeps the shell's Ctrl+Shift+F9 troubleshooting shortcut", () => {
+  it("keeps the compact navigation when Ctrl+Shift+F9 is pressed", () => {
     setBridge({ version: 1 });
     const { result } = renderHook(() => useDesktopMinimalMode());
     expect(result.current).toBe(true);
 
     act(() => pressRestoreShortcut());
-    expect(result.current).toBe(false);
-    // The marker must survive: the legacy injection would otherwise hide the
-    // restored rail again on the next DOM mutation.
+    expect(result.current).toBe(true);
     expect(document.documentElement.getAttribute(NATIVE_MARKER)).toBe("1");
 
     act(() => pressRestoreShortcut());

@@ -82,13 +82,14 @@ export function componentPlatform(platform = process.platform, arch = process.ar
 }
 
 /** Split a comma-separated mirror list into valid, unique URLs. */
-export function manifestURLs(raw: string): string[] {
+export function manifestURLs(raw: string, requireHttps = false): string[] {
   const result: string[] = [];
   const seen = new Set<string>();
   for (const entry of raw.split(",")) {
     try {
       const url = new URL(entry.trim());
       if (url.protocol !== "http:" && url.protocol !== "https:") continue;
+      if (requireHttps && url.protocol !== "https:") continue;
       if (url.username || url.password || url.hash) continue;
       const clean = url.toString();
       if (seen.has(clean)) continue;
@@ -115,6 +116,9 @@ export async function loadComponentManifest(
       const parsed = JSON.parse(body) as ComponentManifest;
       if (!parsed.version || !Array.isArray(parsed.parts) || parsed.parts.length === 0) {
         throw new Error("manifest has no parts");
+      }
+      for (const part of parsed.parts) {
+        if (!/^[a-f0-9]{64}$/i.test(part.sha256 ?? "")) throw new Error(`part ${part.id || "?"} has no valid SHA256`);
       }
       return parsed;
     } catch (error) {
@@ -224,6 +228,7 @@ function validateParts(parts: ComponentPart[]): void {
     if (!part.id || !part.urls.length) {
       throw new ComponentDownloadError("PACKAGE_INVALID", `part ${part.id || "?"} has no id or URL`);
     }
+    if (!/^[a-f0-9]{64}$/i.test(part.sha256 ?? "")) throw new ComponentDownloadError("PACKAGE_INVALID", `part ${part.id} has no valid SHA256`);
     const target = part.target ?? "";
     if (targets.has(target) && !part.append) {
       throw new ComponentDownloadError("PACKAGE_INVALID", `part ${part.id} would overwrite ${target}`);

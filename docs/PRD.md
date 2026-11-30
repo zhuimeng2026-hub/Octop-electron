@@ -2,16 +2,16 @@
 标题: Octop 产品需求文档（PRD）
 类型: 需求
 状态: 活文档
-最新核实: 2026-11-26
+最新核实: 2026-11-30
 代码基线: /opt/Octop @ develop
-代码核对日期: 2026-11-26
+代码核对日期: 2026-11-30
 飞书文档: https://my.feishu.cn/docx/UEaUdKWvhogGGKxDdp6cjRYinoh
 ---
 
 # Octop 产品需求文档（PRD）
 
 > 文档类型：产品需求文档（Product Requirements Document）
-> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-11-26
+> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-11-30
 > 代码基线：分支 `develop`（版本口径见 [交付矩阵 §4](./RELEASE-MATRIX.md)）
 >
 > 本文回答「产品是什么、为谁服务、要做什么、做到什么程度算完成」。
@@ -21,7 +21,13 @@
 > 专题规格与步骤模型见 [视频生产工作台 PRD](./design/video-production-workbench/PRD.md)，
 > 桌面桥接动作与错误码见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)。
 
-**最近一次修订（2026-11-26）**：按「一个主题一份文档」瘦身本文——删除与 [交付矩阵](./RELEASE-MATRIX.md)、
+**最近一次修订（2026-11-30）**：新增 **§4.1.1.2 登录身份来源与设备会话边界**（绿色执行版复用外部后台
+微信 SSO；设备会话在外部后台下自动禁用）；新增 **§4.1 S7「一律使用外部后台、禁用本机后台」**（红线级，
+调试与正式部署同口径）与 **§4.1.1 执行口径**（含收口清单与判定命令）；新增 §3.2.1
+「PC 桌面端视频制作能力范围、入口与打包义务」（远程 thin 壳显示「本机视频制作仅在桌面客户端中可用」
+属**预期行为**，不改壳、不补桥）；新增踩坑 D5。
+
+**上次修订（2026-11-26）**：按「一个主题一份文档」瘦身本文——删除与 [交付矩阵](./RELEASE-MATRIX.md)、
 [README 路线图](../README.md#-roadmap)、[docs/README.md 索引](./README.md) 重复的 §7/§9/§10，
 把 §6 的执行细节指向 [后端夜间全量测试运行手册](./backend-nightly-repair.md)，把 §4.1 的打包事实
 指向 [桌面 Windows 构建](./desktop-windows-build.md)；补入多平台规格导出能力、
@@ -35,6 +41,9 @@
 | 2026-11-22 | 素材与数据所有权本地化：素材本体与分类信息归客户端本机，外部服务器仅承担 AI 识别 | §3.7 |
 | 2026-11-23 | 桌面端开发模式（外壳直连远程后台 + 本地前端热更新） | §4.2 |
 | 2026-11-24 | 桌面端本机素材库与本机视频向导落地；明确开发反馈优先级（先接通远程 API） | §3.7 / §4.2 |
+| 2026-11-30 | 新增 §4.1 S7「一律使用外部后台、禁用本机后台」红线与 §3.2.1 桌面端视频制作能力范围 | §4.1 / §4.1.1 / §3.2.1 |
+| 2026-11-30 | 补回 §4.3 微信登录调试开关（D7）——上游有完整原文但二开线迁移时未随迁，导致文档与 DSK-003~006 引用断链 | §4.3 |
+| 2026-11-30 | 新增 §4.1.1.2 登录身份来源与设备会话边界：绿色执行版复用外部后台微信 SSO，`DeviceSessionClient` 在非回环后端（S7 外部后台）下自动禁用，不产生 `/api/auth/device/*` 请求 | §4.1.1.2 |
 
 ---
 
@@ -122,6 +131,49 @@
 - **配乐**：服务端曲库、试听与 BPM 搜索、时长按小节吸附；曲库不随客户端分发
   （客户端本地分发的合规边界见 §8 Q4）
 
+#### 3.2.1 PC 桌面端视频制作：能力范围、入口与打包义务（2026-11-30 补入）
+
+> 补入原因：`release-remote` 里出现「本机视频制作仅在桌面客户端中可用。」，容易被当成缺陷。
+> **先说结论：远程 thin 壳是既有的、一直在正常使用的 Web 路径产品，显示该提示符合设计，
+> 不要改它、也不要给它补桥。** 本节只固化「哪种壳承担本机出片」「入口在哪」「发版注意什么」，
+> 避免拿远程壳去对标本机出片能力（见 §5 D5）。
+
+**产品预期**：PC 桌面端应**直接具备可用的视频制作功能**——这一条由**注入完整桥的桌面壳**承载：
+左侧栏三个入口（「视频制作」「本机素材库」「视频生成环境检测」）可直接使用，从本机素材
+勾选后走完分镜到本机出片。远程 thin 壳不提供本机素材库与本机出片，它是**另一个既有产品**，
+不是「本机出片没做出来」，二者不互相要求。
+
+**能力范围按壳形态区分（唯一权威判定表）**：
+
+| 壳形态 | 页面来源 | 注入桥 | 本机视频制作 |
+|---|---|---|---|
+| **注入完整桥的桌面壳**（预加载 `desktop/src/preload/index.ts`） | 内嵌 `octop://app` 或外部后台 | `octopDesktop` + `octopDesktopVideo` + **`octopDesktopLibrary`** + `octopDesktopRuntime` | **可直接出片**；完整本机素材库与本机渲染 |
+| **远程 thin 壳**（`release-remote`，既有产品） | 远程服务器 `https://ocbot.aixifs.com/videogen` | **仅** `octopDesktopVideo`（`desktop/src/preload/video.ts`），**无** `octopDesktopLibrary` | 按设计走 Web 向导 + 服务端交付；「本机视频制作仅在桌面客户端中可用」是**正常提示**，不是故障 |
+
+> **与 S7 的关系（2026-11-30 补）**：S7 禁用的是**本机后台**，**不禁用本机渲染**。
+> 因此「注入完整桥 + 连外部后台」的桌面壳是 S7 之下**本机出片的正确形态**——
+> 后台在远端，素材与渲染在本机，两者互不矛盾。要点见 §4.1 S7 与 §4.1.1。
+
+**为什么远程壳必然显示该提示（设计如此，不需修复）**：
+
+1. 前端 `LocalVideoWizard/index.tsx` 用 `isLocalLibraryAvailable()` 决定 `browserMode`；
+   该函数只认 `window.octopDesktopLibrary?.request`（`api/localLibrary.ts`）。
+2. 远程 thin 壳的 preload 是 `desktop/src/preload/video.ts`，按设计**只暴露视频桥**
+   （注释明确 "no octopDesktop, no local file/shell surface"），因此 `browserMode` 必为 `true`。
+3.  **结论**：这是远程壳的正确行为。**不要**改 `preload/video.ts`、不要补 `octopDesktopLibrary`、
+   不要拿完整桥壳的验收标准去要求远程壳。
+
+**打包/构建注意事项（发版必做，不可只改源码）**：
+
+- 要让桌面端**直接出片**，交付物须是**注入完整桥**的壳；用哪套构建脚本取决于是否内嵌前端，
+  但**两者都不应起本机后台**（S7）。发版说明写明当前产物形态，避免用户拿远程壳误以为本机出片可用。
+- 远程 thin 壳的前端是**独立部署单元**：改 `dashboard/` 后需重新 `npm run build` 并把
+  `src/octop/dashboard/` 部署到服务器；只重打 exe **不会**带回新 UI（见 [交付矩阵](./RELEASE-MATRIX.md) §1 认知坑）。
+- 构建时的 `OCTOP_DESKTOP_URL` 一旦固化进 `REMOTE_DASHBOARD_URL`，产物即为远程形态；
+  `electron.vite.config.ts` 的该行为与 S7 无关，但**内外形态不要混淆**（见 [桌面 Windows 构建 §7.3](./desktop-windows-build.md#73-桌面客户端显示本机视频制作仅在桌面客户端中可用)）。
+- 发版前按 [桌面 Windows 构建 §7.3](./desktop-windows-build.md#73-桌面客户端显示本机视频制作仅在桌面客户端中可用)
+  做一次真机入口检查（三个入口可点、素材库可列、本机渲染可提交），再对外发布。
+
 ### 3.3 连接与自动化
 - IM 通道：飞书、钉钉、QQ、微信、企业微信、Telegram、Discord 等
 - 连接器（OAuth + MCP）、知识库 RAG、插件系统
@@ -188,6 +240,12 @@
 > 识别仍由服务端调用远程多模态模型（推理位置不变），素材本体与分类结果留在本机。
 > **Web 端产品素材库仍是服务端存储**（`OCTOP_HOME/product-library/` + `product_library_*` 三张表），
 > 尚未迁移，两条路径并存。
+
+> **桌面制作边界（2026-11-30）**：桌面侧栏提供本机素材库、视频制作和视频生成环境。
+> 桌面向导从本机素材生成模板分镜并在本机批量渲染 MP4。已登录且素材和渲染组件就绪时，
+> 当前会话在后台暂时不可达时仍可制作。业务数据仅在图片识别时经远端处理，素材与分析结果由本机保存。
+> 验证记录：本机以两张图片完成横屏与竖屏 H.264 MP4 批量渲染，并用 `ffprobe` 核对实际尺寸。
+> 后端定向测试验证识别业务不写入素材文件。生产反向代理和模型供应商的留存策略仍需在部署侧核验。
 
 **要解决的问题（现状与冲突）**：当前实现中，产品图片与视频素材字节被上传到后端并落盘到
 `OCTOP_HOME/product-library/`（`service.py:82-95`），数据库只存相对 `storage_path`；AI 识别由
@@ -273,10 +331,10 @@
 **验证结论**：TypeScript 类型检查、Prettier、相关单文件测试（15 用例）全绿；
 前端已部署（`index.CHp8F5BD.js` 远程版 / `index.CDwXqQhe.js` 内嵌版），后端 R1 已补丁部署。
 
-### 4.1 桌面壳启动、登录、形态与功能的六条产品硬约束（红线）
+### 4.1 桌面壳启动、登录、形态与功能的硬约束（红线）
 
-> 状态：**产品硬约束，2026-11-20 补入（S1–S4 同日扩充 S5–S6）**。这六条是桌面客户端
-> 「打开即可用、免安装、功能完整」体验的最低标准，任何实现/构建路径都不得违反。
+> 状态：**产品硬约束，2026-11-20 补入（S1–S4 同日扩充 S5–S6；2026-11-30 补入 S7）**。
+> 这些是桌面客户端「打开即可用、免安装、功能完整」体验的最低标准，任何实现/构建路径都不得违反。
 > 历史上多次「跑偏」均因未显式声明本节，故在此固化。判定一个桌面壳是否合格，逐条对照下表。
 
 | 编号 | 硬约束 | 合格判定（可观测） | 不合格表现（禁止） |
@@ -287,8 +345,15 @@
 | **S4** | **依赖环境登录后按需探测/安装**：本机依赖环境（视频渲染 `video-runtime`、便携 Python、可选组件）的探测与安装，**发生在登录之后**，由用户在对应功能里**主动选择触发** | 未登录不探测、不下载；登录后用户点「检测环境/制作视频」等入口才触发探测；探测结果给出可操作的安装引导（如 `environment_install`），失败不阻塞其它功能 | 启动即后台下载 ~290MB 运行时/分片、首启强装 WebView2 之外的组件、缺环境时直接把用户挡在安装页、把下载器/进度面板作为启动第一屏 |
 | **S5** | **绿色版交付、免安装、双击即跑**：桌面客户端的默认交付物是**绿色版目录/压缩包**——一个文件夹内含 `Octop.exe`（可另含轻量的同级 `video-runtime/` 骨架），**双击 exe 直接运行**，不需要 NSIS/安装向导、不写 Program Files、不写注册表、不改系统 PATH | 解压/拷贝到任意目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；搬移/删除整个目录不留系统残留；`video-runtime`（若存在）位于 exe 同级并被 `videoRuntimeInstallDir()` 原生识别 | 产出 NSIS 安装器（`*-setup.exe` / `Octop-desktop-windows-*.exe`）、要求「下一步下一步」安装、装到 Program Files、写注册表卸载项；**把渲染引擎（Chromium + Remotion，约 550MB）打进绿色版**导致附件超限 |
 | **S6** | **双击即跑 = 界面可开、登录可用；不要求功能完整**：绿色版的「即跑」底线是**能显示界面、能正常登录、其余依赖按需联网下载**。渲染引擎等重依赖**默认剥离**，不随包分发 | 双击 exe 后数秒内出现登录页并完成微信开放平台登录；进入产品库、素材库、方案编辑等**服务端 UI 功能**均可正常使用；「视频环境」页显示「需要安装」，点「一键安装」从 manifest URL 拉取渲染引擎到 exe 同级 `video-runtime/` 后本机出片 | 把「双击即跑」误解为「全部功能离线可用」、为了「功能完整」把 550MB 渲染引擎塞进安装包导致超 Gitee 100MB 附件上限、或因渲染引擎缺失而让客户端启动即报错/挡住界面 |
+| **S7** | **一律使用外部后台，禁用本机后台**：桌面壳**在任何形态下都不启动本机 Python 后台**（无论调试还是正式部署）。业务 API / WebSocket / 认证一律指向**外部已部署后台**（正式为 `https://ocbot.aixifs.com/videogen`）；本机只保留**渲染工作进程**这类与后台无关的本机依赖 | 进程列表里**没有** `python.exe`/`octop run`/sidecar；壳日志无 `starting sidecar on 127.0.0.1:<port>`；本机只监听回环端口给渲染 worker，不监听后台 API 端口 | 调试时用 `OCTOP_PORTABLE_DIR`/`.dev-runtime` 起本机 `octop run`（`run-dev.sh`、`package-dev.sh`）；壳内起 sidecar 并把 API 指向 `127.0.0.1:<port>`；把本机后台当数据/账号来源；**未配置外部后台时静默回落到本机后台** |
 
-#### 实现状态（2026-11-26 核实）
+> **S7 的边界（不要连本机渲染一起禁掉）**：S7 禁的是**本机后台（Python sidecar / `octop run`）**。
+> **本机视频渲染 worker 不属于本机后台**——它是按需下载的渲染引擎（Node + Remotion + Chromium，
+> 落在 `video-runtime/`），负责在本机把成片渲染出来，与后台 API 无关，仍然保留。
+> 二者的判据是「是否提供 `/api/*`、WebSocket、认证与业务数据」：**是后台 → 必须外部；
+> 是渲染执行 → 仍是本机按需安装**。
+
+#### 实现状态（2026-11-30 核实）
 
 | 编号 | 状态 | 证据 / 待办 |
 |---|---|---|
@@ -298,8 +363,9 @@
 | S4 依赖登录后按需探测/安装 | 已实现·已验证 | 桥接动作 `environment_check` / `environment_install` 见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md) |
 | S5 绿色版免安装 | 已实现·已验证 | 绿色版产物 = `desktop/portable/release/Octop-portable-<platform>-<version>.zip`（`desktop/package-release.sh`）；NSIS 安装器不是默认交付物 |
 | S6 双击即跑只要求界面可开 + 登录可用 | 已实现·已验证 | 渲染引擎剥离出包，缺失时「视频环境」页按需从 manifest 安装（见 [桌面引导安装器设计](./desktop-bootstrap-installer.md)） |
+| S7 一律外部后台、禁用本机后台 | **已实现·已验证**（2026-11-30 收口） | 壳内已无本机后台启动点：`main/index.ts` 删除 `startBackend()`/`SidecarSupervisor` 与 portable 解包起后台的整段流程，未配置外部后台地址时**报错退出**；`protocol/stream-proxy.ts` 的 `toBackendUrl()` 改为转发到外部后台（无配置则 fail-closed 503）；`protocol/ws-relay.ts` 改为转发到外部后台的 WS 上游（支持 TLS）；调试入口 `run-dev.sh` / `package-dev.sh` / `start-local.ps1 -Mode electron` 均改为指向外部后台。打包侧 `build-exe.ps1` 已剥离绿色包 Python runtime（详见 §4.1.1）。验证：desktop typecheck 0 错；282 测试 0 失败；`win-unpacked` 产物中无 `python.exe` / `launch.py` / `sidecar`，`resources/portable` 仅含静态前端，`BACKEND_URL` 已固化 |
 
-> 状态词表见 [docs/README.md §文档维护规范](./README.md) 第 7 条；本表是 §4.1 六条红线在
+> 状态词表见 [docs/README.md §文档维护规范](./README.md) 第 7 条；本表是 §4.1 七条红线在
 > `AGENTS.md` §12.2 DoR 下的「实现状态」落点。
 
 **S5/S6 的事实补充（防止把交付形态做偏）**：
@@ -314,20 +380,180 @@
 - Octop 侧**只有一条入口**：登录按钮 → 开 SSO popup → 跳微信官方 `qrconnect` 授权页 → 微信带 `code` 回调 → 后端换 `openid` 签发 JWT。
 - 所谓「扫码登录 / 直接登录」两种状态，是**微信官方授权页**按当前设备的微信登录态自行呈现的（本机微信已登录可快捷授权，否则手机微信扫码）。**Octop 不自绘二维码、不做两套登录 UI、不判断用户用哪种方式**——只消费回调 `code`。详见 [微信开放平台登录](./wechat-open-login.md)。
 
-六条约束的优先级：**S1 > S2 > S3 > S4，且 S5、S6 为交付形态与「即跑底线」的强制基线**；
+七条约束的优先级：**S1 > S2 > S3 > S4 > S7，且 S5、S6 为交付形态与「即跑底线」的强制基线**；
 相互冲突时以上位约束为准。即「先能打开界面 → 再固定走指定后端登录 → 全程无引导 →
-环境按需、登录后、用户主动 → 以绿色版免安装交付 → 双击即跑只需界面可开+登录可用，
-重依赖（渲染引擎）剥离出包、登录后按需下载」。
+环境按需、登录后、用户主动 → **一律外部后台、不起本机后台** → 以绿色版免安装交付 →
+双击即跑只需界面可开+登录可用，重依赖（渲染引擎）剥离出包、登录后按需下载」。
 
-**与 §5 形态的关系**：满足 S1–S6 的默认分发形态是 **thin 内核的绿色版**——UI 走 ocbot 服务端
-（满足 S1/S2/S3），壳以「exe + 同级 video-runtime」目录/压缩包交付（满足 S5），
+**与 §5 形态的关系**：满足 S1–S7 的默认分发形态是 **thin 内核的绿色版**——UI 走 ocbot 服务端
+（满足 S1/S2/S3/S7），壳以「exe + 同级 video-runtime」目录/压缩包交付（满足 S5），
 烘焙 manifest URL 使环境下载安装可用（满足 S4/S6）。`full` 内嵌运行时、`slim` 首启下载分片，
 二者若把解压/下载放到界面之前即违反 S1/S3/S4，只能作为**离线/内网备选**，且同样必须以绿色版
-形态交付（S5）、不得走 NSIS 安装器。
+形态交付（S5）、不得走 NSIS 安装器；**但只要形态是「连外部后台」，S7 同样适用——
+只有「完全离线自建后台」的内网私有部署才允许本机后台，且那是服务端部署，不是桌面壳的事**。
+
+### 4.1.1 禁用本机后台（S7）的执行口径
+
+> 本节把 S7 落成可判定的规则：**桌面壳只做客户端，不做服务端**。
+
+**规则**：
+
+1. **调试与正式部署同口径**。开发模式、预发验证、正式发版，桌面壳**一律不启动本机后台**，
+   业务接口统一指向一个**外部后台地址**。差异只在于「界面来自本地 Vite 还是远端服务器」，
+   **不在于「后台由谁启动」**。
+2. **判据是「谁启动后台」**，不是「后台在哪台机器」：
+   - **桌面壳启动后台 → 违规**（无论目标是 `127.0.0.1` 还是别的地址）；
+   - **开发者手工在另一个终端起后台、桌面壳只把它当一个 API 地址** → 属**后端开发流程**，
+     不算桌面壳「带本机后台」。这种用法仅限 develop 分支的调试登录（D7）等场景，
+     生产交付形态一律指远端已部署后台。
+3. **本机后台的合法归属是服务端部署**，不是桌面壳。`octop run` / `uv run octop run --reload`
+   属于**后端开发与部署**流程（另开终端、另用 `OCTOP_HOME`），桌面壳不负责拉起它。
+4. **桌面壳侧禁止的行为**：
+   - 不 spawn `python.exe` / `octop run` sidecar，不解包本机后台运行时来起后台；
+   - 不把壳自身拉起的进程暴露成后台服务；
+   - 不把本机后台的数据库/账号当桌面端的真实数据来源。
+5. **仍然留在本机的**：渲染 worker（Node + Remotion + Chromium，落 `video-runtime/`）、
+   浏览器运行时、文件与素材目录——这些是**执行器**，不是后台（见 S7 边界说明）。
+
+#### 4.1.1.1 MVP 口径：远程壳冻结，只推进绿色执行版（2026-11-30 拍板）
+
+> **本节是当前 MVP 的唯一有效口径**，与 §5 交付形态、§3.2.1 视频制作范围联动。
+
+**决策**：远程 thin 壳（`release-remote`）**版本冻结**，本轮**不再发版、不再维护**；
+MVP 只推进**绿色执行版**（`octop://app` 内嵌页面 + 完整 preload 桥）。
+
+**绿色执行版的形态定义**：
+
+| 维度 | 绿色执行版（MVP 唯一形态） |
+|---|---|
+| 页面来源 | **内嵌** `octop://app`（随包分发，不依赖服务器提供界面） |
+| 业务后台 | **外部后台**（`https://ocbot.aixifs.com/videogen`），壳**不 spawn** 本机 Python |
+| 本机视频渲染 | **本机执行**（`video-runtime/` 渲染引擎，按需下载）——本轮**只做本机视频渲染** |
+| 本机素材库 | 本机存储（§3.7），经 `octopDesktopLibrary` 桥 |
+| 交付物 | 绿色目录/压缩包（`Octop.exe` + 可选同级 `video-runtime/`），免安装（S5） |
+
+**为什么这样切**：S7 要求「壳只做客户端」，远程壳天然满足，但其 preload 按设计只注入视频桥，
+本机素材库与本机出片不可用（§3.2.1）。绿色版注入**完整桥**（`octopDesktop` /
+`octopDesktopVideo` / `octopDesktopLibrary` / `octopDesktopRuntime`），才具备本机出片能力；
+而 S7 收口后绿色版**不再需要携带本机 Python 后台**——业务接口与远端同源，
+本机只保留渲染引擎。**后台在远端、渲染在本机**，两者互不矛盾。
+
+**本轮范围（MVP）**：
+1. 绿色执行版**一律连外部后台**，壳内不再启动/托管 Python 后台（S7 收口）——**代码已完成**（2026-11-30）；
+2. 本机视频渲染链路打通：素材 → 分镜 → **本机出片** → 预览/下载；
+3. 远程 thin 壳**冻结**：保留代码与既有产物，不再发版、不修缺陷；
+4. 远程壳的「本机视频制作仅在桌面客户端中可用」提示**按预期保留**，不补桥、不修复。
+
+**绿色执行版的外部后台地址**：构建期由 `electron.vite.config.ts` 的 `BACKEND_URL` 固化进壳
+（默认 `https://ocbot.aixifs.com/videogen`），运行期可用 `OCTOP_DESKTOP_BACKEND_URL` 覆盖
+（开发时指向别的部署）。**壳不再有「不配置就回落本机后台」的分支**——未配置即报错退出。
+生产后台须为非回环 HTTPS，未打包开发态可连接回环 HTTP。组件清单和分片经 HTTPS 下载，
+按清单中的 SHA-256 校验后安装。
+
+**明确不做（MVP 非目标）**：
+- 不修远程壳的任何能力缺口（含本机成片回传 `octop://app/video/...` 在远程形态下取不到）；
+- 不做本机后台自建能力（离线可用、内网私有部署），那是服务端部署的事；
+- 不把 `video-runtime/` 打进安装包（违反 S5/S6），仍按需下载。
+
+**冻结的处置方式**：远程壳的构建脚本（`build-remote-exe.ps1`）与产物保留在仓库，
+但**不再纳入发版清单**；后续若要重启远程壳，须先做产品决策并同步本文与 §5。
+
+**判定方法（两条，任一不满足即违反 S7）**：
+
+```bash
+# 1) 桌面壳运行期间，进程列表里不应有本机后台
+#    Windows：应看不到 python.exe / octop run；只看渲染 worker 的 node.exe
+tasklist | findstr /I "python.exe"
+# 2) 壳日志里不应出现 sidecar 启动记录
+#    日志位置：<OCTOP_HOME>/logs/  （开发机为 %USERPROFILE%\.octop\logs\）
+grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
+```
+
+**收口状态（2026-11-30 已完成代码改造）**：
+
+| 位置 | 收口前 | 收口后 |
+|---|---|---|
+| `desktop/src/main/index.ts` | 未设 `OCTOP_DESKTOP_URL` 时走本机 sidecar 分支（`startBackend()`） | **删除** `startBackend()` 与 `SidecarSupervisor`；未配置外部后台地址时**明确报错并退出**，不再静默起本机后台 |
+| `desktop/src/main/protocol/stream-proxy.ts` | `toBackendUrl()` 硬编码 `http://127.0.0.1:<port>` | 改为转发到**外部后台地址**（`backendBase`）；无配置时 fail-closed 返回 503 |
+| `desktop/src/main/protocol/ws-relay.ts` | 中继上游只连 `127.0.0.1:<port>` | 改为连**外部后台**的 WS 上游（新增 `parseWsUpstream()`，支持 TLS 与子路径前缀） |
+| `desktop/src/main/dev/dashboard-dev-server.ts` | 开发服务器以 `VITE_API_PORT` 指向本机端口 | 改为 `VITE_API_TARGET` 指向外部后台 |
+| `desktop/src/scripts/run-dev.sh` | 以 `OCTOP_PORTABLE_DIR=.dev-runtime` 起本机后台 | 改为 `OCTOP_DESKTOP_BACKEND_URL` 指向外部后台；不再需要 dev runtime |
+| `desktop/package-dev.sh` | `uv run octop run --reload` 起本机后台 | 改为**要求后台已在运行**，只做连通性检查后启动壳 |
+| `start-local.ps1 -Mode electron` | 依赖 `OCTOP_PORTABLE_DIR`（本机运行时） | 改为 `OCTOP_DESKTOP_BACKEND_URL`；`web` 模式仍起本机后台（那属服务端范畴） |
+| `desktop/src/main/supervisor/sidecar.ts`、`random-port.ts` | —— | **已删除**（本次改造后无人引用） |
+
+**S7 的架构含义（一句话）**：桌面壳从「客户端 + 后端宿主」收敛为**纯客户端**。
+壳侧不再需要携带、解包、启动 Python 运行时（`portable/`、`OCTOP_HOME/portable`、
+`startBackend()`、`SidecarSupervisor`）；**本机素材库/渲染桥等原生能力不受影响**——
+它们是渲染器侧的本地能力，与后台位置无关。
+
+排障与判定命令见 [桌面 Windows 构建 §7.4](./desktop-windows-build.md#74-桌面壳起了本机后台违反-s7)。
+
+> **判定要点**：`desktop/src/main/protocol/stream-proxy.ts` 的 `toBackendUrl()` 是「壳内自建后台」的
+> 最后一处结构性依赖，现已改为外部后台。内嵌页面与远程页面**共用同一个外部后台**，
+> 壳只负责转发与本地原生能力。
+
+#### 4.1.1.2 登录身份来源与设备会话边界（2026-11-30 补入）
+
+> 本节把「绿色执行版怎么登录」落成可判定的规则，与 §4.1.1.1 的形态决策配套。
+> 任务书：[`login-video-chain-alignment-task.md`](./login-video-chain-alignment-task.md)。
+
+**登录身份来源（必须）**：绿色执行版复用外部后台已实现的微信开放平台网站应用 SSO（S2），
+**不得**自造登录体系——不自绘二维码、不新增本地账号密码表单。
+登录页只渲染后台 `GET /api/auth/oauth/status` 返回的 provider 按钮；
+provider 列表为空时给出提示文案，**不得**伪造按钮。
+
+| 编号 | 必须成立的规则 |
+|---|---|
+| S2-L1 | `/login` 只渲染后台返回且 `enabled` 的 provider 按钮；无密码输入框、无自绘二维码 |
+| S2-L2 | 壳内点击 provider：`desktopSsoBridge().request(kind)` → `exchangeOidcCode(code)` → `setAuthToken()` → `/chat`；`code` 一次性交换 |
+| S2-L3 | `AuthGuard` 用 `/auth/me` 校验 token；普通 401 落 `/login`，滑动续期仍由响应头 `X-Octop-Access-Token` 承担 |
+
+**设备会话 / `DeviceSessionClient`（必须收敛，不得当作远程自动登录）**：
+`/api/auth/device/*` 三个端点要求**回环客户端 + `OCTOP_DESKTOP_SHELL=1`**
+（`src/octop/api/routers/auth_device.py` → `_require_desktop_loopback`）。
+绿色执行版连的是外部后台，这条链路**只会得到 403**，因此：
+
+| 编号 | 必须成立的规则 |
+|---|---|
+| DS-L1 | `DeviceSessionClient` 在发请求前判定后端是否为 `http:` 回环地址；不是则 `register` / `renew` / `revoke` 直接返回失败/空，**不得**发出任何 `/api/auth/device/*` 请求 |
+| DS-L2 | 保留 `uname === "local"` 资格语义；**不得**为让微信用户自动续期而放宽为任意用户 |
+| DS-L3 | 微信用户 JWT 过期后走 SSO 或登录页，**不得**依赖设备会话冷启动自动登录 |
+| DS-L4 | `revoke` 继续作为预留 IPC，不新增 UI 调用；不新增 `session.candidates/claim/createLocal` |
+| DS-L5 | **不得**修改 `auth_device.py` 的 loopback / shell 标志 / SHA256 / 节流语义；要支持远程设备会话须另起需求并重设后端可信边界 |
+
+**为什么冻结而不是删掉**：回环调试后端（D7 的测试实例）仍可用旧续期路径；
+删掉代码等于把这条能力连同安全边界一起丢掉，而远程自动登录需要的是一次后端信任模型决策，不是一行 guard。
+
+**实现落点（2026-11-30 核实）**：
+
+| 位置 | 职责 |
+|---|---|
+| `desktop/src/main/session/device-session.ts` | `isLoopbackBackendUrl()` 判定 + 三个操作的前置 guard；非回环后端**一次**日志说明后静默返回，不产生 403 噪声 |
+| `desktop/src/main/index.ts` | 构造 `DeviceSessionClient` 处标注 S7 口径（外部后台 → 不启用） |
+| `dashboard/src/api/request.ts` | 401 续期仅对 `uname === "local"` 生效；微信用户 401 直接落 `/login` |
+| `dashboard/src/api/desktopSession.ts` | 资格语义保持不变（`LOCAL_DESKTOP_USERNAME`） |
+
+**本轮补的回归**：`desktop/src/main/session/device-session.test.ts`（外部后台零请求 / 回环后端行为不变 /
+`baseUrl` 每次重新读取）、`dashboard/src/pages/Login/Login.sso.test.tsx`（provider 渲染 / 桥交换 /
+无密码框与二维码）、`dashboard/src/components/AuthGuard.debugLogin.test.tsx`（D7 失败不回落 /
+token 只进 sessionStorage）、`dashboard/src/test/devLoginConfig.test.ts`（Vite 侧 D7 安全闸门）、
+`dashboard/src/api/request.desktopSession.test.ts`（微信用户 401 不发设备请求）。
+
+**绿色包 Python runtime 剥离（2026-11-30 已完成）**：桌面壳产物已不再携带便携 Python runtime。
+`build-exe.ps1` 改为只把 `src/octop/dashboard` 静态前端同步到 `resources/portable/packages/octop/dashboard`，
+构建前清除旧的 `Octop-portable-*.zip`、`portable-version.json` 与 `resources/sidecar`；
+`pack-green.ps1` 不再被调用（它产出的绿色服务端包仍含 runtime，属**服务端部署**范畴，合法）。
+`electron-builder.config.ts` 的 `extraResources` 只带内嵌 Dashboard；`installer.nsh` 的
+`customInstall` 不再用 tar.exe 解压 zip 到 sidecar，仅保留快捷方式逻辑（卸载时兼容清理旧版 sidecar）。
+实测 `win-unpacked` 产物中无 `python.exe` / `launch.py` / `sidecar`，`resources/portable` 下仅
+`packages/octop/dashboard`（50.1 MB 静态资源）。打包细节见
+[桌面 Windows 构建 §7.4](./desktop-windows-build.md#74-桌面壳起了本机后台违反-s7)。
+
 
 ### 4.2 桌面端开发模式（Developer Mode）
 
-> 状态：**已实现**（2026-11-24）。需求面向**开发者/内部调试**，不改变 §4.1 S1–S6 面向
+> 状态：**已实现**（2026-11-24）。需求面向**开发者/内部调试**，不改变 §4.1 S1–S7 面向
 > 最终用户的交付形态。
 
 **要解决的问题**：桌面壳平时对着**已部署的远程后台**跑（§4.1 S2 固定 `ocbot.aixifs.com`）。
@@ -339,6 +565,11 @@
 界面既可来自远程（调线上），也可来自本地 dashboard 源码（Vite 热更新），API 一律由远程后台
 提供。「壳 + 前端 + 真实后台」因此能同时在一台机器上迭代。远端 API 管认证与远程接口；本机素材
 和草稿仍遵守 §3.7 的本地边界。
+
+> **S7 已在开发模式里生效**：开发模式**本身就是「禁用本机后台」的完整形态**——不下载/不解包
+> 后台运行时、不起本地 Python、只连外部后台。调试与正式部署的差别**只在界面来源**
+> （本地 Vite / 远端服务器），**不在后台位置**。因此 §4.2 的调试入口就是 S7 的标准形态；
+> 反过来，任何「调试时起本机后台」的入口都属于违规，须收口（见 §4.1.1 待收口清单）。
 
 | 编号 | 产品需求 | 用户可感知结果 | 实现状态 |
 |---|---|---|---|
@@ -352,7 +583,7 @@
 **能力边界（明确不做）**：不把「服务器地址」做成设置页里的产品化输入框——目标地址只经环境
 变量/脚本传入，避免与 §4.1 S2「固定后端」冲突；不在开发模式下引入远程业务数据的本地副本（认证与
 远程接口以远端为准）；本机素材和草稿仍按 §3.7 保留在本机；不让开发模式成为发行包的行为（发行包带
-`production` 标签，Wails 不带调试器）。
+`production` 标签，Wails 不带调试器）；**不因「调试方便」而起本机后台**（S7）。
 
 **与 §4.1 的关系**：开发模式是**同一后端**（`https://ocbot.aixifs.com/videogen`）的调试形态，
 不改变 S2 的「固定后端 + 微信开放平台 SSO」；S1（界面立即打开）在开发模式下更严格——本地
@@ -386,6 +617,89 @@ React 小组件热更新。扫码微信 → 远程回调 → 桌面会话恢复 
 **验收记录（2026-11-24）**：
 - 本机 Vite 返回 `/videogen/` 与 `/videogen/@vite/client` HTTP 200；Vite 代理远端 `/videogen/api/health` 返回 JSON 200；React 探针实测 91ms 且保持交互状态；
 - 待真人复验：隔离测试账号完成微信扫码、远程回调、桌面会话恢复，并调用授权只读业务 API；本轮文档修订不执行扫码，也不使用真实用户数据。待办登记见 [`docs/todo.md` T-002](./todo.md)。
+
+### 4.3 微信登录调试开关（D7）
+
+> **本节为 2026-11-30 补回**。该节此前在上游 `C:\Octop\docs\PRD.md` 有完整原文，但本仓库
+> （二开线）迁移时**未随迁**，导致 [`develop-desktop-debug-env.md`](./develop-desktop-debug-env.md)
+> 与 [评测用例 DSK-003～DSK-006](./eval/examples/desktop-login-debug.yaml) 的 `requirement`
+> 引用全部断链（锚点 `PRD.md#43-微信登录调试开关d7` 目标不存在）。本节按**本仓库代码事实**
+> 补写，行为与上游一致，实现位置见文末「实现落点」。
+
+**目标**：开发者反复启动桌面或刷新本地界面时，可以直接进入应用，使用普通测试账号和真实业务 API
+验证功能，节省逐次微信扫码的时间。
+
+**实现状态**：已实现（开发分支）。完整发布验收以
+[DSK-003～DSK-006](./eval/examples/desktop-login-debug.yaml) 为准。
+
+- **启用**：Windows PowerShell 与 Bash 桌面开发启动脚本使用**同一个**本地开关
+  `OCTOP_DEV_SKIP_WECHAT_LOGIN`。只有值为 `1` **且**走本地 Vite 开发服务时才能启用，**默认关闭**。
+  开发者必须显式指定本机回环地址的测试后端；该实例必须使用独立的 `OCTOP_HOME`、测试账号和测试数据；
+  调试 API 与 WebSocket 都指向同一测试实例。**直接打开远程界面的模式及非回环目标必须拒绝启用。**
+- **自动登录**：Vite 调试服务必须绑定回环地址，并使用与正常开发不同的**固定端口**（`127.0.0.1:5174`），
+  以隔离浏览器会话。前端启动时通过**仅在该 Vite 开发服务注册**的同源接口（`/__octop_dev_login`）获取会话。
+  该接口使用测试实例上的**普通非管理员账号**走现有 `POST /api/auth/login`；**仅在服务器成功签发 JWT 后**，
+  前端才保存**仅当前窗口有效**的会话，并用现有鉴权守卫确认 `/api/auth/me` 后进入原请求页面。
+  调试账号凭据**仅从 Vite 进程环境读取**。调试入口必须**拒绝跨来源请求**，登录响应**禁止缓存**。
+  凭据不得进入浏览器、提交、构建产物或日志。
+- **失败处理**：实例未就绪、缺少凭据、普通登录失败或返回 MFA 等额外验证要求时，
+  必须**停止自动登录**、保留鉴权并给出可见错误：界面显示
+  「调试账号登录失败，请检查本机测试服务和账号配置」/
+  "Debug sign-in failed. Check the local test server and account configuration."。
+  调试启动与失败均**不得自动回落到开发脚本的默认远程目标**。
+- **关闭与发布**：测试通过后必须清除开关或设为 `0`，退出调试窗口并重启常规开发模式；
+  未登录时须恢复微信开放平台登录，且常规模式**不得复用调试会话**。
+  **生产构建、预览与正式桌面包必须排除调试登录入口**，传入同名环境变量**也不能**开启。
+  D7 的通过记录仅用于开发调试验收，真实登录仍按 S2 与 [T-002](./todo.md) 核验。
+
+**本地操作**：先在独立 `OCTOP_HOME` 初始化测试实例，用 `octop user create` 创建**普通账号**，
+在回环地址启动服务。启动终端配置 `OCTOP_DEV_SKIP_WECHAT_LOGIN=1`、`OCTOP_DEV_LOGIN_USERNAME`、
+`OCTOP_DEV_LOGIN_PASSWORD`（密码只经本机进程环境提供）。
+Windows 跑 `desktop/package-dev-remote.ps1 -Remote http://127.0.0.1:8088`；
+Bash 设 `OCTOP_DEV_REMOTE_URL=http://127.0.0.1:8088` 后跑 `desktop/package-dev-remote.sh`。
+调试 Vite 固定 `127.0.0.1:5174`。完整步骤见
+[桌面调试环境](./develop-desktop-debug-env.md)。
+
+> **与 S7 的关系**：调试登录的**测试后端由开发者手工在另一个终端启动**，桌面壳只把它当作一个
+> API 地址使用，壳自身不 spawn、不托管该进程——符合 [§4.1 S7](./PRD.md#41-桌面壳启动登录形态与功能的硬约束红线)
+> 「禁用本机后台」的定义（判据是**谁启动**后台，不是后台在哪台机器）。
+
+**交付范围**：桌面开发启动脚本与 Dashboard 的 Vite 开发入口。生产 SSO、API 鉴权、数据库模型
+和既有远程调试路径必须保持原有行为。
+
+| 编号 | 必须通过的验收 |
+|---|---|
+| DSK-003 | Windows PowerShell 与 Bash 分别使用空会话、开关为 `1`、独立本机实例和普通测试账号启动。必须直接进入应用，`/api/auth/me` 返回测试账号，授权只读 API 返回 200，且没有微信授权请求。 |
+| DSK-004 | 开关打开时，分别验证非回环目标、直连远程模式、跨来源请求和错误的测试凭据。无效启动必须被拒绝，无效登录必须无 JWT 且不进入保护页面，原有受保护 API 对无令牌请求仍返回 401。 |
+| DSK-005 | 完成 DSK-003 后分别用 `0` 和未设置开关重启。常规模式必须保留微信登录入口、不沿用调试会话，且不提供 Vite 调试登录接口。 |
+| DSK-006 | 使用 `release/*` 候选版本验证发布产物，强制传入 `1` 时调试接口仍不可用。然后在常规模式完成 S2 和 T-002 的真实微信链路，记录候选 SHA、结果及脱敏证据。 |
+
+> **设备会话不参与 D7**：D7 取得的是普通账号 JWT，与微信 SSO 走同一条 `AuthGuard` → `/auth/me` 链路。
+> 调试后端是**回环**实例，所以旧的设备会话续期在这条路径上仍然可用（`device-session.ts` 的
+> `isLoopbackBackendUrl()` 只拦非回环后端）；外部后台的微信用户则一律落 `/login`。
+> 见 §4.1.1.2。
+
+**实现落点（本仓库代码事实，2026-11-30 核实）**：
+
+| 位置 | 职责 |
+|---|---|
+| `dashboard/vite.config.ts` | 开关判定与**安全闸门**：`debugLogin` 仅在 `command === "serve"` 且非 preview 且 `mode === "development"` 且 `OCTOP_DEV_SKIP_WECHAT_LOGIN === "1"` 时为真；强制 `VITE_DEV_PORT=5174`、强制 `http:` 回环 `VITE_API_TARGET`、强制相对 `BASE_URL`，否则**启动即报错**。中间件 `octopDevLogin()` 注册 `/__octop_dev_login`：校验 `Origin`/`Host` 必须同为 `127.0.0.1:5174`（否则 403）、仅接受 POST、响应 `Cache-Control: no-store`、要求 `user.role === "user"` 且**非** `mfa_required`，凭据取自进程环境 |
+| `dashboard/src/components/AuthGuard.tsx` | 消费侧：`OCTOP_DEV_SKIP_WECHAT_LOGIN` 经 define 注入；无 token 时调 `devLogin()` 换取 JWT，失败显示 `login.debugLoginFailed` 文案，**不回落**到登录页或远程目标 |
+| `dashboard/src/api/devLogin.ts` | `POST /__octop_dev_login`（`cache: "no-store"`），仅在 Vite serve 调试构建可达 |
+| `dashboard/src/locales/{zh,en}.json` | 失败文案：`login.debugLoginFailed` |
+| `desktop/package-dev-remote.ps1` / `.sh` | 启动器：开关非 `1` 时**强制要求**显式 `-Remote` / `OCTOP_DEV_REMOTE_URL`；调试模式下校验回环目标；透传 `OCTOP_DEV_SKIP_WECHAT_LOGIN` / `OCTOP_DEV_LOGIN_USERNAME` / `OCTOP_DEV_LOGIN_PASSWORD` 给 Vite 进程 |
+
+> **后端不新增端点**：`/__octop_dev_login` 只由 **Vite 开发服务器**注册（`apply: "serve"`），
+> 后端 `src/octop/` 没有对应路由——这是「生产包不可启用」的结构性保证，而非仅靠环境变量把关。
+
+**本地验证记录（2026-11-25，上游 develop 分支）**：Windows PowerShell 语法解析与 Bash `bash -n` 通过；
+两种启动器均拒绝非回环目标和直连模式，Vite 在 `--host` 覆盖尝试下拒绝启动。独立 SQLite 实例上的
+实际 Vite 联调确认跨来源登录返回 403、`/api/auth/me` 无令牌返回 401，普通账号取得会话后
+`/api/auth/me` 与 `/api/agents` 返回 200；登录响应为 `no-store` 且没有微信授权请求。
+PowerShell 与 Git Bash 启动器均实际构建并启动 Wails/WebView2，导航到 `127.0.0.1:5174`；
+两次原生启动均完成同源调试登录，日志显示 `/api/auth/me` 与 `/api/agents` 200，且结束后 5174 关闭。
+错误凭据浏览器走查显示指定失败文案且无 JWT。关闭开关后调试端点返回 404。
+**发布候选及真实微信扫码属发版前必做项**（DSK-006 / T-002），不在 develop 分支判定为通过。
 
 ---
 
@@ -422,6 +736,7 @@ Octop 以多种形态交付，选择逻辑与渠道详见 [交付矩阵](./RELEA
 | D2 | **同一个 Release 挂两个同名产物**（裸 `Octop.exe` 与 zip 内的 `Octop.exe`） | 用户从两个入口下载后比对，得出"同一版本功能不一样"（一边有多平台输出、一边没有），实际比的是两个批次 | **只发绿色 zip 一个产物**，下载页只留一个下载入口（`scripts/gitee/REPO_README*.md`）；Release 里除 zip 与 Gitee 自动附带的源码归档外不允许有多余附件 |
 | D3 | **靠记忆手工拼发版命令** | 产物与预期不符，且事后无法复现是哪套参数打出来的 | 发版参数（版本号、烘焙的 server URL、组件 manifest URL、组件并发数）**只写在脚本里**：`.github/workflows/octop-desktop.yml` / `scripts/pack_green_client.py` / `scripts/pack_video_components.py` / `scripts/gitee/publish_release.sh`；需要变更时**先改脚本再发**，不临时拼命令 |
 | D4 | **批量能力被静默关掉却当成客户端 bug**（组件目录里的 `runtime.json` 缺 `outputBatchVersion`） | 多平台面板整块不出现，界面不报错，只能出单视频 | 视频组件是**独立发布单元**：改运行时必须发**新版本目录**并重打客户端指向它；"本机修好不等于用户修好"（详见构建文档 §7.1） |
+| D5 | **把远程 thin 壳的正常 Web 路径提示误判为「本机出片坏了」**，或**发错产物形态**（用户拿 `release-remote` 当本机出片客户端） | 桌面壳「制作视频」显示「本机视频制作仅在桌面客户端中可用。」——被当成缺陷上报 | 产品口径见 §3.2.1：远程 thin 壳显示该提示是**设计如此，不改壳、不补桥**；要本机出片就发**本地完整版**。改前端必须重新部署服务器 bundle（只重打 exe 无效）。判据见 [桌面 Windows 构建 §7.3](./desktop-windows-build.md#73-桌面客户端显示本机视频制作仅在桌面客户端中可用) |
 
 原则一句话：**一个功能只有一个下载入口，一个发版只有一个脚本来源**——版本一致性靠机制保证，不靠发布时的人工比对。
 

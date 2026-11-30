@@ -10,11 +10,59 @@
 
 ---
 
+## ⚠️ 架构现状（2026-11-30 复核，先读这段）
+
+**桌面壳已从 Go/Wails 迁移到 Electron 45**（`desktop/src/main/index.ts`）。
+本文档是迁移前的原文，**大量 `wails3 task` / `go build -ldflags` / `Taskfile.yml` 命令已不适用**。
+
+| 章节 | 状态 |
+|---|---|
+| §3.5 组件打包（`windows:components:*`） | ⚠️ 遗留 task 仍在 `desktop/src/build/windows/Taskfile.yml`，但整条链是 Go 时代的 |
+| §3.5.1 组件发布状态 / 节点表 | ✅ **仍然有效**，组件版本已更新到 1.4.4 |
+| §3.6 绿色版打包（`wails3 task` + Go ldflags） | ❌ 已不适用，见 §3.6「当前 Electron 壳的烘焙方式」 |
+| 组件 manifest URL / 多节点容灾 | ✅ **仍然有效**，且是当前壳的核心机制 |
+
+**当前可用的打包入口**（仓库根目录）：
+
+```powershell
+# 绿色执行版（默认/唯一主推交付物，内嵌静态 Dashboard + 外部后台 + 本机渲染，NSIS 单文件）
+#   pack-once.ps1 是 build-exe.ps1 -Mirror 的包装，等价
+powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1
+#   或直接调 build-exe.ps1（可加 -DirOnly 出免安装目录验证）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
+
+# 远程薄壳（冻结形态，仅历史留存；直连远程后台，单文件 portable exe，不打包 runtime）
+#   按 PRD §4.1.1.1 不再发版、不修缺陷
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Mirror
+
+# 绿色服务端部署包（裸目录，双击 start.bat 起本机后台对外服务；含 runtime，非桌面壳）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
+```
+
+> **三种产物别混**：绿色执行版（`build-exe.ps1`/`pack-once.ps1`，主推）与远程薄壳
+> （`build-remote-exe.ps1`，冻结）都是**桌面客户端**，都不含 Python runtime；
+> 绿色服务端包（`pack-green.ps1`）含 runtime 是因为它要在服务端起后台，属 S7 允许范畴。
+
+> **版本号有两个维度，别混**：
+> - **产品版本** = `pyproject.toml` 的 `version`（当前 1.4.0），决定 exe / zip 文件名
+> - **组件版本** = 视频渲染引擎包（当前 **1.4.4**），路径 `video-components/<组件版本>/win-x64/`
+>
+> 组件版本落后会**丢功能**：1.4.0 只能单目标渲染，1.4.4 才支持 PRD §3.2 要求的
+> 「多输出一次性提交」。详见 §3.5.1。
+
+---
+
+---
+
 ## 一、三种变体，先选对
+
+> ⚠️ 本节为 **Wails 时代历史记录**（`Taskfile.yml` / `DEFAULT_SERVER_URL` /
+> `PORTABLE_RUNTIME_URL` 均已不适用）。当前 Electron 壳见本章首的「当前可用的打包入口」；
+> 远程版按 PRD §4.1.1.1 已**冻结**，不再是默认交付物。
 
 | 变体 | 命令里给什么 | 安装器体积 | 行为 | 适合 Gitee |
 |---|---|---|---|---|
-| **远程版**（thin） | 什么都不给（默认） | ~18 MB | 连已部署的 Octop 服务，本机不装运行时 | ✅ |
+| **远程版**（thin，已冻结） | 什么都不给 | ~18 MB | 连已部署的 Octop 服务，本机不装运行时 | ✅（历史） |
 | **本地版**（slim） | `PORTABLE_RUNTIME_URL=<地址>` | ~20 MB | 本机跑完整运行时，**首启**下载 ~290 MB 运行时 | ✅ |
 | 完整版（full） | `DEFAULT_SERVER_URL=`（置空） | ~300 MB | 本机跑完整运行时，离线包 | ❌ 超 100 MB |
 
@@ -107,7 +155,7 @@ ARM64 版同理，把平台换成 `windows-arm64`。
 
 ### 3.4 打安装包
 
-**远程版（thin，默认）：**
+**远程版（thin，已冻结 —— 历史 Wails 命令，仅留存；实际请用本章首的 `build-remote-exe.ps1`）：**
 
 ```bash
 cd desktop/src
@@ -136,9 +184,9 @@ ARM64：`ARCH=arm64`，其余不变。**arm64 只能出远程版**——`psycopg
 
 ```bash
 cd desktop/src
-wails3 task windows:components:installer VERSION=1.4.0 \
+wails3 task windows:components:installer VERSION=1.4.4 \
   MAKENSIS="C:\Users\huawei\AppData\Local\tauri\NSIS\makensis.exe"
-# 产物：desktop/src/bin/Octop-video-components-windows-x64-1.4.0.exe  (~72 MB)
+# 产物：desktop/src/bin/Octop-video-components-windows-x64-1.4.4.exe  (~72 MB)
 ```
 
 需要从零重建 runtime 时才用 `windows:components:package`（它会跑
@@ -146,9 +194,15 @@ wails3 task windows:components:installer VERSION=1.4.0 \
 
 打客户端时把组件 **manifest.json** 地址编译进去，界面才会出现「下载视频环境」按钮并执行安装：
 
+> ⚠️ **2026-11-30 架构变更：当前桌面壳已是 Electron（`desktop/src/main`），不再是 Go/Wails。**
+> 下面 §3.6 的 `wails3 task` / `go build -ldflags` 命令属于**历史记录**，当前项目不适用。
+> 现在组件 URL 通过**构建期环境变量**烘焙进壳（见 §3.6「当前 Electron 壳的烘焙方式」）。
+
+**历史命令（Wails 时代，已不适用）**：
+
 ```bash
-wails3 task package ARCH=amd64 VERSION=1.4.0 \
-  VIDEO_COMPONENTS_URL="https://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json"
+wails3 task package ARCH=amd64 VERSION=1.4.4 \
+  VIDEO_COMPONENTS_URL="https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
 ```
 
 > ⚠️ **2026-11-20 修正（曾导致「构建进去却报 NO_INSTALLER」）**：这里必须是
@@ -183,7 +237,7 @@ wails3 task package ARCH=amd64 VERSION=1.4.0 \
 > 客户端的 `componentsDownloadClient` 会逐 IP 探测并自动避开坏节点，所以只要 URL 列表里
 > 含有可达节点即可。**推荐烘焙双 scheme（同域名）**：
 > ```bash
-> VIDEO_COMPONENTS_URL="https://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json"
+> VIDEO_COMPONENTS_URL="https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
 > ```
 >
 > **探测按 (host, scheme) 分别进行**：只探 HTTPS 会把「只服务 HTTP」的好节点误判为死节点，
@@ -205,22 +259,32 @@ wails3 task package ARCH=amd64 VERSION=1.4.0 \
 > 2 路 HTTPS + 2 路 HTTP（3 台机器）≈1.66~1.96 MB/s；6 路反而更慢。
 > **4 路是当前链路的上限**，且链路带宽本身在 0.5~2 MB/s 间波动。
 
-### 3.5.1 已发布状态（2026-11-20 18:00）
+### 3.5.1 已发布状态（2026-11-30 复核，当前版本 **1.4.4**）
 
 | 项 | 值 |
 |---|---|
-| 组件目录 | `/opt/dw.mengxa.com/video-components/1.4.0/win-x64`（三台各自独立磁盘） |
+| 组件目录 | `/opt/dw.mengxa.com/video-components/1.4.4/win-x64`（三台各自独立磁盘） |
 | 节点 | `175.178.192.87` / `1.14.182.208` / `175.178.33.107` |
-| core.zip | 104.7 MB，`sha256=0648c57866d4…`，`connections: 4` |
-| browser.zip | 120.1 MB，`sha256=b75cdbf6ede0…`，`connections: 4` |
+| core.zip | 104.7 MB（109801646 B），`sha256=addf39a13dde…`，`connections: 4` |
+| browser.zip | 120.1 MB（125919250 B），`sha256=b75cdbf6ede0…`，`connections: 4` |
 | manifest 镜像 | `https://dw.mengxa.com/…` + `http://dw.mengxa.com/…`（同域名双 scheme） |
+
+> **1.4.0 → 1.4.4 差异**：17926 个文件中**仅 5 个不同**，browser 分片完全相同。
+> core 分片 +1443 B，实质变更三处：
+> ① **多目标输出渲染**（`desktop-worker.mjs` 新增 `--targets` + `validateTargets()`，
+>    支持一次任务多 profile/尺寸，最长 32 个目标，含 id/filename/profile/宽高/fps 全量校验）；
+> ② **渲染规格预设**（`render.mjs` 新增 `RENDER_PROFILES`：short_vertical 1080×1920@30、
+>    landscape 1920×1080@30、square 1080×1080@30）；
+> ③ **画面样式**（图片场景改全屏 cover、字幕改用 `MediaCaption`、转场加 `transitionMotion={false}`）。
+> `runtime.json` 新增 `outputBatchVersion: 1` 标记批量输出能力。
+> **1.4.4 是实现 PRD §3.2「多输出提交不回退」的前置条件** —— 1.4.0 只能单目标渲染。
 
 发布命令（会逐台上传 + SSH 比对 sha256）：
 
 ```bash
 bash scripts/release-video-components.sh \
-  --base-url https://dw.mengxa.com/video-components/1.4.0/win-x64 \
-  --mirror http://dw.mengxa.com/video-components/1.4.0/win-x64 \
+  --base-url https://dw.mengxa.com/video-components/1.4.4/win-x64 \
+  --mirror http://dw.mengxa.com/video-components/1.4.4/win-x64 \
   --connections 4 \
   --host 175.178.192.87 --host 1.14.182.208 --host 175.178.33.107 \
   --key "D:/.ssh/id_ed25519" --upload
@@ -241,6 +305,11 @@ bash scripts/release-video-components.sh \
 
 thin 壳编译完后，用仓库脚本组装成**免安装绿色包**（裸 exe + README，无 NSIS）：
 
+> ⚠️ **以下命令是 Go/Wails 时代的写法，当前项目（Electron 壳）已不适用。**
+> 当前做法见下方「当前 Electron 壳的烘焙方式」。
+
+**历史命令（Wails 时代，已不适用）**：
+
 ```bash
 # 1) 先编译 thin 壳，烘焙后端地址与多节点 manifest URL
 cd desktop/src
@@ -248,7 +317,7 @@ wails3 task windows:generate:syso ARCH=amd64 VERSION=1.4.1
 GOOS=windows CGO_ENABLED=0 GOARCH=amd64 go build -tags production,thin -trimpath -buildvcs=false \
   -ldflags="-w -s -H windowsgui \
     -X main.defaultServerURL=https://ocbot.aixifs.com/videogen \
-    -X main.defaultVideoComponentsURL=https://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.0/win-x64/manifest.json" \
+    -X main.defaultVideoComponentsURL=https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json" \
   -o bin/Octop.exe .
 
 # 2) 组装绿色包
@@ -257,6 +326,36 @@ python scripts/pack_green_client.py \
   --exe desktop/src/bin/Octop.exe --out-dir desktop/src/bin --version 1.4.1
 # 产物：Octop-green-windows-amd64-1.4.1.zip (5.3 MB) 与 .7z (4.1 MB)
 ```
+
+#### 当前 Electron 壳的烘焙方式（2026-11-30 起适用）
+
+Electron 壳不再用 Go 的 `-ldflags -X`。组件 URL 与远程后台地址改为**构建期环境变量**
+→ `desktop/src/electron.vite.config.ts` 的 `define` → 固化进 `out/main/index.js`：
+
+| 变量 | 作用 | 默认值 |
+|---|---|---|
+| `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` | 组件 manifest URL（逗号分隔多节点） | `https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json` |
+| `OCTOP_DESKTOP_URL` | 远程瘦壳加载的后台地址 | 空（空则走本地后端模式） |
+
+运行时仍可用同名环境变量覆盖（`environment.ts` 里 `firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL)`）。
+
+打包成远程薄壳单文件 exe：
+
+```powershell
+cd D:\Octop-electron
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Mirror
+# 产物：desktop/src/release-remote/Octop-remote-windows-amd64-<版本>.exe
+```
+
+换组件版本时改 `desktop/src/electron.vite.config.ts` 里的默认值，或在打包前显式传环境变量：
+
+```powershell
+$env:OCTOP_DESKTOP_VIDEO_COMPONENTS_URL = "https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
+```
+
+> ⚠️ **测多节点域名时必须绕开本机代理**（`curl --noproxy '*'` 或直连）。
+> 否则代理会重新解析 DNS，让 `--resolve` 失效，把所有节点误判为不可用。
+
 
 > **绿色包里没有 `video-runtime/` 骨架，这是有意的**：已发布的 `core.zip` 本身就带
 > node.exe、worker 脚本与 Remotion 依赖树，`bootstrap.Run` 会把它解到 exe 同级的
@@ -514,6 +613,103 @@ Go build ID（约 40 字节，`-trimpath` 下前两段 nonce/路径哈希变、�
   文件对话框、本地渲染这类能力都在壳里。
 - Release 正文里**不能**再写"前端远程加载，无需重打 exe"这种话，除非已确认本次改动
   完全在 `dashboard/` 内且不依赖新的壳侧 IPC。
+
+### 7.3 桌面壳显示「本机视频制作仅在桌面客户端中可用」
+
+**现象**：在 `release-remote` 打开「制作视频」，显示「本机视频制作仅在桌面客户端中可用。」
+或「本机渲染需要桌面客户端」，本机素材库/本机出片不可用。
+
+**先判形态：这多半不是缺陷**。产品口径见 [PRD §3.2.1](./PRD.md#321-pc-桌面端视频制作能力范围入口与打包义务2026-11-30-补入)：
+- **远程 thin 壳**（`release-remote`）是既有且一直在用的 Web 路径产品，按设计只注入视频桥，
+  显示该提示**符合预期**。不要改 `preload/video.ts`、不要补 `octopDesktopLibrary`、不要把它当故障修。
+- **本地完整版**（`build-exe.ps1`）才承担本机出片；只有在这个形态上出现该提示才是缺陷。
+
+**按顺序核对（先判形态，再谈修复）**：
+
+1. **壳形态与注入的桥**。前端 `isLocalLibraryAvailable()` 只认 `window.octopDesktopLibrary?.request`。
+   远程 thin 壳的 preload `desktop/src/preload/video.ts` 按设计**只暴露 `octopDesktopVideo`**
+   （文件头注释："no octopDesktop, no local file/shell surface"）→ 必然 browserMode → 必然显示该提示。
+   判定命令：
+   ```bash
+   # 无 octopDesktopLibrary 即为远程薄壳（符合预期，不是缺陷）
+   strings -n 8 "release-remote/win-unpacked/resources/app.asar" | grep -o octopDesktopLibrary | head -1
+   # 壳产物内固化了远程 URL = 远程壳
+   strings -n 8 "release-remote/win-unpacked/resources/app.asar" | grep -o "https://ocbot.aixifs.com/videogen" | head -1
+   ```
+   **若用户要的是本机出片**：发**本地完整版**（`build-exe.ps1`），不要改远程壳。
+
+2. **远程壳的前端 bundle 是否为最新**（仅在要更新远程壳 UI 时才做）。`build-remote-exe.ps1`
+   只构建壳、**不构建/不同步前端**；远程壳加载 `https://ocbot.aixifs.com/videogen` 部署的
+   `src/octop/dashboard/`。改了前端但 bundle 未部署，壳仍跑旧逻辑：
+   ```bash
+   cd dashboard && npm run build            # 生成 src/octop/dashboard/
+   # 将 src/octop/dashboard/ 部署到 videogen 服务器，核对 index-*.js 指纹已更新
+   ```
+   **只重打 exe 不会带回新 UI**。这与本机出片能力无关。
+
+3. **完整版是否被错打成远程壳**（本地完整版才适用）。`electron.vite.config.ts:35` 把
+   `process.env.OCTOP_DESKTOP_URL` 固化为 `REMOTE_DASHBOARD_URL`。环境变量残留时，
+   本地完整版会变成远程薄壳，于是出现本条现象。`build-exe.ps1` §2.5 已加「清空变量重建 +
+   断言产物无 `typeof "https://..."` 残留」，打包时不得绕过。
+
+**发版前真机验收**：只对**注入完整桥**的壳执行——左栏「视频制作」「本机素材库」「视频生成环境检测」
+三入口可点 → 素材库能列本机素材 → 勾选素材进入向导 → 环境就绪时能提交本机渲染。
+远程 thin 壳按 Web 路径验收，不以该提示作为失败判据。
+
+### 7.4 桌面壳起了本机后台（违反 S7）
+
+**现象**：桌面壳运行时本机出现 `python.exe` / `octop run` 进程；壳日志出现
+`starting sidecar on 127.0.0.1:<port>`；桌面壳连的是 `127.0.0.1` 的 API 而不是外部后台。
+
+**这是违反 S7**（[PRD §4.1 S7](./PRD.md#41-桌面壳启动登录形态与功能的硬约束红线)）：
+桌面壳**调试与正式部署一律走外部后台，不启动本机后台**。本机只保留渲染 worker。
+
+**当前代码里的触发条件与收口点**：
+
+| 触发点 | 位置 | 收口方向 |
+|---|---|---|
+| 未设 `OCTOP_DESKTOP_URL` 时走本机 sidecar 分支 | `desktop/src/main/index.ts`（`startBackend()` / `SidecarSupervisor`） | 缺外部后台地址时**明确报错退出**，不再静默起本机后台 |
+| 内嵌页面 `/api/*` 硬编码转发到本机 sidecar 端口 | `desktop/src/main/protocol/stream-proxy.ts`（`toBackendUrl()`） | 转发目标改为外部后台地址 |
+| WebSocket 中继只连 `127.0.0.1:<backendPort>` | `desktop/src/main/protocol/ws-relay.ts` | 中继上游改为外部后台地址 |
+| 调试脚本起本机后台 | `desktop/src/scripts/run-dev.sh`（`OCTOP_PORTABLE_DIR=.dev-runtime`）、`desktop/package-dev.sh`（`uv run octop run --reload`） | 统一走外部后台；本机后台如需调试，另开终端手工启动（属后端开发流程） |
+
+**判定命令**：
+
+```bash
+# 1) 桌面壳运行期间不应有本机后台进程（Windows）
+tasklist | findstr /I "python.exe"
+# 2) 壳日志不应出现 sidecar 启动记录
+grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
+```
+
+> **别把渲染 worker 当成本机后台**：渲染引擎（Node + Remotion + Chromium，落 `video-runtime/`）
+> 是按需下载的**本机执行器**，进程形态是 `node.exe`，**允许且必须保留**（见 S4/S6）。
+> 判据是「是否提供 `/api/*`、WebSocket、认证与业务数据」——**是后台则必须外部，是渲染则仍在本机**。
+
+**打包注意事项（2026-11-30 已剥离 Python runtime）**：桌面壳产物**不再携带**便携 Python
+runtime，`resources/portable` 下只有内嵌 Dashboard 静态前端。具体改动：
+
+| 位置 | 剥离前 | 剥离后 |
+|---|---|---|
+| `build-exe.ps1` | 校验 `runtime\python.exe` / `launch.py`，把整个绿色目录压成 `Octop-portable-*.zip` 放进 `resources/portable` | 只把 `src/octop/dashboard` 同步到 `resources/portable/packages/octop/dashboard`；构建前清除旧 zip / `portable-version.json` / `resources/sidecar`；断言产物无 `python.exe` / `launch.py` / `start.*` |
+| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；注释改为纯客户端口径 |
+| `installer.nsh` | `customInstall` 用 tar.exe 把 zip 解压到 `resources\sidecar` 并 `compileall` | `customInstall` 只保留静默快捷方式；卸载时兼容清理旧版 sidecar 残留 |
+| `pack-green.ps1` | 桌面壳打包链路的一部分 | **不再调用**；它产出的绿色服务端包仍含 runtime（属服务端部署范畴，合法） |
+
+**为什么这样做**：S7 收口后壳读 `<resources>/portable/packages/octop/dashboard`（展开目录），
+而旧打包链只往该目录放 zip、靠 NSIS 解压到 `resources/sidecar`——路径已错位。剥离顺带
+消除了这个错位：dashboard 直接以展开目录进包，壳无需任何解压即可读到。
+
+**实测验证**（`build-exe.ps1 -DirOnly`）：`win-unpacked/resources/portable` 下仅
+`packages/octop/dashboard`（50.1 MB 静态资源），全产物无 `python.exe` / `launch.py` /
+`sidecar`，`BACKEND_URL` 已固化进 `app.asar`。
+
+> 绿色**服务端**部署包（`pack-green.ps1` → `Octop-portable-*.zip`）仍含 runtime，
+> 因为 `start.bat` 要起本机后台对外提供服务——这是 S7 允许的**服务端部署**，与桌面壳无关。
+> 不要把这两种「绿色包」混为一谈。
+
+> **本节不阻塞 S7 成立**：S7 的判定是「壳运行期间不出现本机后台进程」，
+> 冗余文件在包里但不被启动，不违反 S7；但违反 §5 的「绿色版更小」目标，属后续优化项。
 
 ---
 

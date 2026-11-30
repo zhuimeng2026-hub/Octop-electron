@@ -158,3 +158,21 @@ test("窗口底色与仪表盘启动地址跟设备主题走", () => {
   assert.equal(chrome.isAppNavigation("http://127.0.0.1:51730/", "http://127.0.0.1:5173"), false);
   assert.equal(chrome.isAppNavigation("https://example.com", "http://127.0.0.1:5173"), false);
 });
+
+test("packaged backend URLs require public HTTPS without credentials or query data", () => {
+  assert.equal(chrome.resolveBackendUrl({ OCTOP_DESKTOP_BACKEND_URL: "https://service.example/videogen" }, true), "https://service.example/videogen");
+  for (const url of [
+    "http://service.example/videogen",
+    "https://127.0.0.1:8080",
+    "https://localhost/videogen",
+    "https://[::1]/videogen",
+    "https://user:pass@service.example/videogen",
+    "https://service.example/videogen?token=secret",
+  ]) assert.equal(chrome.resolveBackendUrl({ OCTOP_DESKTOP_BACKEND_URL: url }, true), null);
+  assert.equal(chrome.resolveBackendUrl({ OCTOP_DESKTOP_BACKEND_URL: "http://127.0.0.1:8080" }), "http://127.0.0.1:8080");
+  assert.equal(chrome.resolveBackendUrl({ OCTOP_DESKTOP_BACKEND_URL: "http://service.example" }), null);
+});
+
+test("packaged desktop builds do not resolve a remote dashboard override", () => {
+  assert.equal(chrome.resolveRemoteDashboardUrl({ OCTOP_DESKTOP_URL: "https://service.example/videogen" }, true), null);
+});

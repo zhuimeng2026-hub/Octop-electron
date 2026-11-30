@@ -175,9 +175,9 @@ else
         || die "建工作树失败：$WORKTREE"
 fi
 
-# 关键修复：run_backend_full_test.py 的 mint_admin_token 从本地 DB 的 jwt secret
-# 签发 token。这个流程要求脚本的 python 能读到线上 Octop 实例的实际 DB（/root/.octop）。
-# 所以 PYTHON_BIN 指向线上 Octop 的 venv，而不是工作树的 venv。
+# runner **本体**用线上 Octop 的 venv：run_backend_full_test.py 的 mint_admin_token
+# 从线上实例的实际 DB（/root/.octop）里读 jwt secret 签发 token，
+# 这段要用与线上同版本的解释器。
 PYTHON="/opt/Octop/.venv/bin/python"
 RUNNER="$WORKTREE/scripts/run_backend_full_test.py"
 
@@ -188,12 +188,22 @@ RUNNER="$WORKTREE/scripts/run_backend_full_test.py"
     || die "工作树依赖装不上（$WORKTREE）"
 
 export OCTOP_REPO="$WORKTREE"
-export TEST_PYTHON="$PYTHON"
+
+# 跑测试（pytest 与 L4 评测）的解释器必须是**工作树自己的** venv，不能用线上那个：
+# 线上 venv 里装的是 octop 的 editable 安装（指向 /opt/Octop/src），拿它跑工作树的
+# 测试，import 到的是**线上那份代码**——两边一有差集就变成一片 ImportError
+# （2026-11-30 实测：67 个收集错误，「有失败用例」的结论是假的，测的根本不是被测版本）。
+# 工作树的 venv 由上面那句 uv sync 生成，editable 指向 $WORKTREE/src，测的才是被测版本。
+export TEST_PYTHON="$WORKTREE/.venv/bin/python"
 
 # ── 前置检查 ────────────────────────────────────────────────────────────────
 [ -x "$PYTHON" ] || die "解释器不存在或不可执行：$PYTHON"
+[ -x "$TEST_PYTHON" ] || die "工作树解释器不存在或不可执行：$TEST_PYTHON"
 [ -f "$RUNNER" ] || die "测试脚本不存在：$RUNNER"
-"$PYTHON" -c "import pytest" 2>/dev/null || die "$PYTHON 里没有 pytest"
+"$TEST_PYTHON" -c "import pytest" 2>/dev/null || die "$TEST_PYTHON 里没有 pytest"
+# 解释器必须 import 得到**工作树这份** octop：import 到别处就等于没测被测版本。
+"$TEST_PYTHON" -c "import octop, sys; sys.exit(0 if octop.__file__.startswith('$WORKTREE/') else 1)" 2>/dev/null \
+    || die "$TEST_PYTHON import 到的不是工作树里的 octop（$WORKTREE）——测的就不是被测版本"
 
 PIN_SUBJECT="$(git -C "$REPO" log -1 --format='%h %ad %s' --date=short "$PIN_SHA")"
 log "被测版本=$PIN_SHA（$PIN_SUBJECT）"

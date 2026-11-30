@@ -208,13 +208,23 @@ log "收尾 rc=$FINALIZE_RC（日志：$RUN_DIR/finalize.log）"
 AGENT_RC=0
 if command -v claude >/dev/null 2>&1 && [ -f "$PROMPT_FILE" ]; then
     log "第 4 段：claude -p 处理判断题（超时 ${OCTOP_PORT_AGENT_TIMEOUT:-3600}s）"
-    # 模型必须显式给：claude CLI 的默认模型（group/dsh-free）在本机网关上不认，
-    # 会报 [claude-code:unrecognized_model] 并返回空输出。实测 group/claude 可用。
+    # 模型必须显式给，别用 claude CLI 的默认模型（默认那个在本网关上没配额）。
+    #
+    # ⚠ 关于 [claude-code:unrecognized_model]：claude CLI 会为**任何**它自己目录里
+    #   没有的模型名打这一行提示（group/claude、MiniMax-M3.1-Flash 实测都会打），
+    #   但请求照样发出去、模型照样回话 —— 它只是 SDK 查不到该 id 的能力元数据，
+    #   **不是失败**。判断这一段有没有真跑，要看输出里**有没有正文**。
     ( cd "$WORKTREE" && timeout "${OCTOP_PORT_AGENT_TIMEOUT:-3600}" \
         claude -p --model "${OCTOP_PORT_AGENT_MODEL:-group/claude}" "$(cat "$PROMPT_FILE")" ) \
         >"$RUN_DIR/agent.log" 2>&1
     AGENT_RC=$?
-    log "agent rc=$AGENT_RC（日志：$RUN_DIR/agent.log）"
+    # 只有提示行、没有正文 = 这一段等于没跑（模型没答，或被网关拒了）。
+    AGENT_BODY="$(grep -v '^\[claude-code:' "$RUN_DIR/agent.log" 2>/dev/null | tr -d '[:space:]')"
+    if [ "$AGENT_RC" -eq 0 ] && [ -z "$AGENT_BODY" ]; then
+        AGENT_RC=1
+        log "agent 输出里只有 SDK 提示行、没有正文 —— 第 4 段等于没跑，判为失败"
+    fi
+    log "agent rc=$AGENT_RC（正文 ${#AGENT_BODY} 字，日志：$RUN_DIR/agent.log）"
 else
     log "第 4 段：跳过（claude CLI 或提示词缺失）"
     AGENT_RC=127

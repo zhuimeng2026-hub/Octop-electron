@@ -1,9 +1,12 @@
 /**
- * Reverse-proxy the ``octop://app/api/*`` path to the loopback sidecar (§5.2).
+ * Reverse-proxy the ``octop://app/api/*`` path to the external backend (§5.2).
  *
  * The renderer never learns the real port or any credential. The main process
  * strips hop-by-hop / connection-level headers and forwards the stream with
  * backpressure, so SSE and streaming responses are not buffered in memory.
+ *
+ * S7: the shell hosts no backend of its own. The upstream is always an
+ * external service; the loopback sidecar this file used to forward to is gone.
  */
 
 const HOP_BY_HOP = new Set([
@@ -31,10 +34,25 @@ export function sanitizeForwardHeaders(headers: Headers): Record<string, string>
   return out;
 }
 
-/** Map ``octop://app/api/...`` to ``http://127.0.0.1:<port>/api/...``. */
-export function toBackendUrl(port: number, pathname: string, search: string): string {
+/**
+ * Map ``octop://app/api/...`` to ``<base>/api/...`` on the external backend.
+ *
+ * ``base`` is an origin plus optional path prefix (the backend may be mounted
+ * under a sub-path such as ``/videogen``). The request path is appended as-is
+ * so the backend sees the same ``/api`` route it would serve directly.
+ *
+ * Returns null when no backend is configured — the caller must fail closed
+ * rather than forward anywhere.
+ */
+export function toBackendUrl(
+  base: string | null,
+  pathname: string,
+  search: string,
+): string | null {
+  if (!base) return null;
+  const trimmed = base.replace(/\/+$/, "");
   const rest = pathname.replace(/^\/api/, "");
-  return `http://127.0.0.1:${port}/api${rest}${search}`;
+  return `${trimmed}/api${rest}${search}`;
 }
 
 /** Only the app's own ``/api/*`` route is proxied — everything else is static. */

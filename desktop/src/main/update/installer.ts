@@ -10,7 +10,6 @@
  *   files under a live Python process.
  */
 
-import type { SidecarExit } from "../supervisor/sidecar";
 import { isValidAssetUrl, type DownloadAsset, type SelectedRelease } from "./update-coordinator";
 
 export type InstallerKind = "dmg" | "pkg" | "exe" | "msi" | "appimage" | "deb" | "unsupported";
@@ -78,15 +77,25 @@ export function planInstall(selected: SelectedRelease): InstallPlan {
   };
 }
 
-/** Outcome of asking the sidecar to shut down (§3.4). */
-export type { SidecarExit };
+/**
+ * Outcome of asking a local process to shut down (§3.4).
+ *
+ * S7: the shell hosts no backend, so the install flow no longer stops one.
+ * The contract stays because the update sequence still needs to know whether
+ * the handoff was clean.
+ */
+export interface SidecarExit {
+  /** ``true`` only when the process exited by itself with code 0 (§6.3). */
+  clean: boolean;
+  exitCode: number | null;
+}
 
 export interface InstallHooks {
   /** Download the plan's URL, returning the local path of the finished file. */
   download(plan: InstallPlan): Promise<string>;
   /** Integrity check on the downloaded file; ``false`` aborts the install. */
   verify(path: string): Promise<boolean>;
-  /** Ask Python to exit; must resolve within the shell's grace window. */
+  /** Ask any local process to exit; must resolve within the shell's grace window. */
   stopSidecar(): Promise<SidecarExit>;
   /** Open the OS installer / mounted image for the given file. */
   handOff(kind: InstallerKind, path: string): Promise<void>;

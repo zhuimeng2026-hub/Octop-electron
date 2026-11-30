@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { IPC_CHANNELS } from "../../shared/ipc-contract";
 import { registerVideoBridgeIpc, type BridgeIpcMain } from "./bridge-ipc";
+import { VideoJobError } from "./job-types";
 
 interface Recorder extends BridgeIpcMain {
   syncListeners: Map<string, (event: { returnValue?: unknown }) => void>;
@@ -66,4 +67,39 @@ test("the request channel maps failures to the bridge error code", async () => {
   const request = ipc.handleListeners.get(IPC_CHANNELS.videoRequest);
   assert.ok(request);
   await assert.rejects(() => Promise.resolve(request({}, "environment_check", {})), /BROWSER_MISSING/);
+});
+
+test("job actions keep their own error codes, not flattened to INTERNAL", async () => {
+  // The dashboard maps Error.message to a localized label. A job code such as
+  // PLAN_CHANGED must reach the page verbatim; bridgeErrorCode would otherwise
+  // collapse an unknown code to INTERNAL.
+  const ipc = recorder();
+  registerVideoBridgeIpc(ipc, {
+    bridgeInfo: () => info,
+    request: async () => {
+      throw new VideoJobError("PLAN_CHANGED");
+    },
+  });
+  const request = ipc.handleListeners.get(IPC_CHANNELS.videoRequest);
+  assert.ok(request);
+  await assert.rejects(
+    () => Promise.resolve(request({}, "start", { projectId: "p" })),
+    (error: unknown) => error instanceof Error && error.message === "PLAN_CHANGED",
+  );
+});
+
+test("the request channel forwards the job result unchanged", async () => {
+  const ipc = recorder();
+  const job = { id: "j1", state: "completed" };
+  registerVideoBridgeIpc(ipc, {
+    bridgeInfo: () => info,
+    request: async (action, payload) => {
+      assert.equal(action, "get");
+      assert.equal(payload?.jobId, "j1");
+      return job;
+    },
+  });
+  const request = ipc.handleListeners.get(IPC_CHANNELS.videoRequest);
+  assert.ok(request);
+  assert.deepEqual(await request({}, "get", { jobId: "j1" }), job);
 });
