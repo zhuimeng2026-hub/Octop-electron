@@ -9,6 +9,7 @@ import { LibraryError, type LocalAsset } from "./library-types";
 import { LocalLibraryStore, storeJobOwner } from "./store";
 import { jobStatus, renderLocal, resolveStream, saveLocal } from "./render";
 import type { LocalRenderDeps } from "./render";
+import { acquireRenderSlot, releaseRenderSlot, renderSlot } from "../video/render-slot";
 
 const imageBytes = Buffer.from("fake-png-bytes-for-local-asset");
 
@@ -223,6 +224,50 @@ test("renderLocal enforces the one-render-at-a-time BUSY guard", async () => {
       (error: unknown) => error instanceof LibraryError && error.code === "BUSY",
     );
     await settled(deps, first.jobId);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the local render refuses to start while the video bridge holds the render slot", async () => {
+  const { root, deps } = await makeFixture();
+  try {
+    // The video bridge takes the shared slot (see video/render-slot.ts).
+    acquireRenderSlot({ source: "video", jobId: "video-job-1" });
+    const body = {
+      projectId: "demo",
+      title: "Demo",
+      script: script(),
+      assetMap: { "cover.png": "L" + createHash("sha256").update(imageBytes).digest("hex").slice(0, 12) },
+    };
+    await assert.rejects(
+      () => renderLocal(deps, body),
+      (error: unknown) => error instanceof LibraryError && error.code === "BUSY",
+    );
+    // The slot must be untouched: the local render never took it.
+    assert.deepEqual(renderSlot(), { source: "video", jobId: "video-job-1" });
+  } finally {
+    releaseRenderSlot({ source: "video", jobId: "video-job-1" });
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the local render releases the shared slot when preparation fails", async () => {
+  const { root, deps } = await makeFixture();
+  try {
+    // A missing asset mapping fails after the slot was taken.
+    const body = {
+      projectId: "demo",
+      title: "Demo",
+      script: script(),
+      assetMap: {},
+    };
+    await assert.rejects(
+      () => renderLocal(deps, body),
+      (error: unknown) => error instanceof LibraryError && error.code === "LIBRARY_NOT_FOUND",
+    );
+    // The slot must be free again, or the video bridge would stay blocked.
+    assert.equal(renderSlot(), null);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

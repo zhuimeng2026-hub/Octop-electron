@@ -28,6 +28,11 @@ import {
 } from "../video/job-manager";
 import { publicJob } from "../video/job-store";
 import type { VideoJob, VideoJobRecord, VideoTargetRequest } from "../video/job-types";
+import {
+  acquireRenderSlot,
+  releaseRenderSlot,
+  type RenderReservation,
+} from "../video/render-slot";
 import { LibraryError } from "./library-types";
 import { libraryToken, LocalLibraryStore, storeJobOwner } from "./store";
 
@@ -58,8 +63,6 @@ export interface LocalRenderDeps {
 
 /** In-process registry, mirrored to disk under each store's job directory. */
 const registry = new Map<string, VideoJobRecord>();
-/** Process-wide render reservation — one local render at a time (no queue). */
-let activeLocalJob = "";
 
 function nowSeconds(): number {
   return Math.floor(Date.now() / 1000);
@@ -347,7 +350,7 @@ async function runWorker(
   } catch (error) {
     await fail(deps, record, error);
   } finally {
-    if (activeLocalJob === record.job.id) activeLocalJob = "";
+    releaseRenderSlot({ source: "library", jobId: record.job.id });
   }
 }
 
@@ -384,99 +387,110 @@ export async function renderLocal(
   }
   await requireRuntime(deps.runtimeDir);
 
-  if (activeLocalJob) throw new LibraryError("BUSY");
-
   const owner = storeJobOwner(deps.store.root);
   const id = libraryToken();
-  const jobDir = join(deps.store.root, "library-jobs", id);
-  const dataDir = join(jobDir, "data");
-  const assetsDir = join(dataDir, "assets");
-  try {
-    await mkdir(assetsDir, { recursive: true, mode: 0o700 });
-  } catch {
-    throw new LibraryError("LIBRARY_IO");
-  }
+  const reservation: RenderReservation = { source: "library", jobId: id };
+  // One render at a time, shared with the video bridge. The Go shell kept a
+  // single `active` field for both (desktop/src/library_render.go:71-75) and
+  // took it before touching the disk; the Electron port must do the same, or
+  // a server-side render and a local render overlap.
+  if (!acquireRenderSlot(reservation)) throw new LibraryError("BUSY");
 
-  // Every scene asset must be mapped to a local asset id; copy the bytes in.
-  const wanted: Record<string, string> = {};
-  for (const scene of scenes) {
-    const name = asString(scene.asset);
-    if (!name) continue;
-    const localId = asString(assetMap[name]);
-    if (!localId) throw new LibraryError("LIBRARY_NOT_FOUND");
-    wanted[name] = localId;
-  }
-  await deps.store.copyInto(assetsDir, wanted);
-
-  const scriptHash = createHash("sha256").update(script).digest("hex");
   try {
-    await writeFile(join(dataDir, "script.json"), script, { mode: 0o600 });
-    if (body.audioJson !== undefined && body.audioJson !== null && body.audioJson !== "") {
-      await writeFile(join(dataDir, "audio.json"), scriptBytes(body.audioJson), { mode: 0o600 });
+    const jobDir = join(deps.store.root, "library-jobs", id);
+    const dataDir = join(jobDir, "data");
+    const assetsDir = join(dataDir, "assets");
+    try {
+      await mkdir(assetsDir, { recursive: true, mode: 0o700 });
+    } catch {
+      throw new LibraryError("LIBRARY_IO");
     }
-  } catch {
-    throw new LibraryError("LIBRARY_IO");
-  }
 
-  // The renderer reads snake_case keys (remotion/project.mjs, package-reader.ts);
-  // the Go reference implementation uses the same shape.
-  const manifestAssets: { path: string; sha256: string; bytes: number }[] = [];
-  for (const [name, localId] of Object.entries(wanted)) {
-    const { asset } = await deps.store.pathFor(localId);
-    manifestAssets.push({
-      path: `assets/${name}`,
-      sha256: asset.sha256,
-      bytes: asset.bytes,
-    });
-  }
-  const manifest = {
-    schema: "octop-remotion-package/1",
-    template_version: "1",
-    project_id: projectId,
-    project_name: asString(body.title) || "视频",
-    script_sha256: scriptHash,
-    assets: manifestAssets,
-  };
-  try {
-    await writeFile(join(dataDir, "manifest.json"), JSON.stringify(manifest, null, 2), {
-      mode: 0o600,
-    });
-  } catch {
-    throw new LibraryError("LIBRARY_IO");
-  }
+    // Every scene asset must be mapped to a local asset id; copy the bytes in.
+    const wanted: Record<string, string> = {};
+    for (const scene of scenes) {
+      const name = asString(scene.asset);
+      if (!name) continue;
+      const localId = asString(assetMap[name]);
+      if (!localId) throw new LibraryError("LIBRARY_NOT_FOUND");
+      wanted[name] = localId;
+    }
+    await deps.store.copyInto(assetsDir, wanted);
 
-  const job: VideoJob = {
-    id,
-    projectId,
-    ownerId: owner,
-    name: manifest.project_name,
-    state: "preparing",
-    progress: null,
-    updatedAt: nowSeconds(),
-  };
-  if (targets.length > 0) {
-    job.targets = targets.map((target) => ({
-      id: target.id,
-      platform: target.platform,
-      filename: target.filename,
-      width: target.width,
-      height: target.height,
-      fps: target.fps,
-      status: "queued",
-    }));
+    const scriptHash = createHash("sha256").update(script).digest("hex");
+    try {
+      await writeFile(join(dataDir, "script.json"), script, { mode: 0o600 });
+      if (body.audioJson !== undefined && body.audioJson !== null && body.audioJson !== "") {
+        await writeFile(join(dataDir, "audio.json"), scriptBytes(body.audioJson), { mode: 0o600 });
+      }
+    } catch {
+      throw new LibraryError("LIBRARY_IO");
+    }
+
+    // The renderer reads snake_case keys (remotion/project.mjs, package-reader.ts);
+    // the Go reference implementation uses the same shape.
+    const manifestAssets: { path: string; sha256: string; bytes: number }[] = [];
+    for (const [name, localId] of Object.entries(wanted)) {
+      const { asset } = await deps.store.pathFor(localId);
+      manifestAssets.push({
+        path: `assets/${name}`,
+        sha256: asset.sha256,
+        bytes: asset.bytes,
+      });
+    }
+    const manifest = {
+      schema: "octop-remotion-package/1",
+      template_version: "1",
+      project_id: projectId,
+      project_name: asString(body.title) || "视频",
+      script_sha256: scriptHash,
+      assets: manifestAssets,
+    };
+    try {
+      await writeFile(join(dataDir, "manifest.json"), JSON.stringify(manifest, null, 2), {
+        mode: 0o600,
+      });
+    } catch {
+      throw new LibraryError("LIBRARY_IO");
+    }
+
+    const job: VideoJob = {
+      id,
+      projectId,
+      ownerId: owner,
+      name: manifest.project_name,
+      state: "preparing",
+      progress: null,
+      updatedAt: nowSeconds(),
+    };
+    if (targets.length > 0) {
+      job.targets = targets.map((target) => ({
+        id: target.id,
+        platform: target.platform,
+        filename: target.filename,
+        width: target.width,
+        height: target.height,
+        fps: target.fps,
+        status: "queued",
+      }));
+    }
+    const record: VideoJobRecord = {
+      job,
+      dataDir,
+      output: "",
+      capability: "",
+      scriptHash,
+      targets: targets.length > 0 ? targets : undefined,
+    };
+    await persist(deps.store, record);
+    registry.set(id, record);
+    void runWorker(deps, record, jobDir);
+  } catch (error) {
+    // Preparation failed before the worker took over — give the slot back so
+    // the other bridge is not blocked by a render that never started.
+    releaseRenderSlot(reservation);
+    throw error;
   }
-  const record: VideoJobRecord = {
-    job,
-    dataDir,
-    output: "",
-    capability: "",
-    scriptHash,
-    targets: targets.length > 0 ? targets : undefined,
-  };
-  await persist(deps.store, record);
-  registry.set(id, record);
-  activeLocalJob = id;
-  void runWorker(deps, record, jobDir);
 
   return { jobId: id, state: "rendering" };
 }

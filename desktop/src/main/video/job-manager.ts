@@ -23,6 +23,12 @@ import AdmZip from "adm-zip";
 
 import { signalTree } from "../supervisor/process-tree";
 import { extractVideoPackage } from "./package-reader";
+import {
+  acquireRenderSlot,
+  releaseRenderSlot,
+  renderSlot,
+  type RenderReservation,
+} from "./render-slot";
 import { draftScriptHash, semanticScriptHash } from "./script-hash";
 import {
   VideoJobError,
@@ -186,8 +192,6 @@ export class VideoJobManager {
   private readonly store: VideoJobStore;
   private readonly jobs = new Map<string, VideoJobRecord>();
   private readonly loaded = new Set<string>();
-  /** The job currently rendering, if any. */
-  private active = "";
   private worker: ChildProcess | null = null;
   private workerJob = "";
   private workerCancel: (() => void) | null = null;
@@ -351,8 +355,13 @@ export class VideoJobManager {
     const scriptHash = await this.confirmedScriptHash(token, projectId);
     await this.load(ownerId);
 
-    if (this.active) {
-      const active = this.jobs.get(this.active);
+    // One render at a time, across both bridges. The Go shell shared a
+    // single `active` field between the video manager and the material
+    // library (desktop/src/library_render.go:71-75); the Electron port keeps
+    // that invariant through the shared slot.
+    const slot = renderSlot();
+    if (slot) {
+      const active = slot.source === "video" ? this.jobs.get(slot.jobId) : undefined;
       if (
         active &&
         active.job.ownerId === ownerId &&
@@ -408,8 +417,20 @@ export class VideoJobManager {
       targets: targets.length > 0 ? targets : undefined,
     };
     this.jobs.set(id, record);
-    this.active = id;
-    await this.store.persist(record);
+    // Take the shared slot. The check above already saw it free, so this
+    // cannot fail; if it ever does, the job must not start.
+    if (!acquireRenderSlot({ source: "video", jobId: id })) {
+      this.jobs.delete(id);
+      throw new VideoJobError("BUSY");
+    }
+    try {
+      await this.store.persist(record);
+    } catch (error) {
+      // The job never reached disk, so nothing will ever release the slot.
+      releaseRenderSlot({ source: "video", jobId: id });
+      this.jobs.delete(id);
+      throw error;
+    }
     void this.run(record, token);
     return this.snapshot(record);
   }
@@ -494,7 +515,7 @@ export class VideoJobManager {
     } catch (error) {
       await this.fail(record, error);
     } finally {
-      if (this.active === record.job.id) this.active = "";
+      releaseRenderSlot({ source: "video", jobId: record.job.id });
     }
   }
 
@@ -522,9 +543,14 @@ export class VideoJobManager {
 
     const outDir = join(this.store.jobDir(record.job.ownerId, record.job.id), "out");
     await mkdir(outDir, { recursive: true, mode: 0o700 });
-    const output = join(outDir, "final.mp4");
+    // The worker treats `--out` as the *directory* it writes targets into when
+    // `--targets` is present, and as the single output file otherwise. Passing
+    // the file in batch mode makes the worker write to `<final.mp4>/<name>`,
+    // which never matches the `<outDir>/<name>` the manifest expects.
+    const batch = Boolean(record.targets && record.targets.length > 0);
+    const output = batch ? outDir : join(outDir, "final.mp4");
     const args = [workerPath, "--project", record.dataDir, "--out", output];
-    if (record.targets && record.targets.length > 0) {
+    if (batch) {
       args.push("--targets", JSON.stringify(record.targets));
     }
 
@@ -732,7 +758,7 @@ export class VideoJobManager {
     record.job.progress = null;
     record.job.updatedAt = Math.floor(Date.now() / 1000);
     await this.store.persist(record);
-    if (this.active === jobId) this.active = "";
+    releaseRenderSlot({ source: "video", jobId });
     if (this.workerJob === jobId) {
       this.workerCancel?.();
       if (this.worker) signalTree(this.worker, "SIGKILL");
@@ -744,7 +770,7 @@ export class VideoJobManager {
   async retry(token: string, jobId: string): Promise<VideoJob> {
     const ownerId = await this.owner(token);
     await this.load(ownerId);
-    if (this.active) throw new VideoJobError("BUSY");
+    if (renderSlot()) throw new VideoJobError("BUSY");
     const record = this.jobs.get(jobId);
     if (!record || record.job.ownerId !== ownerId) throw new VideoJobError("NOT_FOUND");
     if (record.job.state === "completed") return this.snapshot(record);
@@ -755,12 +781,21 @@ export class VideoJobManager {
     ) {
       return this.snapshot(record);
     }
+    // Take the slot before touching the record: a failed acquisition must not
+    // leave the job parked in "preparing" with nothing running.
+    if (!acquireRenderSlot({ source: "video", jobId: record.job.id })) {
+      throw new VideoJobError("BUSY");
+    }
     record.job.state = "preparing";
     record.job.errorCode = undefined;
     record.job.progress = null;
     record.job.updatedAt = Math.floor(Date.now() / 1000);
-    await this.store.persist(record);
-    this.active = record.job.id;
+    try {
+      await this.store.persist(record);
+    } catch (error) {
+      releaseRenderSlot({ source: "video", jobId: record.job.id });
+      throw error;
+    }
     void this.run(record, token);
     return this.snapshot(record);
   }
