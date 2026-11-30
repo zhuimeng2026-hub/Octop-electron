@@ -543,11 +543,15 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # archive:false accepts exactly one file, so the path must name the
+      # slim NSIS installer explicitly. The glob "Octop-desktop-slim-<plat>-<ver>.*"
+      # now matches both this .exe and the slim no-install zip (the zip has its
+      # own upload step above) and the upload fails with "Found 2 files".
       - name: Upload slim desktop package
         if: steps.runtime.outputs.url != ''
         uses: actions/upload-artifact@v7
         with:
-          path: desktop/src/bin/Octop-desktop-slim-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.*
+          path: desktop/src/bin/Octop-desktop-slim-windows-${{ matrix.arch }}-${{ env.OCTOP_VERSION }}.exe
           archive: false
           if-no-files-found: error
           retention-days: 14
