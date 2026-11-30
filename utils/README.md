@@ -50,7 +50,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 | 连远程真实后台 | 构建期把 `BACKEND_URL` 烘焙为 `https://ocbot.aixifs.com/videogen`（`-BackendUrl` 可覆盖），并校验字符串进 main bundle；S7 禁壳内本机后台 |
 | 本机视频渲染 | `octopDesktopVideo` + `octop:video-bridge:request` + runtime 分片通道全部进包 |
 | 本机素材管理 | `octopDesktopLibrary` + `octop:library-bridge:request` 进包 |
-| 微信开放平台登录 | `octopDevSso` + `octop:sso:request` + code 回调拦截 + `local-network-access` + 微信授权域白名单进包；桌面桥 code 交换，登录页只显示微信一种途径；本机已登录微信时走快速登录（免扫码） |
+| 微信开放平台登录 | `octopDevSso` + `octop:sso:request` + code 回调拦截 + `local-network-access` + 微信授权域白名单进包；桌面桥 code 交换，登录页只显示微信一种途径；本机已登录微信时走快速登录（免扫码）。SSO 全流程写入 `%USERPROFILE%\.octop\logs\desktop\desktop.log`（含授权窗创建/显示、每次导航、关闭原因），登录异常先查此日志 |
 | 不误打远程 thin 壳 | 只走 `build-exe.ps1`；后台必须 `https://`；Dashboard 首屏 + S7 红线校验 |
 
 后台地址默认值与覆盖优先级：`-BackendUrl` → 壳内 `OCTOP_DESKTOP_BACKEND_URL` → 固化默认

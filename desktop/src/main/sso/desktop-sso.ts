@@ -1,5 +1,6 @@
 import { BrowserWindow, session } from "electron";
 
+import { desktopLog } from "../log/desktop-log";
 import {
   DESKTOP_SSO_KIND,
   isCodeCompleteUrl,
@@ -32,6 +33,16 @@ const SSO_TIMEOUT_MS = 5 * 60 * 1000;
 // permissions with the app's main session.
 const SSO_SESSION_PARTITION = "octop-wechat-sso";
 
+/** Log only origin + pathname — never the `#code=` fragment or OAuth state. */
+function logUrl(label: string, url: string): void {
+  try {
+    const parsed = new URL(url);
+    desktopLog().info(`[sso] ${label} ${parsed.origin}${parsed.pathname}`);
+  } catch {
+    desktopLog().info(`[sso] ${label} <unparseable-url>`);
+  }
+}
+
 export type SsoResult = {
   code: string;
 };
@@ -62,12 +73,15 @@ function ssoSession(): ReturnType<typeof session.fromPartition> {
  * Dashboard (`cancelled`, `timeout`, `start`).
  */
 export function runDesktopSso(backendBase: string, kind: string): Promise<SsoResult> {
+  desktopLog().info(`[sso] request kind=${kind} backend=${backendBase}`);
   return new Promise<SsoResult>((resolve, reject) => {
     if (!backendBase) {
+      desktopLog().warn("[sso] rejected: empty backend base");
       reject(new SsoError("start"));
       return;
     }
     if (kind !== DESKTOP_SSO_KIND) {
+      desktopLog().warn(`[sso] rejected: unsupported kind=${kind}`);
       reject(new SsoError("start"));
       return;
     }
@@ -95,22 +109,39 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
         // No preload: the OAuth window never receives any octopDesktop bridge.
       },
     });
+    desktopLog().info(`[sso] auth window created partition=${SSO_SESSION_PARTITION}`);
+
+    // Register BEFORE loadURL: ready-to-show normally fires during the first
+    // navigation. Registering it afterwards (in loadURL().then()) misses the
+    // event and leaves the window forever hidden — the user only sees a
+    // spinning login button and eventually closes the window (=> "cancelled").
+    win.once("ready-to-show", () => {
+      if (settled || win.isDestroyed() || win.isVisible()) return;
+      desktopLog().info("[sso] auth window shown");
+      win.show();
+    });
 
     const timer = setTimeout(() => {
       finish(() => {
+        desktopLog().warn(`[sso] timeout after ${SSO_TIMEOUT_MS}ms`);
         if (!win.isDestroyed()) win.destroy();
         reject(new SsoError("timeout"));
       });
     }, SSO_TIMEOUT_MS);
 
     win.once("closed", () => {
-      finish(() => reject(new SsoError("cancelled")));
+      finish(() => {
+        desktopLog().warn("[sso] auth window closed before code capture → cancelled");
+        reject(new SsoError("cancelled"));
+      });
     });
 
     const onNavigate = (event: { preventDefault(): void }, url: string) => {
+      logUrl("navigation", url);
       const code = isCodeCompleteUrl(url, backendBase);
       if (!code) return;
       event.preventDefault();
+      desktopLog().info("[sso] oidc-complete code captured; resolving");
       finish(() => {
         if (!win.isDestroyed()) win.destroy();
         resolve({ code });
@@ -126,16 +157,25 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
     // first, then start the flow from inside that page (credentials:
     // same-origin) — a Node-side fetch would drop the Set-Cookie.
     const base = backendBase.replace(/\/+$/, "");
-    const failStart = () =>
+    const failStart = (reason: unknown = "unknown") =>
       finish(() => {
+        desktopLog().warn(`[sso] start failed at ${String(reason)}`);
         if (!win.isDestroyed()) win.destroy();
         reject(new SsoError("start"));
       });
 
+    desktopLog().info(`[sso] loading backend same-origin page ${base}/login`);
     void win.loadURL(`${base}/login`).then(
       () => {
         if (settled || win.isDestroyed()) return;
-        win.once("ready-to-show", () => win.show());
+        desktopLog().info("[sso] backend page loaded; starting oauth in-page");
+        // ready-to-show is registered at construction time above. If it ever
+        // fires late (or never), force-show here so the window cannot stay
+        // invisible behind a spinning login button.
+        if (!win.isVisible()) {
+          desktopLog().warn("[sso] ready-to-show missed; forcing window show");
+          win.show();
+        }
         // Run inside the backend origin: the state cookie lands in this
         // window's session, and the subsequent navigation carries it back.
         const startScript = `
@@ -146,18 +186,21 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ kind: ${JSON.stringify(kind)}, redirect_after: "/chat" }),
             });
-            if (!res.ok) return "";
+            if (!res.ok) return "ERROR:oauth-start-status-" + res.status;
             const data = await res.json();
-            return typeof data.authorization_url === "string" ? data.authorization_url : "";
+            if (typeof data.authorization_url !== "string") return "ERROR:no-authorization-url";
+            return data.authorization_url;
           })()
         `;
         void win.webContents.executeJavaScript(startScript, true).then(
           (authorizationUrl: unknown) => {
             if (settled || win.isDestroyed()) return;
             if (typeof authorizationUrl !== "string" || !/^https:\/\//.test(authorizationUrl)) {
-              failStart();
+              failStart(`bad authorization_url: ${String(authorizationUrl).slice(0, 120)}`);
               return;
             }
+            desktopLog().info("[sso] oauth/start returned authorization_url");
+            logUrl("navigating to IdP", authorizationUrl);
             // Navigate inside the same window; the callback redirect is
             // captured by onNavigate above (the state cookie set by the
             // same-origin fetch travels with the IdP round trip).
