@@ -268,7 +268,7 @@ jobs:
             verify_no_homebrew_dylibs "${staging}/packages" "${{ matrix.plat }}"
           fi
 
-# Wails/Go desktop packaging was retired; the Electron build below needs
+      # Wails/Go desktop packaging was retired; the Electron build below needs
       # neither the Go toolchain, the Wails CLI, nor GTK/WebKit dev packages.
       # NSIS is kept only for electron-builder's Windows NSIS target.
       #
@@ -333,9 +333,8 @@ jobs:
             Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
           }
 
-      # Wails/Go packaging steps were removed. The Electron build below stages
-      # the same portable runtime into resources/portable and produces the
-      # native installers (dmg/zip/nsis/deb/rpm) for every platform.
+      # Desktop packages use Electron. The separate portable runtime artifact
+      # below is still published for server deployments.
 
       # archive: false — upload the prebuilt zip as-is. Default archive=true would
       # wrap it again, so Actions UI / "Download artifact" becomes zip-in-zip.
@@ -347,52 +346,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Stage Electron runtime
+      - name: Stage bundled Electron Dashboard
         run: |
           set -euo pipefail
           plat="${{ matrix.plat }}"
-          zip="desktop/portable/release/Octop-portable-${plat}-${OCTOP_VERSION}.zip"
-          rm -rf desktop/src/resources/portable
-          mkdir -p desktop/src/resources/portable
-          # The shell serves packages/octop/dashboard from this tree. There is
-          # no second copy under resources/dashboard.
-          test -f "desktop/portable/release/Octop-${plat}/packages/octop/dashboard/index.html"
-          # Windows keeps one zip; NSIS extracts it with tar.exe. Packing the
-          # ~40k files into NSIS is slower. macOS (DMG) and Linux (deb/rpm)
-          # copy the tree package.sh already assembled. No zip in those apps.
-          if [[ "$plat" == windows-* ]]; then
-            cp "$zip" desktop/src/resources/portable/
-          else
-            inner="desktop/portable/release/Octop-${plat}"
-            if [[ ! -f "$inner/launch.py" ]]; then
-              echo "expanded portable tree has no launch.py under ${inner}" >&2
-              exit 1
-            fi
-            shopt -s dotglob
-            cp -a "$inner"/. desktop/src/resources/portable/
-            shopt -u dotglob
-            test -x desktop/src/resources/portable/runtime/bin/python3
-            test ! -e desktop/src/resources/portable/*.zip
-          fi
-          if [[ "$plat" == windows-* ]]; then py=python; else py=python3; fi
-          "$py" - "$zip" "$OCTOP_VERSION" <<'PY'
-          import hashlib
-          import json
-          import pathlib
-          import sys
-          import zipfile
-
-          path = pathlib.Path(sys.argv[1])
-          if not zipfile.is_zipfile(path):
-              raise SystemExit(f"not a portable zip: {path}")
-          manifest = {"version": sys.argv[2], "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
-          dest = pathlib.Path("desktop/src/resources/portable/portable-version.json")
-          dest.write_text(json.dumps(manifest) + "\n", encoding="utf-8")
-          print(f"Bundled {path.name} with SHA-256 {manifest['sha256']}")
-          PY
-          if [[ "$plat" != windows-* ]]; then
-            test -f desktop/src/resources/portable/packages/octop/dashboard/index.html
-          fi
+          source="desktop/portable/release/Octop-${plat}/packages/octop/dashboard"
+          dest="desktop/src/resources/portable"
+          test -f "${source}/index.html"
+          rm -rf "${dest}"
+          mkdir -p "${dest}/packages/octop/dashboard"
+          cp -a "${source}/." "${dest}/packages/octop/dashboard/"
+          test -f "${dest}/packages/octop/dashboard/index.html"
+          printf '{"version":"%s"}\n' "$OCTOP_VERSION" > "${dest}/portable-version.json"
 
       - uses: actions/setup-node@v5
         with:
@@ -479,17 +444,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Legacy slim zip came from the retired Wails build (desktop/src/bin/).
-      # Electron produces native installers above instead; keep this upload
-      # non-fatal so the release job is not blocked when no Wails slim zip exists.
-      - name: Upload slim desktop package (legacy Wails zip)
-        if: steps.runtime.outputs.url != ''
-        uses: actions/upload-artifact@v7
-        with:
-          path: desktop/src/bin/Octop-desktop-slim-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.*
-          archive: false
-          if-no-files-found: warn
-          retention-days: 14
+      # The retired Wails slim NSIS installer and its wildcard upload are
+      # intentionally absent. Each Electron upload names one artifact.
 
   # PR-1: split the Windows portable zip into runtime shards + manifest.
   # Artifact-only on purpose — the release job below does not depend on this
