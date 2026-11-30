@@ -4,8 +4,11 @@ import { describe, it } from "node:test";
 import {
   DESKTOP_SSO_KIND,
   isCodeCompleteUrl,
+  isWeChatLocalProbe,
   isWeChatSsoOrigin,
   shouldGrantSsoPermission,
+  standardBrowserUserAgent,
+  wechatEmbedArgs,
   SsoError,
 } from "./sso-url";
 
@@ -101,5 +104,47 @@ describe("WeChat Quick Login local-network access (Electron 45 / Chromium 142+)"
       shouldGrantSsoPermission("geolocation", "https://open.weixin.qq.com"),
       false,
     );
+  });
+});
+
+describe("WeChat Quick Login (wxLogin.js embed)", () => {
+  it("recognizes only the local WeChat client probe endpoint", () => {
+    assert.equal(isWeChatLocalProbe("https://localhost.weixin.qq.com:13014/api/check-login"), true);
+    assert.equal(isWeChatLocalProbe("http://localhost.weixin.qq.com:13014/"), false);
+    assert.equal(isWeChatLocalProbe("https://127.0.0.1:13014/"), false);
+    assert.equal(isWeChatLocalProbe("https://open.weixin.qq.com/connect/qrconnect"), false);
+  });
+
+  it("strips Electron and app markers but keeps the Chrome version", () => {
+    const electronUa =
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+      "Octop/1.5.3 Chrome/132.0.0.0 Electron/45.0.0 Safari/537.36";
+    const ua = standardBrowserUserAgent(electronUa);
+    assert.match(ua, /Chrome\/132\.0\.0\.0/);
+    assert.doesNotMatch(ua, /Electron\//);
+    assert.doesNotMatch(ua, /Octop\//);
+    assert.doesNotMatch(ua, /\s{2,}/);
+  });
+
+  it("converts the backend qrconnect URL into encoded wxLogin.js args", () => {
+    const url =
+      "https://open.weixin.qq.com/connect/qrconnect?appid=wx123&" +
+      "redirect_uri=https%3A%2F%2Focbot.aixifs.com%2Fvideogen%2Fapi%2Fauth%2Foauth%2Fcallback&" +
+      "response_type=code&scope=snsapi_login&state=abc123#wechat_redirect";
+    const args = wechatEmbedArgs(url);
+    assert.ok(args);
+    assert.equal(args.appid, "wx123");
+    assert.equal(args.scope, "snsapi_login");
+    assert.equal(args.state, "abc123");
+    assert.equal(
+      args.redirectUri,
+      "https%3A%2F%2Focbot.aixifs.com%2Fvideogen%2Fapi%2Fauth%2Foauth%2Fcallback",
+    );
+  });
+
+  it("refuses to embed a non-WeChat or incomplete authorize URL", () => {
+    assert.equal(wechatEmbedArgs("https://evil.example/connect/qrconnect?appid=x"), null);
+    assert.equal(wechatEmbedArgs("https://open.weixin.qq.com/connect/qrconnect?appid=wx1"), null);
+    assert.equal(wechatEmbedArgs("not-a-url"), null);
   });
 });

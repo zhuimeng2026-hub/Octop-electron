@@ -44,6 +44,56 @@ export function shouldGrantSsoPermission(permission: string, requestingUrl: stri
   return permission === "local-network-access" && isWeChatSsoOrigin(requestingUrl);
 }
 
+/**
+ * Quick Login probes the signed-in desktop WeChat client over HTTPS on
+ * ``localhost.weixin.qq.com:13014`` (``/api/check-login``). Chromium treats
+ * that as a local-network request, so both the permission grant and the
+ * certificate of this one host matter. Nothing else gets a certificate bypass.
+ */
+export function isWeChatLocalProbe(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === "localhost.weixin.qq.com";
+  } catch {
+    return false;
+  }
+}
+
+/** WeChat Quick Login rejects Electron's default UA; keep a plain Chrome one. */
+export function standardBrowserUserAgent(electronUa: string): string {
+  const cleaned = electronUa
+    .replace(/\s+Electron\/\S+/gi, "")
+    // Electron inserts "<AppName>/<version>" just before "Chrome/<version>".
+    .replace(/\s+[A-Za-z][\w.-]*\/\d+(?:\.\d+)+(?=\s+Chrome\/)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return cleaned || electronUa;
+}
+
+/** Parse the backend's qrconnect URL into wxLogin.js constructor arguments. */
+export function wechatEmbedArgs(authorizationUrl: string): Record<string, string> | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(authorizationUrl);
+  } catch {
+    return null;
+  }
+  if (parsed.origin !== "https://open.weixin.qq.com" || parsed.pathname !== "/connect/qrconnect") {
+    return null;
+  }
+  const appid = parsed.searchParams.get("appid") ?? "";
+  const redirectUri = parsed.searchParams.get("redirect_uri") ?? "";
+  if (!appid || !redirectUri) return null;
+  // wxLogin.js concatenates every value verbatim into the iframe URL, so each
+  // one must be encoded exactly once (URLSearchParams.get already decoded it).
+  return {
+    appid: encodeURIComponent(appid),
+    scope: encodeURIComponent(parsed.searchParams.get("scope") || "snsapi_login"),
+    state: encodeURIComponent(parsed.searchParams.get("state") || ""),
+    redirectUri: encodeURIComponent(redirectUri),
+  };
+}
+
 /** Extract the one-time exchange code from the backend's oidc-complete redirect. */
 export function isCodeCompleteUrl(url: string, backendBase: string): string | null {
   let parsed: URL;

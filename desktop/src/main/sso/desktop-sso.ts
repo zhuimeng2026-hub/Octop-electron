@@ -4,7 +4,10 @@ import { desktopLog } from "../log/desktop-log";
 import {
   DESKTOP_SSO_KIND,
   isCodeCompleteUrl,
+  isWeChatLocalProbe,
   shouldGrantSsoPermission,
+  standardBrowserUserAgent,
+  wechatEmbedArgs,
   SsoError,
 } from "./sso-url";
 
@@ -55,14 +58,31 @@ export type SsoResult = {
  */
 function ssoSession(): ReturnType<typeof session.fromPartition> {
   const ses = session.fromPartition(SSO_SESSION_PARTITION);
-  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) =>
-    shouldGrantSsoPermission(String(permission), requestingOrigin),
-  );
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
+    const granted = shouldGrantSsoPermission(String(permission), requestingOrigin);
+    if (String(permission).includes("local-network")) {
+      desktopLog().info(`[sso] permission check ${permission} origin=${requestingOrigin} granted=${granted}`);
+    }
+    return granted;
+  });
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     // Judge by the requesting page, not the request target: a loopback fetch
     // targets 127.0.0.1 but must be granted to the WeChat page that issued it.
     const requestingPage = webContents?.getURL?.() || details.requestingUrl || "";
-    callback(shouldGrantSsoPermission(String(permission), requestingPage));
+    const granted = shouldGrantSsoPermission(String(permission), requestingPage);
+    desktopLog().info(`[sso] permission request ${permission} page=${requestingPage.slice(0, 120)} granted=${granted}`);
+    callback(granted);
+  });
+
+  // Quick Login lives or dies on this one probe. Log it so a QR-code-only page
+  // can be diagnosed from desktop.log instead of guessed at.
+  ses.webRequest.onCompleted((details) => {
+    if (!isWeChatLocalProbe(details.url)) return;
+    desktopLog().info(`[sso] wechat local probe ${details.statusCode} ${details.method} ${new URL(details.url).pathname}`);
+  });
+  ses.webRequest.onErrorOccurred((details) => {
+    if (!isWeChatLocalProbe(details.url)) return;
+    desktopLog().warn(`[sso] wechat local probe FAILED ${details.error} ${new URL(details.url).pathname}`);
   });
   return ses;
 }
@@ -111,6 +131,13 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
     });
     desktopLog().info(`[sso] auth window created partition=${SSO_SESSION_PARTITION}`);
 
+    // WeChat Quick Login refuses Electron's default UA (community-pinned
+    // issue: "非标准 User-Agent 可能导致微信客户端识别异常"). Present a plain
+    // Chrome UA while keeping the real Chromium major version.
+    const browserUa = standardBrowserUserAgent(win.webContents.getUserAgent());
+    win.webContents.setUserAgent(browserUa);
+    desktopLog().info(`[sso] user-agent ${browserUa}`);
+
     // Register BEFORE loadURL: ready-to-show normally fires during the first
     // navigation. Registering it afterwards (in loadURL().then()) misses the
     // event and leaves the window forever hidden — the user only sees a
@@ -150,6 +177,22 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
     // Code arrives on the backend's callback redirect (hash fragment).
     win.webContents.on("will-navigate", onNavigate);
     win.webContents.on("will-redirect", onNavigate);
+    // wxLogin.js renders the QR / Quick Login UI inside an iframe. A callback
+    // with self_redirect=true stays in that frame, which will-navigate does
+    // not cover; watch frame navigations as well (destroying the window stops
+    // the navigation even when the event itself is not cancellable).
+    win.webContents.on("will-frame-navigate", (details: { url?: string }) => {
+      const url = details?.url ?? "";
+      if (!url) return;
+      logUrl("frame navigation", url);
+      const code = isCodeCompleteUrl(url, backendBase);
+      if (!code) return;
+      desktopLog().info("[sso] oidc-complete code captured from frame; resolving");
+      finish(() => {
+        if (!win.isDestroyed()) win.destroy();
+        resolve({ code });
+      });
+    });
 
     // The backend sets an HttpOnly+SameSite=Lax state cookie on /oauth/start.
     // It MUST be set in the authorization window's own session, otherwise the
@@ -200,11 +243,63 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
               return;
             }
             desktopLog().info("[sso] oauth/start returned authorization_url");
-            logUrl("navigating to IdP", authorizationUrl);
-            // Navigate inside the same window; the callback redirect is
-            // captured by onNavigate above (the state cookie set by the
-            // same-origin fetch travels with the IdP round trip).
-            void win.loadURL(authorizationUrl).catch(failStart);
+            logUrl("IdP authorization url", authorizationUrl);
+            const embed = wechatEmbedArgs(authorizationUrl);
+            if (!embed) {
+              desktopLog().warn("[sso] unexpected authorize URL → direct navigation fallback");
+              void win.loadURL(authorizationUrl).catch(failStart);
+              return;
+            }
+            // WeChat Quick Login only renders in wxLogin.js's iframe mode:
+            // the widget adds `login_type=jssdk`, `fast_login=1` and
+            // `allow="local-network-access"` to the iframe. A top-level
+            // qrconnect navigation always falls back to a QR code in Electron.
+            // Keep the widget on the backend origin so Referer matches the
+            // domain registered with the Open Platform.
+            const embedScript = `
+              (function () {
+                var box = document.createElement("div");
+                box.id = "octop-wx-login";
+                box.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:#fff;display:flex;align-items:center;justify-content:center";
+                (document.body || document.documentElement).appendChild(box);
+                return new Promise(function (resolve) {
+                  var s = document.createElement("script");
+                  s.src = "https://res.wx.qq.com/connect/zh_CN/htmledition/js/wxLogin.js";
+                  s.onload = function () {
+                    try {
+                      new window.WxLogin({
+                        self_redirect: false,
+                        id: "octop-wx-login",
+                        appid: ${JSON.stringify(embed.appid)},
+                        scope: ${JSON.stringify(embed.scope)},
+                        redirect_uri: ${JSON.stringify(embed.redirectUri)},
+                        state: ${JSON.stringify(embed.state)},
+                        fast_login: 1
+                      });
+                      resolve("ok");
+                    } catch (e) { resolve("error:" + String(e)); }
+                  };
+                  s.onerror = function () { resolve("blocked"); };
+                  setTimeout(function () { resolve("timeout"); }, 8000);
+                  document.head.appendChild(s);
+                });
+              })()
+            `;
+            void win.webContents.executeJavaScript(embedScript, true).then(
+              (result: unknown) => {
+                if (settled || win.isDestroyed()) return;
+                if (result === "ok") {
+                  desktopLog().info("[sso] wxLogin.js embedded: jssdk + fast_login=1 + LNA iframe");
+                } else {
+                  desktopLog().warn(`[sso] wxLogin.js ${String(result)} → direct qrconnect fallback`);
+                  void win.loadURL(authorizationUrl).catch(failStart);
+                }
+              },
+              (err: unknown) => {
+                desktopLog().warn(`[sso] wxLogin.js injection failed: ${String(err)} → direct fallback`);
+                void win.loadURL(authorizationUrl).catch(failStart);
+              },
+            );
           },
           failStart,
         );

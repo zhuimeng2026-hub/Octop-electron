@@ -33,6 +33,14 @@ export default {
   // portable/packages/octop/dashboard. No Python runtime, no portable zip.
   // Business API/WS go to the external backend baked in at build time.
   asar: true,
+  // build-exe.ps1 points this at the project-local node_modules/electron/dist
+  // when it is complete. Reusing it avoids the electron zip download entirely:
+  // the domestic mirror can hang on that request until its 600s timeout, and
+  // an offline build should not need the network at all. Unset on CI unless
+  // the caller opts in, so the default download behaviour is unchanged.
+  ...(process.env.OCTOP_ELECTRON_DIST
+    ? { electronDist: process.env.OCTOP_ELECTRON_DIST }
+    : {}),
   // Bare "en" also keeps en-* region packs. zh_CN does not keep zh_TW.
   // zh-Hans InfoPlist.strings are written in afterPack, after this filter.
   electronLanguages: ["en", "zh_CN"],

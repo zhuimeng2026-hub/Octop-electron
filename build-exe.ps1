@@ -234,6 +234,15 @@ if ($Mirror) {
     $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
     Info "使用国内镜像下载 electron 本体"
 }
+# Setup installs the full Electron distribution into the project itself. Reuse
+# that dist instead of re-downloading the electron zip: the mirror sometimes
+# stalls on this request until a 600s timeout, and offline builds must not need
+# the network. electron-builder.config.ts reads OCTOP_ELECTRON_DIST.
+$localElectronDist = Join-Path $shellDir "node_modules\electron\dist"
+if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
+    $env:OCTOP_ELECTRON_DIST = $localElectronDist
+    Info "复用项目内 Electron dist（跳过下载）：$localElectronDist"
+}
 # The domestic mirror does not carry winCodeSign-2.6.0.7z (cdn.npmmirror.com
 # answers 404), so the builder's request hangs until the 600s timeout and the
 # build dies with a misleading "Timeout awaiting 'request'". Prefetch that

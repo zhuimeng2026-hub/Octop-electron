@@ -17,8 +17,8 @@
          - 本机视频渲染桥：octopDesktopVideo + octop:video-bridge:request + runtime 分片
          - 本机素材管理桥：octopDesktopLibrary + octop:library-bridge:request
          - 微信开放平台登录：octopDevSso + octop:sso:request + code 回调拦截（桌面桥，非弹窗）
-         - 微信快速登录：local-network-access 权限 + 微信域白名单（本机已登录微信免扫码）
-         - SSO 诊断日志：全流程写入 <OCTOP_HOME>\logs\desktop\desktop.log（授权窗、导航、关闭原因）
+         - 微信快速登录：官方 wxLogin.js 内嵌 iframe（login_type=jssdk + fast_login=1 + allow=local-network-access）、标准 Chrome UA、LNA 权限与微信域白名单；本机已登录微信免扫码
+         - SSO 诊断日志：全流程写入 <OCTOP_HOME>\logs\desktop\desktop.log（授权窗、导航、权限、本机微信探测、关闭原因）
          - S7 红线：壳内无 python.exe / launch.py / sidecar（无本机后台）
       4) 默认构建后【直接启动】：用一次性计划任务脱离会话冒烟启动（不写本机后台）。
          默认走 -Mirror 国内镜像；要关闭启动/镜像用 -NoRun / -NoMirror。
@@ -192,11 +192,15 @@ foreach ($pair in @(
     @{ f = $mainText;    k = "local-network-access"; l = "微信快速登录 LNA 权限" },
     @{ f = $mainText;    k = "open.weixin.qq.com";  l = "微信快速登录授权域白名单" },
     @{ f = $mainText;    k = "[sso] auth window created"; l = "SSO 诊断日志（写入 desktop.log）" },
-    @{ f = $mainText;    k = "ready-to-show missed"; l = "授权窗显示竞态兜底" }
+    @{ f = $mainText;    k = "ready-to-show missed"; l = "授权窗显示竞态兜底" },
+    @{ f = $mainText;    k = "wxLogin.js";           l = "快速登录内嵌组件（login_type=jssdk）" },
+    @{ f = $mainText;    k = "fast_login";           l = "快速登录显式启用参数" },
+    @{ f = $mainText;    k = "localhost.weixin.qq.com"; l = "本机微信探测端点诊断" },
+    @{ f = $mainText;    k = "will-frame-navigate";  l = "iframe 内 code 回调捕获" }
 )) {
     if ($pair.f.IndexOf($pair.k) -lt 0) { Fail "微信登录能力缺失：$($pair.l)（找不到 $($pair.k)）" }
 }
-Good "⑥ 微信开放平台登录：SSO 桌面桥 + 快速登录权限 + 诊断日志齐全"
+Good "⑥ 微信开放平台登录：SSO 桥 + 快速登录内嵌 + 权限/网络诊断齐全"
 
 # ---------------------------------------------------------------- 4. S7 红线
 Info "校验 S7 红线（壳内无本机后台）..."
