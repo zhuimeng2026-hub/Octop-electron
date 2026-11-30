@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "release_download_links.py"
@@ -23,6 +24,9 @@ def test_split_tag_accepts_with_or_without_v() -> None:
 
 
 def test_render_download_section_matches_github_asset_names() -> None:
+    # Neutralize the ambient GITHUB_REPOSITORY (Actions sets this to the fork)
+    # so the module uses the upstream default — matching what the body asserts.
+    os.environ["GITHUB_REPOSITORY"] = "TencentCloud/Octop"
     mod = _load()
     body = mod.render_download_section("0.9.31")
     base = "https://github.com/TencentCloud/Octop/releases/download/v0.9.31"

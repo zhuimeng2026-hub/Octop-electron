@@ -31,6 +31,19 @@ tasks:
     cmds:
       - task: "{{OS}}:package"
 
+  # Windows green-zip aliases: the Windows include namespace owns these tasks
+  # (desktop/src/build/windows/Taskfile.yml), but the root Taskfile is the
+  # working directory the CI checks out, so callers must reach them from here.
+  package:green:
+    summary: Alias → windows:package:green
+    cmds:
+      - task: "windows:package:green"
+
+  package:green:slim:
+    summary: Alias → windows:package:green:slim
+    cmds:
+      - task: "windows:package:green:slim"
+
   run:
     summary: Runs the built binary
     cmds:
