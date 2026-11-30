@@ -21,3 +21,31 @@
 ## 接续方式
 
 先读 `AGENTS.md` 和本方案，以本分支最新提交为准检查未提交差异和现有 CI。接手时在 PR 或本文记录已完成项、可复现的失败和下一项验证。未执行的 Windows 实机测试标为待验收。
+
+## 迁移清单
+
+| Go/Wails 基线入口 | Electron 实施入口 | 验收要点 |
+|---|---|---|
+| `main.go`、`settings*.go`、单实例与托盘代码 | `desktop/src/main/index.ts`、`main/windows/`、`main/storage/client-settings.ts` | 第二次启动唤醒已有窗口。关闭、托盘恢复、退出及后台任务清理符合现有行为。用旧配置验证服务地址和显示偏好。 |
+| `dev_sso*.go`、`dev_sso_*.js` | `main/dev-sso.ts`、`main/session/`、`main/sso-validation.test.ts` | Windows 真机验证扫码、同机快捷确认、授权取消、登录恢复和登出。按生产模式验证回调来源及参数，记录与旧包的实测差异。 |
+| `filedrop.go` 和旧桥接脚本 | `desktop/src/preload/`、Dashboard 聊天附件入口 | 分别验证聊天区拖放和文件选择。附件能预览、发送和重试，拖到窗口外或取消选择时当前草稿保持可用。 |
+| `library_bridge.go`、`library_store.go`、`library_render.go` | `main/library/`、preload、Dashboard 本机素材库与视频向导 | 用上一版本的本机数据验证素材、归档、草稿和用户隔离。验证单张识别失败可重试、同批次重复提交、登录失效后恢复。 |
+| `video*.go`、`narration_local.go`、`sapi_voice_windows.go` | `main/video/`、Remotion、本机配音实现 | 接通 Windows SAPI 本机配音。验证中文语音、缺少语音包、超时、取消及临时文件清理。用现有素材跑完分镜、配音、渲染及两种画幅导出，检查成品画面和音轨。 |
+| `bootstrap/`、`runtime_install.go`、`portable_upgrade.go` | `main/runtime/`、`main/supervisor/`、`main/update/` | 核对首次安装、升级、组件下载中断重试、校验失败、旧版本可启动性及进程退出回收。验证视频组件和 Python 运行时各自的下载、校验和复检。 |
+| `Taskfile.yml`、`build/`、`go.mod`、`go.sum` | `desktop/src/package.json`、Electron Builder 配置、`desktop/package-release.sh`、桌面 Actions | 逐项迁出仍被使用的图标、平台资源和交付脚本，再移除旧桌面入口。核对 CI 与手工包的版本、平台、架构及资源内容。 |
+
+表中的 `main/` 路径以 `desktop/src/` 为起点。共享的 Dashboard 逻辑只清理已经没有调用方的 Wails 探测。聊天附件、纯浏览器模式及现有 Electron IPC 需要独立回归。
+
+## 实施批次与交付
+
+1. **补齐功能后再删除旧入口。** 优先处理 Windows 本机配音和聊天附件拖放，按表逐项确认实际调用链。以现有 IPC 类型为依据检查请求、返回值、授权和错误传递。用旧包生成的测试数据验证读取和升级，涉及数据转换时验证中断后重启及重复执行。
+2. **统一开发与发布入口。** 按 `desktop/src/package.json` 的 Node 和 pnpm 版本要求安装锁定依赖。用 `pnpm run dev` 检查 Dashboard 页面变更后的刷新，再分别确认 main/preload 修改所需的重启行为并写入开发说明。用 `pnpm run typecheck` 和相关定向测试检查改动。
+3. **修复手工包的 Dashboard 衔接。** 对照 `.github/workflows/octop-desktop.yml`，先构建静态产物到 `src/octop/dashboard`，再随 Electron 壳进入内嵌 Dashboard 的资源目录。全功能包在源产物或目标 `index.html` 缺失时应报错退出。Windows 解压到全新目录后启动，检查实际包内页面和静态资源。远程客户端包按其配置单独验收。
+4. **清理并盘点残留。** 删除已迁移的 Go/Wails 源码、模块清单、生成绑定、旧构建目标及失效说明。用 `git ls-files '*.go' 'go.mod' 'go.sum' '**/go.mod' '**/go.sum'` 和 `git grep -in wails -- desktop dashboard .github` 检查提交树及活跃调用方。历史记录可保留，并注明适用版本。更新桌面 README、Windows 构建指南及相关验收用例，确保命令指向当前实现。
+5. **通过 CI 后交付真机验收。** 用 `.github/workflows/m1-desktop-smoke.yml` 验证桌面和 Dashboard 变更，用 `.github/workflows/octop-desktop.yml` 验证现有交付矩阵。Windows 保留两份记录，一份是全新绿色包首启，另一份是使用上一版配置、素材和草稿的升级试验。每项记录提交 SHA、平台、产物和结果。
+
+## 发布门槛与回退
+
+Windows 绿色包必须跑通微信登录、本机中文配音、首次组件安装、聊天附件和双画幅导出。发布记录还需确认目标包的 Dashboard、运行时及版本信息符合当前交付矩阵。任一必测项失败，保留上一正式包与更新入口，修复后重新出包。升级实测前复制用户数据到测试目录，并验证旧包读取副本的能力。涉及不可逆的数据迁移时，在完成兼容性验证前暂停发布。
+
+本文记录实施与验收要求。远端本次提交只交付方案。实施者应核对本地已有改动和远端最新提交，再按功能、打包、清理三个批次提交，给审核人留下每批验证结果及待实机确认项。
