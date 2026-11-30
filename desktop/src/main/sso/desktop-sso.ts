@@ -1,6 +1,11 @@
-import { BrowserWindow } from "electron";
+import { BrowserWindow, session } from "electron";
 
-import { DESKTOP_SSO_KIND, isCodeCompleteUrl, SsoError } from "./sso-url";
+import {
+  DESKTOP_SSO_KIND,
+  isCodeCompleteUrl,
+  shouldGrantSsoPermission,
+  SsoError,
+} from "./sso-url";
 
 export { DESKTOP_SSO_KIND, SsoError } from "./sso-url";
 
@@ -23,10 +28,33 @@ export { DESKTOP_SSO_KIND, SsoError } from "./sso-url";
 
 const SSO_WINDOW_TITLE = "Octop 微信登录";
 const SSO_TIMEOUT_MS = 5 * 60 * 1000;
+// In-memory partition: the authorization window never shares cookies or
+// permissions with the app's main session.
+const SSO_SESSION_PARTITION = "octop-wechat-sso";
 
 export type SsoResult = {
   code: string;
 };
+
+/**
+ * Get the isolated SSO session, granting ONLY the WeChat authorization
+ * origins access to the local network. This is what makes 微信快速登录 work:
+ * the auth page can reach the signed-in desktop WeChat client via loopback
+ * instead of falling back to a QR code. Every other permission stays denied.
+ */
+function ssoSession(): ReturnType<typeof session.fromPartition> {
+  const ses = session.fromPartition(SSO_SESSION_PARTITION);
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) =>
+    shouldGrantSsoPermission(String(permission), requestingOrigin),
+  );
+  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    // Judge by the requesting page, not the request target: a loopback fetch
+    // targets 127.0.0.1 but must be granted to the WeChat page that issued it.
+    const requestingPage = webContents?.getURL?.() || details.requestingUrl || "";
+    callback(shouldGrantSsoPermission(String(permission), requestingPage));
+  });
+  return ses;
+}
 
 /**
  * Run the authorization-code flow in an isolated window and resolve with the
@@ -63,6 +91,7 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
         contextIsolation: true,
         sandbox: true,
         webSecurity: true,
+        session: ssoSession(),
         // No preload: the OAuth window never receives any octopDesktop bridge.
       },
     });

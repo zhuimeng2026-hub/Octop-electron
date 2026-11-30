@@ -17,6 +17,7 @@
          - 本机视频渲染桥：octopDesktopVideo + octop:video-bridge:request + runtime 分片
          - 本机素材管理桥：octopDesktopLibrary + octop:library-bridge:request
          - 微信开放平台登录：octopDevSso + octop:sso:request + code 回调拦截（桌面桥，非弹窗）
+         - 微信快速登录：local-network-access 权限 + 微信域白名单（本机已登录微信免扫码）
          - S7 红线：壳内无 python.exe / launch.py / sidecar（无本机后台）
       4) 默认构建后【直接启动】：用一次性计划任务脱离会话冒烟启动（不写本机后台）。
          默认走 -Mirror 国内镜像；要关闭启动/镜像用 -NoRun / -NoMirror。
@@ -181,14 +182,18 @@ foreach ($pair in @(
 Good "⑤ 本机素材管理：素材库桥齐全"
 
 # 微信 SSO：preload 暴露 octopDevSso + 主进程 sso 通道（code 交换，不靠弹窗 postMessage）
+# 快速登录：local-network-access 权限 + 微信授权域白名单。缺 LNA 时授权页探测不到
+# 本机已登录的微信客户端，只会显示二维码（Electron 45 / Chromium 142+ 起强制）。
 foreach ($pair in @(
     @{ f = $preloadText; k = "octopDevSso";        l = "微信 SSO 渲染侧 bridge" },
     @{ f = $mainText;    k = "octop:sso:request";  l = "微信 SSO 主进程 IPC 通道" },
-    @{ f = $mainText;    k = "login/oidc/complete"; l = "SSO code 回调拦截" }
+    @{ f = $mainText;    k = "login/oidc/complete"; l = "SSO code 回调拦截" },
+    @{ f = $mainText;    k = "local-network-access"; l = "微信快速登录 LNA 权限" },
+    @{ f = $mainText;    k = "open.weixin.qq.com";  l = "微信快速登录授权域白名单" }
 )) {
     if ($pair.f.IndexOf($pair.k) -lt 0) { Fail "微信登录能力缺失：$($pair.l)（找不到 $($pair.k)）" }
 }
-Good "⑥ 微信开放平台登录：SSO 桌面桥齐全"
+Good "⑥ 微信开放平台登录：SSO 桌面桥 + 本机快速登录权限齐全"
 
 # ---------------------------------------------------------------- 4. S7 红线
 Info "校验 S7 红线（壳内无本机后台）..."
