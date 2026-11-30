@@ -10,9 +10,10 @@
 
 > 每次阶段结束更新本表 + 提交信息。下次会话先读这里，再从「当前阶段」继续。
 
-- **当前提交**：本地 main `1c2132d4`（G2 三块代码 + G2d 接线已完成），**未推主干**
+- **当前提交**：本地 main `91964239`（G2 全四块完成 + 两处遗留缺陷修复），**未推主干**
 - **当前阶段**：G2 — 素材库桥，代码与接线齐备，待推主干
 - **最后更新**：2026-11-30
+- **📋 交接文档**：[`desktop-w2-handover-2026-11-30.md`](./desktop-w2-handover-2026-11-30.md) —— 含本次会话全部待办、遗留项优先级、技术约定
 
 | 步骤 | 状态 | 证据 / 提交 |
 |---|---|---|
@@ -22,8 +23,8 @@
 | G2c 识别客户端 recognize.ts | ✅ 完成 | 提交 `7bc94331`，recognize.ts + test，7/7 用例通过，已合入 main = `1b98ce1c` |
 | G2d 接线（契约+preload+IPC+index） | ✅ 完成 | 新增 `main/library/bridge.ts` + `bridge-ipc.ts` + `bridge-ipc.test.ts`（6/6）；ipc-contract 加 `libraryRequest` 通道 + `LibraryBridge` 类型；preload 暴露 `window.octopDesktopLibrary`；main/index.ts 装配 owner 解析（/api/auth/me）+ 两个选择器 + 保存对话框 |
 | G3 thin 分片 | ⬜ 未开始 | Python 运行时 thin 分片未迁进 Electron main |
-| G4 SSO / dev 登录 | ⬜ 未开始 | 本地 dev SSO 去留未定；`OCTOP_BIND_HOST` 硬编码待改 |
-| G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音待逐项决定迁移或下线 |
+| G4 SSO / dev 登录 | ⬜ 未开始 | 本地 dev SSO 去留未定（**需产品决策**）；`OCTOP_BIND_HOST` 硬编码待改 |
+| G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音 / 单实例锁 / Dock 重开 待逐项决定迁移或下线 |
 | D1 Go 源码 89 文件 | ⬜ 阻塞于 G1–G5 | 未删 |
 | D2 Go 嵌入资源 / go.mod | ⬜ 阻塞 | 未删 |
 | D3 Wails 构建链 | ⬜ 阻塞 | 未删 |
@@ -41,13 +42,15 @@
 - 实现方按 **renderer 口径** 用 snake_case 写 manifest（`template_version` / `project_id` / `script_sha256`），
   与 `remotion/project.mjs:validatePackage` 的校验一致 —— 这是对的，任务书里的 camelCase 描述有误
 
-### 合并后修掉的四个真实缺陷
+### 合并后修掉的六个真实缺陷
+
+前四个在 `1c2132d4`（G2d 接线），后两个在 `91964239`（遗留修复）。
 
 1. **批量渲染必然失败（render.ts + G1 同源）**：worker 在 `--targets` 模式下把 `--out` 当**目录**用
    （`remotion/desktop-worker.mjs:289-293`），Go 参考实现也传目录（`desktop/src/video.go:819-822`），
-   但 Electron 的 `job-manager.ts:526` 与 `render.ts` 都传了 `final.mp4` **文件**，
+   但 Electron 的 `job-manager.ts` 与 `render.ts` 都传了 `final.mp4` **文件**，
    于是产物落成 `out/final.mp4/<filename>`，而校验期望 `out/<filename>` → 永远不匹配 → `RENDER_FAILED`。
-   render.ts 已改为批量传 `outDir`。**G1 `job-manager.ts` 同一处缺陷尚未修**（本次范围外）。
+   **render.ts 与 G1 `job-manager.ts` 现均已改为批量传 `outDir`**（G1 部分见 `91964239`）。
 2. **target 状态永不更新（render.ts）**：批量完成后只把 `status` 写进了磁盘 manifest，
    没有回写 `record.job.targets`，而 `jobStatus` 读的是后者 → 页面永远看到 `queued`。
 3. **Windows 下测试夹具无法执行（render.test.ts）**：原夹具把 `.cmd` 内容写成 `node.exe`，
@@ -57,17 +60,27 @@
    `render.ts` 的独立注册表里 → `jobStatus` 返回的 `videoUrl` 必然 404。
    新增 `render.ts` 的 `resolveStream`（按 owner 遍历 store），`main/index.ts` 的
    `/video/<jobId>/<capability>` 路由改为两处都查。
+5. **G1 批量路径同源缺陷（`91964239`）**：缺陷 1 在 `job-manager.ts` 的那一处，此前标注"本次范围外未修"。
+6. **跨链路渲染无互斥（`91964239`）**：Go 原生只有一把锁 —— `desktop/src/library_render.go:71-75`
+   直接写同一个 `a.video.active` 字段；Electron 移植时拆成了两把独立的锁
+   （G1 的 `this.active` + 素材库的 `activeLocalJob`）→ 服务端渲染与本地渲染可并发，
+   各自拉起一个 Remotion worker（每个都带一个浏览器）。
+   新增 `main/video/render-slot.ts` 进程级共享槽位，两条链路统一取用，恢复 Go 的不变量：
+   **一次只渲染一个，不排队**。G1 侧删掉了 `this.active` 字段（避免两套真相），
+   占位一律在 persist 之前抢、persist 失败即释放；素材库侧占位提前到 mkdir 之前（对齐 Go），
+   准备阶段抛错也释放。`releaseRenderSlot` 只允许持有者释放，防止被取消的旧 job 放掉新持有者的槽位。
 
 ### 已知遗留（未修）
 
-- **G1 批量渲染同样有缺陷 1**：`desktop/src/main/video/job-manager.ts:526` 批量模式仍传 `final.mp4`。
-  影响：dashboard 的「批量/多变体」视频导出在 Electron 壳里会失败。需与 render.ts 一起修。
-- **跨链路 busy 互斥未解决**：`render.ts` 自带进程级 `activeLocalJob` 锁，与 G1 `VideoJobManager.active`
-  互相独立 —— 服务端渲染与本地渲染并发时没有全局门禁。接线层暂未统一。
-- **G2 全部完成但主干尚未推送**：本地 main `1c2132d4` ahead origin/main 4 个提交
-  （2 个进度表 + 2 个 merge + 1 个 G2d 接线）。按此前约定，G2 全绿后再推主干。
+- **G2 全部完成但主干尚未推送**：本地 main `91964239` **ahead origin/main 10 个提交**。
+  按此前约定，G2 全绿后再推主干。详见 [`desktop-w2-handover-2026-11-30.md`](./desktop-w2-handover-2026-11-30.md) §3.1。
 - **`pack-green.ps1` / `build-exe.ps1` 的改动未提交**：属 Windows 免安装 exe 构建工作流，
   与 G2 无关，留在工作树待该工作流单独提交。
+- **G3 / G4 / G5 未开始**：其中 G4 的本地 dev SSO 去留、G5 的逐项能力取舍**需要产品决策**，
+  不是纯技术活，建议先对齐再动手。
+
+> 此前记录的两条遗留（G1 批量渲染路径缺陷、跨链路 busy 互斥）**已于 `91964239` 修复**，
+> 详见下文「合并后修掉的六个真实缺陷」。
 
 ### G2 并行分支协作约定（2026-11-30）
 
@@ -79,6 +92,8 @@
 - 合并：主线在 render/recognize 都完成后，按 `g2/render` → `g2/recognize` → G2d 接线 顺序合回 main；接线层依赖两者导出接口，最后做
 - 本地 worktree：`.worktrees/recognize`（分支 g2/recognize = `7bc94331`，已实现完成、按用户要求未推）、`.worktrees/render`（分支 g2/render = `9174116e`，已推、待其他机器实现），主线在 `C:/Octop-electron`
 - 注意：origin/main 仍是 `7638bc31`，G2 公共基线 `6652c61f` 尚未推 main——合并完成前不要单独推 main，避免半截状态上主干
+- ✅ **已完结**：远端 `feature/g2-render-impl`（`765cc468` + `8513af06`）已核对并合入 main（merge `5a424731`）；
+  recognize 已合入（merge `1b98ce1c`）；G2d 接线已完成（`1c2132d4`）。
 
 ---
 
