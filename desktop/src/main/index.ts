@@ -40,7 +40,7 @@ import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store
 import { validatePath } from "./external-apps/validate";
 import { readLoginShellEnv, resolveOctopHome } from "./supervisor/shell-env";
 import {
-  bundledDashboardDir,
+  resolveBundledDashboardDir,
   portableZipName,
   type BundledPortable,
   type LocalRuntime,
@@ -211,12 +211,6 @@ protocol.registerSchemesAsPrivileged([
 
 function resourcesRoot(): string {
   return app.isPackaged ? process.resourcesPath : join(__dirname, "../../resources");
-}
-
-function dashboardRoot(portableDir: string): string {
-  const override = (process.env.OCTOP_DASHBOARD_DIR ?? "").trim();
-  if (override) return override;
-  return bundledDashboardDir(portableDir);
 }
 
 /** Map to the green-pack naming used by desktop/portable (`darwin-arm64`, …). */
@@ -1450,7 +1444,14 @@ async function boot(): Promise<void> {
 
   // The Dashboard bundle ships inside the green package. It is a static
   // frontend only; nothing here starts a Python runtime.
-  const dashboardDir = bundledDashboardDir(resourcesRoot());
+  // The Dashboard bundle lives inside the portable tree
+  // (<resources>/portable/packages/octop/dashboard). The helper adds that
+  // level from the resources root; passing resourcesRoot() to
+  // bundledDashboardDir directly would look one level too high and 404.
+  const dashboardDir = resolveBundledDashboardDir(
+    resourcesRoot(),
+    process.env.OCTOP_DASHBOARD_DIR,
+  );
 
   // §7 accounts: the device credential lives in the data root, next to the
   // database it unlocks, and only the main process ever sees it.

@@ -7,6 +7,7 @@ import AdmZip from "adm-zip";
 
 import {
   bundledDashboardDir,
+  resolveBundledDashboardDir,
   portableZipName,
   classifyRuntime,
   extractPortableZip,
@@ -138,6 +139,17 @@ test("bundledDashboardDir is the copy inside the portable tree", () => {
   assert.equal(
     bundledDashboardDir(join("resources", "portable")),
     join("resources", "portable", "packages", "octop", "dashboard"),
+  );
+});
+
+test("resolveBundledDashboardDir includes the portable level from resources", () => {
+  assert.equal(
+    resolveBundledDashboardDir(join("app", "resources")),
+    join("app", "resources", "portable", "packages", "octop", "dashboard"),
+  );
+  assert.equal(
+    resolveBundledDashboardDir(join("app", "resources"), "  D:\\custom\\dashboard  "),
+    "D:\\custom\\dashboard",
   );
 });
 

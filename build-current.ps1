@@ -99,6 +99,14 @@ foreach ($t in $targets) {
     Good "产物 OK：$t ($([math]::Round($item.Length / 1MB, 1)) MB)"
 }
 
+# Dashboard 静态入口必须落在 <resources>/portable/packages/octop/dashboard；
+# 少一层 portable 时首屏文档会直接 404（S7 路径回归防护）。
+$packagedDashboardEntry = Join-Path (Split-Path -Parent $dirExe) "resources\portable\packages\octop\dashboard\index.html"
+if (-not (Test-Path -LiteralPath $packagedDashboardEntry)) {
+    Fail "Dashboard 入口缺失：$packagedDashboardEntry（首屏会 404）"
+}
+Good "Dashboard 入口已进包：$packagedDashboardEntry"
+
 # 关键字符串：runtime 分片模块 / IPC 通道 / bridge 必须进包
 Info "校验 runtime 分片模块与 IPC 通道进包..."
 foreach ($pair in @(
