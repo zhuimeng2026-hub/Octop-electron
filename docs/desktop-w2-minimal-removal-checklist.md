@@ -120,6 +120,28 @@ renderer 只有 error.html/splash.html 属正常——主界面走远程 Dashboa
 不再读 Wails 的 `OCTOP_DESKTOP_DEV` / `OCTOP_DESKTOP_AUTH_URL`；本地 HMR 用
 `OCTOP_DASHBOARD_DEV=1` + `OCTOP_DASHBOARD_SOURCE`（见 `dev-hot.ps1`）。
 
+### S7 合并后 runtime 补齐（2026-11-30）
+
+远端 S7 主提交 `df8c78f6` 在 `main/index.ts` 新增了对 `./runtime/{types,download,manager}`
+与 `IPC_CHANNELS.runtimeRequest` 的引用，但这三模块从未在任何提交/分支存在（G3 并行会话
+工作未纳入），导致合并后 `pnpm build` / `typecheck` 全部失败。本次补齐：
+
+| 文件 | 内容 |
+|---|---|
+| `desktop/src/main/runtime/types.ts`（新增） | `RuntimeErrorCode` / `RuntimeInstallError` / `RuntimePart` / `RuntimeManifest` / `RuntimeSnapshot` / `RuntimePlatform` |
+| `desktop/src/main/runtime/download.ts`（新增） | `runtimeReady` 同步就绪判定（读 state.json，坏文件不抛错）+ 路径 helper |
+| `desktop/src/main/runtime/manager.ts`（新增） | `RuntimeManager`（复用 `video/download.ts` 的分片下载/校验/解压）+ `get/setRuntimeManager` 单例 + `runtimePlatform`；懒加载默认实例消费烘焙的 `RUNTIME_MANIFEST_URL` |
+| `desktop/src/main/runtime/manager.test.ts`（新增） | 6 个单测：平台 token、ready 三态+坏文件、错误码 |
+| `desktop/src/shared/ipc-contract.ts` | 加 `runtimeRequest: "octop:runtime:request"` |
+| `desktop/src/preload/index.ts` | 暴露 `window.octopDesktopRuntime`（version + request），对齐 dashboard `vite-env.d.ts` 既有声明 |
+
+**边界**：S7 禁的是本机后台；本模块只装渲染 worker 的可选依赖 / SDK 分片，不启动 Python。
+bridge 对渲染进程只暴露 `{version, ready, parts}`，manifest URL/sha256/路径全留在主进程。
+
+**验证**：`pnpm typecheck` 0 错；`pnpm build` 成功且 `octop:runtime:request` /
+`octopDesktopRuntime` 进入 main/preload 产物；runtime 单测 6/6、video downloader 7/7、
+dashboard `request.runtimeParts` 3/3 通过。全量测试交 CI。
+
 ---
 
 ## 0. 先看闸门： deletes 前必须确认

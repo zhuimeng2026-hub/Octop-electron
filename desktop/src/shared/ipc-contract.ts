@@ -238,6 +238,8 @@ export const IPC_CHANNELS = {
   sessionRevoke: "octop:session:revoke",
   videoBridgeInfo: "octop:video-bridge:info",
   videoRequest: "octop:video-bridge:request",
+  /** Optional Python runtime shards (S7 render worker deps; no local backend). */
+  runtimeRequest: "octop:runtime:request",
   /** Local-first product library (material bytes never leave the machine). */
   libraryRequest: "octop:library-bridge:request",
   /** Configured external applications (CLI / MCP). */

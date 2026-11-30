@@ -190,6 +190,17 @@ const videoBridge = {
 } as const;
 contextBridge.exposeInMainWorld("octopDesktopVideo", videoBridge);
 
+// The Dashboard asks the shell to install an optional Python runtime shard when
+// the server answers FEATURE_DEPS_MISSING (S7: render-worker deps only, never a
+// local backend). Shape matches dashboard/src/vite-env.d.ts: version + request.
+const runtimeBridge = {
+  version: 1,
+  request<T = unknown>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return ipcRenderer.invoke(IPC_CHANNELS.runtimeRequest, action, payload);
+  },
+} as const;
+contextBridge.exposeInMainWorld("octopDesktopRuntime", runtimeBridge);
+
 // The product-library page calls this bridge directly. The material bytes and
 // their classification live on this machine; the page only ever passes its
 // bearer token so the shell can resolve the owner.
