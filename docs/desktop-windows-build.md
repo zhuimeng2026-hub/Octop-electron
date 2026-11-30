@@ -674,15 +674,27 @@ grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
 > 是按需下载的**本机执行器**，进程形态是 `node.exe`，**允许且必须保留**（见 S4/S6）。
 > 判据是「是否提供 `/api/*`、WebSocket、认证与业务数据」——**是后台则必须外部，是渲染则仍在本机**。
 
-**打包注意事项（S7 收口后的遗留）**：壳已不再启动本机后台，但**绿色包仍携带便携 Python
-runtime**（`runtime/python.exe` + `packages/octop` + `launch.py`）。这部分现在是**纯冗余**，
-可从绿色包中剥离，产物体积会显著下降。剥离前注意：
+**打包注意事项（2026-11-30 已剥离 Python runtime）**：桌面壳产物**不再携带**便携 Python
+runtime，`resources/portable` 下只有内嵌 Dashboard 静态前端。具体改动：
 
-- `build-exe.ps1` 的前置检查目前**要求** `runtime\python.exe` 与 `launch.py` 存在
-  （`$greenRoot` 下），剥离时需同步调整这些检查；
-- 绿色包内还带 `packages/octop/dashboard/`（前端静态资源）——**这个必须保留**，内嵌页面靠它；
-- `pack-green.ps1` 的产物校验 `$keys` 同样包含 runtime/launch.py，需一并调整；
-- 剥离只影响**包体**，不影响 §7.4 的判定命令。
+| 位置 | 剥离前 | 剥离后 |
+|---|---|---|
+| `build-exe.ps1` | 校验 `runtime\python.exe` / `launch.py`，把整个绿色目录压成 `Octop-portable-*.zip` 放进 `resources/portable` | 只把 `src/octop/dashboard` 同步到 `resources/portable/packages/octop/dashboard`；构建前清除旧 zip / `portable-version.json` / `resources/sidecar`；断言产物无 `python.exe` / `launch.py` / `start.*` |
+| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；注释改为纯客户端口径 |
+| `installer.nsh` | `customInstall` 用 tar.exe 把 zip 解压到 `resources\sidecar` 并 `compileall` | `customInstall` 只保留静默快捷方式；卸载时兼容清理旧版 sidecar 残留 |
+| `pack-green.ps1` | 桌面壳打包链路的一部分 | **不再调用**；它产出的绿色服务端包仍含 runtime（属服务端部署范畴，合法） |
+
+**为什么这样做**：S7 收口后壳读 `<resources>/portable/packages/octop/dashboard`（展开目录），
+而旧打包链只往该目录放 zip、靠 NSIS 解压到 `resources/sidecar`——路径已错位。剥离顺带
+消除了这个错位：dashboard 直接以展开目录进包，壳无需任何解压即可读到。
+
+**实测验证**（`build-exe.ps1 -DirOnly`）：`win-unpacked/resources/portable` 下仅
+`packages/octop/dashboard`（50.1 MB 静态资源），全产物无 `python.exe` / `launch.py` /
+`sidecar`，`BACKEND_URL` 已固化进 `app.asar`。
+
+> 绿色**服务端**部署包（`pack-green.ps1` → `Octop-portable-*.zip`）仍含 runtime，
+> 因为 `start.bat` 要起本机后台对外提供服务——这是 S7 允许的**服务端部署**，与桌面壳无关。
+> 不要把这两种「绿色包」混为一谈。
 
 > **本节不阻塞 S7 成立**：S7 的判定是「壳运行期间不出现本机后台进程」，
 > 冗余文件在包里但不被启动，不违反 S7；但违反 §5 的「绿色版更小」目标，属后续优化项。

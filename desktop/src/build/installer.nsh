@@ -36,7 +36,6 @@ octop_files_done:
     ; installSection sets this to none, which drops DetailPrint entirely.
     ; textonly only updates the status line above the progress bar, so the
     ; details list stays empty. both fills that list and the status line.
-    ; CopyFiles /SILENT and a quiet tar keep the runtime's files out of it.
     SetDetailsPrint both
   ${EndIf}
 !macroend
@@ -156,123 +155,26 @@ octop_run_log_done:
   Pop $0
 !macroend
 
-; Expand the green portable zip while the NSIS wizard still has a progress bar.
-; The zip stays in $INSTDIR\resources\portable (installer-owned). The tree is
-; written to $INSTDIR\resources\sidecar so uninstall can delete it. tar.exe
-; (Windows 10+) writes the ~40k files; packing each one as an NSIS payload is slower.
-;
-; A 32-bit installer on 64-bit Windows is redirected out of System32, so try
-; Sysnative first. A 64-bit installer has no Sysnative and uses System32.
-
+; S7: the shell hosts no backend. There is no portable zip and no Python
+; runtime to expand — the Dashboard is already on disk under
+; resources\portable\packages\octop\dashboard, packed directly by electron-builder.
+; Keep only the silent-install desktop shortcut and the status line.
 !macro customInstall
   Push $0
-  Push $1
-  Push $2
-  Push $3
-  Push $4
-  Push $5
   !insertmacro octopDetailsOn
   Call octopAppFilesCopied
-  IntCmp $LANGUAGE 2052 octop_rt_log_zh octop_rt_log_en octop_rt_log_en
-octop_rt_log_zh:
-  DetailPrint "正在展开 Python 运行时…"
-  Goto octop_rt_log_done
-octop_rt_log_en:
-  DetailPrint "Extracting the Python runtime…"
-octop_rt_log_done:
-  StrCpy $0 "$INSTDIR\resources\portable"
-  IfFileExists "$0\portable-version.json" octop_rt_find octop_rt_fail
-octop_rt_find:
-  ClearErrors
-  FindFirst $1 $2 "$0\Octop-portable-*.zip"
-  IfErrors octop_rt_fail
-  StrCpy $3 "$INSTDIR\resources\sidecar"
-  RMDir /r "$3"
-  CreateDirectory "$3"
-  StrCpy $4 "$WINDIR\Sysnative\tar.exe"
-  IfFileExists "$4" octop_rt_extract 0
-  StrCpy $4 "$WINDIR\System32\tar.exe"
-  IfFileExists "$4" octop_rt_extract octop_rt_close_fail
-octop_rt_extract:
-  IntCmp $LANGUAGE 2052 octop_rt_tar_zh octop_rt_tar_en octop_rt_tar_en
-octop_rt_tar_zh:
-  DetailPrint "正在将 $2 写入 resources\sidecar…"
-  Goto octop_rt_tar_run
-octop_rt_tar_en:
-  DetailPrint "Writing $2 to resources\sidecar…"
-octop_rt_tar_run:
-  nsExec::ExecToLog '"$4" -xf "$0\$2" -C "$3" --strip-components=1'
-  Pop $5
-  FindClose $1
-  StrCmp "$5" "0" octop_rt_check octop_rt_fail_closed
-octop_rt_check:
-  IfFileExists "$3\launch.py" 0 octop_rt_fail_closed
-  IfFileExists "$3\runtime\python.exe" octop_rt_ok octop_rt_fail_closed
-octop_rt_close_fail:
-  FindClose $1
-  Goto octop_rt_fail_closed
-octop_rt_ok:
-  ; Same directory the desktop shell passes as PYTHONPYCACHEPREFIX. Compile
-  ; here so the first launch does not write bytecode. A failure only skips
-  ; the warmup; the extracted tree is already usable.
-  ReadEnvStr $5 OCTOP_HOME
-  StrCmp $5 "" 0 octop_pyc_home
-  StrCpy $5 "$PROFILE\.octop"
-octop_pyc_home:
-  CreateDirectory "$5\pyc"
-  System::Call 'Kernel32::SetEnvironmentVariable(t "PYTHONPYCACHEPREFIX", t "$5\pyc")'
-  StrCpy $4 "$3\runtime\python.exe"
-  IntCmp $LANGUAGE 2052 octop_pyc_zh octop_pyc_en octop_pyc_en
-octop_pyc_zh:
-  DetailPrint "正在编译 Python 字节码到 $5\pyc…"
-  Goto octop_pyc_run
-octop_pyc_en:
-  DetailPrint "Compiling Python bytecode into $5\pyc…"
-octop_pyc_run:
-  nsExec::ExecToLog '"$4" -m compileall -q -j0 "$3\packages"'
-  Pop $4
-  System::Call 'Kernel32::SetEnvironmentVariable(t "PYTHONPYCACHEPREFIX", p 0)'
-  StrCmp $4 "0" octop_pyc_ready octop_pyc_warn
-octop_pyc_warn:
-  IntCmp $LANGUAGE 2052 octop_pyc_warn_zh octop_pyc_warn_en octop_pyc_warn_en
-octop_pyc_warn_zh:
-  DetailPrint "字节码编译未完成（$4）。首次启动会再编译。"
-  Goto octop_pyc_ready
-octop_pyc_warn_en:
-  DetailPrint "Bytecode compile did not finish ($4). The first launch will compile it."
-octop_pyc_ready:
-  IntCmp $LANGUAGE 2052 octop_rt_ok_zh octop_rt_ok_en octop_rt_ok_en
-octop_rt_ok_zh:
-  DetailPrint "Python 运行时已就绪。"
-  Goto octop_rt_ok_done
-octop_rt_ok_en:
-  DetailPrint "Python runtime is ready."
-octop_rt_ok_done:
-  Pop $5
-  Pop $4
-  Pop $3
-  Pop $2
-  Pop $1
-  Pop $0
   ${If} ${Silent}
   ${AndIfNot} ${isNoDesktopShortcut}
   ${AndIf} $keepShortcuts == "false"
     !insertmacro octopWriteDesktopLink
   ${EndIf}
-  Goto octop_rt_end
-octop_rt_fail:
-octop_rt_fail_closed:
-  MessageBox MB_ICONSTOP "未能展开 Python 运行时（resources\sidecar）。$\r$\n安装已中止。"
-  Pop $5
-  Pop $4
-  Pop $3
-  Pop $2
-  Pop $1
   Pop $0
-  Abort
-octop_rt_end:
 !macroend
 
+; Remove the old shortcut (if any). S7: there is no sidecar runtime and no
+; Python bytecode cache to clean up anymore — the shell never spawned a backend.
+; Older installs may still carry resources\sidecar from the pre-S7 build: drop it
+; so the disk is reclaimed, but never abort on its absence.
 !macro customUnInstall
   IfFileExists "$newDesktopLink" 0 octop_un_old_link
     WinShell::UninstShortcut "$newDesktopLink"
@@ -282,23 +184,6 @@ octop_un_old_link:
     WinShell::UninstShortcut "$oldDesktopLink"
     Delete "$oldDesktopLink"
 octop_un_sidecar:
+  ; Legacy cleanup only — harmless when the key does not exist.
   RMDir /r "$INSTDIR\resources\sidecar"
-  ; pyc is a cache inside the user-data directory. Drop only that directory;
-  ; the next install runs compileall again. Database, workspace, and config stay.
-  Push $0
-  ReadEnvStr $0 OCTOP_HOME
-  StrCmp $0 "" 0 octop_un_pyc_dir
-  StrCpy $0 "$PROFILE\.octop"
-octop_un_pyc_dir:
-  StrCmp $0 "" octop_un_pyc_done
-  IntCmp $LANGUAGE 2052 octop_un_pyc_zh octop_un_pyc_en octop_un_pyc_en
-octop_un_pyc_zh:
-  DetailPrint "正在删除字节码缓存 $0\pyc…"
-  Goto octop_un_pyc_rm
-octop_un_pyc_en:
-  DetailPrint "Removing bytecode cache $0\pyc…"
-octop_un_pyc_rm:
-  RMDir /r "$0\pyc"
-octop_un_pyc_done:
-  Pop $0
 !macroend

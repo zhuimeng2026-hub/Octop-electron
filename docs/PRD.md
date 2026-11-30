@@ -355,7 +355,7 @@
 | S4 依赖登录后按需探测/安装 | 已实现·已验证 | 桥接动作 `environment_check` / `environment_install` 见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md) |
 | S5 绿色版免安装 | 已实现·已验证 | 绿色版产物 = `desktop/portable/release/Octop-portable-<platform>-<version>.zip`（`desktop/package-release.sh`）；NSIS 安装器不是默认交付物 |
 | S6 双击即跑只要求界面可开 + 登录可用 | 已实现·已验证 | 渲染引擎剥离出包，缺失时「视频环境」页按需从 manifest 安装（见 [桌面引导安装器设计](./desktop-bootstrap-installer.md)） |
-| S7 一律外部后台、禁用本机后台 | **已实现·已验证**（2026-11-30 收口） | 壳内已无本机后台启动点：`main/index.ts` 删除 `startBackend()`/`SidecarSupervisor` 与 portable 解包起后台的整段流程，未配置外部后台地址时**报错退出**；`protocol/stream-proxy.ts` 的 `toBackendUrl()` 改为转发到外部后台（无配置则 fail-closed 503）；`protocol/ws-relay.ts` 改为转发到外部后台的 WS 上游（支持 TLS）；调试入口 `run-dev.sh` / `package-dev.sh` / `start-local.ps1 -Mode electron` 均改为指向外部后台。验证：desktop typecheck 0 错；282 测试 0 失败；壳产物中无 `starting sidecar` 与 `launch.py` 启动逻辑，`BACKEND_URL` 已固化。**待办**：绿色包仍携带便携 Python runtime（打包剥离见 §4.1.1 待办） |
+| S7 一律外部后台、禁用本机后台 | **已实现·已验证**（2026-11-30 收口） | 壳内已无本机后台启动点：`main/index.ts` 删除 `startBackend()`/`SidecarSupervisor` 与 portable 解包起后台的整段流程，未配置外部后台地址时**报错退出**；`protocol/stream-proxy.ts` 的 `toBackendUrl()` 改为转发到外部后台（无配置则 fail-closed 503）；`protocol/ws-relay.ts` 改为转发到外部后台的 WS 上游（支持 TLS）；调试入口 `run-dev.sh` / `package-dev.sh` / `start-local.ps1 -Mode electron` 均改为指向外部后台。打包侧 `build-exe.ps1` 已剥离绿色包 Python runtime（详见 §4.1.1）。验证：desktop typecheck 0 错；282 测试 0 失败；`win-unpacked` 产物中无 `python.exe` / `launch.py` / `sidecar`，`resources/portable` 仅含静态前端，`BACKEND_URL` 已固化 |
 
 > 状态词表见 [docs/README.md §文档维护规范](./README.md) 第 7 条；本表是 §4.1 七条红线在
 > `AGENTS.md` §12.2 DoR 下的「实现状态」落点。
@@ -483,9 +483,15 @@ grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
 > 最后一处结构性依赖，现已改为外部后台。内嵌页面与远程页面**共用同一个外部后台**，
 > 壳只负责转发与本地原生能力。
 
-**后续待办（不影响 S7 成立）**：绿色包目前仍携带便携 Python runtime（`runtime/python.exe` +
-`packages/octop` + `launch.py`）。壳已不再启动它，剥离属于**打包流程**工作，
-见 [桌面 Windows 构建 §7.4](./desktop-windows-build.md#74-桌面壳起了本机后台违反-s7) 的打包注意事项。
+**绿色包 Python runtime 剥离（2026-11-30 已完成）**：桌面壳产物已不再携带便携 Python runtime。
+`build-exe.ps1` 改为只把 `src/octop/dashboard` 静态前端同步到 `resources/portable/packages/octop/dashboard`，
+构建前清除旧的 `Octop-portable-*.zip`、`portable-version.json` 与 `resources/sidecar`；
+`pack-green.ps1` 不再被调用（它产出的绿色服务端包仍含 runtime，属**服务端部署**范畴，合法）。
+`electron-builder.config.ts` 的 `extraResources` 只带内嵌 Dashboard；`installer.nsh` 的
+`customInstall` 不再用 tar.exe 解压 zip 到 sidecar，仅保留快捷方式逻辑（卸载时兼容清理旧版 sidecar）。
+实测 `win-unpacked` 产物中无 `python.exe` / `launch.py` / `sidecar`，`resources/portable` 下仅
+`packages/octop/dashboard`（50.1 MB 静态资源）。打包细节见
+[桌面 Windows 构建 §7.4](./desktop-windows-build.md#74-桌面壳起了本机后台违反-s7)。
 
 
 ### 4.2 桌面端开发模式（Developer Mode）

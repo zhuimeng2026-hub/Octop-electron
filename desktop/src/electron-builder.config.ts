@@ -28,8 +28,10 @@ export default {
   artifactName,
   appId: "com.tencent.octop",
   productName,
-  // extraResources places the portable tree outside asar. The shell reads
-  // Dashboard from portable/packages/octop/dashboard, so it is not copied again.
+  // extraResources places the Dashboard tree outside asar. S7: the shell is a
+  // pure client — this tree holds ONLY static frontend files under
+  // portable/packages/octop/dashboard. No Python runtime, no portable zip.
+  // Business API/WS go to the external backend baked in at build time.
   asar: true,
   // Bare "en" also keeps en-* region packs. zh_CN does not keep zh_TW.
   // zh-Hans InfoPlist.strings are written in afterPack, after this filter.
@@ -89,8 +91,9 @@ export default {
     // The finish page creates the desktop shortcut after the user confirms.
     // Silent installs still create it unless --no-desktop-shortcut is passed.
     createDesktopShortcut: false,
-    // Expands resources/portable/Octop-portable-*.zip into resources/sidecar
-    // with tar.exe. The 40k-file tree is not packed as individual NSIS files.
+    // Desktop shortcuts / finish page / "app still running" guard only.
+    // S7 removed the old customInstall step that expanded a Python-runtime zip
+    // into resources/sidecar — the shell no longer hosts a backend.
     include: "build/installer.nsh",
   },
   linux: {
