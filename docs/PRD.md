@@ -41,6 +41,7 @@
 | 2026-11-23 | 桌面端开发模式（外壳直连远程后台 + 本地前端热更新） | §4.2 |
 | 2026-11-24 | 桌面端本机素材库与本机视频向导落地；明确开发反馈优先级（先接通远程 API） | §3.7 / §4.2 |
 | 2026-11-30 | 新增 §4.1 S7「一律使用外部后台、禁用本机后台」红线与 §3.2.1 桌面端视频制作能力范围 | §4.1 / §4.1.1 / §3.2.1 |
+| 2026-11-30 | 补回 §4.3 微信登录调试开关（D7）——上游有完整原文但二开线迁移时未随迁，导致文档与 DSK-003~006 引用断链 | §4.3 |
 
 ---
 
@@ -506,6 +507,84 @@ React 小组件热更新。扫码微信 → 远程回调 → 桌面会话恢复 
 **验收记录（2026-11-24）**：
 - 本机 Vite 返回 `/videogen/` 与 `/videogen/@vite/client` HTTP 200；Vite 代理远端 `/videogen/api/health` 返回 JSON 200；React 探针实测 91ms 且保持交互状态；
 - 待真人复验：隔离测试账号完成微信扫码、远程回调、桌面会话恢复，并调用授权只读业务 API；本轮文档修订不执行扫码，也不使用真实用户数据。待办登记见 [`docs/todo.md` T-002](./todo.md)。
+
+### 4.3 微信登录调试开关（D7）
+
+> **本节为 2026-11-30 补回**。该节此前在上游 `C:\Octop\docs\PRD.md` 有完整原文，但本仓库
+> （二开线）迁移时**未随迁**，导致 [`develop-desktop-debug-env.md`](./develop-desktop-debug-env.md)
+> 与 [评测用例 DSK-003～DSK-006](./eval/examples/desktop-login-debug.yaml) 的 `requirement`
+> 引用全部断链（锚点 `PRD.md#43-微信登录调试开关d7` 目标不存在）。本节按**本仓库代码事实**
+> 补写，行为与上游一致，实现位置见文末「实现落点」。
+
+**目标**：开发者反复启动桌面或刷新本地界面时，可以直接进入应用，使用普通测试账号和真实业务 API
+验证功能，节省逐次微信扫码的时间。
+
+**实现状态**：已实现（开发分支）。完整发布验收以
+[DSK-003～DSK-006](./eval/examples/desktop-login-debug.yaml) 为准。
+
+- **启用**：Windows PowerShell 与 Bash 桌面开发启动脚本使用**同一个**本地开关
+  `OCTOP_DEV_SKIP_WECHAT_LOGIN`。只有值为 `1` **且**走本地 Vite 开发服务时才能启用，**默认关闭**。
+  开发者必须显式指定本机回环地址的测试后端；该实例必须使用独立的 `OCTOP_HOME`、测试账号和测试数据；
+  调试 API 与 WebSocket 都指向同一测试实例。**直接打开远程界面的模式及非回环目标必须拒绝启用。**
+- **自动登录**：Vite 调试服务必须绑定回环地址，并使用与正常开发不同的**固定端口**（`127.0.0.1:5174`），
+  以隔离浏览器会话。前端启动时通过**仅在该 Vite 开发服务注册**的同源接口（`/__octop_dev_login`）获取会话。
+  该接口使用测试实例上的**普通非管理员账号**走现有 `POST /api/auth/login`；**仅在服务器成功签发 JWT 后**，
+  前端才保存**仅当前窗口有效**的会话，并用现有鉴权守卫确认 `/api/auth/me` 后进入原请求页面。
+  调试账号凭据**仅从 Vite 进程环境读取**。调试入口必须**拒绝跨来源请求**，登录响应**禁止缓存**。
+  凭据不得进入浏览器、提交、构建产物或日志。
+- **失败处理**：实例未就绪、缺少凭据、普通登录失败或返回 MFA 等额外验证要求时，
+  必须**停止自动登录**、保留鉴权并给出可见错误：界面显示
+  「调试账号登录失败，请检查本机测试服务和账号配置」/
+  "Debug sign-in failed. Check the local test server and account configuration."。
+  调试启动与失败均**不得自动回落到开发脚本的默认远程目标**。
+- **关闭与发布**：测试通过后必须清除开关或设为 `0`，退出调试窗口并重启常规开发模式；
+  未登录时须恢复微信开放平台登录，且常规模式**不得复用调试会话**。
+  **生产构建、预览与正式桌面包必须排除调试登录入口**，传入同名环境变量**也不能**开启。
+  D7 的通过记录仅用于开发调试验收，真实登录仍按 S2 与 [T-002](./todo.md) 核验。
+
+**本地操作**：先在独立 `OCTOP_HOME` 初始化测试实例，用 `octop user create` 创建**普通账号**，
+在回环地址启动服务。启动终端配置 `OCTOP_DEV_SKIP_WECHAT_LOGIN=1`、`OCTOP_DEV_LOGIN_USERNAME`、
+`OCTOP_DEV_LOGIN_PASSWORD`（密码只经本机进程环境提供）。
+Windows 跑 `desktop/package-dev-remote.ps1 -Remote http://127.0.0.1:8088`；
+Bash 设 `OCTOP_DEV_REMOTE_URL=http://127.0.0.1:8088` 后跑 `desktop/package-dev-remote.sh`。
+调试 Vite 固定 `127.0.0.1:5174`。完整步骤见
+[桌面调试环境](./develop-desktop-debug-env.md)。
+
+> **与 S7 的关系**：调试登录的**测试后端由开发者手工在另一个终端启动**，桌面壳只把它当作一个
+> API 地址使用，壳自身不 spawn、不托管该进程——符合 [§4.1 S7](./PRD.md#41-桌面壳启动登录形态与功能的硬约束红线)
+> 「禁用本机后台」的定义（判据是**谁启动**后台，不是后台在哪台机器）。
+
+**交付范围**：桌面开发启动脚本与 Dashboard 的 Vite 开发入口。生产 SSO、API 鉴权、数据库模型
+和既有远程调试路径必须保持原有行为。
+
+| 编号 | 必须通过的验收 |
+|---|---|
+| DSK-003 | Windows PowerShell 与 Bash 分别使用空会话、开关为 `1`、独立本机实例和普通测试账号启动。必须直接进入应用，`/api/auth/me` 返回测试账号，授权只读 API 返回 200，且没有微信授权请求。 |
+| DSK-004 | 开关打开时，分别验证非回环目标、直连远程模式、跨来源请求和错误的测试凭据。无效启动必须被拒绝，无效登录必须无 JWT 且不进入保护页面，原有受保护 API 对无令牌请求仍返回 401。 |
+| DSK-005 | 完成 DSK-003 后分别用 `0` 和未设置开关重启。常规模式必须保留微信登录入口、不沿用调试会话，且不提供 Vite 调试登录接口。 |
+| DSK-006 | 使用 `release/*` 候选版本验证发布产物，强制传入 `1` 时调试接口仍不可用。然后在常规模式完成 S2 和 T-002 的真实微信链路，记录候选 SHA、结果及脱敏证据。 |
+
+**实现落点（本仓库代码事实，2026-11-30 核实）**：
+
+| 位置 | 职责 |
+|---|---|
+| `dashboard/vite.config.ts` | 开关判定与**安全闸门**：`debugLogin` 仅在 `command === "serve"` 且非 preview 且 `mode === "development"` 且 `OCTOP_DEV_SKIP_WECHAT_LOGIN === "1"` 时为真；强制 `VITE_DEV_PORT=5174`、强制 `http:` 回环 `VITE_API_TARGET`、强制相对 `BASE_URL`，否则**启动即报错**。中间件 `octopDevLogin()` 注册 `/__octop_dev_login`：校验 `Origin`/`Host` 必须同为 `127.0.0.1:5174`（否则 403）、仅接受 POST、响应 `Cache-Control: no-store`、要求 `user.role === "user"` 且**非** `mfa_required`，凭据取自进程环境 |
+| `dashboard/src/components/AuthGuard.tsx` | 消费侧：`OCTOP_DEV_SKIP_WECHAT_LOGIN` 经 define 注入；无 token 时调 `devLogin()` 换取 JWT，失败显示 `login.debugLoginFailed` 文案，**不回落**到登录页或远程目标 |
+| `dashboard/src/api/devLogin.ts` | `POST /__octop_dev_login`（`cache: "no-store"`），仅在 Vite serve 调试构建可达 |
+| `dashboard/src/locales/{zh,en}.json` | 失败文案：`login.debugLoginFailed` |
+| `desktop/package-dev-remote.ps1` / `.sh` | 启动器：开关非 `1` 时**强制要求**显式 `-Remote` / `OCTOP_DEV_REMOTE_URL`；调试模式下校验回环目标；透传 `OCTOP_DEV_SKIP_WECHAT_LOGIN` / `OCTOP_DEV_LOGIN_USERNAME` / `OCTOP_DEV_LOGIN_PASSWORD` 给 Vite 进程 |
+
+> **后端不新增端点**：`/__octop_dev_login` 只由 **Vite 开发服务器**注册（`apply: "serve"`），
+> 后端 `src/octop/` 没有对应路由——这是「生产包不可启用」的结构性保证，而非仅靠环境变量把关。
+
+**本地验证记录（2026-11-25，上游 develop 分支）**：Windows PowerShell 语法解析与 Bash `bash -n` 通过；
+两种启动器均拒绝非回环目标和直连模式，Vite 在 `--host` 覆盖尝试下拒绝启动。独立 SQLite 实例上的
+实际 Vite 联调确认跨来源登录返回 403、`/api/auth/me` 无令牌返回 401，普通账号取得会话后
+`/api/auth/me` 与 `/api/agents` 返回 200；登录响应为 `no-store` 且没有微信授权请求。
+PowerShell 与 Git Bash 启动器均实际构建并启动 Wails/WebView2，导航到 `127.0.0.1:5174`；
+两次原生启动均完成同源调试登录，日志显示 `/api/auth/me` 与 `/api/agents` 200，且结束后 5174 关闭。
+错误凭据浏览器走查显示指定失败文案且无 JWT。关闭开关后调试端点返回 404。
+**发布候选及真实微信扫码属发版前必做项**（DSK-006 / T-002），不在 develop 分支判定为通过。
 
 ---
 
