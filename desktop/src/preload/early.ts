@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import { EARLY_IPC } from "../shared/early-ipc";
+import { EARLY_IPC, DROP_REPORT_CHANNEL } from "../shared/early-ipc";
 
 /**
  * Bridge for the shell's own pages (splash, fatal error result).
@@ -12,11 +12,21 @@ import { EARLY_IPC } from "../shared/early-ipc";
 export interface EarlyShellBridge {
   /** Quit and relaunch the app, i.e. run boot again from the top. */
   restart(): void;
+  /**
+   * Report the absolute paths of a drop on this window. Called by the shell's
+   * own dom-ready script (``DROP_REPORT_SCRIPT``): the Dashboard window keeps
+   * this preload after the splash, and a sandboxed page cannot read a path out
+   * of a drop by itself.
+   */
+  reportDroppedPaths(paths: string[]): void;
 }
 
 const bridge: EarlyShellBridge = {
   restart(): void {
     ipcRenderer.send(EARLY_IPC.restart);
+  },
+  reportDroppedPaths(paths: string[]): void {
+    ipcRenderer.send(DROP_REPORT_CHANNEL, { paths, origin: window.location.origin });
   },
 };
 

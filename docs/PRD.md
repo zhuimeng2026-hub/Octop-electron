@@ -290,7 +290,7 @@
 `OCTOP_HOME/product-library/`（`service.py:82-95`），数据库只存相对 `storage_path`；AI 识别由
 服务端调用远程多模态模型完成、结果写回服务端 `product_library_asset_descriptions` 表
 （`vision.py:320-331`）；视频生成时桌面壳再通过 `GET /product-library/projects/{id}/storyboard-package`
-把整包素材从服务器下载到本地渲染（`desktop/src/video.go:470-507`）。由此产生两个产品问题：
+把整包素材从服务器下载到本地渲染（当时的 `desktop/src/video.go`，现为 `desktop/src/main/video/`）。由此产生两个产品问题：
 
 1. **素材不是本机资产**：一旦服务端记录或文件缺失，本机既无法预览也无法出片——素材 ID
    `01M7XZ89B8972EYA1CM4HF7PPK` 于 2026-11-22 21:55 起连续 404 即为直接后果

@@ -8,7 +8,7 @@
 # 勾选 "Require review from Code Owners"，而分支保护要求仓库 admin 权限。
 # 在当前权限（push only）下，它起提醒作用。
 
-# 桌面客户端：Wails 外壳、便携运行时模板、打包脚本、NSIS 安装器
+# 桌面客户端：Electron 外壳、便携运行时模板、打包脚本、安装器
 /desktop/                              @webheat
 
 # 桌面端 CI：构建 / 发布 Windows 与 macOS 产物

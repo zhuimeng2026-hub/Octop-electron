@@ -12,14 +12,12 @@ import {
 
 type BridgeHost = Window & {
   octopDesktop?: unknown;
-  octopDesktopShell?: boolean;
   octopDesktopVideo?: { version: number };
 };
 
 function clearBridges(): void {
   const host = window as BridgeHost;
   delete host.octopDesktop;
-  delete host.octopDesktopShell;
   delete host.octopDesktopVideo;
 }
 
@@ -85,11 +83,6 @@ describe("isDesktopShellPage", () => {
 
   it("recognises the video bridge that every shell since v1.4.0 injects", () => {
     (window as BridgeHost).octopDesktopVideo = { version: 1 };
-    expect(isDesktopShellPage()).toBe(true);
-  });
-
-  it("recognises the newer shell marker", () => {
-    (window as BridgeHost).octopDesktopShell = true;
     expect(isDesktopShellPage()).toBe(true);
   });
 
@@ -207,9 +200,9 @@ describe("resolveDesktopShellContext", () => {
     await expect(resolveDesktopShellContext()).resolves.toBe(true);
   });
 
-  it("resolves true once the shell injects its marker later", async () => {
+  it("resolves true once the shell injects its bridge later", async () => {
     const pending = resolveDesktopShellContext();
-    (window as BridgeHost).octopDesktopShell = true;
+    (window as BridgeHost).octopDesktopVideo = { version: 1 };
     await vi.advanceTimersByTimeAsync(400);
     await expect(pending).resolves.toBe(true);
   });

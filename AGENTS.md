@@ -46,7 +46,7 @@ Navigation guide for AI coding agents working in this repository.
 |---|---|---|
 | Backend (`src/octop/**`) | Import the module, boot the service, call the 1–2 endpoints the change touches, run the **single** test file that covers it | `uv run pytest` (whole suite) |
 | Frontend (`dashboard/**`) | `npx tsc -b`, build the touched page, run the **one** test file | `npm test` (whole suite) |
-| Desktop (`desktop/**`) | `pnpm run typecheck` in `desktop/src`, run the **changed** test file via `node --test` | `go test ./...` (retired Go shell), `pnpm run test` (whole suite) |
+| Desktop (`desktop/**`) | `pnpm run typecheck` in `desktop/src`, run the **changed** test file via `node --test` | `pnpm run test` (whole suite) |
 | Migrations | Apply against a scratch DB, check the version watermark | Migrating a shared database |
 
 - If a change spans several areas, run **one focused command per area** — never the union.
@@ -480,8 +480,8 @@ area live here:
   the Web five steps and the desktop five steps are **implementation aliases** — do not invent a
   fifth naming, and do not change the phase model to fix a UI problem.
 - Desktop bridge actions, states, error codes and the ZIP safety invariants are defined in
-  `docs/design/desktop-video-bridge-contract.md`; read it before touching `desktop/src/video.go`
-  or the frontend bridge calls. Changing an action set means updating that contract in the same change.
+  `docs/design/desktop-video-bridge-contract.md`; read it before touching
+  `desktop/src/main/video/` or the frontend bridge calls. Changing an action set means updating that contract in the same change.
 - Engineering slices for this area are **not** in the PRD — they live in `docs/backlog.md` B-006.
 - Local vs remote frontend/backend build boundaries are governed by `docs/deployment-boundary.md`
   (§2 decision table) — a frontend change is a NO-OP + report in a backend environment.

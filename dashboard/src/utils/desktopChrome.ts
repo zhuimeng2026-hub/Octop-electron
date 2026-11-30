@@ -179,23 +179,3 @@ export function applyDesktopChrome(
     `${fullscreen ? 0 : windowControlsInset(style, "end")}px`,
   );
 }
-
-// --- Wails shell window actions (fork A route) ---
-// The Electron shell drives window chrome through its preload bridge; the Wails
-// shell still emits native actions over `_wails.invoke`. Keep the local helper
-// so DesktopWindowControls works in the retained desktop build.
-type DesktopWindow = Window & {
-  _wails?: { invoke?: (message: string) => void };
-};
-
-export type DesktopWindowAction = "minimise" | "toggle-maximise" | "close";
-
-export function emitDesktopWindowAction(
-  action: DesktopWindowAction,
-  win: Pick<DesktopWindow, "_wails"> = window as DesktopWindow,
-): boolean {
-  const invoke = win._wails?.invoke;
-  if (typeof invoke !== "function") return false;
-  invoke(`wails:event:emit:desktop:${action}`);
-  return true;
-}

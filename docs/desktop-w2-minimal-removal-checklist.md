@@ -10,9 +10,9 @@
 
 > 每次阶段结束更新本表 + 提交信息。下次会话先读这里，再从「当前阶段」继续。
 
-- **当前提交**：G2 已推主干（`665d19fb`）；本次 D4 脚本/CI Electron 化改造见下方 D4 行（待提交）
-- **当前阶段**：G2 已完结；**D4（活跃调用点改写）已完成**；下一闸门 G3 thin 分片（需 manifest/CDN 与平台命名等决策输入）
-- **最后更新**：2026-11-30
+- **当前提交**：D1/D2/D3 已在 `refactor/electron-only-desktop` 落地（Go 壳从树里清空）
+- **当前阶段**：D1–D4 完成；G5 的「聊天拖放」已补齐（见下方「拖放补齐」），G3/G4 与 G5 其余项仍待产品决策
+- **最后更新**：2026-12（Electron-only 清理）
 - **📋 交接文档**：[`desktop-w2-handover-2026-11-30.md`](./desktop-w2-handover-2026-11-30.md) —— 含本次会话全部待办、遗留项优先级、技术约定
 
 | 步骤 | 状态 | 证据 / 提交 |
@@ -25,13 +25,38 @@
 | G3 thin 分片 | ⬜ 未开始 | Python 运行时 thin 分片未迁进 Electron main |
 | G4 SSO / dev 登录 | ⬜ 未开始 | 本地 dev SSO 去留未定（**需产品决策**）；`OCTOP_BIND_HOST` 硬编码待改 |
 | G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音 / 单实例锁 / Dock 重开 待逐项决定迁移或下线 |
-| D1 Go 源码 89 文件 | ⬜ 阻塞于 G1–G5 | 未删 |
-| D2 Go 嵌入资源 / go.mod | ⬜ 阻塞 | 未删 |
-| D3 Wails 构建链 | ⬜ 阻塞 | 未删（Go 源码/Taskfile，等 G3–G5 闸门） |
+| D1 Go 源码 89 文件 | ✅ 完成（2026-12） | `git ls-files '*.go'` 已空；含 `bootstrap/`（5 处 import）与 `cmd/devserver` |
+| D2 Go 嵌入资源 / go.mod | ✅ 完成（2026-12） | `go.mod`/`go.sum`、`assets/`（含托盘图标）、`navprobe.js`、`dev_sso_*.js`、`bundled/` 一并删除 |
+| D3 Wails 构建链 | ✅ 完成（2026-12） | 删 `Taskfile.yml`、`build/{Taskfile,config}.yml`、`build/{darwin,linux,windows}/`、`build/stamp_version.py`、`build/appicon*.png`；**保留** `installer.nsh` 与三个 linux 维护脚本（electron-builder 在用） |
 | D4 活跃调用点改写 | ✅ 完成（2026-11-30） | 两个 workflow + 5 个 desktop 脚本 + AGENTS.md + 文档，均已清掉 `wails3`/`go build`/`go test` 活跃调用；YAML/bash/PowerShell 语法校验通过，Electron `pnpm build` 冒烟通过 |
-| D5 打包配置 nsis→portable | ⬜ 阻塞 | 未改（改交付物形态，等 G3–G5 闸门） |
+| D5 打包配置 nsis→portable | ⬜ 产品口径 | 未改：改动交付物形态，属产品决策（PRD §4.1.1.1 现口径仍含 NSIS 目标） |
 
 **断点续做命令**：先 `git fetch && git status -sb`，读本表确认当前阶段；每个闸门完成后更新本表并提交，再进入下一项。任何闸门未过不要执行 D1–D5。
+
+### 拖放补齐（2026-12，G5 里唯一真正断掉的能力）
+
+删 Go 之前，聊天区拖文件是**唯一**确实会失去功能的点：`desktop/src/filedrop.go` 把拖入的路径
+展开成文件、起一个回环 HTTP 服务发 URL，再向页面派发 `octop:desktop-file-drop`；
+Dashboard 的 `useChatAttachments` 只监听这个事件。Electron 壳当时没有任何注入端，
+而沙箱渲染层（`sandbox: true`）拿不到 `File.path`，也不能用 `webUtils.getPathForFile`。
+
+补齐方式（`desktop/src/main/drop/`）：
+
+| 环节 | 落点 |
+|---|---|
+| dom-ready 脚本取消导航并上报绝对路径 | `main/drop/window-drop.ts` 的 `DROP_REPORT_SCRIPT`，挂在 `installDashboardGuards` 的 `dom-ready` |
+| 路径上报通道 | `preload/early.ts` 的 `octopShell.reportDroppedPaths` → `shared/early-ipc.ts` 的 `DROP_REPORT_CHANNEL` |
+| 目录展开 / 500 文件上限 / MIME | `main/drop/files.ts`（`expandDroppedPaths`、`mediaTypeFor`） |
+| 一次性令牌 + 2 分钟过期 | `main/drop/files.ts`（`publishDrop` / `resolveDropEntry`） |
+| 文件字节出口 | `main/drop/protocol.ts` → `octop://app/drop/<token>/<index>`（接在 `registerProtocol` 里） |
+| 派发页面既有事件 | `main/drop/window-drop.ts` 的 `dispatchDrop` |
+
+Dashboard 侧不需要新契约：`utils/desktopFileDrop.ts` 与 `useChatAttachments` 原样复用。
+同时删掉 Dashboard 里已经没有调用方的 Wails 探测：`DesktopWindowControls`（只发
+`_wails.invoke`）、`utils/desktopExternalLinks.ts`（只靠 `_wails` 才生效）、
+`octopDesktopShell` 标记位。验证：`main/drop/*.test.ts` 9 例、Dashboard
+`desktopShellDetection` / `desktopFileDrop` / `useChatAttachments` 28 例、两侧 typecheck 与
+`pnpm run build` 均通过；Windows 真机拖放仍为**待实机验收**。
 
 ### G2 合并结果（2026-11-30）
 

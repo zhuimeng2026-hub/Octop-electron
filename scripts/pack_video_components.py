@@ -6,7 +6,7 @@ exceeds Gitee's 100 MB attachment limit. This script splits the staged runtime
 into independently downloadable parts and writes a manifest the client can
 consume part-by-part with resume + SHA-256 verification.
 
-    # after `wails3 task windows:components:package` has staged video-runtime/
+    # after the Electron desktop build has staged video-runtime/
     python scripts/pack_video_components.py \
         --target win-x64 --version 1.4.0 \
         --base-url https://dw.mengxa.com/video-components/1.4.0/win-x64 \
@@ -145,7 +145,7 @@ def build(
     if not runtime.is_dir():
         raise SystemExit(
             f"staged runtime not found: {runtime}\n"
-            "Build it first: wails3 task windows:components:package"
+            "Build it first with the Electron desktop build pipeline"
         )
     manifest = json.loads((runtime / "runtime.json").read_text(encoding="utf-8"))
     if manifest.get("target") not in (None, target):

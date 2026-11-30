@@ -3,7 +3,7 @@
 # 格式与字段说明见 ../README.md §3。
 # 需求来源：docs/design/video-production-workbench/local-library-wizard.md §5 验收标准 1–6
 #
-# 运行边界：本任务集的命令分两类 —— 桌面 Go 桥接用例（desktop/src）与前端向导用例
+# 运行边界：本任务集的命令分两类 —— 桌面 Electron 用例（desktop/src）与前端向导用例
 # （dashboard）。两者都**不在后端生产机上执行**：桌面客户端是独立交付单元，在
 # Windows 出包机上构建与验证（docs/desktop-windows-build.md「面向在 Windows 机器上
 # 出包的机器」；CLAUDE.md「desktop/」条、AGENTS.md §1 本地验证表）；前端禁止在后端
@@ -24,12 +24,12 @@ tasks:
     judge:
       kind: test
       cwd: desktop/src
-      command: go test . -run '^TestLibraryRecognitionRetriesStoredImages$' -count=1
+      command: pnpm exec node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/library/recognize.test.ts
       expect: exit_code == 0
     evidence: []
     regression: full
     blocking: false
-    notes: 覆盖验收条目 2、3（重新分析待识别、失败保留在本机并可重试）。桌面端命令，须在桌面开发/出包环境执行；后端生产机不跑桌面侧命令，且本机 Go 1.22 低于 desktop/src/go.mod 要求的 1.25。
+    notes: 覆盖验收条目 2、3（重新分析待识别、失败保留在本机并可重试）。桌面端命令，须在桌面开发/出包环境执行；后端生产机不跑桌面侧命令。
 
   - id: LLW-002
     title: 本机素材库按用户隔离，归档分组可复核
@@ -41,7 +41,7 @@ tasks:
     judge:
       kind: test
       cwd: desktop/src
-      command: go test . -run '^TestLocalLibraryStore(OwnerIsolation|ArchiveGroups)$' -count=1
+      command: pnpm exec node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/library/owner-cache.test.ts
       expect: exit_code == 0
     evidence: []
     regression: full
@@ -58,7 +58,7 @@ tasks:
     judge:
       kind: test
       cwd: desktop/src
-      command: go test . -run '^TestSafeAssetName$' -count=1
+      command: pnpm exec node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/library/store.test.ts
       expect: exit_code == 0
     evidence: []
     regression: full

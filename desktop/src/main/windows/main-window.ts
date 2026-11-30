@@ -1,6 +1,7 @@
-import { BrowserWindow } from "electron";
+import { BrowserWindow, ipcMain } from "electron";
 
 import { IPC_CHANNELS } from "../../shared/ipc-contract";
+import { attachWindowDrop, DROP_REPORT_SCRIPT } from "../drop/window-drop";
 import {
   concealWindowsMenuBar,
   isAppNavigation,
@@ -15,6 +16,9 @@ import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./size";
  * files, API proxied in the main process). Local dev loads the Vite server so
  * the page hot-reloads. Sandbox flags stay the same either way (§5.3).
  */
+
+/** The drop listener belongs to the current Dashboard window, not to a window count. */
+let detachDrop: (() => void) | null = null;
 
 /** In-app navigation and fullscreen signals. Safe to call on the splash window before it loads the Dashboard. */
 export function installDashboardGuards(
@@ -31,6 +35,24 @@ export function installDashboardGuards(
       event.preventDefault();
       options.onNavigate(url);
     }
+  });
+
+  // Chat attachments: a sandboxed page cannot read a path out of a drop, so
+  // the shell reports the paths and re-dispatches the Dashboard's own event.
+  // Detach first so a window that loads the Dashboard twice (splash, then the
+  // page) keeps exactly one listener.
+  detachDrop?.();
+  detachDrop = attachWindowDrop(ipcMain, () =>
+    win.isDestroyed() ? null : win.webContents,
+  );
+  win.once("closed", () => {
+    detachDrop?.();
+    detachDrop = null;
+  });
+  // Re-run on every navigation: the script is idempotent per document.
+  win.webContents.on("dom-ready", () => {
+    if (win.isDestroyed()) return;
+    void win.webContents.executeJavaScript(DROP_REPORT_SCRIPT).catch(() => {});
   });
 
   // Fullscreen hides the native buttons (traffic lights / caption overlay).

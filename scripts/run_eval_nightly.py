@@ -106,7 +106,7 @@ REQUIRED_FIELDS = (
 FRONTEND_TOOL_RE = re.compile(r"(^|[\s/])(npm|npx|pnpm|yarn|vite)([\s]|$)")
 # 后端环境不跑桌面侧命令（桌面客户端是独立交付单元，见 CLAUDE.md「desktop/」条、
 # docs/desktop-windows-build.md「必须在 Windows 上构建」）。
-DESKTOP_TOOL_RE = re.compile(r"(^|[\s/])(go|wails3|task)([\s]|$)")
+DESKTOP_TOOL_RE = re.compile(r"(^|[\s/])(pnpm|node)([\s]|$)")
 FRONTEND_DIR_RE = re.compile(r"^(dashboard)(/|$)")
 DESKTOP_DIR_RE = re.compile(r"^(desktop)(/|$)")
 
