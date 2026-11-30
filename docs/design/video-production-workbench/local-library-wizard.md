@@ -20,6 +20,14 @@
 - **引导完成视频制作**。保留完整制作流程，每步说明要完成的操作。常用设置提供默认值，用户也可以逐步修改。
 - **桌面导航**。左栏提供「视频制作」「本机素材库」「环境检测」。素材库是独立入口，用户无需先创建视频项目。桌面精简模式默认打开视频制作。
 
+> **入口可用性的硬前提（2026-11-30 补）**：本路径要求桌面壳注入 `window.octopDesktopLibrary`
+> （实现落点表中桥接的现行文件见下），只有本地完整版（`build-exe.ps1`）满足。
+> `release-remote` 是**既有且一直在用的 Web 路径产品**，其 `desktop/src/preload/video.ts`
+> 按设计只暴露 `octopDesktopVideo`，因此显示「本机视频制作仅在桌面客户端中可用。」是
+> **正常提示，不是缺陷，不改壳、不补桥**——它与本文的本机路径是两种形态，不互相要求。
+> 产品口径见 [平台 PRD §3.2.1](../../PRD.md#321-pc-桌面端视频制作能力范围入口与打包义务2026-11-30-补入)，
+> 判形态与发版验收见 [桌面 Windows 构建 §7.3](../../desktop-windows-build.md#73-桌面客户端显示本机视频制作仅在桌面客户端中可用)。
+
 ## 2. 本机素材导入、识别和归档
 
 1. 用户从本机选择目录导入图片。识别时临时向服务端发送图片，图片和分类结果保存在本机素材库。
@@ -57,6 +65,11 @@
 | `dashboard/src/pages/LocalVideoWizard/` | 本机视频向导（五步） |
 | `dashboard/src/api/localLibrary.ts` | 前端 ↔ 桌面桥的调用封装 |
 | `desktop/src/library_store_test.go`、`desktop/src/library_bridge_test.go` | 桌面桥与本机存储的定向测试 |
+
+> **实现落点的现行形态（2026-11-30 补）**：上表 Go 文件是原 Wails 壳实现，仍保留在仓库；
+> Electron 壳（当前发版路径）的对应落点是 `desktop/src/main/library/{store,bridge,bridge-ipc,recognize,render}.ts`
+> 与 `desktop/src/preload/index.ts`（注入 `octopDesktopLibrary`），详见
+> [W2 交接文档](../../desktop-w2-handover-2026-11-30.md) §2.1。排障时以 Electron 路径为准。
 
 识别推理位置不变：仍是**服务端调用远程多模态模型**，客户端不跑模型；本机保存素材本体与分类结果（决策见 [平台 PRD §3.7](../../PRD.md)）。
 

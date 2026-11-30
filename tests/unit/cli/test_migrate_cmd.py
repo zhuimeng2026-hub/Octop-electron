@@ -22,6 +22,35 @@ from octop.infra.utils.paths import PathLayout
 
 AGENT = "agent-1"
 
+# 迁移会从**进程环境**里捡频道凭据（Hermes 侧的 .env 之外还合并 os.environ），
+# 而用例断言的是迁移结果的精确列表。所以环境里必须没有这些变量，否则会多出
+# 一条 channels 条目（如本机的 FEISHU_APP_ID / FEISHU_APP_SECRET）。
+_CHANNEL_ENV_VARS = (
+    "TELEGRAM_BOT_TOKEN",
+    "DISCORD_BOT_TOKEN",
+    "SLACK_BOT_TOKEN",
+    "SLACK_APP_TOKEN",
+    "SLACK_SIGNING_SECRET",
+    "FEISHU_APP_ID",
+    "FEISHU_APP_SECRET",
+    "DINGTALK_CLIENT_ID",
+    "DINGTALK_CLIENT_SECRET",
+    "WECOM_BOT_ID",
+    "WECOM_SECRET",
+    "QQ_APP_ID",
+    "QQ_CLIENT_SECRET",
+    "WHATSAPP_BRIDGE_URL",
+    "WHATSAPP_ACCESS_TOKEN",
+    "WHATSAPP_PHONE_NUMBER_ID",
+    "WHATSAPP_VERIFY_TOKEN",
+    "WHATSAPP_APP_SECRET",
+    "WHATSAPP_PROVIDER",
+    "WHATSAPP_BRIDGE_API_KEY",
+    "SIGNAL_HTTP_URL",
+    "MATRIX_ACCESS_TOKEN",
+    "MATTERMOST_TOKEN",
+)
+
 
 class _Workspace:
     def __init__(self) -> None:
@@ -61,6 +90,8 @@ def runtime(
     monkeypatch.setattr(embedded_ops, "embedded_runtime", fake_runtime)
     monkeypatch.setattr(acting, "resolve_cli_acting_user_id", lambda *args, **kwargs: uid)
     monkeypatch.setattr("octop.cli.support.db.resolve_cli_locale", lambda: "en")
+    for name in _CHANNEL_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
     try:
         yield services, workspace
     finally:

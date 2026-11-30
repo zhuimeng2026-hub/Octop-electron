@@ -70,8 +70,98 @@ export interface DesktopSessionBridge {
   revoke(accessToken: string): Promise<boolean>;
 }
 
+/**
+ * How an external application is reached: a local CLI, or an MCP server over
+ * stdio.
+ */
+export type ExternalAppKind = "cli" | "mcp";
+
+/** A configured external application. */
+export interface ExternalAppConfig {
+  id: string;
+  name: string;
+  kind: ExternalAppKind;
+  /** Absolute path to the application directory. */
+  path: string;
+  /** Command used to launch the app or its MCP server. */
+  command: string;
+  args: string[];
+  cwd?: string | null;
+  description?: string | null;
+  enabled: boolean;
+}
+
+/** Machine-readable reason an entry could not be used. */
+export type ExternalAppErrorCode =
+  | "NOT_FOUND"
+  | "NOT_A_DIRECTORY"
+  | "PATH_EMPTY"
+  | "COMMAND_MISSING"
+  | "NOT_EXECUTABLE"
+  | "LAUNCH_FAILED"
+  | "MCP_HANDSHAKE_FAILED"
+  | "MCP_TOOL_FAILED"
+  | "MCP_TIMEOUT"
+  | "INVALID_CONFIG"
+  | "UNKNOWN_APP"
+  | "INTERNAL";
+
+/** Result of validating one configured path/command pair. */
+export interface ExternalAppValidation {
+  id: string;
+  ok: boolean;
+  code: ExternalAppErrorCode | "";
+  message: string;
+  resolvedPath: string;
+  ready: boolean;
+}
+
+/** A tool exposed by an MCP-backed external application. */
+export interface ExternalAppTool {
+  name: string;
+  description?: string | null;
+  inputSchema?: Record<string, unknown> | null;
+}
+
+/** Outcome of invoking an external application. */
+export interface ExternalAppInvokeResult {
+  ok: boolean;
+  code: ExternalAppErrorCode | "";
+  message: string;
+  exitCode?: number | null;
+  stdout?: string;
+  stderr?: string;
+  data?: unknown;
+}
+
+/** A configured entry together with its live validation state. */
+export interface ExternalAppEntry extends ExternalAppConfig {
+  validation: ExternalAppValidation;
+}
+
+/**
+ * The external-application surface of the desktop bridge.
+ *
+ * Absent on an older shell and in a browser — feature detection gates every
+ * call, so the sidebar can hide the group entirely.
+ */
+export interface ExternalAppsBridge {
+  list(): Promise<ExternalAppEntry[]>;
+  save(entry: ExternalAppConfig): Promise<ExternalAppEntry[]>;
+  remove(id: string): Promise<ExternalAppEntry[]>;
+  /** Check a directory the user picked, before it is saved. */
+  validate(path: string): Promise<ExternalAppValidation>;
+  invoke(
+    id: string,
+    options?: { tool?: string; payload?: Record<string, unknown> },
+  ): Promise<ExternalAppInvokeResult>;
+  /** Tools exposed by an MCP-backed entry. */
+  tools(id: string): Promise<ExternalAppTool[]>;
+}
+
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
+  externalApps?: ExternalAppsBridge;
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the
    * relay could not bind — both mean "derive the address from the page origin".

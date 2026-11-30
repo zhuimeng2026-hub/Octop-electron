@@ -22,6 +22,8 @@ import { pathToFileURL } from "node:url";
 import {
   IPC_CHANNELS,
   type ClientSettings,
+  type ExternalAppConfig,
+  type ExternalAppEntry,
   type IssuedSession,
   type PlatformInfo,
   type UpdateCheckResult,
@@ -32,6 +34,10 @@ import { DeviceCredentialStore } from "./session/device-credential";
 import { DeviceSessionClient } from "./session/device-session";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
+import { ExternalAppManager } from "./external-apps/manager";
+import { newExternalAppId } from "./external-apps/ids";
+import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
+import { validatePath } from "./external-apps/validate";
 import { readLoginShellEnv, resolveOctopHome } from "./supervisor/shell-env";
 import { reserveRandomPort } from "./supervisor/random-port";
 import {
@@ -64,8 +70,18 @@ import {
   VideoEnvironmentManager,
   resolveVideoRuntimeDir,
 } from "./video/environment";
+import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
-import { bridgeErrorCode } from "./video/types";
+import { registerVideoBridgeIpc } from "./video/bridge-ipc";
+import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
+import { LibraryError } from "./library/library-types";
+import { LocalLibraryStore } from "./library/store";
+import {
+  jobStatus as libraryJobStatus,
+  renderLocal as libraryRenderLocal,
+  resolveStream as resolveLibraryStream,
+  saveLocal as librarySaveLocal,
+} from "./library/render";
 import {
   dashboardDevOrigin,
   readDashboardDev,
@@ -134,6 +150,9 @@ interface PortableManifestFile {
 
 let supervisor: SidecarSupervisor | null = null;
 let settingsStore: ClientSettingsStore;
+// Configured external applications (CLI / MCP). Built during boot, once the
+// user-data directory is known.
+let externalApps: ExternalAppManager;
 // §7 accounts: renews the Dashboard session without a password. Registered by
 // the renderer once it holds a JWT; used whenever that JWT has expired.
 let deviceSession: DeviceSessionClient | null = null;
@@ -156,6 +175,19 @@ let dashboardOrigin: string | null = null;
 // Current loopback port of the sidecar. Read per request (not captured), so a
 // restart after a failed install can hand the proxy a new port.
 let backendPort = 0;
+// The render jobs. Created during boot; the protocol handler reads it per
+// request, so the file is only ever touched after the job manager exists.
+let videoJobs: VideoJobManager | null = null;
+
+/**
+ * The per-owner local libraries the shell has seen this session.
+ *
+ * The library bridge creates one store per owner (resolved from the page's
+ * bearer token); the video stream route needs the same list to find a local
+ * render, because those jobs live under the owner's own directory rather than
+ * in the G1 job table.
+ */
+const localLibraryStores = new Map<string, LocalLibraryStore>();
 // §5.2: WebSockets cannot ride the custom scheme, so the page dials this relay.
 let wsRelay: WsRelay | null = null;
 let videoEnvironment: VideoEnvironmentManager | null = null;
@@ -265,10 +297,101 @@ async function writeLocalVersion(octopHome: string, version: string): Promise<vo
   await fs.writeFile(join(dir, "version.json"), JSON.stringify({ version, sha256: "" }, null, 2), "utf8");
 }
 
+/**
+ * Export a finished video through the native save dialog.
+ *
+ * Shared by the G1 video bridge and the local library bridge: both hand a
+ * finished file to the same dialog, and the copy is the only place the shell
+ * writes outside its own directories.
+ */
+async function saveVideoToDisk(fileName: string, sourcePath: string): Promise<boolean> {
+  const win = BrowserWindow.getAllWindows()[0] ?? null;
+  const options: Electron.SaveDialogOptions = {
+    title: "保存视频",
+    defaultPath: fileName,
+    filters:
+      fileName.toLowerCase().endsWith(".zip")
+        ? [{ name: "ZIP 压缩包", extensions: ["zip"] }]
+        : [{ name: "MP4 视频", extensions: ["mp4"] }],
+  };
+  const result = win
+    ? await dialog.showSaveDialog(win, options)
+    : await dialog.showSaveDialog(options);
+  if (result.canceled || !result.filePath) return false;
+  await fs.copyFile(sourcePath, result.filePath);
+  return true;
+}
+
+/**
+ * Serve one finished video over the custom scheme.
+ *
+ * The path is `/video/<jobId>/<capability>[/<targetId>]`. The capability is
+ * an unguessable token minted when the render finished, so a page that
+ * guesses a job id still cannot read the file. Nothing else is reachable:
+ * there is no path that turns into a directory listing.
+ */
+async function resolveLocalVideoStream(
+  jobId: string,
+  capability: string,
+  targetId?: string,
+): Promise<{ path: string; fileName: string } | null> {
+  if (localLibraryStores.size === 0) return null;
+  return resolveLibraryStream(
+    [...localLibraryStores.values()],
+    resolveVideoRuntimeDir({
+      env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
+      executableDir: dirname(process.execPath),
+      userDataDir: app.getPath("userData"),
+    }),
+    jobId,
+    capability,
+    targetId,
+  );
+}
+
+async function serveVideoStream(pathname: string, request: Request): Promise<Response> {
+  const parts = pathname.replace(/^\/+/, "").split("/").filter(Boolean);
+  if (parts.length !== 3 && parts.length !== 4) return new Response("not found", { status: 404 });
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("method not allowed", { status: 405 });
+  }
+  const [jobId, capability, targetId] = parts;
+  if (!jobId || !capability) return new Response("not found", { status: 404 });
+  // Two job tables live behind this route: the G1 server-side renders and the
+  // local-library renders, which keep their own registry. Both guard the file
+  // with the capability token, so a guess still reaches nothing.
+  const resolved =
+    videoJobs?.resolveStream(jobId, capability, targetId) ??
+    (await resolveLocalVideoStream(jobId, capability, targetId));
+  if (!resolved) return new Response("not found", { status: 404 });
+
+  // Range support lets the page seek without downloading the whole file.
+  const range = request.headers.get("range");
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (match) {
+      const start = match[1] ? Number(match[1]) : 0;
+      const end = match[2] ? Number(match[2]) : Number.MAX_SAFE_INTEGER;
+      if (Number.isFinite(start) && Number.isFinite(end) && start <= end) {
+        return streamVideoFile(resolved.path, resolved.fileName, request, { start, end });
+      }
+    }
+  }
+  return streamVideoFile(resolved.path, resolved.fileName, request, null);
+}
+
 function registerProtocol(staticRootDir: string): void {
   protocol.handle("octop", async (request) => {
     const url = new URL(request.url);
     const pathname = url.pathname;
+
+    // A finished video is served from the shell, not from the Dashboard
+    // bundle. The path carries an unguessable capability token, so the
+    // renderer never gets filesystem access — only the one file the token
+    // names.
+    if (pathname.startsWith("/video/")) {
+      return serveVideoStream(pathname, request);
+    }
 
     if (isApiPath(pathname)) {
       if (apiAdmissionClosed) return new Response("update in progress", { status: 503 });
@@ -420,19 +543,122 @@ async function runShellUpdate(
   }
 }
 
-function registerVideoBridgeIpc(manager: VideoEnvironmentManager): void {
-  ipcMain.handle(IPC_CHANNELS.videoBridgeInfo, () => manager.bridgeInfo());
-  ipcMain.handle(IPC_CHANNELS.videoRequest, async (_event, action: unknown, payload: unknown) => {
-    try {
-      if (typeof action !== "string") throw new Error("RUNTIME_UNAVAILABLE");
-      return await manager.request(action as Parameters<VideoEnvironmentManager["request"]>[0], {
-        ...(payload && typeof payload === "object" ? payload as Record<string, unknown> : {}),
+/**
+ * External applications (CLI / MCP) configured by the user.
+ *
+ * The renderer never names a path of its own: it edits a config list and the
+ * shell resolves, validates and runs the entry. Failures come back as a
+ * stable error code so the sidebar can show a readable message.
+ */
+function registerExternalAppsIpc(): void {
+  ipcMain.handle(IPC_CHANNELS.externalAppsList, () => externalApps.list());
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsSave,
+    (_event, entry: unknown): ExternalAppEntry[] => {
+      const parsed = parseExternalAppEntry(entry);
+      if (!parsed) {
+        throw new Error("INVALID_CONFIG");
+      }
+      return externalApps.save(parsed);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsDelete,
+    (_event, id: unknown): ExternalAppEntry[] => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      return externalApps.remove(id);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsValidate,
+    (_event, path: unknown) => {
+      if (typeof path !== "string") {
+        throw new Error("INVALID_CONFIG");
+      }
+      return validatePath(path);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsInvoke,
+    async (_event, id: unknown, args: unknown) => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      const options = args && typeof args === "object"
+        ? (args as { tool?: unknown; payload?: unknown })
+        : {};
+      return externalApps.invoke(id, {
+        tool: typeof options.tool === "string" ? options.tool : undefined,
+        payload:
+          options.payload && typeof options.payload === "object"
+            ? (options.payload as Record<string, unknown>)
+            : {},
       });
-    } catch (error) {
-      // The dashboard bridge maps Error.message to a localized error code.
-      throw new Error(bridgeErrorCode(error));
-    }
-  });
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsTools,
+    async (_event, id: unknown) => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      return externalApps.listTools(id);
+    },
+  );
+}
+
+/**
+ * Accept an entry from the renderer.
+ *
+ * A missing id means "create a new entry", so the shell assigns one. Every
+ * other field is validated here — the renderer may not smuggle an arbitrary
+ * shape into the store.
+ */
+function parseExternalAppEntry(raw: unknown): ExternalAppConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const entry = raw as Record<string, unknown>;
+
+  const id = typeof entry.id === "string" && entry.id.trim()
+    ? entry.id.trim()
+    : newExternalAppId();
+  const name = typeof entry.name === "string" ? entry.name.trim() : "";
+  if (!name) return null;
+
+  const kind = entry.kind === "mcp" ? "mcp" : entry.kind === "cli" ? "cli" : null;
+  if (!kind) return null;
+
+  const path = typeof entry.path === "string" ? entry.path.trim() : "";
+  if (!path) return null;
+
+  const command = typeof entry.command === "string" ? entry.command.trim() : "";
+  if (!command) return null;
+
+  const args = Array.isArray(entry.args)
+    ? entry.args.filter((arg): arg is string => typeof arg === "string")
+    : [];
+
+  const cwd = typeof entry.cwd === "string" ? entry.cwd.trim() : "";
+  const description =
+    typeof entry.description === "string" ? entry.description.trim() : "";
+
+  return {
+    id,
+    name,
+    kind,
+    path,
+    command,
+    args,
+    cwd: cwd || null,
+    description: description || null,
+    enabled: entry.enabled !== false,
+  };
 }
 
 function registerIpcHandlers(): void {
@@ -441,6 +667,25 @@ function registerIpcHandlers(): void {
     arch: process.arch,
     isDesktop: true,
   }));
+
+  // Folder chooser used by the external-application configuration. The
+  // contract and the preload already expose this channel; the handler was
+  // missing, so every call used to hang.
+  ipcMain.handle(
+    IPC_CHANNELS.openDirectoryPicker,
+    async (event): Promise<string | null> => {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const options = {
+        title: "选择应用目录",
+        properties: ["openDirectory", "createDirectory"] as ("openDirectory" | "createDirectory")[],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, { ...options })
+        : await dialog.showOpenDialog({ ...options });
+      const picked = result.filePaths[0];
+      return result.canceled || !picked ? null : picked;
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.windowsMenuModel, () => {
     if (!usesCaptionOverlay()) return null;
@@ -1026,6 +1271,16 @@ async function boot(): Promise<void> {
   installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
+  // Configured external applications live in the user-data directory, next to
+  // the other client settings. The manager owns the list and is the only
+  // place that starts an external process.
+  externalApps = new ExternalAppManager({
+    store: new ExternalAppStore(
+      defaultExternalAppsPath(app.getPath("userData")),
+    ),
+    logger: desktopLog(),
+  });
+
   // Restore the video-environment bridge. The old Go shell injected it into
   // the page; the Electron shell must expose the same contract through IPC.
   const runtimeDir = resolveVideoRuntimeDir({
@@ -1033,14 +1288,136 @@ async function boot(): Promise<void> {
     executableDir: dirname(process.execPath),
     userDataDir: app.getPath("userData"),
   });
+  // The render jobs live next to the component cache, so both survive a
+  // restart of the shell.
+  const jobManager = new VideoJobManager({
+    baseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
+    octopHome,
+    runtimeDir,
+    serverScope: remoteUrl ?? `local:${backendPort}`,
+    logger: (line) => desktopLog().info(line),
+    exporter: { save: saveVideoToDisk },
+  });
+  videoJobs = jobManager;
+  await jobManager.loadRuntimeManifest();
   videoEnvironment = new VideoEnvironmentManager({
     manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
     octopHome,
     runtimeDir,
     authBaseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
     logger: (line) => desktopLog().info(line),
+    jobs: jobManager,
   });
-  registerVideoBridgeIpc(videoEnvironment);
+  registerVideoBridgeIpc(ipcMain, videoEnvironment);
+
+  // The local-first product library. Material bytes and their classification
+  // live on this machine; the server is only used for the stateless vision
+  // call. The owner is resolved from the page's bearer token, so two accounts
+  // on one machine never share a library directory.
+  // Resolve the owner from the token, never from the page's claim.
+  const libraryOwner = async (token: string): Promise<string> => {
+    if (!token) throw new LibraryError("AUTH_REQUIRED");
+    const base = remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null);
+    if (!base) throw new LibraryError("INTERNAL");
+    const response = await fetch(`${base.replace(/\/$/, "")}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => {
+      throw new LibraryError("INTERNAL");
+    });
+    if (response.status === 401 || response.status === 403) throw new LibraryError("AUTH_REQUIRED");
+    if (!response.ok) throw new LibraryError("INTERNAL");
+    const who = (await response.json().catch(() => null)) as { id?: unknown } | null;
+    if (!who || who.id === undefined || who.id === null) {
+      throw new LibraryError("AUTH_REQUIRED");
+    }
+    return String(who.id);
+  };
+  registerLibraryBridgeIpc(ipcMain, {
+    owner: libraryOwner,
+    onStore: (owner, store) => {
+      localLibraryStores.set(owner, store);
+    },
+    apiBaseURL: () => remoteUrl ?? (backendPort ? `http://127.0.0.1:${backendPort}` : null),
+    octopHome,
+    runtimeDir,
+    logger: (line) => desktopLog().info(line),
+    pickFiles: async () => {
+      const win = BrowserWindow.getAllWindows()[0] ?? null;
+      const options = {
+        title: "选择素材文件",
+        properties: ["openFile", "multiSelections"] as ("openFile" | "multiSelections")[],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, { ...options })
+        : await dialog.showOpenDialog({ ...options });
+      return result.canceled ? null : result.filePaths;
+    },
+    pickDirectory: async () => {
+      const win = BrowserWindow.getAllWindows()[0] ?? null;
+      const options = {
+        title: "选择素材目录",
+        properties: ["openDirectory"] as ("openDirectory")[],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, { ...options })
+        : await dialog.showOpenDialog({ ...options });
+      const picked = result.filePaths[0];
+      return result.canceled || !picked ? null : picked;
+    },
+    save: async (fileName, sourcePath) => {
+      const win = BrowserWindow.getAllWindows()[0] ?? null;
+      const options: Electron.SaveDialogOptions = {
+        title: "保存视频",
+        defaultPath: fileName,
+        filters:
+          fileName.toLowerCase().endsWith(".zip")
+            ? [{ name: "ZIP 压缩包", extensions: ["zip"] }]
+            : [{ name: "MP4 视频", extensions: ["mp4"] }],
+      };
+      const result = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) return false;
+      await fs.copyFile(sourcePath, result.filePath);
+      return true;
+    },
+    render: {
+      renderLocal: async (store, body) =>
+        libraryRenderLocal(
+          {
+            store,
+            jobs: jobManager,
+            runtimeDir,
+            logger: (line) => desktopLog().info(line),
+            exporter: { save: saveVideoToDisk },
+          },
+          body,
+        ),
+      saveLocal: async (store, id, batch) =>
+        librarySaveLocal(
+          {
+            store,
+            jobs: jobManager,
+            runtimeDir,
+            logger: (line) => desktopLog().info(line),
+            exporter: { save: saveVideoToDisk },
+          },
+          id,
+          batch,
+        ),
+      jobStatus: async (store, id) =>
+        libraryJobStatus(
+          {
+            store,
+            jobs: jobManager,
+            runtimeDir,
+            logger: (line) => desktopLog().info(line),
+          },
+          id,
+        ),
+    },
+  });
 
   // Remote thin shell: full remote Dashboard, no local backend and no
   // octop:// protocol. API/WS traffic stays same-origin on the remote service;
@@ -1152,6 +1529,7 @@ async function boot(): Promise<void> {
 
   registerProtocol(dashboardRoot(portableDir));
   registerIpcHandlers();
+  registerExternalAppsIpc();
 
   // §5.2: the page learns only this relay's ephemeral port, never the sidecar's.
   // A bind failure must not abort the launch — the Dashboard then finds no

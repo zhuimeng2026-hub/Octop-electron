@@ -1,0 +1,295 @@
+import type {
+  ExternalAppConfig,
+  ExternalAppEntry,
+  ExternalAppInvokeResult,
+  ExternalAppTool,
+} from "../../shared/ipc-contract";
+import {
+  McpSessionError,
+  callMcpTool,
+  listMcpTools,
+  startMcpSession,
+} from "./mcp-client";
+import { spawnExternal } from "./spawn";
+import { ExternalAppStore } from "./store";
+import { resolveCommand, resolveCwd, validateEntry } from "./validate";
+
+/** Minimal logger shape — the desktop log satisfies it. */
+export interface ExternalAppLogger {
+  info(message: string): void;
+  warn(message: string): void;
+  error(message: string): void;
+}
+
+/** A logger that swallows everything, used in tests and before log install. */
+const silentLogger: ExternalAppLogger = {
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+};
+
+export interface ExternalAppManagerOptions {
+  store: ExternalAppStore;
+  logger?: ExternalAppLogger;
+  /** How long a CLI invocation may run before it is terminated. */
+  cliTimeoutMs?: number;
+}
+
+/**
+ * Owns the configured external applications.
+ *
+ * The manager is the only place that starts an external process. Every call
+ * is validated first, so a stale or mistyped path fails with a readable
+ * message instead of an obscure spawn error.
+ */
+export class ExternalAppManager {
+  private readonly store: ExternalAppStore;
+  private readonly logger: ExternalAppLogger;
+  private readonly cliTimeoutMs: number;
+
+  constructor(options: ExternalAppManagerOptions) {
+    this.store = options.store;
+    this.logger = options.logger ?? silentLogger;
+    this.cliTimeoutMs = options.cliTimeoutMs ?? 120_000;
+  }
+
+  /** Every configured entry, each with its live validation state. */
+  list(): ExternalAppEntry[] {
+    return this.store.load().map((entry) => ({
+      ...entry,
+      validation: validateEntry(entry),
+    }));
+  }
+
+  /** Insert or update one entry and return the fresh list. */
+  save(entry: ExternalAppConfig): ExternalAppEntry[] {
+    const before = this.store.load();
+    const next = this.store.upsert(entry);
+    const changed = !before.some((item) => sameEntry(item, entry));
+    this.logger.info(
+      `[external-apps] ${changed ? "saved" : "updated"} entry=${entry.id} kind=${entry.kind}`,
+    );
+    return next.map((item) => ({ ...item, validation: validateEntry(item) }));
+  }
+
+  /** Remove one entry and return the fresh list. */
+  remove(id: string): ExternalAppEntry[] {
+    this.logger.info(`[external-apps] removed entry=${id}`);
+    return this.store
+      .remove(id)
+      .map((entry) => ({ ...entry, validation: validateEntry(entry) }));
+  }
+
+  /** The stored entry with the given id, or null. */
+  find(id: string): ExternalAppConfig | null {
+    return this.store.load().find((entry) => entry.id === id) ?? null;
+  }
+
+  /**
+   * Run an entry.
+   *
+   * CLI entries are started as a child process and their output is captured.
+   * MCP entries start a stdio session and call the requested tool.
+   */
+  async invoke(
+    id: string,
+    args?: { tool?: string; payload?: Record<string, unknown> },
+  ): Promise<ExternalAppInvokeResult> {
+    const entry = this.find(id);
+    if (!entry) {
+      return {
+        ok: false,
+        code: "UNKNOWN_APP",
+        message: "找不到该外部应用配置",
+      };
+    }
+
+    const validation = validateEntry(entry);
+    if (!validation.ok) {
+      this.logger.warn(
+        `[external-apps] invoke rejected entry=${id} code=${validation.code}`,
+      );
+      return {
+        ok: false,
+        code: validation.code,
+        message: validation.message,
+      };
+    }
+
+    this.logger.info(
+      `[external-apps] invoke entry=${id} kind=${entry.kind} tool=${args?.tool ?? "-"}`,
+    );
+
+    return entry.kind === "mcp"
+      ? this.invokeMcp(entry, args?.tool, args?.payload ?? {})
+      : this.invokeCli(entry);
+  }
+
+  /** List the tools of an MCP-backed entry. */
+  async listTools(id: string): Promise<ExternalAppTool[]> {
+    const entry = this.find(id);
+    if (!entry) {
+      throw new McpSessionError("UNKNOWN_APP", "找不到该外部应用配置");
+    }
+    if (entry.kind !== "mcp") {
+      throw new McpSessionError(
+        "INVALID_CONFIG",
+        "该外部应用不是 MCP 类型，无法列出工具",
+      );
+    }
+    const validation = validateEntry(entry);
+    if (!validation.ok) {
+      throw new McpSessionError(
+        validation.code || "INVALID_CONFIG",
+        validation.message,
+      );
+    }
+
+    const started = await startMcpSession(entry);
+    if ("error" in started) {
+      this.logger.warn(
+        `[external-apps] mcp tools failed entry=${id} code=${started.error.code}`,
+      );
+      throw started.error;
+    }
+    try {
+      const tools = await listMcpTools(started.session);
+      this.logger.info(
+        `[external-apps] mcp tools entry=${id} count=${tools.length}`,
+      );
+      return tools;
+    } finally {
+      started.session.close();
+    }
+  }
+
+  /** Start a CLI entry and capture its output. */
+  private invokeCli(entry: ExternalAppConfig): Promise<ExternalAppInvokeResult> {
+    const command = resolveCommand(entry);
+    const cwd = resolveCwd(entry);
+    return new Promise<ExternalAppInvokeResult>((resolve) => {
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+
+      const child = spawnExternal(command, entry.args, {
+        cwd,
+        env: process.env,
+      });
+
+      const finish = (result: ExternalAppInvokeResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      };
+
+      const timer = setTimeout(() => {
+        this.logger.warn(
+          `[external-apps] cli timeout entry=${entry.id} ms=${this.cliTimeoutMs}`,
+        );
+        try {
+          child.kill();
+        } catch {
+          // The process may already have exited.
+        }
+        finish({
+          ok: false,
+          code: "MCP_TIMEOUT",
+          message: "外部应用执行超时",
+          stdout,
+          stderr,
+        });
+      }, this.cliTimeoutMs);
+      timer.unref?.();
+
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout = `${stdout}${chunk}`.slice(-200_000);
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr = `${stderr}${chunk}`.slice(-200_000);
+      });
+
+      child.on("error", (error) => {
+        this.logger.error(
+          `[external-apps] cli spawn failed entry=${entry.id}: ${error.message}`,
+        );
+        finish({
+          ok: false,
+          code: "LAUNCH_FAILED",
+          message: `无法启动：${error.message}`,
+          stdout,
+          stderr,
+        });
+      });
+
+      child.on("exit", (code) => {
+        const ok = code === 0;
+        this.logger.info(
+          `[external-apps] cli exit entry=${entry.id} code=${code ?? "null"}`,
+        );
+        finish({
+          ok,
+          code: ok ? "" : "LAUNCH_FAILED",
+          message: ok ? "执行成功" : `退出码 ${code ?? "未知"}`,
+          exitCode: code,
+          stdout,
+          stderr,
+        });
+      });
+    });
+  }
+
+  /** Call a tool on an MCP-backed entry. */
+  private async invokeMcp(
+    entry: ExternalAppConfig,
+    tool: string | undefined,
+    payload: Record<string, unknown>,
+  ): Promise<ExternalAppInvokeResult> {
+    if (!tool) {
+      return {
+        ok: false,
+        code: "INVALID_CONFIG",
+        message: "未指定要调用的 MCP 工具",
+      };
+    }
+    const started = await startMcpSession(entry);
+    if ("error" in started) {
+      this.logger.warn(
+        `[external-apps] mcp handshake failed entry=${entry.id} code=${started.error.code}`,
+      );
+      return {
+        ok: false,
+        code: started.error.code,
+        message: started.error.message,
+      };
+    }
+    try {
+      const result = await callMcpTool(started.session, tool, payload);
+      if (!result.ok) {
+        this.logger.warn(
+          `[external-apps] mcp tool failed entry=${entry.id} tool=${tool}`,
+        );
+      }
+      return result;
+    } finally {
+      started.session.close();
+    }
+  }
+}
+
+function sameEntry(a: ExternalAppConfig, b: ExternalAppConfig): boolean {
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.kind === b.kind &&
+    a.path === b.path &&
+    a.command === b.command &&
+    a.args.join("\n") === b.args.join("\n") &&
+    (a.cwd ?? "") === (b.cwd ?? "") &&
+    (a.description ?? "") === (b.description ?? "") &&
+    a.enabled === b.enabled
+  );
+}

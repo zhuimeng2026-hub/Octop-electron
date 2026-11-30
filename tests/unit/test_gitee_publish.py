@@ -155,6 +155,23 @@ def test_download_page_points_at_this_release(gitee: GiteeMock, python3_shim: Pa
     assert set(re.findall(r"\d+\.\d+\.\d+", page)) == {"1.5.0"}
 
 
+def test_download_page_offers_one_entry_only(gitee: GiteeMock, python3_shim: Path) -> None:
+    """A second entry for the same program reads as a second build.
+
+    The release ships the green zip only, and the file inside that zip is
+    itself named ``Octop.exe`` — so a separate bare-exe link was both a dead
+    link (nothing publishes a standalone exe) and an invitation to compare
+    two different batches of the same version.
+    """
+    result = _push_readme(gitee, python3_shim, Path("."))
+    assert result.returncode == 0, result.stderr
+
+    page = gitee.page_text()
+    assert "Octop-green-windows-amd64-1.5.0.zip" in page
+    # Both templates (zh + en): no second download entry for the exe.
+    assert "/Octop.exe" not in page
+
+
 def test_download_page_with_a_stale_tag_is_refused(
     gitee: GiteeMock, python3_shim: Path, tmp_path: Path
 ) -> None:

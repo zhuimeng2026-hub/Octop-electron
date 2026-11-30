@@ -232,6 +232,13 @@ bash scripts/release-video-components.sh \
 > 发布后务必核对三台 sha256 一致（脚本会自动做）。
 
 ### 3.6 打绿色版（默认交付物）
+
+> ★ **对外发布的产物以 CI 为准**：打 tag 后 `.github/workflows/octop-desktop.yml`
+> 从该 tag 现打 Windows 绿色 zip 并挂到 GitHub Release，再由 `gitee-release.yml`
+> 镜像到 Gitee 下载页。**不要复用历史 exe**——壳侧能力（本机素材库桥接、文件对话框、
+> 本地渲染、视频桥）都在壳里，改了不重打壳就会带着旧能力发版，用户看到的是
+> "本机素材库仅在桌面客户端可用"这类"功能好像没生效"。下面是手工步骤，仅供本地排障参考。
+
 thin 壳编译完后，用仓库脚本组装成**免安装绿色包**（裸 exe + README，无 NSIS）：
 
 ```bash
@@ -385,6 +392,200 @@ bash scripts/gitee/publish_from_github.sh \
 | arm64 包打出 amd64 的内容 | x64 Git Bash 上把 arm64 误判成 amd64 | 用 arm64 机器，或显式设 `GREEN_HOST_PLAT=windows-arm64` |
 | slim 客户端首启 404 | 运行时 URL 指向的 zip 还没发布 | 先传 zip 再分发客户端；URL 是编译期写死的，改地址要重打 |
 | slim 客户端连了远程服务、没下载运行时 | 构建时没清掉 `DEFAULT_SERVER_URL` | 传 `PORTABLE_RUNTIME_URL` 时打包任务会自动置空远程地址；确认用的是 `package:slim` |
+| **客户端只能出一个视频，选不了多平台** | **已发布的视频组件（staged runtime / CDN 上的 `core.zip`）是旧的** | `runtime.json` 缺 `outputBatchVersion: 1` → 壳侧批量能力恒为 false → 多平台面板整块不渲染。详见 §7.1 |
+| **下载的 exe 与 zip 里的 exe 功能不一样**（一边有多平台、一边没有） | **两个下载入口 + 旧 tag 产物混用**：裸 exe 与 zip 内 exe 同名，用户比对的是不同批次的构建 | 只发绿色 zip 一个入口（下载页只留一个下载口），产物一律由 CI 从 tag 现打。详见 §7.2 |
+
+### 7.1 多平台输出被静默关掉：`runtime.json` 缺 `outputBatchVersion`
+
+**现象**：视频制作向导里选不了抖音 / 小红书 / B站 等多个平台，只能出一个视频。
+界面不报错，只是**批量面板整块不出现**（前端拿到的 `batchSupported` 为 false）。
+
+**根因**：批量能力由**运行时产物**的 `runtime.json` 声明，不是由代码声明：
+
+| 位置 | 判据 | 不满足时的后果 |
+|---|---|---|
+| `desktop/src/video_environment.go` `videoOutputBatchSupported()` | `runtime.json` 的 `schema` / `templateVersion` / `outputBatchVersion` 都对 | `environmentStatus.outputBatchSupported=false` → 前端隐藏批量面板 |
+| `desktop/src/video.go` `startVariants()` | 同上 | 批量渲染直接返回 `BATCH_UNAVAILABLE` |
+| `desktop/src/main/video/environment.ts`（Electron 壳） | `manifest.outputBatchVersion === 1` | 同上（Electron 侧同判据） |
+
+前端还有第三道闸门 `supportsLocalRenderTargets()`（读 `window.octopDesktopLibrary.renderTargetsVersion`），
+由壳注入、恒为 1——**所以问题一定出在 runtime 产物上，不在前端**。
+
+**判据**：
+
+```bash
+# 期望看到 "outputBatchVersion": 1
+cat desktop/src/video-runtime/runtime.json
+```
+
+缺这个字段说明 runtime 早于多平台功能。
+
+**修复**：重建 staged runtime，再重新打包并发布组件（**只改 `runtime.json` 不够**——
+`desktop-worker.mjs` 也必须是新版，否则 worker 不认 `--targets`，参数会被静默忽略）：
+
+```bash
+# 1) 在 Windows 主机上重新 stage runtime（会联网拉 Node 与 headless shell，慢）
+#    （脚本会覆盖 desktop/src/video-runtime/）
+./scripts/release-video-components.sh \
+    --base-url https://dw.mengxa.com/video-components/<新版本>/win-x64 --build-runtime
+
+# 2) 打包 + 上传组件（版本目录要换，否则用户拿到的还是旧包）
+./scripts/release-video-components.sh \
+    --base-url https://dw.mengxa.com/video-components/<新版本>/win-x64 \
+    --host ... --upload
+
+# 3) 重打客户端（manifest URL 写死在 exe 里，指向新版本目录）
+```
+
+> **增量更新（仅限本机自测，省掉浏览器重下载）**：全量重建会把 headless shell 重新下一遍，
+> 而**浏览器与 `node_modules` 通常已经就位且没变**——只有 `desktop-worker.mjs` /
+> `render.mjs` / `project.mjs` / `src/` 与 `runtime.json` 需要更新：
+
+```bash
+# 先确认依赖没变（变了才需要 npm ci）
+diff remotion/package.json desktop/src/video-runtime/package.json && echo "依赖一致，可增量更新"
+
+# 覆盖源码（保留 node_modules 与浏览器）
+cp remotion/desktop-worker.mjs remotion/render.mjs remotion/project.mjs desktop/src/video-runtime/
+cp -r remotion/src/. desktop/src/video-runtime/src/
+```
+
+> 增量更新**只适用于本机自测**。要发给用户，仍必须走全量重建 + 重新打包上传——
+> 发布的 `core.zip` 里 `runtime.json` 与 `desktop-worker.mjs` 必须来自同一次构建。
+
+**验证**（改完 runtime 后，三项判据缺一不可）：
+
+```bash
+cat desktop/src/video-runtime/runtime.json | grep outputBatchVersion   # → "outputBatchVersion": 1
+grep -c -- '--targets' desktop/src/video-runtime/desktop-worker.mjs     # → > 0
+```
+
+再跑一次真实验证渲染刷新 `ready.json` 的指纹（worker 变了指纹就变，
+否则自检会一直报 `ENV_NOT_VERIFIED`）：
+
+```bash
+cd desktop/src/video-runtime && ./node.exe desktop-worker.mjs --verify \
+    --cache "$USERPROFILE/.octop/desktop-video-environment"
+```
+
+> ⚠️ **两个必须同步的产物**：`core.zip` 里的 `runtime.json` **和** `desktop-worker.mjs`
+> 来自同一次 staged runtime 重建。从 CDN 下载的旧 `core.zip` 里两者都是旧的——
+> **本机修好不等于用户修好**，组件必须重新发布，且必须发到**新的版本目录**
+> （`--base-url` 里的 `<版本>/<target>` 换掉）；旧目录里的文件被原地覆盖会让已装
+> 组件的客户端走缓存、拿不到新包。
+
+### 7.2 同一个版本，裸 exe 有多平台、zip 里的没有
+
+**现象**：从 Release 页直接下载 `Octop.exe`，客户端有多平台批量输出；从同一个
+Release 下载 `Octop-green-*.zip` 解压，却只有单视频输出。两者看着是"同一版本的两个入口"。
+
+**根因是两层叠加，都不是打包把 exe 改坏了**：
+
+1. **两个下载入口 + 同名文件**。Release 同时挂裸 `Octop.exe` 和 zip，而 zip 里那个文件
+   **也叫** `Octop.exe`。用户比对"我下载的 exe"和"zip 里的 exe"时，实际上是两个不同
+   批次的构建，很容易把**更早 tag 的旧 zip**（本地存了几天的那种）当成当前版本，
+   于是"同一版本功能不一样"。
+2. **壳能力只由壳决定**。多平台面板的闸门是 `supportsLocalRenderTargets()`
+   → `window.octopDesktopLibrary.renderTargetsVersion === 1`，这个对象由壳注入。
+   **壳里没有本机素材库桥接就什么都没有**。
+
+**判据**（拿两个文件对照，不要凭大小/日期猜）：
+
+```bash
+# 1) 两个文件的 sha256 是否相同 —— 不同就是两个批次，不用再往下看功能
+sha256sum Octop.exe unzipped/Octop.exe
+
+# 2) 壳里到底有没有桥接（0 = 缺，禁止发布）
+strings -n 8 Octop.exe | grep -Fc octopDesktopLibrary        # 期望 >= 1
+strings -n 8 Octop.exe | grep -Fc 'renderTargetsVersion'     # 期望 >= 1
+```
+
+另注：同一份源码在**不同目录**重新 `go build`，sha256 会有差别，但只差 PE 头的
+Go build ID（约 40 字节，`-trimpath` 下前两段 nonce/路径哈希变、第三段内容哈希不变）。
+**功能字符串计数一致就是同一个功能**；CI 产出的 sha256 与本地原地构建不同，属正常。
+
+**处理**（已固化，别再手工发版）：
+
+- **只发一个产物：绿色 zip**。下载页只留一个下载入口
+  （`scripts/gitee/REPO_README*.md`），不再单独挂裸 exe。
+- **产物一律由 CI 从 tag 现打**：`.github/workflows/octop-desktop.yml` 出 Windows 绿色 zip
+  并挂到 GitHub Release，`gitee-release.yml` 再镜像到 Gitee 下载页。
+  **不要**"复用上次 release 的 exe"——纯前端改动才可能不用重打壳，本机素材库、
+  文件对话框、本地渲染这类能力都在壳里。
+- Release 正文里**不能**再写"前端远程加载，无需重打 exe"这种话，除非已确认本次改动
+  完全在 `dashboard/` 内且不依赖新的壳侧 IPC。
+
+### 7.3 桌面壳显示「本机视频制作仅在桌面客户端中可用」
+
+**现象**：在 `release-remote` 打开「制作视频」，显示「本机视频制作仅在桌面客户端中可用。」
+或「本机渲染需要桌面客户端」，本机素材库/本机出片不可用。
+
+**先判形态：这多半不是缺陷**。产品口径见 [PRD §3.2.1](./PRD.md#321-pc-桌面端视频制作能力范围入口与打包义务2026-11-30-补入)：
+- **远程 thin 壳**（`release-remote`）是既有且一直在用的 Web 路径产品，按设计只注入视频桥，
+  显示该提示**符合预期**。不要改 `preload/video.ts`、不要补 `octopDesktopLibrary`、不要把它当故障修。
+- **本地完整版**（`build-exe.ps1`）才承担本机出片；只有在这个形态上出现该提示才是缺陷。
+
+**按顺序核对（先判形态，再谈修复）**：
+
+1. **壳形态与注入的桥**。前端 `isLocalLibraryAvailable()` 只认 `window.octopDesktopLibrary?.request`。
+   远程 thin 壳的 preload `desktop/src/preload/video.ts` 按设计**只暴露 `octopDesktopVideo`**
+   （文件头注释："no octopDesktop, no local file/shell surface"）→ 必然 browserMode → 必然显示该提示。
+   判定命令：
+   ```bash
+   # 无 octopDesktopLibrary 即为远程薄壳（符合预期，不是缺陷）
+   strings -n 8 "release-remote/win-unpacked/resources/app.asar" | grep -o octopDesktopLibrary | head -1
+   # 壳产物内固化了远程 URL = 远程壳
+   strings -n 8 "release-remote/win-unpacked/resources/app.asar" | grep -o "https://ocbot.aixifs.com/videogen" | head -1
+   ```
+   **若用户要的是本机出片**：发**本地完整版**（`build-exe.ps1`），不要改远程壳。
+
+2. **远程壳的前端 bundle 是否为最新**（仅在要更新远程壳 UI 时才做）。`build-remote-exe.ps1`
+   只构建壳、**不构建/不同步前端**；远程壳加载 `https://ocbot.aixifs.com/videogen` 部署的
+   `src/octop/dashboard/`。改了前端但 bundle 未部署，壳仍跑旧逻辑：
+   ```bash
+   cd dashboard && npm run build            # 生成 src/octop/dashboard/
+   # 将 src/octop/dashboard/ 部署到 videogen 服务器，核对 index-*.js 指纹已更新
+   ```
+   **只重打 exe 不会带回新 UI**。这与本机出片能力无关。
+
+3. **完整版是否被错打成远程壳**（本地完整版才适用）。`electron.vite.config.ts:35` 把
+   `process.env.OCTOP_DESKTOP_URL` 固化为 `REMOTE_DASHBOARD_URL`。环境变量残留时，
+   本地完整版会变成远程薄壳，于是出现本条现象。`build-exe.ps1` §2.5 已加「清空变量重建 +
+   断言产物无 `typeof "https://..."` 残留」，打包时不得绕过。
+
+**发版前真机验收**：只对**注入完整桥**的壳执行——左栏「视频制作」「本机素材库」「视频生成环境检测」
+三入口可点 → 素材库能列本机素材 → 勾选素材进入向导 → 环境就绪时能提交本机渲染。
+远程 thin 壳按 Web 路径验收，不以该提示作为失败判据。
+
+### 7.4 桌面壳起了本机后台（违反 S7）
+
+**现象**：桌面壳运行时本机出现 `python.exe` / `octop run` 进程；壳日志出现
+`starting sidecar on 127.0.0.1:<port>`；桌面壳连的是 `127.0.0.1` 的 API 而不是外部后台。
+
+**这是违反 S7**（[PRD §4.1 S7](./PRD.md#41-桌面壳启动登录形态与功能的硬约束红线)）：
+桌面壳**调试与正式部署一律走外部后台，不启动本机后台**。本机只保留渲染 worker。
+
+**当前代码里的触发条件与收口点**：
+
+| 触发点 | 位置 | 收口方向 |
+|---|---|---|
+| 未设 `OCTOP_DESKTOP_URL` 时走本机 sidecar 分支 | `desktop/src/main/index.ts`（`startBackend()` / `SidecarSupervisor`） | 缺外部后台地址时**明确报错退出**，不再静默起本机后台 |
+| 内嵌页面 `/api/*` 硬编码转发到本机 sidecar 端口 | `desktop/src/main/protocol/stream-proxy.ts`（`toBackendUrl()`） | 转发目标改为外部后台地址 |
+| WebSocket 中继只连 `127.0.0.1:<backendPort>` | `desktop/src/main/protocol/ws-relay.ts` | 中继上游改为外部后台地址 |
+| 调试脚本起本机后台 | `desktop/src/scripts/run-dev.sh`（`OCTOP_PORTABLE_DIR=.dev-runtime`）、`desktop/package-dev.sh`（`uv run octop run --reload`） | 统一走外部后台；本机后台如需调试，另开终端手工启动（属后端开发流程） |
+
+**判定命令**：
+
+```bash
+# 1) 桌面壳运行期间不应有本机后台进程（Windows）
+tasklist | findstr /I "python.exe"
+# 2) 壳日志不应出现 sidecar 启动记录
+grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
+```
+
+> **别把渲染 worker 当成本机后台**：渲染引擎（Node + Remotion + Chromium，落 `video-runtime/`）
+> 是按需下载的**本机执行器**，进程形态是 `node.exe`，**允许且必须保留**（见 S4/S6）。
+> 判据是「是否提供 `/api/*`、WebSocket、认证与业务数据」——**是后台则必须外部，是渲染则仍在本机**。
 
 ---
 

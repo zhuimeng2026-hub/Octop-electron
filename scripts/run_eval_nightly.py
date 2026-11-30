@@ -297,7 +297,10 @@ def sandbox_env(python_bin: str | None = None) -> dict[str, str]:
     ):
         env.pop(key, None)
     # 命令里的 `python` 解析成执行器用的解释器（默认就是跑本脚本的那个）。
-    python_dir = str(Path(python_bin or PYTHON_BIN).resolve().parent)
+    # 这里**不能**用 resolve()：venv 里的 python 是指向 uv 托管解释器的符号链接，
+    # resolve 之后拿到的是**基础解释器**的目录，前置到 PATH 上会让命令里的
+    # `python` 落到那个没装 pytest 的裸解释器上，任务全判失败。
+    python_dir = str(Path(python_bin or PYTHON_BIN).absolute().parent)
     env["PATH"] = python_dir + os.pathsep + env.get("PATH", "")
     return env
 
