@@ -125,6 +125,17 @@ export async function jobStatus(deps: LocalRenderDeps, id: string): Promise<Vide
 4. **不要**碰 `library-types.ts` / `store.ts` / `video/*` / `ipc-contract.ts` / `preload/*` / `main/index.ts` / 任何 `.go`。
 5. 完成后在分支内提交（`feat(desktop): G2 素材库渲染桥接`），在本文件末尾「完成记录」处补一行：commit hash + 测试结果 + 接口是否有偏离。
 
+
 ## 完成记录
 
-（待实现者填写）
+- 分支：`feature/g2-render-impl`（基于 `g2/render` / `6652c61f`）
+- 实现：`desktop/src/main/library/render.ts` + `render.test.ts`，未触碰 `library-types.ts` / `store.ts` / `video/*` / `ipc-contract.ts` / `preload/*` / `main/index.ts` / 任何 `.go`。
+- 接口：`renderLocal` / `saveLocal` / `jobStatus` 签名与任务书一致；`LocalRenderDeps` 额外新增可选字段 `exporter`（原生保存对话框注入，语义等同 G1 `VideoExporter`），接线方需提供，否则 `saveLocal` 返回 `SAVE_FAILED`。
+- manifest：按 **worker / Go 参考实现** 读到的 snake_case 写盘（`template_version` / `project_id` / `script_sha256`），而非任务书描述里的 camelCase；否则 `remotion/project.mjs` 会拒绝包（`Unsupported package manifest schema or template version`）。camelCase 描述与代码冲突，代码为准。
+- 三个已知坑的结论（实现时按如下口径处理，均不越文档红线）：
+  1. **busy 锁**：`render.ts` 自带进程级 `activeLocalJob` 锁，与 G1 `VideoJobManager.active` 互相独立——两条链路并发渲染的跨链路互斥 **未解决**，需主线在接线时统一门禁（任务书「等价锁」要求无法在不改 G1 文件的前提下做到真正全局互斥）。
+  2. **owner**：本地 job 用 `storeJobOwner(store.root)` 作为 owner，`jobStatus` 直接读本地注册表/磁盘，**不走** `jobs.get(token,id)`，因此绕开了 `/api/auth/me` 的 owner 比对，规避了 owner id 永远对不上的问题。
+  3. **`load` 私有**：不调用 `jobs.load`；`render.ts` 自带 job 注册表 + `library-jobs/<id>.json` 落盘，本机进程可恢复已完成任务状态。
+- save 分流：`saveLocal(deps,id,false)` 导出 MP4、`true` 导出批量 ZIP，均经注入的 `exporter.save`；不再委托 `jobs.save/saveBatch`（它们的 token/owner 解析在本链路不可用）。
+- 测试结果：`pnpm typecheck` 0 错误；`node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test "main/library/render.test.ts"` 6/6 通过；`pnpm build` 成功（three bundles）。
+- commit hash：（待提交后回填）
