@@ -138,4 +138,4 @@ export async function jobStatus(deps: LocalRenderDeps, id: string): Promise<Vide
   3. **`load` 私有**：不调用 `jobs.load`；`render.ts` 自带 job 注册表 + `library-jobs/<id>.json` 落盘，本机进程可恢复已完成任务状态。
 - save 分流：`saveLocal(deps,id,false)` 导出 MP4、`true` 导出批量 ZIP，均经注入的 `exporter.save`；不再委托 `jobs.save/saveBatch`（它们的 token/owner 解析在本链路不可用）。
 - 测试结果：`pnpm typecheck` 0 错误；`node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test "main/library/render.test.ts"` 6/6 通过；`pnpm build` 成功（three bundles）。
-- commit hash：（待提交后回填）
+- commit hash：`8513af06`（feat(desktop): G2 素材库渲染桥接）
