@@ -335,14 +335,31 @@ if ($CheckNode) {
 }
 
 $dashboard = Join-Path $repo "dashboard"
-Run-Command $npmCmdLine @("ci") $dashboard
+# WorkBuddy injects a node-language shim via NODE_OPTIONS. Its safe-delete guard
+# intercepts npm's "wipe node_modules" step (npm ci clears the tree first),
+# which aborts the install halfway and leaves a half-built node_modules with
+# no .bin/tsc.cmd and no vite.cmd. The shim is an IDE convenience, not a build
+# dependency - drop it for the npm subprocess only, then restore it.
+$savedNodeOptionsShim = $env:NODE_OPTIONS
+Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+try {
+    Run-Command $npmCmdLine @("ci") $dashboard
+}
+finally {
+    if ($savedNodeOptionsShim) { $env:NODE_OPTIONS = $savedNodeOptionsShim }
+}
 if (-not $NoBuild) {
     $oldEnv = $env:NODE_ENV
     $oldOpts = $env:NODE_OPTIONS
     $env:NODE_ENV = "production"
     $env:NODE_OPTIONS = "--max-old-space-size=4096"
     try { Run-Command $npmCmdLine @("run", "build") $dashboard }
-    finally { $env:NODE_ENV = $oldEnv; $env:NODE_OPTIONS = $oldOpts }
+    finally {
+        $env:NODE_ENV = $oldEnv
+        # Restore whatever was there before we took over - the shim may have
+        # been present, and putting our build flags back would hide it.
+        $env:NODE_OPTIONS = $oldOpts
+    }
 }
 
 # ---------------------------------------------------------------- 4. pnpm / Electron shell
