@@ -1464,6 +1464,11 @@ async function boot(): Promise<void> {
   } catch (err) {
     desktopLog().warn(`[desktop] device credential migration failed: ${String(err)}`);
   }
+  // S7: device sessions are a loopback-only contract, so against the external
+  // backend `DeviceSessionClient` refuses without a request (403 otherwise).
+  // A WeChat SSO user therefore never gets a cold-start auto login — an expired
+  // JWT lands on /login and is renewed by signing in again. Keeping the wiring
+  // in place leaves the loopback debug backend able to use the old path.
   deviceSession = new DeviceSessionClient({
     store: credentialStore,
     baseUrl: () => (apiAdmissionClosed ? null : backendBase),

@@ -1,0 +1,149 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+/**
+ * S2: the login page renders exactly the SSO providers the external backend
+ * reports and nothing else. The desktop shell turns a click into
+ * `desktopSsoBridge().request(kind)` → `exchangeOidcCode(code)` → `/chat`;
+ * no self-drawn QR code and no password form may appear.
+ */
+
+const navigate = vi.fn();
+
+vi.mock("react-router-dom", () => ({
+  useNavigate: () => navigate,
+  useSearchParams: () => [new URLSearchParams()],
+}));
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, opts?: Record<string, string>) =>
+      opts?.name ? `${key}:${opts.name}` : key,
+  }),
+}));
+
+vi.mock("@/utils/antdMessage", () => ({
+  message: { error: vi.fn(), success: vi.fn() },
+}));
+
+const setAuthToken = vi.fn();
+vi.mock("../../api", () => ({
+  clearAuthToken: vi.fn(),
+  setAuthToken: (token: string, remember?: boolean) =>
+    setAuthToken(token, remember),
+  setRememberLoginPreference: vi.fn(),
+}));
+
+const authApi = {
+  getAuthStatus: vi.fn(),
+  getOauthStatus: vi.fn(),
+  getLdapStatus: vi.fn(),
+  exchangeOidcCode: vi.fn(),
+  startOauth: vi.fn(),
+};
+vi.mock("../../api/modules/auth", () => ({ authApi }));
+
+vi.mock("../../utils/locale", () => ({
+  applyGuestLocale: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("../../context/ThemeContext", () => ({
+  useTheme: () => ({ isDark: false }),
+}));
+
+vi.mock("./ForgotPasswordModal", () => ({ default: () => null }));
+
+const WECHAT = {
+  kind: "wechat_open",
+  enabled: true,
+  display_name: "微信",
+};
+
+describe("Login page SSO entry (S2)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    authApi.getAuthStatus.mockResolvedValue({ setup_required: false });
+    authApi.getLdapStatus.mockResolvedValue({ enabled: false });
+    authApi.getOauthStatus.mockResolvedValue({ providers: [WECHAT] });
+  });
+
+  it("renders one button per enabled provider from the backend", async () => {
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    expect(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("shows no password form and no self-drawn QR code", async () => {
+    const { default: LoginPage } = await import("./index");
+    const { container } = render(<LoginPage />);
+
+    await screen.findByRole("button", { name: /wechat_open|微信/ });
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+    // No QR canvas/svg: the code comes from the provider's own page.
+    expect(container.querySelector("canvas")).toBeNull();
+  });
+
+  it("exchanges a desktop bridge code for a JWT and enters /chat", async () => {
+    const request = vi.fn().mockResolvedValue("auth-code-1");
+    (window as unknown as { octopDevSso?: unknown }).octopDevSso = { request };
+    authApi.exchangeOidcCode.mockResolvedValue({ access_token: "exchanged-jwt" });
+
+    const replace = vi.fn();
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: { replace, href: "" },
+    });
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    );
+
+    await waitFor(() =>
+      expect(authApi.exchangeOidcCode).toHaveBeenCalledWith("auth-code-1"),
+    );
+    expect(request).toHaveBeenCalledWith("wechat_open");
+    expect(setAuthToken).toHaveBeenCalledWith("exchanged-jwt", true);
+    expect(replace).toHaveBeenCalledWith(expect.stringContaining("/chat"));
+
+    delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
+  });
+
+  it("surfaces a bridge failure without leaving the page", async () => {
+    const request = vi.fn().mockRejectedValue(new Error("denied"));
+    (window as unknown as { octopDevSso?: unknown }).octopDevSso = { request };
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    );
+
+    await waitFor(() => expect(request).toHaveBeenCalledOnce());
+    expect(authApi.exchangeOidcCode).not.toHaveBeenCalled();
+    expect(setAuthToken).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalledWith("/chat", expect.anything());
+
+    delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
+  });
+
+  it("does not fabricate a provider when the backend reports none", async () => {
+    authApi.getOauthStatus.mockResolvedValue({ providers: [] });
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    await waitFor(() => expect(authApi.getOauthStatus).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: /wechat_open|微信/ })).toBeNull();
+    // Guidance copy instead of a dead button.
+    expect(screen.getByText(/login\.noProvider|login\.ssoUnavailable/)).toBeTruthy();
+  });
+});

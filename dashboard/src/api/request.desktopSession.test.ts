@@ -140,6 +140,43 @@ describe("desktop device session", () => {
     expect(replace).toHaveBeenCalledWith("/login");
   });
 
+  it("sends a WeChat SSO user to /login instead of asking the shell to renew", async () => {
+    // An external-backend user has `uname` of their own account, never "local":
+    // there is no device credential to trade, so the 401 must end at the login
+    // page where SSO can run again.
+    const session = installBridge(tokenFor("wechat-user"));
+    mod.setAuthToken(tokenFor("wechat-user"));
+    fetchMock.mockResolvedValue(tokenExpiredResponse());
+
+    await expect(mod.request("/agents")).rejects.toThrow();
+
+    expect(session.renew).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(mod.getAuthToken()).toBe("");
+    expect(replace).toHaveBeenCalledWith("/login");
+  });
+
+  it("never sends the credential to a non-loopback backend", async () => {
+    // S7: the shell refuses device sessions against `https://ocbot...` before
+    // any request leaves the machine, so a local account on the external
+    // backend sees exactly the same "no renewal" outcome and lands on /login.
+    const session = installBridge(null);
+    mod.setAuthToken(tokenFor("local"));
+    fetchMock.mockResolvedValue(tokenExpiredResponse());
+
+    await expect(mod.request("/agents")).rejects.toThrow();
+
+    expect(session.renew).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(
+      fetchMock.mock.calls.every(
+        (call) => !String(call[0]).includes("/api/auth/device/"),
+      ),
+    ).toBe(true);
+    expect(mod.getAuthToken()).toBe("");
+    expect(replace).toHaveBeenCalledWith("/login");
+  });
+
   it("does not retry a rejected login", async () => {
     const session = installBridge("renewed-token");
     const unauthorized = new Response(

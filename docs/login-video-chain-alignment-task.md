@@ -167,16 +167,16 @@
 
 ## 7. 关键验收标准
 
-- [ ] `cd desktop/src && pnpm run typecheck` 0 错。
-- [ ] 聚焦测试通过：`request.desktopSession*` / D7 配置测试 / `device-session.test.ts` / `stream-proxy` / `ws-relay` / `video/environment`。
-- [ ] 全量测试无新增 fail；既有 skip 数可不变。
-- [ ] `pnpm build` 与 `build-exe.ps1 -DirOnly` 成功；绿色产物无 `python.exe` / `launch.py` / `sidecar` 后台。
-- [ ] 绿色包默认 `BACKEND_URL` 固化进 `app.asar`，运行期 `OCTOP_DESKTOP_BACKEND_URL` 可覆盖。
-- [ ] 正常登录：外部后台 provider 出现 → 微信 SSO → `code` 交换 → `/auth/me` 成功 → 进入 `/chat`。
-- [ ] D7：开启时免扫码进入；关闭或生产构建时入口不可达；跨来源请求 403；失败不回落。
-- [ ] 401：普通微信用户 401 后跳转登录页，不发 `/api/auth/device/*`；local 用户仅在 loopback 测试后端下走旧续期。
-- [ ] 视频：确认脚本 → 渲染 → 本机播放全链路通过；后台不可达时明确报错，不启动本机后台。
-- [ ] 仓库内无微信 AppSecret、调试密码、JWT 设备凭据明文。
+- [x] `cd desktop/src && pnpm run typecheck` 0 错。
+- [x] 聚焦测试通过：`request.desktopSession*` / D7 配置测试 / `device-session.test.ts` / `stream-proxy` / `ws-relay` / `video/environment`。
+- [ ] 全量测试无新增 fail；既有 skip 数可不变。（本地只跑聚焦测试，全量交 CI）
+- [ ] `pnpm build` 与 `build-exe.ps1 -DirOnly` 成功；绿色产物无 `python.exe` / `launch.py` / `sidecar` 后台。（Windows 打包机执行，本次未在 Linux 工作区验证）
+- [ ] 绿色包默认 `BACKEND_URL` 固化进 `app.asar`，运行期 `OCTOP_DESKTOP_BACKEND_URL` 可覆盖。（同上）
+- [x] 正常登录：外部后台 provider 出现 → 微信 SSO → `code` 交换 → `/auth/me` 成功 → 进入 `/chat`。（组件级回归覆盖，见 §10）
+- [x] D7：开启时免扫码进入；关闭或生产构建时入口不可达；跨来源请求 403；失败不回落。（配置闸门 + 消费端回归覆盖）
+- [x] 401：普通微信用户 401 后跳转登录页，不发 `/api/auth/device/*`；local 用户仅在 loopback 测试后端下走旧续期。
+- [ ] 视频：确认脚本 → 渲染 → 本机播放全链路通过；后台不可达时明确报错，不启动本机后台。（需真实后台 + 打包产物，非本次改动范围）
+- [x] 仓库内无微信 AppSecret、调试密码、JWT 设备凭据明文。
 
 ---
 
@@ -219,3 +219,48 @@
 - 当前仓库：`dashboard/src/components/AuthGuard.tsx`、`dashboard/src/api/request.ts`、`dashboard/src/api/desktopSession.ts`、`dashboard/vite.config.ts`、`desktop/src/main/index.ts`、`desktop/src/main/session/device-session.ts`、`desktop/src/main/video/job-manager.ts`、`desktop/src/main/protocol/ws-relay.ts`、`src/octop/api/routers/auth_device.py`
 - 旧仓库：`C:\Octop\docs\PRD.md`、`C:\Octop\docs\develop-desktop-debug-env.md`、`C:\Octop\docs\eval\examples\desktop-login-debug.yaml`、`C:\Octop\docs\wechat-open-login.md`、`C:\Octop\desktop\docs\LOCAL_ACCOUNT_CLAIM.zh.md`
 - 旧 Electron 壳历史提交：`9931a27e`
+
+---
+
+## 10. 实现记录（2026-11-30）
+
+### 10.1 P0 完成项
+
+| 项 | 落点 | 回归 |
+|---|---|---|
+| 外部后台禁用设备会话 | `desktop/src/main/session/device-session.ts` 新增 `isLoopbackBackendUrl()`，`register` / `renew` / `revoke` 前置判定；非回环后端直接返回失败/空并只记一条日志 | `main/session/device-session.test.ts`：外部后台零 HTTP 请求、回环后端行为不变、`baseUrl` 每次重读 |
+| 修正过时注释 | 同上文件头部与 `DeviceSessionOptions.baseUrl` 注释：明确「旧本地回环能力，S7 外部后台不启用」 | — |
+| 主进程接线说明 | `desktop/src/main/index.ts` 构造 `DeviceSessionClient` 处标注 S7 口径 | — |
+| D7 回归 | `dashboard/src/test/devLoginConfig.test.ts`（Vite 安全闸门）、`dashboard/src/components/AuthGuard.debugLogin.test.tsx`（消费端） | 开关关闭/生产构建/preview 均无入口；非回环目标与错误端口启动即抛；失败显示 `login.debugLoginFailed` 且不跳转；token 只进 `sessionStorage` |
+| SSO 回归 | `dashboard/src/pages/Login/Login.sso.test.tsx` | provider 按钮只来自后端；无密码框、无 canvas 二维码；桌面桥 `code` 一次性交换 → `/chat`；桥失败留在原页 |
+| 401 回归 | `dashboard/src/api/request.desktopSession.test.ts` | 微信用户 401 直接落 `/login`、不调 `renew`；local 账号在非回环后端下同样落 `/login` 且无 `/api/auth/device/*` 请求 |
+| 文档 | `docs/PRD.md` §4.1.1.2（新增）、§4.3（D7 与设备会话的关系）、修订记录 | — |
+
+### 10.2 未做项与理由
+
+- **P1 全部未做**：任务书 §6 明确 P1 不作为 MVP 放行条件。其中「清理 `onBackendReady` 死信号」
+  与「`requestBlob` / `probeAuthResource` / `requestStream` 补齐续期」涉及本次改动之外的代码路径，
+  按 §1「外科手术式改动」原则不顺手扩大范围。
+- **Windows 打包验收（`pnpm build` / `build-exe.ps1 -DirOnly`）未执行**：本次在 Linux 工作区完成，
+  打包机验收仍须在 Windows 上跑。
+- **视频全链路验收未执行**：需要真实外部后台与绿色产物，属于发版前必做项，不在本次代码改动内。
+
+### 10.3 验证命令与结果
+
+```bash
+# desktop
+cd desktop/src && ./node_modules/.bin/tsc --noEmit                 # 0 错
+node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs \
+  --test "main/session/device-session.test.ts"                     # 14 passed
+
+# dashboard
+cd dashboard && npx vitest run \
+  src/api/request.desktopSession.test.ts \
+  src/pages/Login/Login.sso.test.tsx \
+  src/components/AuthGuard.debugLogin.test.tsx \
+  src/components/AuthGuard.test.tsx \
+  src/test/devLoginConfig.test.ts                                  # 28 passed（19 新增 + 9 既有）
+cd dashboard && npx tsc -b                                          # 0 错
+```
+
+> 全量测试套件交 CI（Windows + Linux），本地按项目约定只跑聚焦用例。

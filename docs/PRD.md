@@ -21,7 +21,8 @@
 > 专题规格与步骤模型见 [视频生产工作台 PRD](./design/video-production-workbench/PRD.md)，
 > 桌面桥接动作与错误码见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)。
 
-**最近一次修订（2026-11-30）**：新增 **§4.1 S7「一律使用外部后台、禁用本机后台」**（红线级，
+**最近一次修订（2026-11-30）**：新增 **§4.1.1.2 登录身份来源与设备会话边界**（绿色执行版复用外部后台
+微信 SSO；设备会话在外部后台下自动禁用）；新增 **§4.1 S7「一律使用外部后台、禁用本机后台」**（红线级，
 调试与正式部署同口径）与 **§4.1.1 执行口径**（含收口清单与判定命令）；新增 §3.2.1
 「PC 桌面端视频制作能力范围、入口与打包义务」（远程 thin 壳显示「本机视频制作仅在桌面客户端中可用」
 属**预期行为**，不改壳、不补桥）；新增踩坑 D5。
@@ -42,6 +43,7 @@
 | 2026-11-24 | 桌面端本机素材库与本机视频向导落地；明确开发反馈优先级（先接通远程 API） | §3.7 / §4.2 |
 | 2026-11-30 | 新增 §4.1 S7「一律使用外部后台、禁用本机后台」红线与 §3.2.1 桌面端视频制作能力范围 | §4.1 / §4.1.1 / §3.2.1 |
 | 2026-11-30 | 补回 §4.3 微信登录调试开关（D7）——上游有完整原文但二开线迁移时未随迁，导致文档与 DSK-003~006 引用断链 | §4.3 |
+| 2026-11-30 | 新增 §4.1.1.2 登录身份来源与设备会话边界：绿色执行版复用外部后台微信 SSO，`DeviceSessionClient` 在非回环后端（S7 外部后台）下自动禁用，不产生 `/api/auth/device/*` 请求 | §4.1.1.2 |
 
 ---
 
@@ -483,6 +485,53 @@ grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
 > 最后一处结构性依赖，现已改为外部后台。内嵌页面与远程页面**共用同一个外部后台**，
 > 壳只负责转发与本地原生能力。
 
+#### 4.1.1.2 登录身份来源与设备会话边界（2026-11-30 补入）
+
+> 本节把「绿色执行版怎么登录」落成可判定的规则，与 §4.1.1.1 的形态决策配套。
+> 任务书：[`login-video-chain-alignment-task.md`](./login-video-chain-alignment-task.md)。
+
+**登录身份来源（必须）**：绿色执行版复用外部后台已实现的微信开放平台网站应用 SSO（S2），
+**不得**自造登录体系——不自绘二维码、不新增本地账号密码表单。
+登录页只渲染后台 `GET /api/auth/oauth/status` 返回的 provider 按钮；
+provider 列表为空时给出提示文案，**不得**伪造按钮。
+
+| 编号 | 必须成立的规则 |
+|---|---|
+| S2-L1 | `/login` 只渲染后台返回且 `enabled` 的 provider 按钮；无密码输入框、无自绘二维码 |
+| S2-L2 | 壳内点击 provider：`desktopSsoBridge().request(kind)` → `exchangeOidcCode(code)` → `setAuthToken()` → `/chat`；`code` 一次性交换 |
+| S2-L3 | `AuthGuard` 用 `/auth/me` 校验 token；普通 401 落 `/login`，滑动续期仍由响应头 `X-Octop-Access-Token` 承担 |
+
+**设备会话 / `DeviceSessionClient`（必须收敛，不得当作远程自动登录）**：
+`/api/auth/device/*` 三个端点要求**回环客户端 + `OCTOP_DESKTOP_SHELL=1`**
+（`src/octop/api/routers/auth_device.py` → `_require_desktop_loopback`）。
+绿色执行版连的是外部后台，这条链路**只会得到 403**，因此：
+
+| 编号 | 必须成立的规则 |
+|---|---|
+| DS-L1 | `DeviceSessionClient` 在发请求前判定后端是否为 `http:` 回环地址；不是则 `register` / `renew` / `revoke` 直接返回失败/空，**不得**发出任何 `/api/auth/device/*` 请求 |
+| DS-L2 | 保留 `uname === "local"` 资格语义；**不得**为让微信用户自动续期而放宽为任意用户 |
+| DS-L3 | 微信用户 JWT 过期后走 SSO 或登录页，**不得**依赖设备会话冷启动自动登录 |
+| DS-L4 | `revoke` 继续作为预留 IPC，不新增 UI 调用；不新增 `session.candidates/claim/createLocal` |
+| DS-L5 | **不得**修改 `auth_device.py` 的 loopback / shell 标志 / SHA256 / 节流语义；要支持远程设备会话须另起需求并重设后端可信边界 |
+
+**为什么冻结而不是删掉**：回环调试后端（D7 的测试实例）仍可用旧续期路径；
+删掉代码等于把这条能力连同安全边界一起丢掉，而远程自动登录需要的是一次后端信任模型决策，不是一行 guard。
+
+**实现落点（2026-11-30 核实）**：
+
+| 位置 | 职责 |
+|---|---|
+| `desktop/src/main/session/device-session.ts` | `isLoopbackBackendUrl()` 判定 + 三个操作的前置 guard；非回环后端**一次**日志说明后静默返回，不产生 403 噪声 |
+| `desktop/src/main/index.ts` | 构造 `DeviceSessionClient` 处标注 S7 口径（外部后台 → 不启用） |
+| `dashboard/src/api/request.ts` | 401 续期仅对 `uname === "local"` 生效；微信用户 401 直接落 `/login` |
+| `dashboard/src/api/desktopSession.ts` | 资格语义保持不变（`LOCAL_DESKTOP_USERNAME`） |
+
+**本轮补的回归**：`desktop/src/main/session/device-session.test.ts`（外部后台零请求 / 回环后端行为不变 /
+`baseUrl` 每次重新读取）、`dashboard/src/pages/Login/Login.sso.test.tsx`（provider 渲染 / 桥交换 /
+无密码框与二维码）、`dashboard/src/components/AuthGuard.debugLogin.test.tsx`（D7 失败不回落 /
+token 只进 sessionStorage）、`dashboard/src/test/devLoginConfig.test.ts`（Vite 侧 D7 安全闸门）、
+`dashboard/src/api/request.desktopSession.test.ts`（微信用户 401 不发设备请求）。
+
 **绿色包 Python runtime 剥离（2026-11-30 已完成）**：桌面壳产物已不再携带便携 Python runtime。
 `build-exe.ps1` 改为只把 `src/octop/dashboard` 静态前端同步到 `resources/portable/packages/octop/dashboard`，
 构建前清除旧的 `Octop-portable-*.zip`、`portable-version.json` 与 `resources/sidecar`；
@@ -616,6 +665,11 @@ Bash 设 `OCTOP_DEV_REMOTE_URL=http://127.0.0.1:8088` 后跑 `desktop/package-de
 | DSK-004 | 开关打开时，分别验证非回环目标、直连远程模式、跨来源请求和错误的测试凭据。无效启动必须被拒绝，无效登录必须无 JWT 且不进入保护页面，原有受保护 API 对无令牌请求仍返回 401。 |
 | DSK-005 | 完成 DSK-003 后分别用 `0` 和未设置开关重启。常规模式必须保留微信登录入口、不沿用调试会话，且不提供 Vite 调试登录接口。 |
 | DSK-006 | 使用 `release/*` 候选版本验证发布产物，强制传入 `1` 时调试接口仍不可用。然后在常规模式完成 S2 和 T-002 的真实微信链路，记录候选 SHA、结果及脱敏证据。 |
+
+> **设备会话不参与 D7**：D7 取得的是普通账号 JWT，与微信 SSO 走同一条 `AuthGuard` → `/auth/me` 链路。
+> 调试后端是**回环**实例，所以旧的设备会话续期在这条路径上仍然可用（`device-session.ts` 的
+> `isLoopbackBackendUrl()` 只拦非回环后端）；外部后台的微信用户则一律落 `/login`。
+> 见 §4.1.1.2。
 
 **实现落点（本仓库代码事实，2026-11-30 核实）**：
 
