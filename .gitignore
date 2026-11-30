@@ -47,6 +47,8 @@ ENV/
 # Test / coverage
 .pytest_cache/
 .pytest-tmp/
+# utils/linux_full_test_llm_review.py 的报告与日志（每次跑都会生成）
+utils/.test-reports/
 .testmondata*
 .mypy_cache/
 .ruff_cache/
