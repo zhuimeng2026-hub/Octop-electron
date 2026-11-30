@@ -10,8 +10,8 @@
 
 > 每次阶段结束更新本表 + 提交信息。下次会话先读这里，再从「当前阶段」继续。
 
-- **当前提交**：本地 main `1b98ce1c`（G2 三块代码已合并）+ G2d 接线提交（未推）
-- **当前阶段**：G2 — 素材库桥，代码齐备，G2d 接线完成，待推主干
+- **当前提交**：本地 main `1c2132d4`（G2 三块代码 + G2d 接线已完成），**未推主干**
+- **当前阶段**：G2 — 素材库桥，代码与接线齐备，待推主干
 - **最后更新**：2026-11-30
 
 | 步骤 | 状态 | 证据 / 提交 |
@@ -41,7 +41,7 @@
 - 实现方按 **renderer 口径** 用 snake_case 写 manifest（`template_version` / `project_id` / `script_sha256`），
   与 `remotion/project.mjs:validatePackage` 的校验一致 —— 这是对的，任务书里的 camelCase 描述有误
 
-### 合并后修掉的三个真实缺陷
+### 合并后修掉的四个真实缺陷
 
 1. **批量渲染必然失败（render.ts + G1 同源）**：worker 在 `--targets` 模式下把 `--out` 当**目录**用
    （`remotion/desktop-worker.mjs:289-293`），Go 参考实现也传目录（`desktop/src/video.go:819-822`），
@@ -53,6 +53,10 @@
 3. **Windows 下测试夹具无法执行（render.test.ts）**：原夹具把 `.cmd` 内容写成 `node.exe`，
    Windows spawn 报 `UNKNOWN`。改为**硬链接真实 node** + 协议一致的 stub worker，
    顺带让夹具能覆盖批量路径（否则缺陷 1 不会被测出来）。
+4. **本地渲染产物无法播放**：G1 的 `resolveStream` 只查自己的 job 表，而本地 job 在
+   `render.ts` 的独立注册表里 → `jobStatus` 返回的 `videoUrl` 必然 404。
+   新增 `render.ts` 的 `resolveStream`（按 owner 遍历 store），`main/index.ts` 的
+   `/video/<jobId>/<capability>` 路由改为两处都查。
 
 ### 已知遗留（未修）
 
@@ -60,9 +64,10 @@
   影响：dashboard 的「批量/多变体」视频导出在 Electron 壳里会失败。需与 render.ts 一起修。
 - **跨链路 busy 互斥未解决**：`render.ts` 自带进程级 `activeLocalJob` 锁，与 G1 `VideoJobManager.active`
   互相独立 —— 服务端渲染与本地渲染并发时没有全局门禁。接线层暂未统一。
-- **local 渲染 job 不进 G1 job-store**：`render.ts` 自持注册表 + `library-jobs/<id>.json` 落盘，
-  因此 `/video/<jobId>/<capability>` 的流路由（`main/index.ts:serveVideoStream` 走 G1 `resolveStream`）
-  **取不到本地渲染的产物** —— `jobStatus` 返回的 `videoUrl` 目前不可播放。需在 G2d 接线里补一条本地流路由。
+- **G2 全部完成但主干尚未推送**：本地 main `1c2132d4` ahead origin/main 4 个提交
+  （2 个进度表 + 2 个 merge + 1 个 G2d 接线）。按此前约定，G2 全绿后再推主干。
+- **`pack-green.ps1` / `build-exe.ps1` 的改动未提交**：属 Windows 免安装 exe 构建工作流，
+  与 G2 无关，留在工作树待该工作流单独提交。
 
 ### G2 并行分支协作约定（2026-11-30）
 
