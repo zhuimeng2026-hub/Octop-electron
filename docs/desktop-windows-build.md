@@ -515,6 +515,78 @@ Go build ID（约 40 字节，`-trimpath` 下前两段 nonce/路径哈希变、�
 - Release 正文里**不能**再写"前端远程加载，无需重打 exe"这种话，除非已确认本次改动
   完全在 `dashboard/` 内且不依赖新的壳侧 IPC。
 
+### 7.3 桌面壳显示「本机视频制作仅在桌面客户端中可用」
+
+**现象**：在 `release-remote` 打开「制作视频」，显示「本机视频制作仅在桌面客户端中可用。」
+或「本机渲染需要桌面客户端」，本机素材库/本机出片不可用。
+
+**先判形态：这多半不是缺陷**。产品口径见 [PRD §3.2.1](./PRD.md#321-pc-桌面端视频制作能力范围入口与打包义务2026-11-30-补入)：
+- **远程 thin 壳**（`release-remote`）是既有且一直在用的 Web 路径产品，按设计只注入视频桥，
+  显示该提示**符合预期**。不要改 `preload/video.ts`、不要补 `octopDesktopLibrary`、不要把它当故障修。
+- **本地完整版**（`build-exe.ps1`）才承担本机出片；只有在这个形态上出现该提示才是缺陷。
+
+**按顺序核对（先判形态，再谈修复）**：
+
+1. **壳形态与注入的桥**。前端 `isLocalLibraryAvailable()` 只认 `window.octopDesktopLibrary?.request`。
+   远程 thin 壳的 preload `desktop/src/preload/video.ts` 按设计**只暴露 `octopDesktopVideo`**
+   （文件头注释："no octopDesktop, no local file/shell surface"）→ 必然 browserMode → 必然显示该提示。
+   判定命令：
+   ```bash
+   # 无 octopDesktopLibrary 即为远程薄壳（符合预期，不是缺陷）
+   strings -n 8 "release-remote/win-unpacked/resources/app.asar" | grep -o octopDesktopLibrary | head -1
+   # 壳产物内固化了远程 URL = 远程壳
+   strings -n 8 "release-remote/win-unpacked/resources/app.asar" | grep -o "https://ocbot.aixifs.com/videogen" | head -1
+   ```
+   **若用户要的是本机出片**：发**本地完整版**（`build-exe.ps1`），不要改远程壳。
+
+2. **远程壳的前端 bundle 是否为最新**（仅在要更新远程壳 UI 时才做）。`build-remote-exe.ps1`
+   只构建壳、**不构建/不同步前端**；远程壳加载 `https://ocbot.aixifs.com/videogen` 部署的
+   `src/octop/dashboard/`。改了前端但 bundle 未部署，壳仍跑旧逻辑：
+   ```bash
+   cd dashboard && npm run build            # 生成 src/octop/dashboard/
+   # 将 src/octop/dashboard/ 部署到 videogen 服务器，核对 index-*.js 指纹已更新
+   ```
+   **只重打 exe 不会带回新 UI**。这与本机出片能力无关。
+
+3. **完整版是否被错打成远程壳**（本地完整版才适用）。`electron.vite.config.ts:35` 把
+   `process.env.OCTOP_DESKTOP_URL` 固化为 `REMOTE_DASHBOARD_URL`。环境变量残留时，
+   本地完整版会变成远程薄壳，于是出现本条现象。`build-exe.ps1` §2.5 已加「清空变量重建 +
+   断言产物无 `typeof "https://..."` 残留」，打包时不得绕过。
+
+**发版前真机验收**：只对**注入完整桥**的壳执行——左栏「视频制作」「本机素材库」「视频生成环境检测」
+三入口可点 → 素材库能列本机素材 → 勾选素材进入向导 → 环境就绪时能提交本机渲染。
+远程 thin 壳按 Web 路径验收，不以该提示作为失败判据。
+
+### 7.4 桌面壳起了本机后台（违反 S7）
+
+**现象**：桌面壳运行时本机出现 `python.exe` / `octop run` 进程；壳日志出现
+`starting sidecar on 127.0.0.1:<port>`；桌面壳连的是 `127.0.0.1` 的 API 而不是外部后台。
+
+**这是违反 S7**（[PRD §4.1 S7](./PRD.md#41-桌面壳启动登录形态与功能的硬约束红线)）：
+桌面壳**调试与正式部署一律走外部后台，不启动本机后台**。本机只保留渲染 worker。
+
+**当前代码里的触发条件与收口点**：
+
+| 触发点 | 位置 | 收口方向 |
+|---|---|---|
+| 未设 `OCTOP_DESKTOP_URL` 时走本机 sidecar 分支 | `desktop/src/main/index.ts`（`startBackend()` / `SidecarSupervisor`） | 缺外部后台地址时**明确报错退出**，不再静默起本机后台 |
+| 内嵌页面 `/api/*` 硬编码转发到本机 sidecar 端口 | `desktop/src/main/protocol/stream-proxy.ts`（`toBackendUrl()`） | 转发目标改为外部后台地址 |
+| WebSocket 中继只连 `127.0.0.1:<backendPort>` | `desktop/src/main/protocol/ws-relay.ts` | 中继上游改为外部后台地址 |
+| 调试脚本起本机后台 | `desktop/src/scripts/run-dev.sh`（`OCTOP_PORTABLE_DIR=.dev-runtime`）、`desktop/package-dev.sh`（`uv run octop run --reload`） | 统一走外部后台；本机后台如需调试，另开终端手工启动（属后端开发流程） |
+
+**判定命令**：
+
+```bash
+# 1) 桌面壳运行期间不应有本机后台进程（Windows）
+tasklist | findstr /I "python.exe"
+# 2) 壳日志不应出现 sidecar 启动记录
+grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
+```
+
+> **别把渲染 worker 当成本机后台**：渲染引擎（Node + Remotion + Chromium，落 `video-runtime/`）
+> 是按需下载的**本机执行器**，进程形态是 `node.exe`，**允许且必须保留**（见 S4/S6）。
+> 判据是「是否提供 `/api/*`、WebSocket、认证与业务数据」——**是后台则必须外部，是渲染则仍在本机**。
+
 ---
 
 ## 八、参考：CI 里对应做什么
