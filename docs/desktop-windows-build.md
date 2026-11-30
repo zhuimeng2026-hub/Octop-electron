@@ -25,15 +25,23 @@
 **当前可用的打包入口**（仓库根目录）：
 
 ```powershell
-# 远程薄壳（默认交付物，直连远程后台，单文件 portable exe）
+# 绿色执行版（默认/唯一主推交付物，内嵌静态 Dashboard + 外部后台 + 本机渲染，NSIS 单文件）
+#   pack-once.ps1 是 build-exe.ps1 -Mirror 的包装，等价
+powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1
+#   或直接调 build-exe.ps1（可加 -DirOnly 出免安装目录验证）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
+
+# 远程薄壳（冻结形态，仅历史留存；直连远程后台，单文件 portable exe，不打包 runtime）
+#   按 PRD §4.1.1.1 不再发版、不修缺陷
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Mirror
 
-# 本地完整版（自带 Python 运行时，NSIS 安装器）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1
-
-# 真 1.0.3b8/1.4.0 绿色目录（裸目录，双击 start.bat）
+# 绿色服务端部署包（裸目录，双击 start.bat 起本机后台对外服务；含 runtime，非桌面壳）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
 ```
+
+> **三种产物别混**：绿色执行版（`build-exe.ps1`/`pack-once.ps1`，主推）与远程薄壳
+> （`build-remote-exe.ps1`，冻结）都是**桌面客户端**，都不含 Python runtime；
+> 绿色服务端包（`pack-green.ps1`）含 runtime 是因为它要在服务端起后台，属 S7 允许范畴。
 
 > **版本号有两个维度，别混**：
 > - **产品版本** = `pyproject.toml` 的 `version`（当前 1.4.0），决定 exe / zip 文件名
@@ -48,9 +56,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
 
 ## 一、三种变体，先选对
 
+> ⚠️ 本节为 **Wails 时代历史记录**（`Taskfile.yml` / `DEFAULT_SERVER_URL` /
+> `PORTABLE_RUNTIME_URL` 均已不适用）。当前 Electron 壳见本章首的「当前可用的打包入口」；
+> 远程版按 PRD §4.1.1.1 已**冻结**，不再是默认交付物。
+
 | 变体 | 命令里给什么 | 安装器体积 | 行为 | 适合 Gitee |
 |---|---|---|---|---|
-| **远程版**（thin） | 什么都不给（默认） | ~18 MB | 连已部署的 Octop 服务，本机不装运行时 | ✅ |
+| **远程版**（thin，已冻结） | 什么都不给 | ~18 MB | 连已部署的 Octop 服务，本机不装运行时 | ✅（历史） |
 | **本地版**（slim） | `PORTABLE_RUNTIME_URL=<地址>` | ~20 MB | 本机跑完整运行时，**首启**下载 ~290 MB 运行时 | ✅ |
 | 完整版（full） | `DEFAULT_SERVER_URL=`（置空） | ~300 MB | 本机跑完整运行时，离线包 | ❌ 超 100 MB |
 
@@ -143,7 +155,7 @@ ARM64 版同理，把平台换成 `windows-arm64`。
 
 ### 3.4 打安装包
 
-**远程版（thin，默认）：**
+**远程版（thin，已冻结 —— 历史 Wails 命令，仅留存；实际请用本章首的 `build-remote-exe.ps1`）：**
 
 ```bash
 cd desktop/src

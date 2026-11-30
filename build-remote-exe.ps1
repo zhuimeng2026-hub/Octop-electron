@@ -3,9 +3,12 @@
     远程瘦壳 Windows 打包：单文件 portable.exe + 免安装目录版
 
 .DESCRIPTION
-    与 build-exe.ps1（本地 NSIS 完整版）完全独立。这个壳不打包本地 Python
-    运行时，运行时直接加载远程 Dashboard（API/WS 全部同源走远程服务），
-    不在本机起任何后端进程。
+    与 build-exe.ps1（本地 NSIS 绿色执行版）完全独立。两者都不打包本地 Python
+    运行时（S7：桌面壳一律连外部后台），差别只在 Dashboard 来源：
+      - 本脚本：远程 URL（构建期固化 REMOTE_DASHBOARD_URL），API/WS 同源走远端；
+      - build-exe.ps1：内嵌静态 Dashboard（resources/portable/packages/octop/dashboard）。
+    按 PRD §4.1.1.1，远程薄壳是**冻结形态**（保留代码与产物，不再发版、不修缺陷），
+    本脚本仅作历史留存；当前主推绿色执行版 build-exe.ps1。
 
     产物（desktop\src\release-remote\）：
       Octop-remote-windows-amd64-<version>.exe   单文件可执行

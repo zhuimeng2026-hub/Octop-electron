@@ -4,10 +4,13 @@ import { resolve } from "node:path";
 /**
  * Remote thin-shell packaging.
  *
- * Unlike electron-builder.config.ts (local NSIS build that bundles the full
- * Python runtime), this build ships only the Electron shell. The shell loads
- * a remote Dashboard via the REMOTE_DASHBOARD_URL baked in at build time, so
- * no local backend, no portable zip and no octop:// protocol are needed.
+ * Both this build and the local NSIS build (electron-builder.config.ts) ship
+ * no Python runtime — the shell is a pure client in either form (S7). The
+ * difference is only where the Dashboard comes from: this one loads a remote
+ * URL via REMOTE_DASHBOARD_URL baked in at build time (a frozen delivery form,
+ * per PRD §4.1.1.1), while the local one embeds the static Dashboard under
+ * resources/portable/packages/octop/dashboard. Neither needs a local backend,
+ * a portable zip, nor an octop:// protocol handler.
  *
  * Produces, under release-remote/:
  *   - Octop-remote-windows-amd64-<version>.exe   (single-file portable)
@@ -34,7 +37,8 @@ export default {
   productName: "Octop Remote",
   asar: true,
   electronLanguages: ["en", "zh_CN"],
-  // No portable zip: the shell never starts a local backend in remote mode.
+  // No portable tree at all: the shell is a pure client (S7), and this frozen
+  // remote form loads its Dashboard from the baked-in REMOTE_DASHBOARD_URL.
   extraResources: [
     { from: "resources/icon.ico", to: "icon.ico" },
     { from: "resources/icon.png", to: "icon.png" },
