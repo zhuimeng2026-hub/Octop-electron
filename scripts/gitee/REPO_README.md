@@ -21,7 +21,7 @@ Octop 是一个开源自托管的 AI 助手平台：多用户、多智能体，�
 
 | 系统 | 下载 | 体积 |
 |---|---|---|
-| Windows 10/11 x64 | [Octop-green-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-green-windows-amd64-{{VERSION}}.zip) | 5.3 MB |
+| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) | 5.3 MB |
 
 解压后目录里是两个文件：`Octop.exe`（主程序）和 `README.txt`。
 

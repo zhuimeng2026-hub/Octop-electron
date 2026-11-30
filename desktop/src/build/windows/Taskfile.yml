@@ -208,8 +208,13 @@ tasks:
     vars:
       ARCH: '{{.ARCH | default ARCH}}'
       VERSION: '{{.VERSION | default "dev"}}'
-      OUTPUT_NAME: '{{.APP_NAME}}-desktop-windows-{{.ARCH}}-{{.VERSION}}.zip'
-      README: "README-remote.txt"
+      # The callers choose the file name and the note (thin vs slim). A plain
+      # value here would shadow them — a task's own vars win over the ones the
+      # caller passes — and the slim variant would land under the thin file
+      # name. Same shape as ARCH / VERSION above: read the caller's value
+      # first, fall back to the thin default.
+      OUTPUT_NAME: '{{.OUTPUT_NAME | default (printf "%s-desktop-windows-%s-%s.zip" .APP_NAME (.ARCH | default ARCH) (.VERSION | default "dev"))}}'
+      README: '{{.README | default "README-remote.txt"}}'
 
   create:nsis:installer:
     summary: Wraps Octop.exe in an NSIS installer (Program Files + shortcuts)

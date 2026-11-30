@@ -157,12 +157,19 @@ http://dw.mengxa.com/...    （兜底）
 |---|---|---|
 | `CHANGELOG.md` / README badge | **1.5.3** | 对外发布版本（2026-11-30） |
 | 生产部署 ref | `main` | 线上 `/opt/Octop` checkout 到 `main` 分支（tip 即 `v1.5.3` tag 所在提交）；见 [wip-branch-workflow.md §5.1](./wip-branch-workflow.md) |
-| `pyproject.toml` | 1.4.0 | Python 包版本 |
-| 桌面构建脚本 / exe 文件名 | 1.4.0 | 桌面客户端版本 |
+| `pyproject.toml` | 1.5.3 | Python 包版本；**同时是桌面制品文件名的版本来源** |
+| 桌面构建脚本 / exe 文件名 | 1.5.3 | 桌面客户端版本（CI 从 `pyproject.toml` 读 `OCTOP_VERSION`） |
 | `desktop/.../info.json` | 0.9.26 | Windows 文件版本资源（历史遗留） |
 
-> 影响：分发时以 CHANGELOG/README 的 1.5.3 为对外口径；制品文件名沿用 1.4.0。
-> 两者不一致是历史状态，非笔误。
+> 影响：分发时以 CHANGELOG/README 的 1.5.3 为对外口径，制品文件名用同一个 1.5.3。
+>
+> **tag 版本必须等于 `pyproject.toml` 的 version**：GitHub Release 说明里的下载链接与
+> Gitee 下载页的链接都按 tag 版本渲染（`scripts/release_download_links.py`、
+> `scripts/gitee/push_readme.py`），两者不一致时链接会指向不存在的文件名。
+> 发版时先提升 `pyproject.toml` 的 version，再打 tag。
+>
+> （2026-11-30 之前 `pyproject.toml` 停在 1.4.0、对外版本却是 1.5.x，属于历史状态；
+> 本次发布已把两者统一到 1.5.3。）
 
 ---
 
