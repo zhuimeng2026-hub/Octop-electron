@@ -170,9 +170,12 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.sessionRevoke, accessToken);
     },
   },
+  // WeChat SSO (S7). This must be the ONLY exposeInMainWorld("octopDevSso")
+  // call: Electron throws on a duplicate key and keeps the FIRST API bound,
+  // so a later "fixed" bridge would never reach the renderer.
   octopDevSso: {
     request(kind: string): Promise<string> {
-      return ipcRenderer.invoke(IPC_CHANNELS.devSsoRequest, kind);
+      return ipcRenderer.invoke(IPC_CHANNELS.ssoRequest, kind);
     },
   },
 } as const;
@@ -233,12 +236,3 @@ contextBridge.exposeInMainWorld("octopShell", {
   },
 });
 
-// WeChat SSO bridge (S7). The Dashboard reads `window.octopDevSso.request(kind)`
-// and expects a one-time exchange code; keeping this shape means the renderer
-// needs no change. The shell owns the OAuth window so no cross-origin
-// postMessage is involved — see main/sso/desktop-sso.ts.
-contextBridge.exposeInMainWorld("octopDevSso", {
-  request(kind: string): Promise<string> {
-    return ipcRenderer.invoke(IPC_CHANNELS.ssoRequest, kind);
-  },
-});
