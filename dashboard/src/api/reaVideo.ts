@@ -69,9 +69,7 @@ export function findReaVideoEntry(
     candidates.find((entry) =>
       entry.name.toLowerCase().includes("rea-video"),
     ) ??
-    candidates.find((entry) =>
-      entry.name.toLowerCase().includes("视频拆解"),
-    );
+    candidates.find((entry) => entry.name.toLowerCase().includes("视频拆解"));
   if (!match) return null;
   return { id: match.id, name: match.name, path: match.path };
 }
@@ -141,11 +139,7 @@ export function unwrapReaVideoResult(
 }
 
 /** The status of a background breakdown. */
-export type ReaVideoJobStatus =
-  | "running"
-  | "completed"
-  | "failed"
-  | "unknown";
+export type ReaVideoJobStatus = "running" | "completed" | "failed" | "unknown";
 
 /**
  * The stage a running breakdown has reached.
@@ -207,7 +201,10 @@ const ARTIFACT_LADDER: ReadonlyArray<readonly [string, ReaVideoStage]> = [
 function stageFromArtifacts(artifacts: Record<string, unknown>): ReaVideoStage {
   let stage: ReaVideoStage = "probing";
   for (const [name, candidate] of ARTIFACT_LADDER) {
-    if (artifacts[name] !== undefined && STAGE_PERCENT[candidate] > STAGE_PERCENT[stage]) {
+    if (
+      artifacts[name] !== undefined &&
+      STAGE_PERCENT[candidate] > STAGE_PERCENT[stage]
+    ) {
       stage = candidate;
     }
   }
@@ -224,7 +221,8 @@ function stageFromArtifacts(artifacts: Record<string, unknown>): ReaVideoStage {
  */
 function stageFromLog(logTail: string): ReaVideoStage | null {
   if (!logTail) return null;
-  if (/packaging layer|生成报告|writing report/i.test(logTail)) return "scanning";
+  if (/packaging layer|生成报告|writing report/i.test(logTail))
+    return "scanning";
   if (/separating stems/i.test(logTail)) return "scanning";
   if (/detected \d+ shots?/i.test(logTail)) return "scanning";
   return null;
@@ -249,7 +247,7 @@ export function deriveReaVideoStage(input: {
   // first one appears.
   const stage =
     fromArtifacts === "probing"
-      ? (stageFromLog(input.logTail) ?? fromArtifacts)
+      ? stageFromLog(input.logTail) ?? fromArtifacts
       : fromArtifacts;
   return { stage, progress: STAGE_PERCENT[stage] };
 }
@@ -328,7 +326,9 @@ export async function startReaVideoBreakdown(
     status: "running",
     stage: "probing",
     startedAt:
-      typeof data.started === "number" ? Math.round(data.started * 1000) : undefined,
+      typeof data.started === "number"
+        ? Math.round(data.started * 1000)
+        : undefined,
   };
 }
 
@@ -360,8 +360,8 @@ export async function getReaVideoJob(
     typeof data.out_dir === "string"
       ? data.out_dir
       : typeof data.out === "string"
-        ? data.out
-        : "";
+      ? data.out
+      : "";
   const artifacts =
     data.artifacts && typeof data.artifacts === "object"
       ? (data.artifacts as Record<string, unknown>)
@@ -382,10 +382,10 @@ export async function getReaVideoJob(
     status === "completed"
       ? "done"
       : status === "failed"
-        ? "failed"
-        : reported === undefined
-          ? derived.stage
-          : stageForProgress(reported);
+      ? "failed"
+      : reported === undefined
+      ? derived.stage
+      : stageForProgress(reported);
   return {
     id: jobId,
     outDir,
@@ -393,13 +393,15 @@ export async function getReaVideoJob(
     stage,
     progress,
     startedAt:
-      typeof data.started === "number" ? Math.round(data.started * 1000) : undefined,
+      typeof data.started === "number"
+        ? Math.round(data.started * 1000)
+        : undefined,
     summary:
       typeof data.summary === "string"
         ? data.summary
         : data.summary
-          ? JSON.stringify(data.summary)
-          : undefined,
+        ? JSON.stringify(data.summary)
+        : undefined,
     error: typeof data.error === "string" ? data.error : undefined,
   };
 }
@@ -415,5 +417,5 @@ export async function getReaVideoCapabilities(
       timeoutMs: REA_VIDEO_TIMEOUT_MS,
     }),
   );
-  return result?.ok ? (result.data ?? {}) : null;
+  return result?.ok ? result.data ?? {} : null;
 }

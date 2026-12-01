@@ -229,7 +229,13 @@ export interface OctopDesktopBridge {
     ): Promise<boolean>;
   };
   reaVideoResult?: {
-    open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null>;
+    open(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      reportPath: string | undefined,
+      action: "report" | "folder",
+    ): Promise<{ path: string; filename: string } | boolean | null>;
   };
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the

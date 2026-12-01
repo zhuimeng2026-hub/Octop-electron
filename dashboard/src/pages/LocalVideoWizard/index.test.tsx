@@ -302,7 +302,9 @@ it("keeps imported photos usable when AI recognition fails and carries only the 
   expect(library.recognizeExisting).toHaveBeenCalledWith(["front", "detail"]);
   expect(library.ingest).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("checkbox", { name: "front.jpg" }));
-  await user.click(button(zh.localLibrary.makeSelectedVideo.replace("{{count}}", "1")));
+  await user.click(
+    button(zh.localLibrary.makeSelectedVideo.replace("{{count}}", "1")),
+  );
 
   expect(
     await screen.findByRole("checkbox", { name: "front.jpg" }),
@@ -418,9 +420,7 @@ it("keeps storyboard edits across the sidebar and component setup and retries wi
   await user.clear(duration);
   await user.type(duration, "7");
   await user.tab();
-  expect(
-    screen.getByText("1 个镜头 · 预计 7 秒 · 竖屏"),
-  ).toBeInTheDocument();
+  expect(screen.getByText("1 个镜头 · 预计 7 秒 · 竖屏")).toBeInTheDocument();
   await user.click(button(zh.localVideoWizard.next));
 
   await user.click(screen.getByRole("link", { name: "组件设置侧栏入口" }));

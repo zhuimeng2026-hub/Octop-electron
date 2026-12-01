@@ -268,7 +268,11 @@ describe("rea-video api", () => {
         data: {
           ok: true,
           op: "start_breakdown",
-          data: { job_id: "abc123", out_dir: "C:\\out", started: 1_796_135_096.1 },
+          data: {
+            job_id: "abc123",
+            out_dir: "C:\\out",
+            started: 1_796_135_096.1,
+          },
         },
       }),
     });

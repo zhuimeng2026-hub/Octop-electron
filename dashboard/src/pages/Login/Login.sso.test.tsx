@@ -93,7 +93,9 @@ describe("Login page SSO entry (S2)", () => {
   it("exchanges a desktop bridge code for a JWT and enters /chat", async () => {
     const request = vi.fn().mockResolvedValue("auth-code-1");
     (window as unknown as { octopDevSso?: unknown }).octopDevSso = { request };
-    authApi.exchangeOidcCode.mockResolvedValue({ access_token: "exchanged-jwt" });
+    authApi.exchangeOidcCode.mockResolvedValue({
+      access_token: "exchanged-jwt",
+    });
 
     const replace = vi.fn();
     Object.defineProperty(window, "location", {
@@ -168,9 +170,13 @@ describe("Login page SSO entry (S2)", () => {
     render(<LoginPage />);
 
     await waitFor(() => expect(authApi.getOauthStatus).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: /wechat_open|微信/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /wechat_open|微信/ }),
+    ).toBeNull();
     // Guidance copy instead of a dead button.
-    expect(screen.getByText(/login\.noProvider|login\.ssoUnavailable/)).toBeTruthy();
+    expect(
+      screen.getByText(/login\.noProvider|login\.ssoUnavailable/),
+    ).toBeTruthy();
   });
 
   it("silently resets when the user closes the desktop SSO window", async () => {
@@ -184,7 +190,9 @@ describe("Login page SSO entry (S2)", () => {
 
     const { default: LoginPage } = await import("./index");
     render(<LoginPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /wechat_open|微信/ }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    );
 
     await waitFor(() => expect(request).toHaveBeenCalledOnce());
     await waitFor(() => expect(message.error).not.toHaveBeenCalled());
@@ -203,10 +211,14 @@ describe("Login page SSO entry (S2)", () => {
 
     const { default: LoginPage } = await import("./index");
     render(<LoginPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /wechat_open|微信/ }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    );
 
     await waitFor(() => expect(request).toHaveBeenCalledOnce());
-    await waitFor(() => expect(message.error).toHaveBeenCalledWith("login.oidcError.state"));
+    await waitFor(() =>
+      expect(message.error).toHaveBeenCalledWith("login.oidcError.state"),
+    );
 
     delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
   });
@@ -221,7 +233,9 @@ describe("Login page SSO entry (S2)", () => {
     const { default: LoginPage } = await import("./index");
     render(<LoginPage />);
 
-    expect(screen.getByRole("status")).toHaveTextContent("login.authStatusLoading");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "login.authStatusLoading",
+    );
     expect(screen.queryByText("login.noProviderEnabled")).toBeNull();
     resolveStatus({ setup_required: false });
 
@@ -248,5 +262,4 @@ describe("Login page SSO entry (S2)", () => {
     ).toBeInTheDocument();
     expect(authApi.getAuthStatus).toHaveBeenCalledTimes(2);
   });
-
 });

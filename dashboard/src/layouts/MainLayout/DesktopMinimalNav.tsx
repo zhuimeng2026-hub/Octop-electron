@@ -10,10 +10,7 @@ import { Button } from "antd";
 import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import AvatarDropdown from "../../components/AvatarDropdown";
-import {
-  useCurrentUser,
-  useSetCurrentUser,
-} from "../../hooks/useCurrentUser";
+import { useCurrentUser, useSetCurrentUser } from "../../hooks/useCurrentUser";
 
 const navStyle: CSSProperties = {
   width: 200,
@@ -78,11 +75,23 @@ export default function DesktopMinimalNav({
   const setUser = useSetCurrentUser();
 
   const startRoutes = [
-    { path: "/local-video-wizard", label: "nav.videoProduction", icon: <VideoCameraOutlined /> },
-    { path: "/local-library", label: "nav.localLibrary", icon: <PictureOutlined /> },
+    {
+      path: "/local-video-wizard",
+      label: "nav.videoProduction",
+      icon: <VideoCameraOutlined />,
+    },
+    {
+      path: "/local-library",
+      label: "nav.localLibrary",
+      icon: <PictureOutlined />,
+    },
   ];
   const toolRoutes = [
-    { path: "/video-environment", label: "nav.videoEnvironment", icon: <SettingOutlined /> },
+    {
+      path: "/video-environment",
+      label: "nav.videoEnvironment",
+      icon: <SettingOutlined />,
+    },
   ];
 
   const renderRoute = ({ path, label, icon }: (typeof startRoutes)[number]) => {
@@ -104,20 +113,39 @@ export default function DesktopMinimalNav({
   return (
     <nav aria-label={t("nav.video")} style={navStyle}>
       <section aria-labelledby="desktop-minimal-start" style={groupStyle}>
-        <h2 id="desktop-minimal-start" style={groupHeadingStyle}>{t("nav.minimalStart")}</h2>
+        <h2 id="desktop-minimal-start" style={groupHeadingStyle}>
+          {t("nav.minimalStart")}
+        </h2>
         {startRoutes.map(renderRoute)}
       </section>
 
       <section aria-labelledby="desktop-minimal-tools" style={groupStyle}>
-        <h2 id="desktop-minimal-tools" style={groupHeadingStyle}>{t("nav.minimalTools")}</h2>
+        <h2 id="desktop-minimal-tools" style={groupHeadingStyle}>
+          {t("nav.minimalTools")}
+        </h2>
         {toolRoutes.map(renderRoute)}
-        <Button type="text" icon={<ReloadOutlined />} onClick={onReRender} style={entryStyle}>
+        <Button
+          type="text"
+          icon={<ReloadOutlined />}
+          onClick={onReRender}
+          style={entryStyle}
+        >
           {t("nav.videoReRender")}
         </Button>
-        <Button type="text" icon={<VideoCameraAddOutlined />} onClick={onBreakdown} style={entryStyle}>
+        <Button
+          type="text"
+          icon={<VideoCameraAddOutlined />}
+          onClick={onBreakdown}
+          style={entryStyle}
+        >
           {t("nav.videoBreakdown")}
         </Button>
-        <Button type="text" icon={<AppstoreOutlined />} onClick={onExternalApps} style={entryStyle}>
+        <Button
+          type="text"
+          icon={<AppstoreOutlined />}
+          onClick={onExternalApps}
+          style={entryStyle}
+        >
           {t("externalApps.groupLabel", "外部应用")}
         </Button>
       </section>

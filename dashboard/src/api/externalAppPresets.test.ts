@@ -80,9 +80,11 @@ describe("external app presets", () => {
 
   it("hides a preset that is not installed on this machine", async () => {
     window.octopDesktop = fakeBridge({
-      presets: vi.fn().mockResolvedValue([
-        preset({ available: false, path: "", command: "" }),
-      ]),
+      presets: vi
+        .fn()
+        .mockResolvedValue([
+          preset({ available: false, path: "", command: "" }),
+        ]),
       list: vi.fn().mockResolvedValue([]),
       save: vi.fn(),
     });

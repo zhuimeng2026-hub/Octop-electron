@@ -163,7 +163,9 @@ export default function ExternalAppsDrawer({
         if (editingId === id) startCreate();
       } catch (error) {
         message.error(
-          error instanceof Error ? error.message : t("externalApps.removeFailed"),
+          error instanceof Error
+            ? error.message
+            : t("externalApps.removeFailed"),
         );
       }
     },
@@ -203,7 +205,9 @@ export default function ExternalAppsDrawer({
 
       <div className={styles.list}>
         {loading ? (
-          <div className={styles.empty}>{t("externalApps.loading", "加载中…")}</div>
+          <div className={styles.empty}>
+            {t("externalApps.loading", "加载中…")}
+          </div>
         ) : rows.length === 0 ? (
           <div className={styles.empty}>
             {t("externalApps.empty", "尚未配置外部应用")}
@@ -228,7 +232,9 @@ export default function ExternalAppsDrawer({
                   <span className={styles.entryPath}>{entry.path}</span>
                 </div>
                 {!entry.validation.ok ? (
-                  <div className={styles.entryError}>{entry.validation.message}</div>
+                  <div className={styles.entryError}>
+                    {entry.validation.message}
+                  </div>
                 ) : null}
               </div>
               <Space size={4}>
@@ -248,7 +254,10 @@ export default function ExternalAppsDrawer({
                   </Tooltip>
                 ) : null}
                 <Popconfirm
-                  title={t("externalApps.removeConfirm", "确定删除该外部应用？")}
+                  title={t(
+                    "externalApps.removeConfirm",
+                    "确定删除该外部应用？",
+                  )}
                   okText={t("externalApps.confirm", "确定")}
                   cancelText={t("externalApps.cancel", "取消")}
                   onConfirm={(e) => {
@@ -370,16 +379,15 @@ export default function ExternalAppsDrawer({
             },
           ]}
         >
-          <Input placeholder={t("externalApps.commandPlaceholder", "启动命令")} />
+          <Input
+            placeholder={t("externalApps.commandPlaceholder", "启动命令")}
+          />
         </Form.Item>
 
         <Form.Item
           name="argsText"
           label={t("externalApps.fieldArgs", "参数")}
-          extra={t(
-            "externalApps.argsHint",
-            "以空格分隔，多个参数用引号包裹",
-          )}
+          extra={t("externalApps.argsHint", "以空格分隔，多个参数用引号包裹")}
         >
           <Input placeholder={t("externalApps.argsPlaceholder", "参数")} />
         </Form.Item>
@@ -396,7 +404,11 @@ export default function ExternalAppsDrawer({
         </Form.Item>
 
         <Space>
-          <Button type="primary" loading={saving} onClick={() => void handleSubmit()}>
+          <Button
+            type="primary"
+            loading={saving}
+            onClick={() => void handleSubmit()}
+          >
             {editingId
               ? t("externalApps.saveChanges", "保存修改")
               : t("externalApps.add", "添加")}
@@ -450,9 +462,5 @@ export function parseArgs(text: string | undefined): string[] {
 
 /** True when the thrown value is an antd form validation error. */
 function isFormValidationError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "errorFields" in error
-  );
+  return typeof error === "object" && error !== null && "errorFields" in error;
 }
