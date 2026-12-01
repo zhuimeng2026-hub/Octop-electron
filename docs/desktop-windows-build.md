@@ -358,8 +358,9 @@ $env:OCTOP_DESKTOP_VIDEO_COMPONENTS_URL = "https://dw.mengxa.com/video-component
 
 
 > **绿色包里没有 `video-runtime/` 骨架，这是有意的**：已发布的 `core.zip` 本身就带
-> node.exe、worker 脚本与 Remotion 依赖树，`bootstrap.Run` 会把它解到 exe 同级的
-> `video-runtime/`（目录不存在会自动创建）。再塞一份骨架等于让用户白下载一遍。
+> Node、worker 和 Remotion 依赖。正式包的首次安装落在 `Octop.exe` 所在目录下的
+> `data/video-runtime/`，兼容已存在的同级运行时。日志位于 `data/logs/desktop/desktop.log`。
+> 用 Windows 实际产物验收时参照[绿色版目录契约](./windows-green-directory.md)。
 >
 > 打包时注意 **7-Zip 不能把归档写进正在被归档的目录**（会把自己越写越大，实测膨胀到
 > 968 MB）；仓库脚本用临时目录做暂存区绕开这个坑。
