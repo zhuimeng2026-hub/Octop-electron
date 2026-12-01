@@ -42,7 +42,7 @@ die() { log "启动失败：$*"; exit 2; }
 
 cd "$REPO" || die "cd $REPO 失败"
 
-if ! git fetch "$REMOTE" "$REF" --quiet; then
+if ! git fetch "$REMOTE" "${REF#*/}" --quiet; then
     log "WARN：fetch $REMOTE $REF 失败，用本地已有的 ref 继续"
 fi
 SHA="$(git rev-parse --verify "$REF^{commit}" 2>/dev/null)" || die "解析不了 $REF"

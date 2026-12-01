@@ -70,7 +70,7 @@ die() { log "前置检查失败：$*"; exit 2; }
 DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
 
-mkdir -p "$(dirname "$WORKTREE")" "$PROBE_DIR" "$REPORT_DIR" "$LOG_DIR" 2>/dev/null \
+mkdir -p "$PROBE_DIR" "$REPORT_DIR" "$LOG_DIR" 2>/dev/null \
     || die "建目录失败"
 
 # ── 守卫 1：防重叠 ───────────────────────────────────────────────────────────
