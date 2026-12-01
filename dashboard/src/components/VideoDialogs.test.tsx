@@ -32,6 +32,7 @@ function installBridge(overrides: Record<string, unknown> = {}) {
   const list = vi.fn(async () => []);
   const save = vi.fn(async () => []);
   const invoke = vi.fn(async () => ({ ok: true, data: {} }));
+  const openFilePicker = vi.fn(async () => "C:\\videos\\a.mp4");
   const presets = vi.fn(async () => [
     shellPreset({
       id: "preset-capsule-cinema",
@@ -45,9 +46,10 @@ function installBridge(overrides: Record<string, unknown> = {}) {
   ]);
   (window as unknown as Record<string, unknown>).octopDesktop = {
     externalApps: { list, save, invoke, remove: vi.fn(), presets },
+    openFilePicker,
     ...overrides,
   };
-  return { list, save, invoke, presets };
+  return { list, save, invoke, presets, openFilePicker };
 }
 
 describe("video dialogs", () => {
@@ -155,7 +157,7 @@ describe("video dialogs", () => {
             });
         }),
     );
-    const { presets } = installBridge();
+    const { presets, openFilePicker } = installBridge();
     installBridge({
       externalApps: {
         list: vi.fn(async () => [
@@ -183,9 +185,8 @@ describe("video dialogs", () => {
     const startButton = screen.getByText("videoBreakdown.start").closest("button");
     expect(startButton?.className).not.toContain("ant-btn-loading");
 
-    fireEvent.change(screen.getByPlaceholderText("videoBreakdown.videoPlaceholder"), {
-      target: { value: "C:\\videos\\a.mp4" },
-    });
+    fireEvent.click(screen.getByText("videoBreakdown.pickFile"));
+    await waitFor(() => expect(openFilePicker).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByText("videoBreakdown.start"));
 
     // The button has to show the loading state while the MCP call is in

@@ -16,7 +16,7 @@ import {
 import { execFileSync, spawn } from "node:child_process";
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
@@ -741,6 +741,52 @@ function registerExternalAppsIpc(): void {
     if (action === "reveal") shell.showItemInFolder(result.path);
     else if (await shell.openPath(result.path)) throw new Error("OPEN_FAILED");
     return true;
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoResultOpen, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const jobId = typeof input.jobId === "string" ? input.jobId : "";
+    const output = typeof input.outDir === "string" ? input.outDir.trim() : "";
+    const requestedReport = typeof input.reportPath === "string" ? input.reportPath.trim() : "";
+    const action = input.action === "folder" ? "folder" : "report";
+    const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
+    if (!entry || !(entry.path.toLowerCase().includes("rea-video") || entry.name.toLowerCase().includes("rea-video") || entry.name.includes("视频拆解")) || !jobId || !isAbsolute(output)) throw new Error("INVALID_CONFIG");
+    // Trust the output path only after the configured MCP confirms it for this
+    // exact job id. This supports the tool's caller-selected output directories
+    // without allowing the renderer to ask the shell to open an arbitrary path.
+    const status = await externalApps.invoke(appId, { tool: "get_job", payload: { job_id: jobId }, timeoutMs: 120_000 });
+    if (!status.ok || !status.data || typeof status.data !== "object") throw new Error("NOT_FOUND");
+    const statusData = status.data as Record<string, unknown>;
+    if (statusData.ok === false) throw new Error("NOT_FOUND");
+    const reported = statusData.data && typeof statusData.data === "object" ? statusData.data as Record<string, unknown> : statusData;
+    if (reported.status !== "completed") throw new Error("NOT_FOUND");
+    const confirmedOutput = typeof reported.out_dir === "string" ? reported.out_dir : typeof reported.out === "string" ? reported.out : "";
+    if (!isAbsolute(confirmedOutput)) throw new Error("NOT_FOUND");
+    const outDir = await fs.realpath(output).catch(() => null);
+    const confirmedDir = await fs.realpath(confirmedOutput).catch(() => null);
+    const isInside = (base: string, target: string) => {
+      const rel = relative(base, target);
+      return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+    };
+    if (!outDir || !confirmedDir || outDir !== confirmedDir || !(await fs.stat(outDir)).isDirectory()) throw new Error("NOT_FOUND");
+    if (action === "folder") {
+      const failure = await shell.openPath(outDir);
+      if (failure) throw new Error("OPEN_FAILED");
+      return true;
+    }
+    let reportPath = "";
+    const reportCandidate = join(outDir, "report.html");
+    if (requestedReport && isAbsolute(requestedReport)) {
+      const real = await fs.realpath(requestedReport).catch(() => null);
+      if (real && real.toLowerCase().endsWith(".html") && isInside(outDir, real) && real === await fs.realpath(reportCandidate).catch(() => "") && (await fs.stat(real)).isFile()) reportPath = real;
+    } else {
+      const real = await fs.realpath(reportCandidate).catch(() => null);
+      if (real && real.toLowerCase().endsWith(".html") && isInside(outDir, real) && (await fs.stat(real)).isFile()) reportPath = real;
+    }
+    if (!reportPath) throw new Error("NOT_FOUND");
+    const failure = await shell.openPath(reportPath);
+    if (failure) throw new Error("OPEN_FAILED");
+    return { path: reportPath, filename: reportPath.slice(reportPath.lastIndexOf(sep) + 1) };
   });
   ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
 

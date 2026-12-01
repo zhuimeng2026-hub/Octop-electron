@@ -54,6 +54,11 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultOpen, { appId, workspaceDir, path, action });
     },
   },
+  reaVideoResult: {
+    open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoResultOpen, { appId, jobId, outDir, reportPath, action });
+    },
+  },
   onBackendReady(callback: (ready: { ok: boolean }) => void): () => void {
     return subscribe(IPC_CHANNELS.onBackendReady, callback);
   },

@@ -228,6 +228,9 @@ export interface OctopDesktopBridge {
       action: "play" | "reveal",
     ): Promise<boolean>;
   };
+  reaVideoResult?: {
+    open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null>;
+  };
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the
    * relay could not bind — both mean "derive the address from the page origin".

@@ -296,6 +296,7 @@ export const IPC_CHANNELS = {
   externalAppsTools: "octop:external-apps:tools",
   rerenderResultResolve: "octop:rerender-result:resolve",
   rerenderResultOpen: "octop:rerender-result:open",
+  reaVideoResultOpen: "octop:rea-video-result:open",
   /** Where the known applications live on this machine. */
   externalAppsPresets: "octop:external-apps:presets",
 } as const;
