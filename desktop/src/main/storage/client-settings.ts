@@ -18,12 +18,43 @@ const DEFAULTS: ClientSettings = {
 const SETTING_KEYS = new Set(Object.keys(DEFAULTS));
 
 export class ClientSettingsStore {
-  constructor(private readonly filePath: string) {}
+  private readonly filePath: string;
+  /** Where the settings used to live, read once when the new file is absent. */
+  private readonly legacyPaths: readonly string[];
+
+  constructor(filePath: string, legacyPaths: readonly string[] = []) {
+    this.filePath = filePath;
+    this.legacyPaths = legacyPaths;
+  }
 
   load(): ClientSettings {
-    if (!existsSync(this.filePath)) return { ...DEFAULTS };
+    return this.readFrom(this.filePath) ?? { ...DEFAULTS };
+  }
+
+  /**
+   * Adopt the settings from where they used to live.
+   *
+   * The application moved its data next to the executable, so settings written
+   * to the old location would otherwise be lost. This runs once at boot, not
+   * on every read: a read that migrated would overwrite the current settings
+   * with the old ones on every start.
+   */
+  migrate(): void {
+    if (existsSync(this.filePath)) return;
+    for (const legacy of this.legacyPaths) {
+      const migrated = this.readFrom(legacy);
+      if (migrated) {
+        this.save(migrated);
+        return;
+      }
+    }
+  }
+
+  /** Read one file. Returns null when it is missing or unreadable. */
+  private readFrom(path: string): ClientSettings | null {
+    if (!existsSync(path)) return null;
     try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as Record<string, unknown>;
+      const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
       const out = { ...DEFAULTS };
       for (const key of SETTING_KEYS) {
         const value = raw[key];
@@ -37,7 +68,7 @@ export class ClientSettingsStore {
       }
       return out;
     } catch {
-      return { ...DEFAULTS };
+      return null;
     }
   }
 

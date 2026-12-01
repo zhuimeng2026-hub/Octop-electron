@@ -35,6 +35,7 @@ import { DeviceSessionClient } from "./session/device-session";
 import { requestDesktopSso } from "./dev-sso";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
+import { resolveAppDataDir, resolveUserDataRedirect } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
 import { newExternalAppId } from "./external-apps/ids";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
@@ -154,6 +155,10 @@ let settingsStore: ClientSettingsStore;
 // Configured external applications (CLI / MCP). Built during boot, once the
 // user-data directory is known.
 let externalApps: ExternalAppManager;
+// The directory the shell writes its own data to. Resolved during boot: it is
+// next to the executable, so a green copy of the application keeps its
+// configuration when it is moved to another machine.
+let appDataDir = "";
 // §7 accounts: renews the Dashboard session without a password. Registered by
 // the renderer once it holds a JWT; used whenever that JWT has expired.
 let deviceSession: DeviceSessionClient | null = null;
@@ -211,6 +216,22 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
+
+// The green layout: Chromium's own storage (cache, local storage, GPU cache)
+// follows the application folder, so a copied directory leaves nothing behind
+// on the machine it was used on. This has to happen before the app is ready —
+// Electron creates the user-data directory during startup.
+//
+// A read-only installation (Program Files) keeps the default location: the
+// folder cannot be written to there, and Chromium would fail to start.
+const legacyUserDataDir = app.getPath("userData");
+const userDataRedirect = resolveUserDataRedirect({
+  override: process.env.OCTOP_DESKTOP_DATA_DIR,
+  executableDir: dirname(process.execPath),
+});
+if (userDataRedirect) {
+  app.setPath("userData", userDataRedirect);
+}
 
 function resourcesRoot(): string {
   return app.isPackaged ? process.resourcesPath : join(__dirname, "../../resources");
@@ -331,6 +352,7 @@ async function resolveLocalVideoStream(
     resolveVideoRuntimeDir({
       env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
       executableDir: dirname(process.execPath),
+      appDataDir,
       userDataDir: app.getPath("userData"),
     }),
     jobId,
@@ -1294,7 +1316,23 @@ async function boot(): Promise<void> {
   appVersion = await resolveProductVersion();
   installWindowsAppMenu(appVersion);
 
-  settingsStore = new ClientSettingsStore(defaultClientSettingsPath(app.getPath("userData")));
+  // Everything the shell writes lives in the application data directory, so
+  // the whole folder can be copied to another machine and keep working. The
+  // per-user location is only the fallback for a read-only install.
+  appDataDir = resolveAppDataDir({
+    override: process.env.OCTOP_DESKTOP_DATA_DIR,
+    executableDir: dirname(process.execPath),
+    userDataDir: legacyUserDataDir,
+  });
+  desktopLog().info(`desktop ${appVersion} data=${appDataDir}`);
+
+  settingsStore = new ClientSettingsStore(
+    defaultClientSettingsPath(appDataDir),
+    [defaultClientSettingsPath(legacyUserDataDir)],
+  );
+  // Adopt the settings from the old location once, so an existing install
+  // keeps its theme and startup behaviour.
+  settingsStore.migrate();
   const settings = settingsStore.load();
   closeBehavior = settings.closeBehavior;
   // Apply the source before resolving, so a stored "system" reads the OS
@@ -1307,10 +1345,12 @@ async function boot(): Promise<void> {
 
   const remoteUrl = resolveRemoteDashboardUrl(process.env, app.isPackaged);
   // Resolve OCTOP_HOME before either shell path: the video component cache and
-  // log must live in the same per-user root for remote and local builds.
+  // log must live in the same per-user root for remote and local builds. It
+  // points at the application data directory, so the runtime state travels
+  // with the application.
   const loginShellEnv =
     process.platform === "win32" ? {} : await readLoginShellEnv(process.env.SHELL);
-  const octopHome = resolveOctopHome(process.env, loginShellEnv);
+  const octopHome = resolveOctopHome(process.env, loginShellEnv, undefined, appDataDir);
   installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
@@ -1319,13 +1359,23 @@ async function boot(): Promise<void> {
   // value. The remote branch returns before the bridges are wired.
   backendBase = resolveBackendUrl(process.env, app.isPackaged);
 
-  // Configured external applications live in the user-data directory, next to
-  // the other client settings. The manager owns the list and is the only
-  // place that starts an external process.
+  // Configured external applications live in the application data directory,
+  // next to the other client settings. The manager owns the list and is the
+  // only place that starts an external process.
+  const externalAppStore = new ExternalAppStore(
+    defaultExternalAppsPath(appDataDir),
+    [defaultExternalAppsPath(legacyUserDataDir)],
+  );
+  // Adopt the list from the old location once, so an existing install keeps
+  // the applications the user configured.
+  const migratedApps = externalAppStore.migrate();
+  if (migratedApps.length > 0) {
+    desktopLog().info(
+      `desktop ${appVersion} migrated ${migratedApps.length} external app(s)`,
+    );
+  }
   externalApps = new ExternalAppManager({
-    store: new ExternalAppStore(
-      defaultExternalAppsPath(app.getPath("userData")),
-    ),
+    store: externalAppStore,
     logger: desktopLog(),
   });
 
@@ -1334,6 +1384,7 @@ async function boot(): Promise<void> {
   const runtimeDir = resolveVideoRuntimeDir({
     env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
     executableDir: dirname(process.execPath),
+    appDataDir,
     userDataDir: app.getPath("userData"),
   });
   // The render jobs live next to the component cache, so both survive a
