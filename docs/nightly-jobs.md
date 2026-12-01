@@ -71,6 +71,7 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 
 - crond 调的路径固定存在，不受主工作区分支影响；
 - 启动器获取 `cnb/develop` 并将完整 SHA 交给 00:30 测试入口。本轮脚本和测试代码使用同一提交；
+- 启动器在工作树检出、重置和清理前先取得该作业工作树锁，并持锁直到作业退出；目标提交取本次 fetch 更新的专用 ref；
 - 作业逻辑只有一份（在仓库里），改一处就够，没有影子副本。
 
 启动器的**源**也在仓库里（`utils/nightly/run-from-develop.sh`）；
@@ -114,7 +115,7 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 **怎么执行**：
 
 - 脚本内置守卫（`run-full-test.sh` 守卫 2）：时段外启动会打印告警但放行，
-  供临时排查用。要强制拦截，设 `OCTOP_NIGHTLY_STRICT_WINDOW=1`。
+  供临时排查用。窗口判断显式使用 `Asia/Shanghai`。要强制拦截，设 `OCTOP_NIGHTLY_STRICT_WINDOW=1`。
 - 批量验证的正道是**排进 crond**，而不是在交互会话里敲命令。现有窗口占用：
 
   | 时间 | 作业 |
@@ -189,7 +190,8 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 
 00:30 作业默认检查三组。`--backend-only` 只检查后端，`--js-only` 检查 Dashboard 和 Electron。
 `--dry-run` 用于预检。原 `run-full-test-parallel.sh` 路径继续可用，转到同一个入口按三组顺序执行。
-单独从仓库运行测试入口时可以用 `PINNED_SHA` 指定已有提交。
+调度调用会固定 pytest 为 `tests -m "not live"`，并忽略 `TEST_PYTEST_ARGS` 与 `PYTEST_ADDOPTS`；
+直接运行 Python 工具仍可传目标路径作局部排查。单独从仓库运行测试入口时可以用 `PINNED_SHA` 指定已有提交。
 
 ```bash
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan \
@@ -213,11 +215,14 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 | 作业 | 日志 | 报告 |
 |---|---|---|
 | 01:15 | `/opt/octop-scan/logs/nightly.log` | `/opt/octop-scan-reports/<run_id>/upstream-scan.md`（另有 `.json`） |
-| 00:30 | `/opt/octop-nightly/logs/cron.log` 和按 `run_id` 命名的阶段日志 | `/opt/octop-nightly/reports/summary-<run_id>.md`，以及本轮生成的后端 Markdown/JSON 报告 |
+| 00:30 | `/opt/octop-nightly/logs/cron.log` 和按 `run_id` 命名的阶段日志 | `/opt/octop-nightly/reports/summary-<run_id>.md`、`/opt/octop-nightly/run-reports/<run_id>/run-state.json`，以及本轮后端 Markdown/JSON 报告 |
 | 02:30 | `/opt/scripts/pypi-mirror-sync/logs/cron.log` | 月度归档 `logs/sync-YYYYMM.log` |
 
-全量报告只汇总本轮所选检查。按完整 SHA 和 `run_id` 查找日志与报告。
-LLM 复核提供归因建议，模型凭据缺失或服务不可用时仍能执行测试。
+全量报告只汇总本轮所选检查。JSON 状态以临时文件写入后原子替换，记录 Asia/Shanghai 日期、
+完整 SHA、完整范围和聚合结论；预检失败也会留下 `blocked` 状态。LLM 复核提供归因建议，
+后端报告会先于复核写出，模型凭据缺失或服务不可用时仍能执行测试且不改变测试结论。
+01:15 只读取当日、完整三组件范围、SHA 与巡检基线相同且已经结束的运行状态；若找不到，
+巡检报告会说明缺失、SHA 不匹配、范围不完整或仍在运行，不借用旧报告。
 
 ### 5.5 退出码约定
 
