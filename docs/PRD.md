@@ -382,7 +382,7 @@
 | **S2** | **固定后端 + 微信开放平台登录**：桌面壳固定连接 **`https://ocbot.aixifs.com/videogen`**，登录复用该后端**已实现的微信开放平台网站应用 SSO**（`wechat_open` provider，`open.weixin.qq.com/connect/qrconnect`，scope `snsapi_login`，回调域 `ocbot.aixifs.com`） | 打开即跳到微信官方授权页并签发 JWT；无需用户配置服务器地址、无需本地账号密码登录；**不新造登录**（主干已实现，见下方说明） | 让用户手填后端地址、弹本地注册/密码登录、连非 `ocbot.aixifs.com` 的实例、把后端地址做成可选项、**自绘二维码或另做一套本地登录 UI** |
 | **S3** | **无首启引导/无 onboarding 界面**：从打开到进入对话，不出现任何用户引导、安装向导、初始化配置页 | 登录后直达可输入对话框（R5）；缺能力时给的是「功能内提示 + 主动触发入口」，不是全屏引导流程 | 首次启动弹「欢迎使用」多步向导、强制先装环境才能继续、把环境探测做成进界面的必经步骤 |
 | **S4** | **依赖环境登录后按需探测/安装**：本机依赖环境（视频渲染 `video-runtime`、便携 Python、可选组件）的探测与安装，**发生在登录之后**，由用户在对应功能里**主动选择触发** | 未登录不探测、不下载；登录后用户点「检测环境/制作视频」等入口才触发探测；探测结果给出可操作的安装引导（如 `environment_install`），失败不阻塞其它功能 | 启动即后台下载 ~290MB 运行时/分片、首启强装 WebView2 之外的组件、缺环境时直接把用户挡在安装页、把下载器/进度面板作为启动第一屏 |
-| **S5** | **绿色版交付、免安装、双击即跑**：桌面客户端的默认交付物是**绿色版目录/压缩包**——一个文件夹内含 `Octop.exe`（可另含轻量的同级 `video-runtime/` 骨架），**双击 exe 直接运行**，不需要 NSIS/安装向导、不写 Program Files、不写注册表、不改系统 PATH | 解压/拷贝到任意目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；搬移/删除整个目录不留系统残留；`video-runtime`（若存在）位于 exe 同级并被 `videoRuntimeInstallDir()` 原生识别 | 产出 NSIS 安装器（`*-setup.exe` / `Octop-desktop-windows-*.exe`）、要求「下一步下一步」安装、装到 Program Files、写注册表卸载项；**把渲染引擎（Chromium + Remotion，约 550MB）打进绿色版**导致附件超限 |
+| **S5** | **绿色版交付、免安装、双击即跑**：桌面客户端的默认交付物是**绿色版目录/压缩包**——一个文件夹内含 `Octop.exe`，**双击 exe 直接运行**，不需要 NSIS/安装向导、不写 Program Files、不写注册表、不改系统 PATH | 解压/拷贝到任意可写目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；应用管理的状态随目录搬移；新装渲染环境位于 `data/video-runtime/`，可兼容旧版 EXE 同级环境 | 产出 NSIS 安装器（`*-setup.exe` / `Octop-desktop-windows-*.exe`）、要求「下一步下一步」安装、装到 Program Files、写注册表卸载项；**把渲染引擎（Chromium + Remotion，约 550MB）打进绿色版**导致附件超限 |
 | **S6** | **双击即跑 = 界面可开、登录可用；不要求功能完整**：绿色版的「即跑」底线是**能显示界面、能正常登录、其余依赖按需联网下载**。渲染引擎等重依赖**默认剥离**，不随包分发 | 双击 exe 后数秒内出现登录页并完成微信开放平台登录；进入产品库、素材库、方案编辑等**服务端 UI 功能**均可正常使用；「视频环境」页显示「需要安装」，点「一键安装」从 manifest URL 拉取渲染引擎到启动目录下 `data/video-runtime/` 后本机出片 | 把「双击即跑」误解为「全部功能离线可用」、为了「功能完整」把 550MB 渲染引擎塞进安装包导致超 Gitee 100MB 附件上限、或因渲染引擎缺失而让客户端启动即报错/挡住界面 |
 | **S7** | **一律使用外部后台，禁用本机后台**：桌面壳**在任何形态下都不启动本机 Python 后台**（无论调试还是正式部署）。业务 API / WebSocket / 认证一律指向**外部已部署后台**（正式为 `https://ocbot.aixifs.com/videogen`）；本机只保留**渲染工作进程**这类与后台无关的本机依赖 | 进程列表里**没有** `python.exe`/`octop run`/sidecar；壳日志无 `starting sidecar on 127.0.0.1:<port>`；本机只监听回环端口给渲染 worker，不监听后台 API 端口 | 调试时用 `OCTOP_PORTABLE_DIR`/`.dev-runtime` 起本机 `octop run`（`run-dev.sh`、`package-dev.sh`）；壳内起 sidecar 并把 API 指向 `127.0.0.1:<port>`；把本机后台当数据/账号来源；**未配置外部后台时静默回落到本机后台** |
 
@@ -408,7 +408,7 @@
 > `AGENTS.md` §12.2 DoR 下的「实现状态」落点。
 
 **S5/S6 的事实补充（防止把交付形态做偏）**：
-- **绿色版是目录，不是安装器**：`videoRuntimeInstallDir()` 优先级为 `OCTOP_DESKTOP_VIDEO_RUNTIME` > `<exe 同级>/video-runtime` > 用户缓存，exe 同级布局是代码原生支持的绿色形态。Wails 时代的 `package*` / `create:nsis:installer` 三条路径**全部产出 NSIS 安装器**，不满足 S5；Electron 壳改走 `electron-builder.config.ts` 的 `win.target: ["zip"]`——打包整个应用目录成压缩包（`nsis` 配置块与 `installer.nsh` 已于 2026-12-01 删除），解压双击 `Octop.exe` 即用。
+- **绿色版以应用目录交付**：正式包的设置、日志、缓存与新装渲染组件使用 `Octop.exe` 同级的 `data/`。Electron 壳改走 `electron-builder.config.ts` 的 `win.target: ["zip"]`——打包整个应用目录成压缩包（`nsis` 配置块与 `installer.nsh` 已于 2026-12-01 删除），解压双击 `Octop.exe` 即用。
 - **★「双击即跑」不等于「功能完整」**：绿色版的底线是**能显示界面、能正常登录**；渲染引擎（Remotion + Chromium + node_modules，约 550 MB）**默认剥离**，随包分发即违背 S6。用户未装渲染引擎时「视频环境」页显示「需要安装」，点「一键安装」即从 manifest URL 拉取——这是**正常状态**，不是缺陷，不得因此把渲染引擎塞回安装包。
 - **★ manifest URL 必须烘焙多节点**：`dw.mengxa.com` 的 DNS 轮询节点中有一个 HTTPS 握手失败、一个证书过期；只烘焙单个 HTTPS URL 时「一键安装」约 1/3 概率取不到 manifest。客户端的 `componentsDownloadClient` 会逐 IP 探测并避开坏节点，因此 URL 列表必须含可达节点。
 - **`VIDEO_COMPONENTS_URL` 必须是 manifest.json，不是安装包 exe**：该值交给 `bootstrap.LoadManifest` 解析 `parts[]` 逐块下载，填 `.exe` URL 会解析失败。旧格式链接见 [桌面 Windows 构建](./desktop-windows-build.md)，勿用。
@@ -425,7 +425,7 @@
 双击即跑只需界面可开+登录可用，重依赖（渲染引擎）剥离出包、登录后按需下载」。
 
 **与 §5 形态的关系**：满足 S1–S7 的默认分发形态是 **thin 内核的绿色版**——UI 走 ocbot 服务端
-（满足 S1/S2/S3/S7），壳以「exe + 同级 video-runtime」目录/压缩包交付（满足 S5），
+（满足 S1/S2/S3/S7），壳以包含 `Octop.exe` 的应用目录 ZIP 交付（满足 S5），
 烘焙 manifest URL 使环境下载安装可用（满足 S4/S6）。`full` 内嵌运行时、`slim` 首启下载分片，
 二者若把解压/下载放到界面之前即违反 S1/S3/S4，只能作为**离线/内网备选**，且同样必须以绿色版
 形态交付（S5）、不得走 NSIS 安装器；**但只要形态是「连外部后台」，S7 同样适用——
@@ -471,7 +471,7 @@ MVP 只推进**绿色执行版**（`octop://app` 内嵌页面 + 完整 preload �
 | 业务后台 | **外部后台**（`https://ocbot.aixifs.com/videogen`），壳**不 spawn** 本机 Python |
 | 本机视频渲染 | **本机执行**（`video-runtime/` 渲染引擎，按需下载）——本轮**只做本机视频渲染** |
 | 本机素材库 | 本机存储（§3.7），经 `octopDesktopLibrary` 桥 |
-| 交付物 | 绿色目录/压缩包（`Octop.exe` + 可选同级 `video-runtime/`），免安装（S5） |
+| 交付物 | 绿色目录 ZIP（包含 `Octop.exe`），免安装（S5） |
 
 **为什么这样切**：S7 要求「壳只做客户端」，远程壳天然满足，但其 preload 按设计只注入视频桥，
 本机素材库与本机出片不可用（§3.2.1）。绿色版注入**完整桥**（`octopDesktop` /
