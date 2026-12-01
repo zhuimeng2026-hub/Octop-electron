@@ -314,7 +314,7 @@ ref」本身还没定论，此时谈「自动合并到主干」是空谈。
 
 **步骤**（分阶段，每阶段单独可交付、可验收）：
 1. **阶段 2a · 恢复门禁链路**：确认候选分支能在 GitHub 上开出 PR 且 `ci.yml` 的
-   `dashboard` / `quality` / `helm` / `test-windows` 四个 job 能在该 PR 上跑起来；
+   `dashboard` / `quality` / `helm` / `command-install` 四个 job 能在该 PR 上跑起来；
    门禁未绿时禁止任何自动合并。
 2. **阶段 2b · 自动合并到 develop**：在 develop 上配置「PR + 必需检查全绿 → 自动合并」，
    目标分支**只限 develop**，且 MUST NOT 合并到 `main`。

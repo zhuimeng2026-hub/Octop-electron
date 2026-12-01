@@ -5,8 +5,10 @@
 > 背景：Gitee 单个 Release 附件上限 **100 MB**，完整客户端安装器是 200–340 MB
 > （内嵌 Python 运行时），直接传不上去。Windows 侧要出的是 **< 100 MB** 的变体。
 >
-> **本轮范围：只做 Windows**（amd64 / arm64）。macOS 与 Linux 客户端本轮不构建、
-> 不发布。
+> **本轮范围：只做 Windows x64**（`windows-amd64`）。macOS、Linux 客户端与
+> `windows-arm64` 本轮不构建、不发布 —— 平台冻结口径见
+> [交付矩阵 §7](./RELEASE-MATRIX.md#7-支持平台矩阵与冻结口径2026-12-02-定)。
+> 本文的 arm64 相关段落是**冻结前的历史记录**，解冻时按 §7.3 恢复。
 
 ---
 
@@ -718,11 +720,13 @@ runtime，`resources/portable` 下只有内嵌 Dashboard 静态前端。具体�
 
 `.github/workflows/octop-desktop.yml` 的 `package` job 就是上面这套的自动化版本
 （`bootstrap-runtime.sh` → `package.sh` → `pnpm exec electron-builder --config electron-builder.config.ts --win --x64 --publish never` → 上传 `.zip` artifact →
-挂到 GitHub Release）。它的矩阵是 6 个平台，**本轮只取其中 windows-amd64 和
-windows-arm64**。Windows 相关的两个额外动作：
+挂到 GitHub Release）。它的矩阵 2026-12-02 起收敛为 **linux-amd64 +
+windows-amd64**（PR 只跑 windows-amd64），见
+[交付矩阵 §7](./RELEASE-MATRIX.md#7-支持平台矩阵与冻结口径2026-12-02-定)。
+Windows 相关的两个额外动作：
 
 1. 打包走 electron-builder 的 `win.target: ["zip"]`（只出免安装绿色包，没有 NSIS 安装器）
-2. 用 `windows-latest` / `windows-11-arm` 原生 runner（不能交叉）
+2. 用 `windows-latest` 原生 runner（不能交叉；`windows-11-arm` 已随 arm64 冻结下线）
 
 > 该工作流目前在本 fork 跑不起来：fork 的 Actions 在 GitHub 侧被禁用
 > （`actions/permissions` 显示 enabled，但 dispatch 一律返回
