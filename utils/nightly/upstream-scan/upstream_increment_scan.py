@@ -64,6 +64,10 @@ def git(cwd: str | Path, *args: str, check: bool = True) -> subprocess.Completed
         capture_output=True,
         text=True,
         check=False,
+        # git 的输出是仓库里的原始字节（提交标题等中文是 UTF-8）。Windows 上
+        # 默认按 cp1252 解码会抛 UnicodeDecodeError——巡检直接跑不起来。
+        encoding="utf-8",
+        errors="replace",
     )
     if check and proc.returncode != 0:
         raise ScanError(f"git {' '.join(args)} 失败：{proc.stderr.strip() or proc.stdout.strip()}")

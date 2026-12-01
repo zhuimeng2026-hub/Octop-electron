@@ -6,12 +6,20 @@ import { test } from "node:test";
 
 import { PRESET_APPS, resolvePreset, type PresetApp } from "./preset-paths";
 
-/** A preset app whose candidates point at a temporary directory. */
+/**
+ * A preset app whose candidates point at a temporary directory.
+ *
+ * The interpreter is declared with `join` so the relative path uses the
+ * separator of the running platform: `resolvePreset` joins the declared
+ * relative path onto the application directory, and a hard-coded
+ * `.venv\Scripts\python.exe` would only ever resolve on Windows.
+ */
 async function tempApp(
   dir: string,
   overrides: Partial<PresetApp> = {},
 ): Promise<PresetApp> {
   const appDir = join(dir, "app");
+  const interpreter = join(".venv", "Scripts", "python.exe");
   await mkdir(join(appDir, ".venv", "Scripts"), { recursive: true });
   await writeFile(join(appDir, ".venv", "Scripts", "python.exe"), "stub");
   return {
@@ -19,7 +27,7 @@ async function tempApp(
     name: "test",
     candidates: [appDir],
     script: "scripts/server.py",
-    interpreters: [".venv\\Scripts\\python.exe"],
+    interpreters: [interpreter],
     description: "test app",
     ...overrides,
   };

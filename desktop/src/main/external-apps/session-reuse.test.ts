@@ -98,6 +98,28 @@ async function startCount(counter: string): Promise<number> {
   }
 }
 
+/**
+ * Remove the fixture directory.
+ *
+ * `dispose()` kills the server process, but the kill is asynchronous: on
+ * Windows the child keeps the fixture directory as its working directory for
+ * a moment after the signal, and removing the directory then fails with
+ * EBUSY. Retry until the child has actually let go.
+ */
+async function removeDir(dir: string): Promise<void> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EBUSY" && code !== "ENOTEMPTY") throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+  await rm(dir, { recursive: true, force: true });
+}
+
 test("an MCP session is reused across calls instead of restarting the server", async () => {
   const { manager, dir, counter } = await makeManager();
   try {
@@ -116,7 +138,7 @@ test("an MCP session is reused across calls instead of restarting the server", a
     assert.equal(await startCount(counter), 1);
   } finally {
     manager.dispose();
-    await rm(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 
@@ -133,7 +155,7 @@ test("listing the tools reuses the same session", async () => {
     assert.equal(await startCount(counter), 1);
   } finally {
     manager.dispose();
-    await rm(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
 
@@ -152,6 +174,6 @@ test("dispose closes the session so no server process outlives the shell", async
     assert.equal(await startCount(counter), 2);
   } finally {
     manager.dispose();
-    await rm(dir, { recursive: true, force: true });
+    await removeDir(dir);
   }
 });
