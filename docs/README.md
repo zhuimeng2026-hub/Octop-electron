@@ -132,6 +132,7 @@
 | [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
 | [upstream-sync.md](./upstream-sync.md) | 与上游 TencentCloud/Octop 同步的基线、冲突面与固定流程 |
+| [nightly-jobs.md](./nightly-jobs.md) | 三条夜间定时作业的设计原理（01:15 巡检 / 02:00 全量测试 / 02:30 镜像预热）：时间安排、入口分层、老路为什么退役 |
 | [upstream-scan.md](./upstream-scan.md) | 上游增量巡检 nightly（每天 01:15）：算上游还差什么、冲突面多大，只查不改 |
 | [memory-slim.md](./memory-slim.md) | 手动在线整理 `memory.sqlite` |
 | [superagent-remote.md](./superagent-remote.md) | superagent（dsh-superagent）远程 systemd 部署 |
@@ -158,6 +159,7 @@
 |---|---|
 | [archive/product-library-mvp.md](./archive/product-library-mvp.md) | 素材库第一批 MVP 的历史设计与实施约定（已被 [导入架构](./product-library-import-architecture.md) 与 [批量导入](./product-image-batch-import.md) 取代） |
 | [archive/backend-full-test.md](./archive/backend-full-test.md) | 旧后端全量测试脚本的历史背景与证据口径（执行口径以 [backend-nightly-repair.md](./backend-nightly-repair.md) 为准） |
+| [archive/port-upstream-1.0.3b8.md](./archive/port-upstream-1.0.3b8.md) | 已退役的「上游移植批次」手册（2026-12-01 归档；历史证据，不是实现依据） |
 | [archive/backend-ai-storyboard-mvp.md](./archive/backend-ai-storyboard-mvp.md) | 服务端 LLM 分镜 MVP 快照（已被 [api.md](./api.md) 与 [工作台 PRD](./design/video-production-workbench/PRD.md) 取代） |
 | [archive/product-library-unified-import-entry.md](./archive/product-library-unified-import-entry.md) | 素材库统一导入入口的早期设计与实施约定（已实现，被 [导入架构](./product-library-import-architecture.md) 取代） |
 | [archive/product-library-agent-scope-fix.md](./archive/product-library-agent-scope-fix.md) | 产品库页 agent 下拉 403 的一次性修复说明（已修复） |

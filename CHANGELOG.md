@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+### 变更
+- 夜间定时作业的脚本收进仓库 `utils/nightly/`（唯一出处），并删掉已退役的「上游移植批次」（入口 `scripts/nightly_port_upstream.sh`、三段机械动作 `scripts/port_upstream_*.py`、提示词 `scripts/port_prompt_b1.md`、手册 `docs/port-upstream-1.0.3b8.md` 归档到 `docs/archive/`、以及它的回归用例 `tests/unit/test_port_upstream_acceptance.py`）。老路把上游**整分支**合进二开线，产出的候选树相对二开 tip 是 158 文件 / 1797 增 / 15791 删（删掉的正是二开自己的 `utils/` 与测试），验收的「零回归」是假绿——候选树与基线树**都**不含二开的新工作；它也回答不了「上游还差哪几个」。现在 01:15 跑**上游增量巡检**（只查不改），02:00 跑全量测试 + LLM 复核，02:30 预热 PyPI 镜像缓存。三条作业的脚本都在仓库里，crond 经启动器（`utils/nightly/run-from-develop.sh`）从 `cnb/develop` 的工作树调起——被测版本永远是最新的 develop，且不受主工作区当前分支影响。设计原理见 [docs/nightly-jobs.md](./docs/nightly-jobs.md)
+
 ### 修复
 - 主机环境设置了 SOCKS 代理（如 `ALL_PROXY=socks5h://127.0.0.1:7890`）时，httpx 因缺少 `socksio` 在创建客户端时直接报 `ImportError`，专家启动、模型调用和模型服务商连通性测试全部失败；现在随 `httpx[socks]` 一起安装（Fixes #3111，上游 `59b3ed5d`）。
 - 桌面 slim 制品上传步骤一次命中两个文件而失败：`upload-artifact` 在 `archive: false` 下只接受单个文件，而通配 `Octop-desktop-slim-<plat>-<ver>.*` 同时命中 slim 安装器（`.exe`）与 slim 绿色包（`.zip`）——slim 绿色包修好文件名之后（此前误写成 thin 的文件名）才暴露出来，Windows 两个作业在这一步报「Found 2 files」而失败。按 develop 线的口径收口：**不再产出 slim NSIS 安装器**（产品线只发绿色包，见 [RELEASE-MATRIX §1.2](./docs/RELEASE-MATRIX.md)），CI 相应删掉 slim 安装器的打包与上传步骤；slim 形态以绿色包交付，由它自己的上传步骤（点名具体文件）处理

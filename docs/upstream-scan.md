@@ -1,7 +1,8 @@
 # 上游增量巡检（nightly）
 
 > **状态**：在用。本文件是这条夜间作业的**唯一权威**——口径、产物、处置方式以这里为准。
-> 取代的是原先的「夜间移植批次」（`scripts/nightly_port_upstream.sh` 整分支预演合并 + 差分验收）。
+> 取代的是原先的「夜间移植批次」（整分支预演合并 + 差分验收，2026-12-01 连脚本带手册一并退役）。
+> 三条夜间作业的整体设计见 [nightly-jobs.md](./nightly-jobs.md)。
 
 ## 1. 它回答什么问题
 
@@ -55,26 +56,28 @@ cherry-pick，记录每个提交撞到的文件。撞了就跳过继续试下一
 
 | 项 | 值 |
 |---|---|
-| crond | `15 1 * * * /opt/octop-scan/run-scan.sh >> /opt/octop-scan/logs/nightly.log 2>&1` |
-| 入口脚本 | `/opt/octop-scan/run-scan.sh`（仓库外，与 02:00 全量测试作业同一形态） |
-| 巡检逻辑 | 仓库内 `scripts/upstream_increment_scan.py`（**判定的唯一出处**） |
+| crond | `15 1 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan utils/nightly/upstream-scan/run-scan.sh >> /opt/octop-scan/logs/nightly.log 2>&1` |
+| 启动器 | `/opt/octop-nightly/run-from-develop.sh`（仓库外，仓库里 `utils/nightly/run-from-develop.sh` 是源；三条作业共用） |
+| 入口脚本 | 仓库内 `utils/nightly/upstream-scan/run-scan.sh`（**唯一出处**） |
+| 巡检逻辑 | 仓库内 `utils/nightly/upstream-scan/upstream_increment_scan.py`（**判定的唯一出处**） |
 | 二开基线 | `cnb/develop` 的最新 SHA（自动跟随，不钉版本） |
 | 上游 ref | `upstream/develop` |
 | 报告 | `/opt/octop-scan-reports/<run_id>/upstream-scan.md`（另有 `.json`，机器可读） |
 | 最新一份 | `/opt/octop-scan-reports/latest.md` |
 
-入口脚本优先用二开 tip 里的那份巡检脚本（判定口径要跟被巡检的代码是同一版）；
-tip 里还没有时退回 `/opt/octop-scan/upstream_increment_scan.py` 安装副本。
-
-**那份安装副本只是合并前的过渡兜底**：一旦二开 tip 里有了巡检脚本（也就是本改动合进
-develop 之后），入口脚本会在下一轮自动把它删掉——同一份脚本不会长期存两处，
-改脚本时只改仓库里那份即可。跑的时候日志会打「巡检脚本：……（出自二开 tip / 安装副本）」。
+入口脚本与巡检逻辑都在仓库里同一个目录，由启动器从 `cnb/develop` 的工作树里调起——
+判定口径跟被巡检的代码保证同版本，也没有第二份拷贝要同步。
+启动器的用法见 [nightly-jobs.md](./nightly-jobs.md) §3.1。
 
 手动跑一轮：
 
 ```bash
-/opt/octop-scan/run-scan.sh            # 跑一轮
-/opt/octop-scan/run-scan.sh --dry-run  # 只做前置检查
+# 经启动器（会先 fetch cnb/develop 并铺工作树）
+/opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan \
+    utils/nightly/upstream-scan/run-scan.sh --dry-run
+
+# 或在已铺好的工作树里直接跑
+/opt/octop-nightly/launcher-scan/utils/nightly/upstream-scan/run-scan.sh --dry-run
 ```
 
 **退出码**：`0` = 巡检完成（**有没有待接提交都不算失败**，待接是正常产出）；
@@ -115,6 +118,7 @@ develop 之后），入口脚本会在下一轮自动把它删掉——同一份
 
 - [upstream-sync.md](./upstream-sync.md) — 二开接上游的基线与固定流程（接的动作在这里定义）
 - [backend-nightly-repair.md](./backend-nightly-repair.md) — 02:00 那条作业的运行手册
-- `scripts/upstream_increment_scan.py` — 巡检逻辑
+- `utils/nightly/upstream-scan/upstream_increment_scan.py` — 巡检逻辑
 - `tests/unit/test_upstream_increment_scan.py` — 判定口径的回归测试
-- `scripts/nightly_port_upstream.sh` — 旧的夜间移植批次，**保留为手动工具**，不再是夜间路径
+- `utils/nightly/run-from-develop.sh` — 启动器（把 cnb/develop 铺进工作树再调作业脚本）
+- [nightly-jobs.md](./nightly-jobs.md) — 三条夜间作业的设计原理（时间安排、入口分层、老路为什么退役）

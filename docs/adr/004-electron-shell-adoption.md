@@ -3,7 +3,7 @@
 **Status:** Accepted  
 **Date:** 2026-11-28（裁决）/ 2026-11-29（文档成文）
 
-**Related:** [ADR 002](./002-database-backends.md)（迁移编号顺延规则的依据）· [移植手册 §4.4 / §6](../port-upstream-1.0.3b8.md)（W1 批次实测与 W2 批次范围）· [PRD §4.1](../PRD.md)（S1–S7 产品硬约束）
+**Related:** [ADR 002](./002-database-backends.md)（迁移编号顺延规则的依据）· [移植手册 §4.4 / §6（已归档）](../archive/port-upstream-1.0.3b8.md)（W1 批次实测与 W2 批次范围）· [PRD §4.1](../PRD.md)（S1–S7 产品硬约束）
 
 **裁决人：** 用户拍板（2026-11-28）+ 移植手册 §4.4 dry-run 收口 + 项目记忆 `octop-er-port-plan.md`
 
@@ -48,7 +48,7 @@
 
 ### 1.3 冲突面（W1 批次实测）
 
-根据 `docs/upstream-sync.md` §2 与 `docs/port-upstream-1.0.3b8.md` §1：
+根据 `docs/upstream-sync.md` §2 与 `docs/archive/port-upstream-1.0.3b8.md`（已归档） §1：
 
 - **三方合并冲突面**：48 个文件 / 75 个冲突块 + 16 个 modify/delete + 1 个 add/add。
 - **`desktop/**` 冲突文件数**：16 个（上游删了全部 `.go`，二开 Go 壳深度二开 → 15 个 modify/delete + 1 个 add/add `desktop/src/.gitignore`）。
@@ -85,7 +85,7 @@
 
 ### 2.4 迁移编号：二开侧 022/025/026/027/028/029 顺延规则不变
 
-根据 `docs/port-upstream-1.0.3b8.md` §4.1（已收口），二开线的迁移编号顺延规则**不因壳框架切换而改变**：
+根据 `docs/archive/port-upstream-1.0.3b8.md`（已归档） §4.1（已收口），二开线的迁移编号顺延规则**不因壳框架切换而改变**：
 
 - 二开侧的 `022_product_library` / `025_skill_package_shared` / `026_product_library_reconcile` / `027_user_mfa` / `028_product_library_asset_descriptions` / `029_product_library_base_images` **编号冻结**（线上库已按这些编号发布）。
 - 上游带来的 `026_invite_redemptions` 顺延为 `030_invite_redemptions`（因为 `029_product_library_base_images` 已随 `v1.5.1` 发布）。
@@ -211,7 +211,7 @@ Electron 壳实现后，逐条对照 PRD §4.1 S1–S7：
 
 | 文档 | 内容 |
 |---|---|
-| `docs/port-upstream-1.0.3b8.md` | 移植手册（W1 批次），§4.4 标记「Electron 壳必须留在树里」，§6 标记「桌面端二开重做（Go → Electron）」为 W2 批次 |
+| `docs/archive/port-upstream-1.0.3b8.md`（已归档） | 移植手册（W1 批次），§4.4 标记「Electron 壳必须留在树里」，§6 标记「桌面端二开重做（Go → Electron）」为 W2 批次 |
 | `docs/upstream-sync.md` | 上游同步基线与冲突面盘点，§2 标记「Go 桌面端去留」为待评估（本 ADR 已裁决） |
 | `docs/PRD.md` §4.1 S1–S7 | 桌面壳产品硬约束（2026-11-20 补入 S1–S6；2026-11-30 补入 S7），Electron 壳的验收映射 |
 | `docs/design/desktop-video-bridge-contract.md` | 桌面视频桥接契约，§2.1 视频桥动作清单（`environment_check` / `environment_verify` / `environment_status` / `environment_install` / `start` / `start_variants`） |
