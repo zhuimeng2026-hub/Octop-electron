@@ -26,7 +26,13 @@ from pathlib import Path
 
 import pytest
 
-_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "upstream_increment_scan.py"
+_SCRIPT = (
+    Path(__file__).resolve().parents[2]
+    / "utils"
+    / "nightly"
+    / "upstream-scan"
+    / "upstream_increment_scan.py"
+)
 
 
 def _load():

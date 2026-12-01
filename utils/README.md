@@ -1,7 +1,15 @@
 # utils/
 
 运维/自测用脚本。与 `scripts/` 的分工：`scripts/` 是产品与部署链路的一部分
-（安装、发版、同步）；`utils/` 放本地自测工具，以及**唯一打绿色执行版的入口**。
+（安装、发版、同步）；`utils/` 放本地自测工具、**唯一打绿色执行版的入口**，
+以及**夜间定时作业**（`utils/nightly/`，见下）。
+
+## nightly/ —— 三条夜间定时作业
+
+01:15 上游增量巡检、02:00 后端全量测试 + LLM 复核、02:30 PyPI 镜像预热。
+脚本住在仓库里（**唯一出处**），crond 经启动器 `utils/nightly/run-from-develop.sh`
+从 `cnb/develop` 的工作树调起——被测版本永远是最新的 develop，且不受主工作区分支影响。
+设计原理与运维口径见 [docs/nightly-jobs.md](../docs/nightly-jobs.md)。
 
 ## bootstrap-local.ps1 —— 一键自举本机依赖（打包前的入口）
 
