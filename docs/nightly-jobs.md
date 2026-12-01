@@ -1,22 +1,27 @@
 # 夜间作业：设计原理
 
-> **状态**：活文档。**最新核实：2026-12-01**（全量测试由 02:00 前移到 00:30）。
-> 本文件是三条夜间定时作业的**设计权威**——为什么这么排、跑什么、
+> **状态**：活文档。**最新核实：2026-12-02**（新增 00:30 无人值守编排，全量测试改为编排的第 3 段）。
+> 本文件是夜间定时作业的**设计权威**——为什么这么排、跑什么、
 > 产物在哪、坏了怎么看。各作业自己的细节手册另见 §7。
 >
 > 取代的是 2026-12-01 之前那条「上游移植批次」（`scripts/nightly_port_upstream.sh`
 > 等，已删除；手册归档在 [archive/port-upstream-1.0.3b8.md](./archive/port-upstream-1.0.3b8.md)）。
 
-## 1. 三条作业一览
+## 1. 作业一览
 
 | 时间 | 作业 | 脚本（仓库内） | 做什么 | 产物 |
 |---|---|---|---|---|
-| **00:30** | Octop-electron 三组件检查 | `utils/nightly/full-test/run-full-test.sh` | 在同一 `develop` 提交上检查 Python 后端、Dashboard 和 Electron 桌面壳，按需附加模型诊断 | `/opt/octop-nightly/reports/` |
+| **00:30** | 无人值守编排 | `utils/nightly/orchestrate/run-orchestrator.sh` | 集成已批准 PR → 解冲突 → 全量测试 → 通过后推进 `main`（见 §3.5） | `<ORCH_HOME>/runs/<run_id>/` |
 | **01:15** | 上游增量巡检 | `utils/nightly/upstream-scan/run-scan.sh` | 上游相对二开**还差什么、接进来撞什么**——只查不改 | `/opt/octop-scan-reports/<run_id>/` |
+| — | Octop-electron 三组件检查 | `utils/nightly/full-test/run-full-test.sh` | 在同一 `develop` 提交上检查 Python 后端、Dashboard 和 Electron 桌面壳，按需附加模型诊断 | `/opt/octop-nightly/reports/` |
 | **02:30** | PyPI 镜像预热 | `utils/nightly/pypi-mirror-sync/sync-daily.sh` | 把 lock 里锁定的构件 GET 一遍，落进本机镜像缓存并校验 sha256 | nginx `proxy_cache`（`/var/cache/nginx/pypi`） |
 
-三条**互不重叠**：00:30 面向**二开自己**（绿不绿），01:15 面向**上游**（差多少），
-02:30 面向**依赖缓存**（装得快不快）。
+三条 crond 作业**互不重叠**：00:30 面向**二开自己该不该前进**（集成 + 绿不绿 + 推 `main`），
+01:15 面向**上游**（差多少），02:30 面向**依赖缓存**（装得快不快）。
+
+三组件检查**不再单独排 crond**：它是 00:30 编排的第 3 段，由编排把本轮的完整
+SHA 显式传进去。理由有两个——两个作业都要写 `/opt/octop-nightly/fulltest-worktree`，
+各排一条 crontab 必然撞车；而且「测哪个 SHA」只能由集成段决定，不能让 cron 各自去猜。
 
 时间安排的理由：
 
@@ -36,7 +41,7 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 所以 crontab 里只有三行（安装方式见 §5）：
 
 ```
-30 0 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest utils/nightly/full-test/run-full-test.sh  >> /opt/octop-nightly/logs/cron.log 2>&1
+30 0 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch     utils/nightly/orchestrate/run-orchestrator.sh >> /opt/octop-nightly/logs/orchestrator.log 2>&1
 15 1 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    utils/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
 30 2 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   utils/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
 ```
@@ -136,6 +141,150 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 **不要**在白天工作时段起双轮验证。真要白天跑，先算一下当前 `available`
 是否够两轮峰值（≥ 22 GB 才有余量）。
 
+### 3.5 无人值守编排（00:30）：四段一条线
+
+> **状态**：已实现并用隔离仓库验证；**生产启用待维护者在合并后执行**（见 §5.6）。
+
+00:30 这条作业把「合 PR → 解冲突 → 全量测试 → 推 `main`」串成一条流程。四段之间
+靠**文件**交接，中途崩了也能从报告看出走到了哪一段：
+
+```
+prs.json ──①集成──▶ integration.json      本轮 develop 的集成提交（锁定 SHA）
+                          │
+                          ├─②冲突──▶ per_pr 记录（逐个 PR 的结局与原因）
+                          │
+                          └─③门禁──▶ gate-<run_id>.json（四件套证据）
+                                          │
+                                          └─④推进──▶ promote.json
+```
+
+#### ① 自动集成
+
+- **准入**：`base=develop`、已批准（`reviewDecision=APPROVED`）、带 `nightly-merge`
+  标签、非草稿、非 fork、作者在允许列表内。标签是**显式允许**——不靠「没被拒就等于
+  同意」。
+- **锁 SHA**：清单确定后，每个 PR 记下 HEAD SHA（`refs/pull/<n>/head` 是不可变快照）。
+  入队后 PR 又有新提交的，本轮**不用第二个版本**，留到下一轮（结局 `deferred`）。
+- **依赖顺序**：PR 正文里的 `depends on #12` / `blocked by #7` / `after #9` 当作依赖边，
+  拓扑排序后逐个处理。依赖成环时整组不处理——猜一个顺序去合等于赌能不能解冲突。
+- **互斥**：整条流程一把 `flock`（`<ORCH_HOME>/.orchestrator.lock`）。拿不到锁就
+  跳过本轮（退出码 3），不排队。
+
+#### ② 自动处理冲突
+
+撞了不开 ``--force``，也不扔回给人，而是在**临时工作树**上解：
+
+1. 在集成工作树里把 PR 合进来，留下真的处于冲突状态的树；
+2. 调 ACP runner（见下）并喂三样东西——**PR 目标**（标题 + 正文）、**共同基线**
+   （`merge-base` + 本轮 develop tip）、**冲突双方的改动**（冲突文件清单）；
+3. 提示词硬约束：只改冲突块，不重构、不改格式、不动依赖；要做需求取舍就停下来输出
+   `NEED_DECISION: <谁要决定什么>`；
+4. 模型说「做完」不算，以 git 状态为准——先 `git add -A` 清掉索引里的 unmerged 记录，
+   再查 `diff --diff-filter=U` 与残留冲突标记；
+5. 跑**相关检查**（默认 `git diff --check` + 冲突标记扫描，可用
+   `OCTOP_NIGHTLY_CONFLICT_CHECKS` 覆盖），不过就不通过；
+6. 提交前**重新校验**：原 PR 的 HEAD、PR 分支当前 SHA 都没变；变了就是 `base-moved`，
+   本轮不合；
+7. 成功则记一条合并提交（`merge(#<n>): 夜间合并 <标题>`），**不动 PR 分支**。
+
+超时与重试都有上限（`OCTOP_NIGHTLY_CONFLICT_TIMEOUT` / `_RETRIES`），超时**杀进程组**
+——模型跑起来会带子进程，只杀父进程会留下改文件的孤儿。
+
+以下结局都**不是**错误，都是「这个 PR 今晚不做」，记原因后继续处理别的 PR：
+
+| 结局 | 含义 | 连带影响 |
+|---|---|---|
+| `need-decision` | 模型要求人或产品决定 | 跳过该 PR **及其依赖项** |
+| `model-unavailable` | 没有可用 runner，或 runner 反复非零退出 | 同上 |
+| `timeout` | 单次调用超时 | 同上 |
+| `verify-failed` | 解完仍有冲突 / 检查不过 / 提交失败 | 同上 |
+| `base-moved` | 期间 PR 或 develop 变了 | 同上 |
+
+**runner 是可插拔的**：`OCTOP_NIGHTLY_CONFLICT_RUNNER=codebuddy|claude|luna`，
+空则按 `codebuddy → claude → luna` 取第一个在 `PATH` 上的。三者走同一套 ACP 协议
+（`--acp`），所以换一个不改代码。把某一个写死会让整条链在那台机器没装时变成死代码。
+
+#### ③ 复用全量测试（并且只认门禁证据）
+
+集成完成后，把**集成后 develop 的完整 SHA** 显式交给现有脚本：
+
+```bash
+PINNED_SHA=<完整SHA> utils/nightly/full-test/run-full-test.sh --full --emit-gate <path>
+```
+
+`--full` 表示完整范围；`--emit-gate <path>` 让脚本写出 `gate-<run_id>.json`。
+
+**为什么不能用退出码代替**——`run-full-test.sh` 的退出码表达不了它的全部结论：
+
+| 情形 | 退出码 |
+|---|---|
+| 完整模式全通过 | `0` |
+| `--dry-run` 预检通过（什么都没测） | `0` |
+| `--backend-only` 通过（只测后端） | `0` |
+| `--js-only` 通过（没测后端） | `0` |
+| 完整模式有失败 | `1` |
+
+所以发布门禁**必须同时核验四件套**，缺一件即不得推进：
+
+1. `run_id` = 本轮编排的运行 ID；
+2. `sha` = 本轮要推进的完整 40 位 SHA；
+3. `scope == "full"`（`dry-run` / `backend` / `js` 一律不行）；
+4. `conclusion == "pass"`，且五个必跑阶段（`backend`、`fe-typecheck`、`fe-test`、
+   `desktop-typecheck`、`desktop-test`）都有真实的 `rc=0` 记录——只贴 `full` 标签
+   但少阶段同样被拒。
+
+核验口径只在 `utils/nightly/orchestrate/gate.py` 一处实现，编排器与
+`gate verify` 命令行共用。
+
+顺带修掉一个会骗人的指针：`last-tested-rev` 现在**只在完整模式真正通过时**才写；
+失败、阻塞、局部、预检一律不写。
+
+#### ④ 通过后推进 `main`
+
+- **只快进到本轮实际通过测试的 SHA**。测试期间 `develop` 又前进了不算失败——本轮
+  仍按被测 SHA 推进；但「没有被测过的提交」绝不搭车上去（核验会拒）。
+- `main` 已分叉（不是被测 SHA 的祖先）→ 停止推进并报告（`diverged`），不强推。
+- 推送前**重新问一次**远端 `main` 现在指哪儿；和刚才读的不一样就是 `remote-moved`，
+  本轮停手。
+- `OCTOP_NIGHTLY_PROMOTE_MODE`：
+  - `never`（默认）：只测不推，用来演练；
+  - `direct`：直接快进推送；
+  - `auto`：仓库规则要求走 PR 时，先测**最终候选提交**，再开 `release/nightly-<sha>`
+    分支的 PR 并等合并结果。仓库的 `restrict-pr-authors.yml` 只接受本仓
+    `release/*` / `hotfix/*` 开向 `main` 的 PR，所以前缀固定是 `release/`。
+- **GitHub 的推进结果与 CNB 的同步状态分开记**：CNB 是 GitHub → CNB 的单向镜像
+  （[cnb-mirror.md](./cnb-mirror.md)），编排放不动它，只能读回来标 `synced` /
+  `behind` / `unknown`。镜像落后**不**回滚 `main`。
+
+#### 退出码
+
+| 码 | 含义 |
+|---|---|
+| `0` | 跑完，且（a）无事可做，或（b）`main` 已推进 / 已在被测 SHA 上 / 只演练未推 |
+| `1` | 跑完但推进未完成（门禁不通过 / `main` 已分叉 / PR 未在窗口内合并） |
+| `2` | 运行阻塞（配置不全、拿不到 develop、测试证据缺失） |
+| `3` | 跳过（拿不到互斥锁） |
+| `4` | 集成段没有合任何 PR——不是错误，测试与推进都跳过 |
+
+#### 演练与真跑的边界
+
+- `--dry-run`：只读。列名单、算依赖，不合并不测试不推送。
+- `--simulate`：用隔离仓库 + 替身跑通四段（不读真实凭据、不碰真实远端）。
+- 真跑还受两个开关约束：`OCTOP_NIGHTLY_PUSH=1` 才写远端；`PROMOTE_MODE` 决定推不推
+  `main`。两个都关着时，跑完只会留下报告。
+
+### 3.6 编排用到的 git 动作都过一层门面
+
+`utils/nightly/orchestrate/gitops.py` 把编排用到的每个 git 动作集中一处：
+
+- 推送只用 `git push <remote> <sha>:refs/heads/<branch>`，**不用** `git push origin`
+  ——本仓 `origin` 挂两个 pushurl，多 pushurl 会污染远程追踪引用（见
+  [cnb-mirror.md](./cnb-mirror.md) §5）；
+- 合并提交一律带 `-c commit.gpgsign=false`：宿主的 `user.signingkey` 会传进 cron 的
+  子进程，而夜间作业没有解锁的 GPG agent，签名失败会让整个合并空转而报错又对不上；
+- cron 的最小环境没有 `user.name` / `user.email`，身份由
+  `GIT_AUTHOR_*` / `GIT_COMMITTER_*` 环境变量给。
+
 ## 4. 被取代的老路（以及为什么）
 
 2026-12-01 之前，01:15 跑的是「上游移植批次」：
@@ -174,8 +323,9 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 #    见 §2 的三行原文
 
 # 3. 本机专用覆盖（不进仓库）：模型凭据等
-#    /opt/octop-nightly/fulltest.env   —— 00:30 那条读
-#    共享层 /opt/envctl/shared.d/minimax.conf —— 00:30 那条也会 source
+#    /opt/octop-nightly/fulltest.env          —— 编排第 3 段（全量测试）间接 source
+#    /opt/octop-nightly/orchestrate.env       —— 00:30 编排自己读（见 §5.6）
+#    共享层 /opt/envctl/shared.d/minimax.conf —— 全量测试的 LLM 复核会 source
 ```
 
 ### 5.2 改动作业脚本之后
@@ -187,20 +337,58 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 
 ### 5.3 手动跑一轮
 
-00:30 作业默认检查三组。`--backend-only` 只检查后端，`--js-only` 检查 Dashboard 和 Electron。
-`--dry-run` 用于预检。原 `run-full-test-parallel.sh` 路径继续可用，转到同一个入口按三组顺序执行。
-单独从仓库运行测试入口时可以用 `PINNED_SHA` 指定已有提交。
-
 ```bash
+# 00:30 编排（四段）
+/opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch \
+    utils/nightly/orchestrate/run-orchestrator.sh [--dry-run|--simulate] [--prs <json>]
+
+# 01:15 巡检
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan \
     utils/nightly/upstream-scan/run-scan.sh [--dry-run]
 
-/opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
-    utils/nightly/full-test/run-full-test.sh [--dry-run|--backend-only|--js-only]
-
+# 02:30 镜像预热
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror \
     utils/nightly/pypi-mirror-sync/sync-daily.sh
+
+# 三组件检查单独跑（排查用；发布判定要走上面的编排）
+/opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
+    utils/nightly/full-test/run-full-test.sh [--full] [--dry-run|--backend-only|--js-only] [--emit-gate <path>]
 ```
+
+`--dry-run` 只做预检。`--backend-only` / `--js-only` 是排查用法，**不能**当发布依据：
+它们签发的门禁文件 `scope` 不是 `full`，编排器会拒绝推进。单独跑测试入口时可以用
+`PINNED_SHA` 指定已有提交。
+
+编排的三种跑法：
+
+| 跑法 | 做什么 | 会不会写远端 |
+|---|---|---|
+| `--dry-run` | 只读：列名单、算依赖顺序 | 不会 |
+| `--simulate` | 隔离仓库 + 替身跑通四段 | 不会（除非同时 `PUSH=1`） |
+| 直接跑 | 真流程 | 由 `OCTOP_NIGHTLY_PUSH` / `PROMOTE_MODE` 决定 |
+
+### 5.4 编排的演练（不改仓库也能验证）
+
+编排自带一套端到端演练：一个裸库当「GitHub」、一个裸库当镜像、若干工作树造出带
+冲突的 PR，runner 与测试都是替身。六种情形逐个走一遍：
+
+```bash
+cd utils/nightly/orchestrate
+python3 -m unittest discover -s tests -t . -v
+```
+
+| 用例 | 验的是 |
+|---|---|
+| `TestNormalMerge` | 正常合并；不合格 PR 不入队（缺标签 / 未批准 / 草稿 / 目标不是 develop / 作者不在白名单） |
+| `TestResolvableConflict` | 可解冲突在临时分支上解掉、保留双方意图、不动 PR 分支；要取舍时跳过 |
+| `TestModelTimeout` | 超时 → 跳过该 PR **及其依赖项**，无依赖的继续处理；没有 runner 时同样跳过而不是报错 |
+| `TestTestFailureKeepsMain` | 门禁 `fail` → `main` 保持原位 |
+| `TestPartialRunBlocked` | `dry-run` / `backend-only` / `js-only` / 少阶段 / `run_id` 不符，全部被拒 |
+| `TestDevelopMovedDuringTest` | 测试期间 `develop` 前进 → 仍只推进被测 SHA；门禁写的 SHA 对不上即拒 |
+| `TestPromoteGuards` | 分叉停手、`never` 与 `PUSH=0` 不写、已在目标 SHA 不算错、镜像状态只读 |
+| `TestPlanOrdering` | 依赖顺序、成环跳过、入队后的新提交留到下一轮 |
+
+演练全部走本地路径，「凭据不存在」也是被验证的一部分。
 
 也可以直接在已铺好的工作树里跑（跳过 fetch）：
 
@@ -208,18 +396,109 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 /opt/octop-nightly/launcher-scan/utils/nightly/upstream-scan/run-scan.sh --dry-run
 ```
 
-### 5.4 产物与日志
+### 5.5 产物与日志
 
 | 作业 | 日志 | 报告 |
 |---|---|---|
+| 00:30 | `/opt/octop-nightly/logs/orchestrator.log` | `/opt/octop-nightly/orchestrate/runs/<run_id>/summary.md` |
 | 01:15 | `/opt/octop-scan/logs/nightly.log` | `/opt/octop-scan-reports/<run_id>/upstream-scan.md`（另有 `.json`） |
-| 00:30 | `/opt/octop-nightly/logs/cron.log` 和按 `run_id` 命名的阶段日志 | `/opt/octop-nightly/reports/summary-<run_id>.md`，以及本轮生成的后端 Markdown/JSON 报告 |
 | 02:30 | `/opt/scripts/pypi-mirror-sync/logs/cron.log` | 月度归档 `logs/sync-YYYYMM.log` |
+
+编排每轮一个目录，里面按四段各留一份证据：
+
+```
+/opt/octop-nightly/orchestrate/runs/<run_id>/
+  plan.json        入队 / 跳过（含原因）
+  integration.json 每个 PR 的结局、集成提交 SHA、blocked 列表
+  gate.json        被测 SHA、范围、结论、五个阶段的 rc
+  full-test.log    测试脚本的完整输出
+  promote.json     GitHub 推进结果 + CNB 镜像状态
+  summary.md       给人看的一份
+```
 
 全量报告只汇总本轮所选检查。按完整 SHA 和 `run_id` 查找日志与报告。
 LLM 复核提供归因建议，模型凭据缺失或服务不可用时仍能执行测试。
 
-### 5.5 退出码约定
+### 5.6 启用 00:30 编排：部署时要提供的配置
+
+**代码合入 `develop` 不等于已经启用。** 默认配置是「只演练」：不写远端、不推 `main`。
+维护者按下面三张表在服务器上补齐，才会真的跑。
+
+#### 首次启用步骤
+
+```bash
+# 1. 启动器多装一个专用工作树（与 01:15 / 02:30 各一份，互不干扰）
+git -C /opt/Octop-electron show cnb/develop:utils/nightly/run-from-develop.sh \
+    > /opt/octop-nightly/run-from-develop.sh && chmod 755 /opt/octop-nightly/run-from-develop.sh
+
+# 2. crontab 把 00:30 那一行换掉（先备份 crontab）
+#    30 0 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch \
+#      utils/nightly/orchestrate/run-orchestrator.sh >> /opt/octop-nightly/logs/orchestrator.log 2>&1
+
+# 3. 本机专用配置（不进仓库；权限 600）
+#    /opt/octop-nightly/orchestrate.env
+
+# 4. 先演练一轮，确认名单与门禁都正常
+/opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch \
+    utils/nightly/orchestrate/run-orchestrator.sh --dry-run
+```
+
+#### 必须由维护者提供（代码无法从仓库确认）
+
+| 配置项 | 用途 | 缺了会怎样 |
+|---|---|---|
+| `GITHUB_TOKEN` 或 `GH_TOKEN` | 读 PR / 读检查 / 开 PR | 读不到 PR 清单 → 退出码 2（演练可继续用 `--prs`） |
+| `OCTOP_NIGHTLY_PUSH=1` | 允许写远端 | 缺省 `0`：只跑本地，不推 `develop` 也不推 `main` |
+| `OCTOP_NIGHTLY_PROMOTE_MODE` | `never` / `direct` / `auto` | 缺省 `never`：只测不推（首次接入建议先跑几轮 `never`） |
+| `OCTOP_NIGHTLY_CONFLICT_RUNNER` | `codebuddy` / `claude` / `luna` | 为空则按 `codebuddy → claude → luna` 取第一个可用的；一个都没有时冲突 PR 全部跳过（`model-unavailable`） |
+| `OCTOP_NIGHTLY_CONFLICT_MODEL` | 传给 runner 的模型名 | 空 = 用 runner 自己的默认模型 |
+
+#### 环境与目录
+
+| 配置项 | 缺省 | 说明 |
+|---|---|---|
+| `OCTOP_NIGHTLY_REPO` | `/opt/Octop-electron` | 锚定仓库（只取对象 + 推送，不在它的工作树里改文件） |
+| `OCTOP_NIGHTLY_ORCH_HOME` | `/opt/octop-nightly/orchestrate` | 运行目录、锁、日志、每轮报告 |
+| `OCTOP_NIGHTLY_WORKSPACE` | `<ORCH_HOME>/worktree` | 集成工作树（合并与解冲突发生在这里） |
+| `OCTOP_NIGHTLY_SOURCE_REMOTE` | `origin` | PR 来源（GitHub） |
+| `OCTOP_NIGHTLY_MIRROR_REMOTE` | `cnb` | 只读校验同步状态 |
+| `OCTOP_NIGHTLY_REMOTE_<NAME>` | — | 远端名 → URL 的显式映射（裸库没有 remote 时用，演练就是这么跑的） |
+| `OCTOP_NIGHTLY_DEVELOP_BRANCH` / `_MAIN_BRANCH` | `develop` / `main` | 分支名 |
+
+#### 行为可调项
+
+| 配置项 | 缺省 | 说明 |
+|---|---|---|
+| `OCTOP_NIGHTLY_MERGE_LABEL` | `nightly-merge` | **唯一**的「允许夜间合并」标记；缺它不进队 |
+| `OCTOP_NIGHTLY_REQUIRE_APPROVED` | `1` | `0` 表示不要求 APPROVED（不建议） |
+| `OCTOP_NIGHTLY_ALLOWED_AUTHORS` | `*` | 逗号分隔的允许作者 |
+| `OCTOP_NIGHTLY_CONFLICT_TIMEOUT` | `900` | 单次解冲突超时（秒） |
+| `OCTOP_NIGHTLY_CONFLICT_RETRIES` | `2` | 解冲突重试次数 |
+| `OCTOP_NIGHTLY_CONFLICT_CHECKS` | 空 | 解冲突后要跑的检查命令；空 = 用内置的 `git diff --check` + 冲突标记扫描 |
+| `OCTOP_NIGHTLY_TEST_TIMEOUT` | `14400` | 全量测试超时（秒） |
+| `OCTOP_NIGHTLY_FULL_TEST` | `utils/nightly/full-test/run-full-test.sh` | 测试入口（相对锚定仓库） |
+| `OCTOP_NIGHTLY_PROMOTE_PR_PREFIX` | `nightly/promote-` | `PROMOTE_MODE=auto` 时的候选分支前缀（实际推成 `release/nightly-<sha>`） |
+| `OCTOP_NIGHTLY_PROMOTE_PR_TIMEOUT` | `1800` | 等 PR 合并的窗口（秒） |
+| `OCTOP_NIGHTLY_MAX_PRS` | `0` | 单轮最多处理几个（0 = 不限），用于短窗口演练 |
+| `OCTOP_NIGHTLY_DRY_RUN` | `0` | 等价于命令行 `--dry-run` |
+
+#### 分支保护要配合的两件事
+
+1. **`main` 的写权限归编排**：`direct` 模式要求编排用的账号能推 `main`。若仓库开了
+   分支保护，用 `auto` 模式走 PR。
+2. **`release/nightly-*` 前缀**：`auto` 模式的分支名固定落在这个前缀里，因为
+   `.github/workflows/restrict-pr-authors.yml` 只接受本仓 `release/*`、`hotfix/*`
+   开向 `main` 的 PR。改前缀等于绕过那条规则，需要同时改工作流。
+
+#### 已验证 / 待验证
+
+| 项 | 证据 |
+|---|---|
+| 四段流程、六类失败路径 | `utils/nightly/orchestrate/tests/`，28 个用例，隔离仓库（`python3 -m unittest discover -s tests -t .`） |
+| 门禁四件套只认完整范围 | `TestPartialRunBlocked`、`TestGateFile`，含 `run_id` 不符与阶段缺失 |
+| 服务器上的真实 crontab、`GITHUB_TOKEN`、runner 安装 | **未验证**——需要维护者启用后按 §5.6 第一张表核对 |
+
+### 5.7 退出码约定
 
 | 码 | 含义 |
 |---|---|
@@ -227,6 +506,7 @@ LLM 复核提供归因建议，模型凭据缺失或服务不可用时仍能执�
 | `1` | 00:30 有实际检查失败 |
 | `2` | 运行阻塞，例如环境、ref、工具链、依赖或所选检查结果缺失 |
 | `3` | 跳过（拿不到锁，说明上一轮还在跑） |
+| `4` | 00:30 编排：集成段没有合任何 PR（不是错误，测试与推进都跳过） |
 
 ## 6. 坑
 
@@ -247,8 +527,9 @@ LLM 复核提供归因建议，模型凭据缺失或服务不可用时仍能执�
 | 文档 | 讲什么 |
 |---|---|
 | [upstream-scan.md](./upstream-scan.md) | 01:15 巡检的判定口径（三道证据）、产物怎么读、与 `git cherry` 的坑 |
-| [nightly-full-test-review.md](./nightly-full-test-review.md) | 00:30 三组件测试为何分组、历史误报和验收口径 |
+| [nightly-full-test-review.md](./nightly-full-test-review.md) | 三组件测试为何分组、历史误报和验收口径 |
 | [backend-nightly-repair.md](./backend-nightly-repair.md) | 旧 Octop 仓库的 02:10 后端候选修复流程及接入记录 |
 | [upstream-sync.md](./upstream-sync.md) | **人**去接上游的固定流程（接的动作在这里定义） |
 | [archive/port-upstream-1.0.3b8.md](./archive/port-upstream-1.0.3b8.md) | 已退役的老批次手册（历史证据，不是实现依据） |
-| `utils/nightly/` | 三条作业的脚本（唯一出处） |
+| [cnb-mirror.md](./cnb-mirror.md) | GitHub → CNB 单向镜像：为什么要分开记 GitHub 推进结果与 CNB 同步状态 |
+| `utils/nightly/` | 各作业的脚本（唯一出处） |
