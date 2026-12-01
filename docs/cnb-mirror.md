@@ -341,6 +341,15 @@ GitHub 端是 CNB 端祖先时（`merge-base --is-ancestor` 成立），直接�
 git push origin cnb/<分支>:<分支>
 ```
 
+**两端都有独有提交时**（真分叉，比如 CNB 直推了 A、GitHub 推了 B），快进不成立，
+按 §7.3 的口径 merge CNB 端回 GitHub：把 `cnb/<分支>` 合进本地同名分支再推，
+GitHub 上多一个 merge commit，镜像随即快进 CNB，两端重新对齐。
+
+2026-12-01 19:54 实测过一次：`develop` 在 CNB 上有 8 个提交（含
+`merge(feature/wechat-quick-login-lna-fix)` 27f2e523），GitHub 上只有 1 个
+（镜像修复提交），两边互不含对方。`git merge --no-ff cnb/develop` 后推 GitHub，
+再跑一次 `scripts/sync_github_to_cnb.sh`，两端即对齐，工作流转绿。
+
 ## 8. 排障速查
 
 ```bash
