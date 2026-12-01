@@ -1,0 +1,530 @@
+﻿<#
+.SYNOPSIS
+    一键把「最新生产代码」打成 Windows 单文件 portable exe，并发布到 cnb.cool Release。
+
+.DESCRIPTION
+    流程（全部在一个脚本里）：
+      1) 保存当前工作区改动（默认自动 stash）→ fetch / 切到 origin/main 并快进；
+      2) 临时把 electron-builder 的 win.target 从 zip 改成 portable，调用唯一的底层
+         打包脚本 build-exe.ps1，产出 Octop-desktop-windows-amd64-<version>.exe；
+      3) 校验 exe（PE 头 / 体积 / 后台地址烘焙）并算 SHA256；
+      4) 调 CNB OpenAPI 建或复用 Release，三步上传附件
+         （asset-upload-url → 预签名 PUT → verify_url 确认）；
+      5) finally 里还原 electron-builder 配置、切回原分支并恢复 stash。
+
+    不产出 zip、不产出 NSIS 安装器；单个 exe 双击即跑（portable 自解压到临时目录）。
+
+    用法（在仓库根目录，直接跑，不需要任何参数）：
+      .\utils\publish-green-release.ps1              # 拉最新 main → 构建 → 发布，一条命令到底
+      .\utils\publish-green-release.ps1 -DryRun      # 只预演，不构建、不发请求
+      .\utils\publish-green-release.ps1 -SkipBuild   # 复用已有的同版本 exe，只补发布
+      .\utils\publish-green-release.ps1 -CheckToken  # 只读验证 CNB 令牌是否可用
+
+    不需要再套 `powershell -NoProfile -ExecutionPolicy Bypass -File`：
+    本机 CurrentUser 执行策略为 RemoteSigned，仓库内本地脚本可直接执行；
+    脚本自身也不依赖 profile 与当前目录（路径全部按脚本位置推导）。
+
+    token 顺序：-Token → $env:CNB_TOKEN → ~/.git-credentials → ~/.cnb_token
+    （CNB token 按仓库授权，需 repo-release:r / repo-release:rw 权限；
+      前一个若失效会在只读探测阶段被自动跳过。）
+
+    接口与踩坑：docs/cnb-openapi.md；所有 CNB API 请求必须带 Accept: application/json，
+    verify_url 确认请求必须带 Authorization，asset-upload-url 的 size 必须等于实际字节数。
+#>
+[CmdletBinding()]
+param(
+    [string]$Version,                       # 默认读 pyproject.toml 的 version
+    [string]$Tag,                           # 默认 v<version>
+    [string]$Branch = "main",               # 生产代码来源（fetch origin 后快进）
+    [string]$Repo = "mengxa.com/Octop-electron",
+    [string]$Api = "https://api.cnb.cool",
+    [string]$Token,
+    [string]$BackendUrl = "https://ocbot.aixifs.com/videogen",
+    [string]$BodyFile,                      # Release 说明文件；不传则生成含 SHA256 的默认说明
+    [switch]$Overwrite,                     # 覆盖同名附件（默认同大小跳过、不同大小报错）
+    [int]$Ttl = 0,                          # 附件保留天数：0=永久，最大 180
+    [switch]$SkipBuild,                     # 只发布已有的 exe（调试用）
+    [switch]$NoFetch,                       # 不 fetch / 不切分支，用当前工作区代码构建
+    [switch]$NoStash,                       # 不自动 stash；工作区脏时直接中止
+    [switch]$CheckToken,                    # 只读探测 token 后退出（排障用）
+    [switch]$DryRun                         # 只打印计划，不改代码、不构建、不发请求
+)
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Off                        # 直接运行时若 profile 开了 StrictMode，访问缺失属性会抛错
+$ProgressPreference = "SilentlyContinue"   # Invoke-WebRequest 的大响应进度条不刷屏
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$scriptDir   = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
+$repoRoot    = Split-Path -Parent $scriptDir
+$shellDir    = Join-Path $repoRoot "desktop\src"
+$releaseDir  = Join-Path $shellDir "release"
+$builder     = Join-Path $repoRoot "build-exe.ps1"
+$builderCfg  = Join-Path $shellDir "electron-builder.config.ts"
+$pyproject   = Join-Path $repoRoot "pyproject.toml"
+
+# ---------------------------------------------------------------- 日志
+# 每次运行追加，出错时把 $LogPath 发给维护者即可复盘完整构建/API 输出。
+$logDir  = Join-Path $scriptDir "logs"
+$LogPath = Join-Path $logDir "publish-green-release.log"
+try { New-Item -ItemType Directory -Force -Path $logDir | Out-Null } catch { }
+
+function Log-Line([string]$m) {
+    $line = "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $m"
+    try { Add-Content -LiteralPath $LogPath -Value $line -Encoding UTF8 } catch { }
+}
+function Info([string]$m) { Write-Host "[publish] $m" -ForegroundColor Cyan; Log-Line "INFO  $m" }
+function Good([string]$m) { Write-Host "[publish] $m" -ForegroundColor Green; Log-Line "OK    $m" }
+function Warn([string]$m) { Write-Host "[publish] WARN: $m" -ForegroundColor Yellow; Log-Line "WARN  $m" }
+function Fail([string]$m) {
+    Write-Host "[publish] ERROR: $m" -ForegroundColor Red
+    Log-Line "ERROR $m"
+    Write-Host "[publish] 完整日志：$LogPath" -ForegroundColor Yellow
+    throw $m
+}
+
+# PowerShell 5.1 的 Get-Content 会按本机 ANSI 解读无 BOM 的 UTF-8，
+# 把 —/§/× 变成乱码；配置备份与还原必须显式走 UTF-8。
+function Read-Utf8([string]$path) { return [IO.File]::ReadAllText($path, (New-Object Text.UTF8Encoding($false))) }
+function Write-Utf8NoBom([string]$path, [string]$text) {
+    [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($false)))
+}
+
+# 原生命令（git / powershell）stdout+stderr 全量镜像到屏幕和日志。
+# 临时放开 ErrorActionPreference，否则 PS 5.1 会把 stderr 当终止错误。
+function Invoke-LoggedNative([string]$Exe, [string[]]$ArgList) {
+    Log-Line "RUN   $Exe $($ArgList -join ' ')"
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Exe @ArgList 2>&1 | ForEach-Object {
+            $line = [string]$_
+            Write-Host $line
+            Log-Line "OUT   $line"
+        }
+        return $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $prev }
+}
+
+Log-Line "===== publish 运行开始 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
+
+# ---------------------------------------------------------------- 版本与产物路径
+function Read-ProjectVersion {
+    if (-not (Test-Path -LiteralPath $pyproject)) { Fail "找不到 $pyproject" }
+    $match = [regex]::Match((Get-Content -LiteralPath $pyproject -Raw), '(?m)^\s*version\s*=\s*"([^"]+)"')
+    if (-not $match.Success) { Fail "pyproject.toml 中没有 version 行" }
+    return $match.Groups[1].Value
+}
+
+# 启动时读到的版本只是预演值；切到生产分支后必须重读（见下方同步后对齐）。
+$versionExplicit = [bool]$Version
+$tagExplicit     = [bool]$Tag
+if (-not $Version) { $Version = Read-ProjectVersion }
+if (-not $Tag) { $Tag = "v$Version" }
+if ($Ttl -lt 0 -or $Ttl -gt 180) { Fail "-Ttl 必须是 0（永久）到 180 之间的天数" }
+
+$assetName = "Octop-desktop-windows-amd64-$Version.exe"
+$asset     = Join-Path $releaseDir $assetName
+$mainBundle = Join-Path $shellDir "out\main\index.js"
+
+Info "日志     = $LogPath"
+Info "版本     = $Version"
+Info "Tag      = $Tag"
+Info "代码基线 = origin/$Branch"
+Info "仓库     = $Repo"
+Info "后台     = $BackendUrl"
+Info "产物     = $asset"
+Info "模式     = $(if ($DryRun) { 'DryRun（只读）' } elseif ($CheckToken) { 'token 自检（只读）' } elseif ($SkipBuild) { '只发布，不构建' } else { '拉代码 + 构建 + 发布' })"
+
+if (-not $BackendUrl.StartsWith("https://")) { Fail "后台必须是 https:// 地址：$BackendUrl" }
+
+# ---------------------------------------------------------------- token（永不打印明文）
+# 只收集候选；实际可用性在 API 函数定义后用只读请求逐个探测（见下方 Resolve token）。
+function Get-CnbTokenCandidates([string]$Explicit) {
+    $list = @()
+    if ($Explicit) { $list += @{ Token = $Explicit; Source = "-Token" } }
+    if ($env:CNB_TOKEN) { $list += @{ Token = $env:CNB_TOKEN; Source = "CNB_TOKEN" } }
+    # git 凭据与 API 令牌同体系，且本机实测它对 Octop-electron 有效；优先于 ~/.cnb_token。
+    $store = Join-Path $HOME ".git-credentials"
+    if (Test-Path -LiteralPath $store) {
+        $best = $null
+        foreach ($line in (Get-Content -LiteralPath $store)) {
+            if ($line -match '^https://([^:/@]+):([^@]+)@cnb\.cool(/[^?]*)?$') {
+                # 可选组未参与匹配时 $matches 根本没有索引 3（不是空串而是 $null）。
+                $pathRaw = if ($matches.Count -gt 3) { [string]$matches[3] } else { "" }
+                $path = $pathRaw.Trim('/')
+                # path 级条目只对匹配仓库生效；host 级作为兜底。
+                if ($path -and $path -ne $Repo -and $path -ne "$Repo.git") { continue }
+                $score = if ($path) { 1 } else { 0 }
+                if (-not $best -or $score -gt $best.Score) {
+                    $best = @{ Token = [Uri]::UnescapeDataString($matches[2]); Score = $score; Source = "~/.git-credentials ($(if ($path) { 'path' } else { 'host' }) 级)" }
+                }
+            }
+        }
+        if ($best) { $list += @{ Token = $best.Token; Source = $best.Source } }
+    }
+    # 短期/别的仓库的令牌会在这里出现；探测阶段会自动跳过 401/403。
+    $localToken = Join-Path $HOME ".cnb_token"
+    if (Test-Path -LiteralPath $localToken) {
+        $value = (Get-Content -LiteralPath $localToken -Raw).Trim()
+        if ($value) { $list += @{ Token = $value; Source = "$localToken" } }
+    }
+    return $list
+}
+$secret = $null
+
+# ---------------------------------------------------------------- CNB API
+function Invoke-CnbApi {
+    param(
+        [string]$Method,
+        [string]$Url,
+        [object]$Body,
+        [int]$TimeoutSec = 60,
+        [string]$Token                      # 探测候选 token 时显式传入，不打印明文
+    )
+    $headers = @{ "Accept" = "application/json" }
+    $authToken = if ($Token) { $Token } else { $secret }
+    if ($authToken) { $headers["Authorization"] = "Bearer $authToken" }
+    $params = @{ Method = $Method; Uri = $Url; Headers = $headers; TimeoutSec = $TimeoutSec; UseBasicParsing = $true }
+    if ($null -ne $Body) {
+        $headers["Content-Type"] = "application/json"
+        $params["Body"] = ($Body | ConvertTo-Json -Depth 10 -Compress)
+    }
+    try {
+        $resp = Invoke-WebRequest @params
+        Log-Line "API   $Method $Url -> HTTP $([int]$resp.StatusCode)"
+        return @{ Status = [int]$resp.StatusCode; Text = [string]$resp.Content }
+    }
+    catch {
+        $code = 0
+        $text = $_.Exception.Message
+        if ($_.Exception.Response) {
+            $code = [int]$_.Exception.Response.StatusCode.value__
+            try {
+                $stream = $_.Exception.Response.GetResponseStream()
+                $reader = New-Object IO.StreamReader($stream)
+                $text = $reader.ReadToEnd()
+                $reader.Dispose()
+            } catch { }
+        }
+        Log-Line "API   $Method $Url -> HTTP $code : $text"
+        return @{ Status = $code; Text = $text }
+    }
+}
+
+function Parse-JsonOrFail([string]$Text, [string]$What) {
+    if (-not $Text -or $Text.Trim().Length -eq 0) { Fail "$What 返回空响应" }
+    try { return ($Text | ConvertFrom-Json) } catch { Fail "$What 返回的不是 JSON：$($Text.Substring(0, [Math]::Min(300, $Text.Length)))" }
+}
+
+function Get-ReleaseByTag([string]$ReleaseTag) {
+    $url = "$Api/$Repo/-/releases/tags/$([Uri]::EscapeDataString($ReleaseTag))"
+    $result = Invoke-CnbApi "GET" $url
+    if ($result.Status -eq 200) { return (Parse-JsonOrFail $result.Text "查询 Release") }
+    if ($result.Status -eq 404) { return $null }
+    if ($result.Status -eq 401 -or $result.Status -eq 403) {
+        Fail "CNB 拒绝令牌（HTTP $($result.Status)）。token 需对 $Repo 有 repo-release:r / repo-release:rw 权限；令牌按仓库授权，换仓库会 403。"
+    }
+    Fail "查询 Release 失败：$($result.Status) $($result.Text.Substring(0, [Math]::Min(300, $result.Text.Length)))"
+}
+
+# ---------------------------------------------------------------- 选定可用 token
+if (-not $DryRun) {
+    try {
+        $candidates = @(Get-CnbTokenCandidates $Token)
+        if ($candidates.Count -eq 0) {
+            Fail "找不到 CNB token：用 -Token、CNB_TOKEN、~/.git-credentials 或 ~/.cnb_token 提供。"
+        }
+        # 令牌按仓库授权：~/.cnb_token 可能是短期/别的仓库的凭证（401），逐个只读探测并跳过失效者。
+        $probeUrl = "$Api/$Repo/-/releases/tags/$([Uri]::EscapeDataString($Tag))"
+        foreach ($c in $candidates) {
+            $probe = Invoke-CnbApi "GET" $probeUrl -Token $c.Token
+            if ($probe.Status -eq 200 -or $probe.Status -eq 404) {
+                $secret = $c.Token
+                Info "token 来源 = $($c.Source)（探测 HTTP $($probe.Status)）"
+                Log-Line "TOKEN  $($c.Source) -> 可用（HTTP $($probe.Status)）"
+                break
+            }
+            $excerpt = $probe.Text.Substring(0, [Math]::Min(120, $probe.Text.Length))
+            Log-Line "TOKEN  $($c.Source) -> 跳过（HTTP $($probe.Status)：$excerpt）"
+        }
+        if (-not $secret) {
+            Fail "所有 CNB token 候选均不可用。请在 cnb.cool 生成对 $Repo 有 repo-release:r/rw 权限的 API 令牌，再用 -Token 或 CNB_TOKEN 提供；详情见 $LogPath。"
+        }
+    }
+    catch {
+        Fail "token 探测阶段异常：$($_.Exception.Message)"
+    }
+    if ($CheckToken) {
+        Good "token 自检完成；未发布、未改动文件。"
+        Log-Line "===== publish 运行结束 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
+        Write-Host "[publish] 完整日志：$LogPath" -ForegroundColor Yellow
+        exit 0
+    }
+}
+
+# ---------------------------------------------------------------- DryRun
+if ($DryRun) {
+    $exists = Test-Path -LiteralPath $asset
+    Info "DryRun：将 fetch origin/$Branch 并快进（本次不执行）"
+    Info "DryRun：将临时把 win.target 改为 portable 后调用 build-exe.ps1（本次不执行）"
+    Info "DryRun：将创建/复用 Release $Tag，并上传附件 $assetName"
+    Info "DryRun：API = $Api/$Repo/-/releases"
+    Info "DryRun：产物当前$(if ($exists) { '已存在' } else { '不存在（需先构建）' })：$asset"
+    Good "DryRun 结束，未修改任何文件、未发起网络请求。"
+    Log-Line "===== publish 运行结束 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
+    Write-Host "[publish] 完整日志：$LogPath" -ForegroundColor Yellow
+    exit 0
+}
+
+# ---------------------------------------------------------------- 1. 同步最新生产代码
+$originalBranch = (git -C $repoRoot rev-parse --abbrev-ref HEAD).Trim()
+$stashed = $false
+$cfgChanged = $false
+$configBackup = $null
+
+try {
+    if (-not $NoFetch) {
+        $dirty = (git -C $repoRoot status --porcelain)
+        if ($dirty -and $NoStash) {
+            Fail "工作区有未提交改动，且指定了 -NoStash。先提交/stash，或去掉 -NoStash 让脚本自动保存。"
+        }
+        if ($dirty) {
+            $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+            Info "工作区不干净，自动 stash：$dirty"
+            $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'stash', 'push', '-u', '-m', "publish-green-release auto-stash $stamp")
+            if ($rc -ne 0) { Fail "git stash 失败（exit $rc）" }
+            $stashed = $true
+        }
+        Info "fetch origin/$Branch ..."
+        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'fetch', 'origin', $Branch)
+        if ($rc -ne 0) { Fail "git fetch origin $Branch 失败（exit $rc）" }
+        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'checkout', $Branch)
+        if ($rc -ne 0) { Fail "git checkout $Branch 失败（exit $rc）" }
+        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'merge', '--ff-only', "origin/$Branch")
+        if ($rc -ne 0) { Fail "本地 $Branch 与 origin/$Branch 分叉，无法快进（exit $rc）。请人工处理后再发布。" }
+        $head = (git -C $repoRoot rev-parse --short HEAD).Trim()
+        Good "已切到最新 $Branch @ $head"
+    }
+
+    # 切分支后版本可能变了（例如当前分支 1.5.3、origin/main 已到 1.5.4）：
+    # 一律以同步后的代码为准重算 Version / Tag / 产物名，不能拿旧版本号去发新版。
+    $versionNow = Read-ProjectVersion
+    if ($versionExplicit -and $versionNow -ne $Version) {
+        Fail "你指定了 -Version $Version，但同步后的 $Branch 代码版本是 $versionNow。去掉 -Version 让脚本用最新代码版本。"
+    }
+    if ($versionNow -ne $Version) {
+        Warn "代码同步后版本从 $Version 变为 $versionNow，按最新代码更新 Tag 与产物名"
+        $Version = $versionNow
+        $assetName = "Octop-desktop-windows-amd64-$Version.exe"
+        $asset = Join-Path $releaseDir $assetName
+        if (-not $tagExplicit) { $Tag = "v$Version" }
+        Info "更新后：版本=$Version，Tag=$Tag，产物=$asset"
+    }
+
+    # ---------------------------------------------------------------- 2. 构建 portable exe
+    if (-not $SkipBuild) {
+        if (-not (Test-Path -LiteralPath $builder)) { Fail "找不到底层打包脚本：$builder" }
+        if (-not (Test-Path -LiteralPath $builderCfg)) { Fail "找不到 electron-builder 配置：$builderCfg" }
+        $configBackup = Read-Utf8 $builderCfg
+        if ($configBackup -notmatch 'target:\s*\["zip"\]') {
+            Fail "electron-builder.config.ts 的 win.target 不再是 ['zip']，脚本不知道怎么安全改写；请人工确认。"
+        }
+        $patched = $configBackup -replace 'target:\s*\["zip"\]', 'target: ["portable"]'
+        Write-Utf8NoBom $builderCfg $patched
+        $cfgChanged = $true
+        Info "win.target 临时改为 portable，调用 build-exe.ps1（可能几分钟）..."
+        # build-exe.ps1 没有 -BackendUrl 参数：后台地址由 electron.vite.config.ts
+        # 从 OCTOP_DESKTOP_BACKEND_URL 烘焙进 out/main/index.js，所以用环境变量传。
+        $savedBackend = $env:OCTOP_DESKTOP_BACKEND_URL
+        $rc = -1
+        try {
+            $env:OCTOP_DESKTOP_BACKEND_URL = $BackendUrl
+            $rc = Invoke-LoggedNative powershell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $builder, '-Mirror')
+        }
+        finally {
+            if ($null -eq $savedBackend) {
+                [Environment]::SetEnvironmentVariable('OCTOP_DESKTOP_BACKEND_URL', $null)
+            } else {
+                $env:OCTOP_DESKTOP_BACKEND_URL = $savedBackend
+            }
+        }
+        if ($rc -ne 0) { Fail "build-exe.ps1 失败（exit $rc），完整构建输出见 $LogPath" }
+        # 立即还原配置，后续失败也不会把 portable 目标留在工作区。
+        Write-Utf8NoBom $builderCfg $configBackup
+        $cfgChanged = $false
+        # build-exe.ps1 仍按 zip 口径收尾，portable 模式下会提示「未找到 zip」，属正常。
+        Info "注：build-exe.ps1 的「未找到 zip」提示是 zip 口径残留，以 exe 验收为准。"
+        Good "portable exe 构建完成"
+    }
+
+    # ---------------------------------------------------------------- 3. 验收产物
+    if (-not (Test-Path -LiteralPath $asset)) { Fail "找不到产物：$asset" }
+    $item = Get-Item -LiteralPath $asset
+    if ($item.Length -lt 50MB) { Fail "exe 体积异常（$([math]::Round($item.Length / 1MB, 1)) MB）：$asset" }
+    $stream = [IO.File]::OpenRead($asset)
+    try {
+        $magic = New-Object byte[] 2
+        [void]$stream.Read($magic, 0, 2)
+    } finally { $stream.Dispose() }
+    if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { Fail "不是 PE 可执行文件（MZ 头缺失）：$asset" }
+    if (Test-Path -LiteralPath $mainBundle) {
+        if ((Get-Content -LiteralPath $mainBundle -Raw).IndexOf($BackendUrl) -lt 0) {
+            Fail "真实后台未烘焙进 main bundle：$BackendUrl。检查 OCTOP_DESKTOP_BACKEND_URL 是否被覆盖。"
+        }
+        Good "后台地址已烘焙：$BackendUrl"
+    }
+    $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+    Good "产物验收通过：$assetName（$([math]::Round($item.Length / 1MB, 1)) MB，SHA256 $hash）"
+
+    # ---------------------------------------------------------------- 4. 发布到 CNB Release
+    if ($BodyFile) {
+        if (-not (Test-Path -LiteralPath $BodyFile)) { Fail "找不到 Release 说明文件：$BodyFile" }
+        $body = (Get-Content -LiteralPath $BodyFile -Raw) -replace "`r", ""
+    } else {
+        $body = @"
+## Octop Windows 绿色版 $Version
+
+单文件 exe，双击即可运行，无需安装、无需解压。
+
+| 文件 | 说明 |
+| --- | --- |
+| ``$assetName`` | Windows amd64 portable exe |
+
+- 构建基线：$Branch @ $(if ($NoFetch) { '当前工作区' } else { (git -C $repoRoot rev-parse --short HEAD).Trim() })
+- 后台：$BackendUrl
+- SHA256：$hash
+"@
+    }
+
+    $release = Get-ReleaseByTag $Tag
+    if ($null -eq $release) {
+        $payload = @{ tag_name = $Tag; name = $Tag; body = $body; make_latest = "true" }
+        $head = (git -C $repoRoot rev-parse --verify "$Tag^{commit}" 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $head) { $payload["target_commitish"] = $head.Trim() }
+        $created = Invoke-CnbApi "POST" "$Api/$Repo/-/releases" $payload
+        if ($created.Status -ne 201 -and $created.Status -ne 200) {
+            Fail "创建 Release 失败（HTTP $($created.Status)）：$($created.Text.Substring(0, [Math]::Min(500, $created.Text.Length)))"
+        }
+        $release = Parse-JsonOrFail $created.Text "创建 Release"
+        Good "Release 已创建：$Tag（id=$($release.id)）"
+    } else {
+        $releaseId = $release.id
+        if ($BodyFile) {
+            $patchedBody = Invoke-CnbApi "PATCH" "$Api/$Repo/-/releases/$releaseId" @{ body = $body }
+            if ($patchedBody.Status -ne 200) { Warn "更新 Release 说明失败（HTTP $($patchedBody.Status)），继续上传附件。" }
+        }
+        Info "复用已有 Release：$Tag（id=$releaseId）"
+        $release = Get-ReleaseByTag $Tag
+    }
+
+    $releaseId = $release.id
+    $existing = @{}
+    foreach ($a in @($release.assets)) { if ($a.name) { $existing[$a.name] = $a } }
+    if ($existing.ContainsKey($assetName)) {
+        $remoteSize = $existing[$assetName].size
+        if ($remoteSize -eq $item.Length -and -not $Overwrite) {
+            Good "附件已存在且大小一致，跳过上传：$assetName（要重传加 -Overwrite）"
+            exit 0
+        }
+        if (-not $Overwrite) {
+            Fail "同名附件已存在（远端 $remoteSize / 本地 $($item.Length) 字节）。确认替换就加 -Overwrite。"
+        }
+    }
+
+    $uploadReq = Invoke-CnbApi "POST" "$Api/$Repo/-/releases/$releaseId/asset-upload-url" @{
+        asset_name = $assetName; size = $item.Length; overwrite = [bool]$Overwrite; ttl = $Ttl
+    }
+    if ($uploadReq.Status -ne 201 -and $uploadReq.Status -ne 200) {
+        Fail "获取上传地址失败（HTTP $($uploadReq.Status)）：$($uploadReq.Text.Substring(0, [Math]::Min(500, $uploadReq.Text.Length)))"
+    }
+    $upload = Parse-JsonOrFail $uploadReq.Text "获取上传地址"
+    $uploadUrl = $upload.upload_url
+    $verifyUrl = $upload.verify_url
+    if (-not $uploadUrl -or -not $verifyUrl) { Fail "上传地址响应缺少 upload_url / verify_url" }
+
+    # 预签名上传 token 是一次性的：一旦某次 PUT 被拒就不能复用，必须重新申请。
+    # 偶发 400（服务端/网络瞬时问题）靠这里自动重取地址重试一次，避免整包白传。
+    $maxAttempts = 2
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        # $asset 是 Join-Path 返回的字符串，取 .FullName 恒为 $null；
+        # 而 -InFile $null 不报错，会发一个空 body 的 PUT，服务端随即回 400「大小不符」。
+        # 必须用 Get-Item 的 FileInfo.FullName（即 $item.FullName）。
+        $uploadFile = $item.FullName
+        if (-not (Test-Path -LiteralPath $uploadFile)) { Fail "上传文件不存在：$uploadFile" }
+        if ((Get-Item -LiteralPath $uploadFile).Length -ne $item.Length) {
+            Fail "上传文件大小与已声明的 $($item.Length) 字节不一致：$uploadFile"
+        }
+        Info "PUT 上传 $assetName（$([math]::Round($item.Length / 1MB, 1)) MB，第 $attempt/$maxAttempts 次）..."
+        Log-Line "PUT   文件 = $uploadFile（$($item.Length) 字节）"
+        try {
+            # 预签名地址不带鉴权头；-InFile 流式上传，避免整包进内存。
+            Invoke-WebRequest -Method Put -Uri $uploadUrl -InFile $uploadFile -TimeoutSec 900 -UseBasicParsing | Out-Null
+            Log-Line "PUT   $assetName 上传成功（第 $attempt 次）"
+            break
+        }
+        catch {
+            $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode.value__ } else { 0 }
+            $body = ""
+            if ($_.Exception.Response) {
+                try {
+                    $stream = $_.Exception.Response.GetResponseStream()
+                    $reader = New-Object IO.StreamReader($stream)
+                    $body = $reader.ReadToEnd()
+                    $reader.Dispose()
+                } catch { }
+            }
+            Warn "PUT 第 $attempt 次失败：HTTP $code $body"
+            if ($attempt -ge $maxAttempts) { Fail "PUT 上传失败（HTTP $code）：$body" }
+            $uploadReq = Invoke-CnbApi "POST" "$Api/$Repo/-/releases/$releaseId/asset-upload-url" @{
+                asset_name = $assetName; size = $item.Length; overwrite = $true; ttl = $Ttl
+            }
+            if ($uploadReq.Status -ne 201 -and $uploadReq.Status -ne 200) {
+                Fail "重新获取上传地址失败（HTTP $($uploadReq.Status)）：$($uploadReq.Text)"
+            }
+            $upload = Parse-JsonOrFail $uploadReq.Text "重新获取上传地址"
+            $uploadUrl = $upload.upload_url
+            $verifyUrl = $upload.verify_url
+            if (-not $uploadUrl -or -not $verifyUrl) { Fail "上传地址响应缺少 upload_url / verify_url" }
+        }
+    }
+    $confirm = Invoke-CnbApi "POST" $verifyUrl   # verify_url 必须带 Authorization，否则 401
+    if ($confirm.Status -ne 200) { Fail "确认上传失败（HTTP $($confirm.Status)）：$($confirm.Text.Substring(0, [Math]::Min(500, $confirm.Text.Length)))" }
+
+    # $Repo 形如 mengxa.com/Octop-electron；页面路径是 /<org>/-/repos/<name>/...（注意与 API 路径形状相反）。
+    # 这里只是打印用，任何意外都不该把已经成功的发布判成失败。
+    $page = $null
+    try {
+        $parts = $Repo.Split('/', 2)
+        if ($parts.Count -eq 2) { $page = "https://cnb.cool/$($parts[0])/-/repos/$($parts[1])/-/releases/tag/$Tag" }
+    } catch { }
+    Good "发布完成：$assetName → $Tag"
+    if ($page) { Info "Release 页面：$page" }
+    Info "SHA256：$hash"
+}
+catch {
+    # Fail() 抛出的异常已写日志；这里兜住未预期异常（如 $_.Trim 空引用），
+    # 否则 finally 会静默清理，终端之外看不到任何错误痕迹。
+    Log-Line "ERROR 发布流程异常：$($_.Exception.Message)"
+    throw
+}
+finally {
+    # 顺序有讲究：先还原配置，再切回原分支，最后恢复 stash。
+    if ($cfgChanged -and $configBackup) {
+        Write-Utf8NoBom $builderCfg $configBackup
+        Warn "已还原 electron-builder.config.ts"
+    }
+    if (-not $NoFetch) {
+        if ($originalBranch -and $originalBranch -ne $Branch) {
+            $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'checkout', $originalBranch)
+            if ($rc -ne 0) { Warn "切回原分支 $originalBranch 失败（exit $rc），请人工处理。" }
+        }
+        if ($stashed) {
+            $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'stash', 'pop')
+            if ($rc -ne 0) { Warn "stash pop 失败（exit $rc），改动仍在 stash 里，请人工处理。" }
+        }
+    }
+    Log-Line "===== publish 运行结束 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
+    Write-Host "[publish] 完整日志：$LogPath" -ForegroundColor Yellow
+}

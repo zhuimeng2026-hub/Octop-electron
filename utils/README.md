@@ -72,6 +72,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 > 边界：`build-remote-exe.ps1`（远程 thin 壳，冻结）与 `pack-green.ps1`（绿色服务端包，
 > 含 Python runtime 起本机后台）**不是**本脚本产物，不要拿它们的验收标准要求绿色执行版。
 
+## publish-green-release.ps1 —— 最新生产代码 → portable exe → CNB Release
+
+一键发布 Windows 绿色执行版：fetch 并快进到 `origin/main`（默认自动 stash 当前工作区），
+临时把 `win.target` 改成 `portable`，调 `build-exe.ps1` 产出**单文件可直接运行的 exe**
+（非 zip、非 NSIS 安装器），验收后经 CNB OpenAPI 建/复用 Release 并上传附件；
+`finally` 里还原配置、切回原分支、恢复 stash。
+
+```powershell
+.\utils\publish-green-release.ps1              # 拉最新 main → 构建 → 发布，零参数一条命令
+.\utils\publish-green-release.ps1 -DryRun      # 只读预演，不构建、不发请求
+.\utils\publish-green-release.ps1 -SkipBuild   # 复用已有同版本 exe，只补发布
+.\utils\publish-green-release.ps1 -CheckToken  # 只读自检令牌
+```
+
+直接以相对路径执行即可，不需要再套 `powershell -NoProfile -ExecutionPolicy Bypass -File`：
+本机 CurrentUser 执行策略为 RemoteSigned，仓库内本地脚本可直接运行；脚本路径按自身位置推导，
+不依赖当前目录，也已在开头 `Set-StrictMode -Off` 以免 profile 设置影响。
+
+产物：`desktop/src/release/Octop-desktop-windows-amd64-<version>.exe`。
+token 候选顺序：`-Token` → `CNB_TOKEN` → `~/.git-credentials` → `~/.cnb_token`；
+逐个用只读接口探测，自动跳过失效/跨仓库的令牌（本机 `~/.cnb_token` 就是失效的那个，
+git 凭据实测可用），需 `repo-release:r/rw`；接口约定见 [docs/cnb-openapi.md](../docs/cnb-openapi.md)。
+后台地址通过 `OCTOP_DESKTOP_BACKEND_URL` 烘焙（`-BackendUrl` 只是它的便捷入口）。
+全程日志追加到 `utils/logs/publish-green-release.log`（含 git/构建/CNB 响应原文），
+出错时直接回传该文件即可复盘。日志目录已被 `.gitignore` 忽略。
+本地只跑 `-DryRun` 冒烟，真实构建与发布在 Windows 打包机上执行。
+
 ## linux_full_test_llm_review.py
 
 在 **Linux** 上跑一遍完整门禁，并用**当前默认 LLM** 复核测试结果。
