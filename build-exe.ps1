@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Octop Windows 桌面安装包（NSIS exe）本地打包脚本
+    Octop Windows 桌面绿色包（免安装 zip）本地打包脚本
 
 .DESCRIPTION
     S7 后桌面壳是纯客户端：只内嵌 Dashboard 静态前端（src\octop\dashboard），
@@ -11,8 +11,11 @@
     属服务端部署范畴）；本脚本不依赖它，也不生成 portable zip。
 
     产物：
-      desktop\src\release\Octop-desktop-windows-amd64-<version>.exe
+      desktop\src\release\Octop-desktop-windows-amd64-<version>.zip
       （-DirOnly 时产出 desktop\src\release\win-unpacked\ 免安装目录）
+
+    S5：Windows 只交付免安装绿色包，不再产出 NSIS 安装器（ADR-004 §2.5 S5）。
+    解压后双击 Octop.exe 即用，不写注册表、不写 Program Files。
 
     中间产物全部落在项目内，不写 ~/.octop。
 
@@ -53,8 +56,8 @@ function Fail([string]$m) {
 # PowerShell 5.1 wraps a native command's stderr into a NativeCommandError
 # record once 2>&1 merges it into the success stream. With
 # $ErrorActionPreference = "Stop" that record becomes a terminating error and
-# kills the script — electron-builder writes plenty to stderr (downloading
-# NSIS, makensis output, progress bars), so a perfectly healthy build aborted
+# kills the script — electron-builder writes plenty to stderr (progress bars,
+# unpacking the app directory), so a perfectly healthy build aborted
 # mid-way. Temporarily relaxing the preference keeps the output intact while
 # the real failure signal stays the native exit code.
 function Invoke-Native([string]$Exe, [string[]]$ArgList) {
@@ -129,8 +132,7 @@ $checks = @(
     @{ p = $shellOut;                                     l = "Electron 壳构建产物" },
     @{ p = $electronExe;                                  l = "Electron 二进制" },
     @{ p = $ebCli;                                        l = "electron-builder" },
-    @{ p = (Join-Path $shellDir "resources\icon.ico");    l = "应用图标" },
-    @{ p = (Join-Path $shellDir "build\installer.nsh");   l = "NSIS 安装脚本" }
+    @{ p = (Join-Path $shellDir "resources\icon.ico");    l = "应用图标" }
 )
 $bad = $false
 foreach ($c in $checks) {
@@ -173,7 +175,7 @@ Good "壳产物已重建（本地完整版模式）"
 # ---------------------------------------------------------------- 3. 清掉旧绿色运行时残留
 # S7 前 resources\portable 放的是完整绿色 zip（含 Python runtime），由 NSIS
 # 解压到 resources\sidecar。S7 后壳只读展开的 Dashboard 静态前端，这些都是
-# 冗余，且会让 NSIS 重复打进 172MB 的死重量。必须在同步前清干净。
+# 冗余，且会让打包重复打进 172MB 的死重量。必须在同步前清干净。
 $staleZip = Join-Path $stage "Octop-portable-windows-amd64-*.zip"
 $staleManifest = Join-Path $stage "portable-version.json"
 $staleSidecar = Join-Path $shellDir "resources\sidecar"
@@ -270,7 +272,7 @@ try {
         $rc = Invoke-Native $node @($ebCli, "--config", "electron-builder.config.ts", "--win", "--x64", "--dir", "--publish", "never")
     }
     else {
-        Info "electron-builder --win --x64（NSIS 安装包）"
+        Info "electron-builder --win --x64（绿色包 zip）"
         $rc = Invoke-Native $node @($ebCli, "--config", "electron-builder.config.ts", "--win", "--x64", "--publish", "never")
     }
 }
@@ -290,12 +292,12 @@ if ($DirOnly) {
     }
 }
 else {
-    $exe = Join-Path $releaseDir "Octop-desktop-windows-amd64-$appVersion.exe"
-    if (Test-Path -LiteralPath $exe) {
-        $size = [math]::Round((Get-Item -LiteralPath $exe).Length / 1MB, 1)
-        Good "安装包：$exe ($size MB)"
+    $zip = Join-Path $releaseDir "Octop-desktop-windows-amd64-$appVersion.zip"
+    if (Test-Path -LiteralPath $zip) {
+        $size = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
+        Good "绿色包：$zip ($size MB)"
     }
     else {
-        Write-Host "[build] 打包结束，但未在预期路径找到 exe，请检查 $releaseDir" -ForegroundColor Yellow
+        Write-Host "[build] 打包结束，但未在预期路径找到 zip，请检查 $releaseDir" -ForegroundColor Yellow
     }
 }

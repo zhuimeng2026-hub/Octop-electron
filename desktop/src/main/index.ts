@@ -484,8 +484,8 @@ function updateDownloadDir(): string {
 async function handOffToInstaller(kind: InstallerKind, path: string): Promise<void> {
   if (kind === "appimage") await fs.chmod(path, 0o755);
   if (process.platform === "win32" && (kind === "exe" || kind === "msi")) {
-    // NSIS/MSI must replace the running shell: start the installer detached and
-    // let this process exit right after (§6.3 step 3).
+    // A Windows executable must replace the running shell: start it detached
+    // and let this process exit right after (§6.3 step 3).
     spawn(path, [], { detached: true, stdio: "ignore" }).unref();
     return;
   }

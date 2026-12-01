@@ -27,9 +27,9 @@
 | G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音 / 单实例锁 / Dock 重开 待逐项决定迁移或下线 |
 | D1 Go 源码 89 文件 | ✅ 完成（2026-12） | `git ls-files '*.go'` 已空；含 `bootstrap/`（5 处 import）与 `cmd/devserver` |
 | D2 Go 嵌入资源 / go.mod | ✅ 完成（2026-12） | `go.mod`/`go.sum`、`assets/`（含托盘图标）、`navprobe.js`、`dev_sso_*.js`、`bundled/` 一并删除 |
-| D3 Wails 构建链 | ✅ 完成（2026-12） | 删 `Taskfile.yml`、`build/{Taskfile,config}.yml`、`build/{darwin,linux,windows}/`、`build/stamp_version.py`、`build/appicon*.png`；**保留** `installer.nsh` 与三个 linux 维护脚本（electron-builder 在用） |
+| D3 Wails 构建链 | ✅ 完成（2026-12） | 删 `Taskfile.yml`、`build/{Taskfile,config}.yml`、`build/{darwin,linux,windows}/`、`build/stamp_version.py`、`build/appicon*.png`；**保留** 三个 linux 维护脚本（electron-builder 在用）；`installer.nsh` 当时按 NSIS `include` 保留，后随 NSIS→zip 切换（`68b45cbb`）删除 |
 | D4 活跃调用点改写 | ✅ 完成（2026-11-30） | 两个 workflow + 5 个 desktop 脚本 + AGENTS.md + 文档，均已清掉 `wails3`/`go build`/`go test` 活跃调用；YAML/bash/PowerShell 语法校验通过，Electron `pnpm build` 冒烟通过 |
-| D5 打包配置 nsis→portable | ⬜ 产品口径 | 未改：改动交付物形态，属产品决策（PRD §4.1.1.1 现口径仍含 NSIS 目标） |
+| D5 打包配置 nsis→zip | ✅ 完成 | `desktop/src/electron-builder.config.ts` 的 `win.target` 由 `["nsis"]` 改为 `["zip"]`，`nsis` 配置块与 `build/installer.nsh` 一并删除；Windows 交付物为 `Octop-desktop-windows-amd64-<version>.zip`（免安装绿色包）。提交 `68b45cbb`（分支 `feature/desktop-go-removal`） |
 
 **断点续做命令**：先 `git fetch && git status -sb`，读本表确认当前阶段；每个闸门完成后更新本表并提交，再进入下一项。任何闸门未过不要执行 D1–D5。
 
@@ -236,7 +236,6 @@ git ls-tree -r --name-only origin/main -- desktop/src | grep '\.go$'
 
 **保留（Electron 构建在用，别误删）：**
 
-- `desktop/src/build/installer.nsh`（`electron-builder.config.ts:94`；若 D5 改成 portable 后可再评估）
 - `desktop/src/build/linux-after-install.sh`、`linux-after-remove.sh`（`electron-builder.config.ts:111-112,116-117`）
 - `desktop/src/build/linux-desktop-shortcut.sh`（`:43`）
 - `desktop/src/resources/**`、`desktop/src/electron-builder*.config.ts`、`desktop/src/package.json`、`pnpm-lock.yaml`
@@ -246,13 +245,13 @@ git ls-tree -r --name-only origin/main -- desktop/src | grep '\.go$'
 | 文件 | 行号 | 动作 |
 |---|---|---|
 | `.github/workflows/m1-desktop-smoke.yml` | 28-41 | 删除 `setup-go`、GTK/WebKit 安装、`go build ./...`、Go 聚焦测试；改成 `pnpm typecheck` + 一个聚焦测试文件（如 `main/video/environment.test.ts`） |
-| `.github/workflows/octop-desktop.yml` | 271-283, 337-390 | 删除 `setup-go`、Wails CLI 安装、`wails3 task package*` 四步、Wails zip 上传；保留 457-493 的 Electron job。NSIS 安装步骤随 D5 改 portable 后一并删 |
+| `.github/workflows/octop-desktop.yml` | 271-283, 337-390 | 删除 `setup-go`、Wails CLI 安装、`wails3 task package*` 四步、Wails zip 上传；保留 457-493 的 Electron job。NSIS 安装步骤已随 D5 改 zip 后删除，Windows 上传产物由 `.exe` 改为 `.zip`（`68b45cbb`） |
 | `desktop/package-release.sh` | 55-61, 115-119 | 删 Go/wails3 检查与 `wails3 task package`，改走 Electron `pnpm package` |
 | `desktop/package-dev.sh` | 10-25, 74-75 | 同上，改走 `pnpm dev` |
 | `desktop/package-dev-remote.sh` | 41-49, 126-131 | 同上 |
 | `desktop/package-dev-remote.ps1` | 54-59, 117 | 同上 |
 | `desktop/start-desktop.bat` | 10, 13-16 | 改为启动 Electron 壳，不再 `wails3 dev` |
-| `build-exe.ps1` | 8, 201-243 | 随 D5 从 NSIS 改为 portable 路线；`installer.nsh` 依赖同步移除 |
+| `build-exe.ps1` | 8, 201-243 | 已随 D5 从 NSIS 改为 zip（免安装绿色包）路线；`installer.nsh` 依赖同步移除（`68b45cbb`） |
 | `AGENTS.md` | 49 | 本地验证表 `go build ./...` → `pnpm typecheck` + 聚焦测试 |
 | `desktop/README.md` | Wails build 章节（约 58, 76, 84, 93, 104-113, 121, 167-168, 195, 225） | 改成 Electron 构建说明 |
 | `desktop/src/.gitignore`、`/.gitignore` | 前者 1-4, 8-14；后者 6-9 | 清掉 `bin/`、`.task/`、`*.syso`、`bundled/portable.zip`、`version_defines.nsh`、`desktop/wails-*.err` 等 Wails 产物规则 |
@@ -261,9 +260,9 @@ git ls-tree -r --name-only origin/main -- desktop/src | grep '\.go$'
 
 | 文件 | 现状 | 改成 |
 |---|---|---|
-| `desktop/src/electron-builder.config.ts:82` | `win.target: ["nsis"]` | `["portable"]`（满足 ADR §2.5 S5） |
-| `desktop/src/electron-builder.config.ts:45` | `files: ["out/**/*", "package.json"]` | 显式加入 `"!video-runtime/**"`（ADR §3.3 / §5.3 第 6 步） |
-| `desktop/src/electron-builder.config.ts:84-95` | `nsis` 配置块 + `installer.nsh` | portable 路线下删除；保留 linux 的 after-install/remove 脚本 |
+| `desktop/src/electron-builder.config.ts:103` | `win.target: ["nsis"]` | `["zip"]`（满足 ADR §2.5 S5） |
+| `desktop/src/electron-builder.config.ts:45` | `files: ["out/**/*", "package.json"]` | ✅ 已加入 `"!video-runtime/**"`（ADR §3.3 / §5.3 第 6 步，`68b45cbb`） |
+| `desktop/src/electron-builder.config.ts:84-95` | `nsis` 配置块 + `installer.nsh` | ✅ 已删（zip 路线）；保留 linux 的 after-install/remove 脚本（`68b45cbb`） |
 | `desktop/src/electron-builder.remote.config.ts:46` | 已是 `["portable","dir"]` | 不动 |
 
 ---

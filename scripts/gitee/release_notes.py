@@ -6,9 +6,9 @@
 The upstream release body is kept as-is and one section is appended. Which
 section depends on what the release carries:
 
-* when a thin (remote) installer is present the notes are a two-step list —
-  install the client, install the video components — because that is all a
-  reader needs. The slim installer, the portable runtime and the Python
+* when a thin (remote) client is present the notes are a two-step list —
+  unzip the client, install the video components — because that is all a
+  reader needs. The slim build, the portable runtime and the Python
   packages are deliberately left out: they only add noise for the people who
   download a client;
 * otherwise the older, fuller layout is rendered, which lists every Gitee
@@ -72,8 +72,12 @@ def _thin_intro(tag: str) -> list[str]:
         "客户端连接已经部署好的 Octop 服务：登录、产品库、AI 分镜和方案确认都在服务器端，"
         "客户端只负责界面与本机渲染。",
         "",
-        "本构建未做代码签名，Windows SmartScreen 可能提示「未知发布者」，"
-        "选择「更多信息 → 仍要运行」即可。macOS 与 Linux 版本未发布。",
+        "客户端是免安装绿色包：解压到任意可写目录，双击 Octop.exe 即用，不写注册表、"
+        "不写 Program Files。",
+        "",
+        "本构建未做代码签名。压缩包解压后可能仍带「来自互联网」标记，Windows 会拦下"
+        "未知的 Octop.exe——先双击压缩包里的 Unblock.bat 解除标记，再启动即可。"
+        "macOS 与 Linux 版本未发布。",
         "",
     ]
 
@@ -83,7 +87,7 @@ def _thin_section(thin: list[dict], components: list[dict], base: str) -> list[s
     lines = [
         "## 下载",
         "",
-        "装下面两步就能用。",
+        "解压客户端，再装视频制作组件，两步就能用。",
         "",
         "### 1. 客户端",
         "",
@@ -108,7 +112,7 @@ def _full_section(
     small: list[dict], large: list[dict], repo: str, tag: str, base: str
 ) -> list[str]:
     """The previous layout: every attachment, plus what did not fit."""
-    lines = ["## Gitee 上的安装包", ""]
+    lines = ["## Gitee 上的产物", ""]
     if small:
         lines += ["以下产物已上传到 Gitee：", ""]
         for asset in sorted(small, key=lambda a: a["name"]):
@@ -117,8 +121,8 @@ def _full_section(
     desktop = [a for a in small if a["name"].startswith("Octop-desktop")]
     if any("slim" not in a["name"] for a in desktop):
         lines += [
-            "**远程版**（推荐）安装包连接已经部署好的 Octop 服务，不需要在本地安装"
-            " Python 运行时，装完即用。",
+            "**远程版**（推荐）客户端连接已经部署好的 Octop 服务，不需要在本地安装"
+            " Python 运行时，解压即用。",
             "",
         ]
     if any("slim" in a["name"] for a in desktop):

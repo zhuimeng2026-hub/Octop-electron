@@ -3,7 +3,7 @@
     远程瘦壳 Windows 打包：单文件 portable.exe + 免安装目录版
 
 .DESCRIPTION
-    与 build-exe.ps1（本地 NSIS 绿色执行版）完全独立。两者都不打包本地 Python
+    与 build-exe.ps1（本地绿色执行版）完全独立。两者都不打包本地 Python
     运行时（S7：桌面壳一律连外部后台），差别只在 Dashboard 来源：
       - 本脚本：远程 URL（构建期固化 REMOTE_DASHBOARD_URL），API/WS 同源走远端；
       - build-exe.ps1：内嵌静态 Dashboard（resources/portable/packages/octop/dashboard）。
@@ -52,8 +52,8 @@ function Fail([string]$m) {
 # PowerShell 5.1 wraps a native command's stderr into a NativeCommandError
 # record once 2>&1 merges it into the success stream. With
 # $ErrorActionPreference = "Stop" that record becomes a terminating error and
-# kills the script — electron-builder writes plenty to stderr (downloading
-# NSIS, makensis output, progress bars), so a perfectly healthy build aborted
+# kills the script — electron-builder writes plenty to stderr (progress bars,
+# unpacking the app directory), so a perfectly healthy build aborted
 # mid-way. Temporarily relaxing the preference keeps the output intact while
 # the real failure signal stays the native exit code.
 function Invoke-Native([string]$Exe, [string[]]$ArgList) {

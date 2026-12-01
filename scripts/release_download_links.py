@@ -113,8 +113,8 @@ def slim_section(version: str) -> str:
 
 def render_download_section(raw_version: str) -> str:
     tag, version = split_tag(raw_version)
-    win64 = md_link("64-bit (Recommended)", tag, desktop_name("windows", "amd64", version, "exe"))
-    win_arm = md_link("ARM64", tag, desktop_name("windows", "arm64", version, "exe"))
+    win64 = md_link("64-bit (Recommended)", tag, desktop_name("windows", "amd64", version, "zip"))
+    win_arm = md_link("ARM64", tag, desktop_name("windows", "arm64", version, "zip"))
     win64_zip = md_link("64-bit", tag, portable_name("windows", "amd64", version))
     win_arm_zip = md_link("ARM64", tag, portable_name("windows", "arm64", version))
     mac_arm = md_link("Apple Silicon", tag, desktop_name("darwin", "arm64", version, "dmg"))
@@ -141,11 +141,12 @@ def render_download_section(raw_version: str) -> str:
             "",
             "## Downloads",
             "",
-            "Desktop installers bundle the browser extra only. Desktop control, OCR, and local embedding stay on the Docker full image.",
+            "Desktop packages bundle the browser extra only. Desktop control, OCR, and local embedding stay on the Docker full image.",
             "",
             "### Windows",
             "",
-            "#### Desktop installer",
+            "#### Desktop client (no install)",
+            "Unzip the green package into any writable folder and run `Octop.exe` — no installer, no registry, no Program Files.",
             f"- {win64} | {win_arm}",
             "",
             "#### Portable",

@@ -9,7 +9,7 @@
       1) 把真实外部后台地址固化进壳（BACKEND_URL，构建期烘焙；运行期可用
          OCTOP_DESKTOP_BACKEND_URL 覆盖）。默认 https://ocbot.aixifs.com/videogen。
       2) 调用根目录 build-exe.ps1 -DirOnly 出免安装目录版 Octop.exe（双击即跑，
-         不写注册表、不装依赖），并把 NSIS 安装包作为可选（-Full）。
+         不写注册表、不装依赖），并把可分发的绿色包 zip 作为可选（-Full）。
       3) 构建后按「六项验收」逐条校验产物，缺任一即失败：
          - PE 头 + 免安装目录版 Octop.exe 存在
          - Dashboard 首屏 resources\portable\packages\octop\dashboard\index.html 进包（防 404）
@@ -36,7 +36,7 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Verify      # 只验收现有产物（只读，不启动）
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoRun       # 打完不启动
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoMirror    # 不走镜像
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full        # 加打 NSIS 安装包
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full        # 加打可分发的绿色包 zip
       （-Run / -Mirror 仍兼容，等价于不写这两个开关）
 
     前置：setup-local-deps.ps1 已装齐工具链；Dashboard 与 Electron 壳已构建过
@@ -46,7 +46,7 @@
 [CmdletBinding()]
 param(
     [string]$BackendUrl = "https://ocbot.aixifs.com/videogen",   # 远程真实后台（构建期烘焙）
-    [switch]$Full,        # 加打 NSIS 安装包；默认只出免安装目录版（绿色直接运行）
+    [switch]$Full,        # 加打可分发的绿色包 zip；默认只出免安装目录版（绿色直接运行）
     [switch]$NoRun,       # 关闭「打完直接启动」（默认会启动；-Verify/-Check 恒不启动）
     [switch]$NoMirror,    # 关闭国内镜像下载（默认走镜像）
     [switch]$Run,         # 兼容旧写法：默认已启用，显式写等价
@@ -82,7 +82,7 @@ function Fail([string]$m) { Write-Host "[green] ERROR: $m" -ForegroundColor Red;
 Info "唯一绿色入口：utils\build-green.ps1"
 Info "仓库根   = $repo"
 Info "后台地址 = $BackendUrl"
-Info "形态     = $(if ($Full) { '免安装目录版 + NSIS 安装包' } else { '免安装目录版（绿色直接运行）' })"
+Info "形态     = $(if ($Full) { '免安装目录版 + 可分发绿色包 zip' } else { '免安装目录版（绿色直接运行）' })"
 Info "镜像     = $(if ($doMirror) { '开（国内镜像）' } else { '关' })"
 Info "打完启动 = $(if ($doRun -and -not $Verify -and -not $Check) { '开' } else { '关（只读模式/显式 -NoRun）' })"
 
@@ -92,7 +92,7 @@ if ($BackendUrl -notmatch '^https://') {
 if (-not (Test-Path -LiteralPath $builder)) { Fail "找不到底层打包脚本：$builder" }
 
 # ---------------------------------------------------------------- 0. 前置检查
-# build-exe.ps1 -Check 会核对工具链 / Dashboard 产物 / 图标 / NSIS 脚本。
+# build-exe.ps1 -Check 会核对工具链 / Dashboard 产物 / 图标。
 Info "前置检查（build-exe.ps1 -Check）..."
 & powershell -NoProfile -ExecutionPolicy Bypass -File $builder -Check
 if ($LASTEXITCODE -ne 0) { Fail "前置检查失败（exit $LASTEXITCODE）。先跑 setup-local-deps.ps1。" }
@@ -136,11 +136,13 @@ if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { Fail "非 PE 可执行文件（
 Good "① 绿色直接运行：$dirExe ($([math]::Round($item.Length / 1MB, 1)) MB)"
 
 if ($Full) {
+    # S5：Windows 只交付免安装绿色包，没有安装器。-Full 的含义从「加打 NSIS
+    # 安装包」变成「加打可分发的绿色包 zip」——即用户真正下载的那个文件。
     $pyproject = Get-Content (Join-Path $repo "pyproject.toml") -Raw
     $ver = [regex]::Match($pyproject, '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
-    $installer = Join-Path $release "Octop-desktop-windows-amd64-$ver.exe"
-    if (-not (Test-Path -LiteralPath $installer)) { Fail "NSIS 安装包缺失：$installer" }
-    Good "   可选 NSIS 安装包：$installer"
+    $greenZip = Join-Path $release "Octop-desktop-windows-amd64-$ver.zip"
+    if (-not (Test-Path -LiteralPath $greenZip)) { Fail "绿色包 zip 缺失：$greenZip" }
+    Good "   可分发绿色包：$greenZip ($([math]::Round((Get-Item -LiteralPath $greenZip).Length / 1MB, 1)) MB)"
 }
 
 # 3.2 Dashboard 首屏（防 404）

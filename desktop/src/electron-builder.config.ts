@@ -52,7 +52,10 @@ export default {
     // because dpkg deletes the install tree first.
     { from: "build/linux-desktop-shortcut.sh", to: "linux-desktop-shortcut.sh" },
   ],
-  files: ["out/**/*", "package.json"],
+  // video-runtime/ is the locally installed renderer (Node + Remotion +
+  // Chromium, ~500 MB). It is fetched on demand after login and never
+  // belongs in the package — ADR-004 §3.3 states this exclusion.
+  files: ["out/**/*", "package.json", "!video-runtime/**"],
   directories: { output: "release", buildResources: "resources" },
   mac: {
     target: ["dmg", "zip"],
@@ -89,20 +92,22 @@ export default {
   win: {
     icon: "resources/icon.ico",
     // CI passes the native runner architecture, never cross-package both here.
-    target: ["nsis"],
-  },
-  nsis: {
-    oneClick: false,
-    allowToChangeInstallationDirectory: true,
-    perMachine: false,
-    deleteAppDataOnUninstall: false,
-    // The finish page creates the desktop shortcut after the user confirms.
-    // Silent installs still create it unless --no-desktop-shortcut is passed.
-    createDesktopShortcut: false,
-    // Desktop shortcuts / finish page / "app still running" guard only.
-    // S7 removed the old customInstall step that expanded a Python-runtime zip
-    // into resources/sidecar — the shell no longer hosts a backend.
-    include: "build/installer.nsh",
+    //
+    // ADR-004 §2.5 S5 / PRD §4.1 S5: the Windows client ships as a no-install
+    // green package. An NSIS installer is a S5 violation — it walks the user
+    // through a wizard, writes to Program Files and the registry, and an
+    // unsigned installer is exactly what SmartScreen blocks. The target is a
+    // plain zip of the application directory instead: unpack it anywhere
+    // writable and double-click Octop.exe.
+    //
+    // The zip (not the exe) is what users download, so Windows does not
+    // quarantine the download itself; Unblock.bat next to the exe clears the
+    // Mark-of-the-Web that survives the extraction.
+    target: ["zip"],
+    extraFiles: [
+      { from: "build/windows/green/Unblock.bat", to: "Unblock.bat" },
+      { from: "build/windows/green/README.txt", to: "README.txt" },
+    ],
   },
   linux: {
     target: ["deb", "rpm"],

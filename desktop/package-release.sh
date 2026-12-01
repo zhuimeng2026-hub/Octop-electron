@@ -118,7 +118,7 @@ fi
 # The Electron shell reads extraResources from desktop/src/resources/portable.
 # Stage the portable runtime there (CI's "Stage Electron runtime" step does the
 # same), then build the shell and let electron-builder produce the native
-# installer for this platform — matching the octop-desktop.yml package job.
+# package for this platform — matching the octop-desktop.yml package job.
 if [[ "$thin_windows" == 0 ]]; then
   echo "[desktop-release] staging portable runtime into resources/portable"
   rm -rf "${shell_dir}/resources/portable"
@@ -133,7 +133,7 @@ if [[ "$thin_windows" == 0 ]]; then
   fi
 fi
 
-echo "[desktop-release] building Electron shell + native installer"
+echo "[desktop-release] building Electron shell + native package"
 (
   cd "$shell_dir"
   pnpm run build
@@ -159,7 +159,9 @@ echo "[desktop-release] building Electron shell + native installer"
 )
 
 # electron-builder artifactName: Octop-desktop-<plat>-<version>.<ext>
-ext="exe"; [[ "$plat" == darwin-* ]] && ext="dmg"; [[ "$plat" == linux-* ]] && ext="deb"
+# Windows ships the no-install green package (ADR-004 §2.5 S5) — a zip of the
+# app directory, not an NSIS installer.
+ext="zip"; [[ "$plat" == darwin-* ]] && ext="dmg"; [[ "$plat" == linux-* ]] && ext="deb"
 output="${shell_dir}/release/Octop-desktop-${plat}-${ver}.${ext}"
 if [[ ! -s "$output" ]]; then
   echo "desktop release was not created: ${output}" >&2

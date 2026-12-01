@@ -339,7 +339,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
 > **在 Bash 里调 `powershell` 会被安全策略拦截**，请用 PowerShell 工具执行。
 
 产物：
-- `desktop/src/release/Octop-desktop-windows-amd64-<version>.exe`（NSIS 安装包）
+- `desktop/src/release/Octop-desktop-windows-amd64-<version>.zip`（免安装绿色包）
 - `desktop/src/release/win-unpacked/Octop.exe`（免安装目录）
 
 ### 5.5 环境变量陷阱

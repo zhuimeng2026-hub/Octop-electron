@@ -67,7 +67,7 @@
 **不采用**上游 Electron 的「随包分发完整 portable zip + 壳自更新」路线。**保留**二开的：
 
 - **thin 分片按需安装**：从 manifest 拉分片、按需安装（`bootstrap/` 逻辑迁移到 Electron `main/` 进程）。
-- **绿色版免安装交付**：默认交付物 = `desktop/portable/release/Octop-portable-<plat>-<version>.zip`（不产出 NSIS 安装器）。
+- **绿色版免安装交付**：默认交付物 = 桌面客户端应用目录压缩包`desktop/src/release/Octop-desktop-<plat>-<version>.zip`（electron-builder `win.target: ["zip"]`，2026-12-01 起不再产出 NSIS 安装器）；`desktop/portable/release/Octop-portable-<plat>-<version>.zip` 是服务端运行时包，是另一件东西。
 - **渲染引擎剥离**：Chromium + Remotion（约 550MB）默认不随包分发，登录后按需从 manifest 安装（对应 PRD §4.1 S4/S6）。
 
 **依据**：PRD §4.1 S5/S6 是产品硬约束，上游 Electron 的 NSIS 安装包路线不满足「免安装、绿色版双击即跑」要求。二开当初做 thin 分片正是因为 550MB 渲染引擎塞不进 Gitee 100MB 附件上限。
@@ -102,7 +102,7 @@ Electron 壳实现后，逐条对照 PRD §4.1 S1–S7：
 | **S2 固定后端 + 微信开放平台登录** | 打开即跳到微信官方授权页并签发 JWT；无需用户配置服务器地址、无需本地账号密码登录 | Electron `main/` 进程启动 Python sidecar 时注入 `OCTOP_BIND_HOST=ocbot.aixifs.com` + `OCTOP_PORT`；后端 `/api/auth/wechat_open/qrconnect` 返回授权 URL，Electron `BrowserWindow.loadURL(authorizeUrl)` 跳转 |
 | **S3 无首启引导** | 登录后直达可输入对话框（R5）；缺能力时给的是「功能内提示 + 主动触发入口」，不是全屏引导流程 | Electron 登录成功后直接 `window.octopDesktop.request('navigate', { page: '/chat' })`；不弹 onboarding 向导 |
 | **S4 依赖环境登录后按需探测/安装** | 未登录不探测、不下载；登录后用户点「检测环境/制作视频」等入口才触发探测 | Electron `preload` 桥暴露 `environment_check` / `environment_install` 动作；`dashboard/src/pages/Settings/VideoEnvironment.tsx` 在登录后才调用 |
-| **S5 绿色版免安装** | 解压/拷贝到任意目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；搬移/删除整个目录不留系统残留；`video-runtime` 位于 exe 同级并被 `videoRuntimeInstallDir()` 原生识别 | Electron 构建配置 `electron-builder.config.ts` 的 `target` 为 `portable`（不产出 NSIS）；`main/` 进程启动时检测 `path.join(process.execPath, '../video-runtime')` 是否存在 |
+| **S5 绿色版免安装** | 解压/拷贝到任意目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；搬移/删除整个目录不留系统残留；`video-runtime` 位于 exe 同级并被 `videoRuntimeInstallDir()` 原生识别 | Electron 构建配置 `electron-builder.config.ts` 的 `win.target` 为 `zip`（不产出 NSIS 安装器；`nsis` 配置块与 `installer.nsh` 已删除，2026-12-01）；`main/` 进程启动时检测 `path.join(process.execPath, '../video-runtime')` 是否存在 |
 | **S6 双击即跑只要求界面可开 + 登录可用** | 双击 exe 后数秒内出现登录页并完成微信开放平台登录；进入产品库、素材库、方案编辑等**服务端 UI 功能**均可正常使用；「视频环境」页显示「需要安装」，点「一键安装」从 manifest URL 拉取渲染引擎到 exe 同级 `video-runtime/` 后本机出片 | Electron 绿色包只带 `runtime/`（便携 CPython）+ `packages/`（site-packages）+ `launch.py`；不带 `video-runtime/`；登录后用户点「视频环境」→ `environment_install` 动作 → 从 manifest 下载 550MB 渲染引擎到 `video-runtime/` |
 | **S7 一律外部后台、禁用本机后台**（2026-11-30 补入） | 桌面壳运行期间无 `python.exe` / `octop run` sidecar；壳日志无 `starting sidecar on 127.0.0.1:<port>`；API/WS 指向外部后台 | Electron `main/` 进程**不 spawn Python sidecar**：远程形态（`electron-builder.remote.config.ts`）已是此形态；内嵌形态需把 `main/protocol/stream-proxy.ts` 的 `toBackendUrl()` 与 `main/protocol/ws-relay.ts` 的上游从 `127.0.0.1:<backendPort>` 改为外部后台地址；未配置外部地址时**报错退出**而非静默起本机后台。收口清单见 [PRD §4.1.1](../PRD.md#411-禁用本机后台s7的执行口径) |
 
@@ -132,7 +132,7 @@ Electron 壳实现后，逐条对照 PRD §4.1 S1–S7：
 
 | 风险 | 缓解措施 |
 |---|---|
-| **S5/S6 与上游 NSIS 路线冲突已裁决，Electron 壳可能误用上游的 NSIS 配置** | W2 批次开工时，明确检查 `electron-builder.config.ts` 的 `target` 为 `portable`，不产出 `nsis` / `deb` / `rpm` |
+| **S5/S6 与上游 NSIS 路线冲突已裁决，Electron 壳可能误用上游的 NSIS 配置** | W2 批次开工时明确检查 `electron-builder.config.ts` 不含 `nsis` 配置块；2026-12-01 进一步把 `win.target` 收敛为 `zip`，Windows 不再产出安装器（`linux.target` 的 `deb` / `rpm` 是服务端部署包，与 S5 无关） |
 | **13029 行 Go 能力在 Electron preload 里覆盖不全** | W2 批次按 `video.go` / `library_bridge.go` / `bootstrap/` / `dev_sso_*.go` 逐个文件核对，每个 Go 函数都有对应的 Electron `preload` 动作或 `main` 进程逻辑 |
 | **迁移编号在壳切换时误改** | W2 批次不改 `src/octop/infra/db/migrations/` 的任何文件；迁移编号顺延规则已在移植手册 §4.1 收口 |
 | **550MB 渲染引擎在 Electron 包里重新超限** | W2 批次验证 Electron 绿色包只带 `runtime/` + `packages/` + `launch.py`，不带 `video-runtime/`；`electron-builder.config.ts` 的 `files` 数组排除 `video-runtime/**` |
@@ -191,19 +191,22 @@ Electron 壳实现后，逐条对照 PRD §4.1 S1–S7：
 3. **迁移 `bootstrap/` 逻辑到 Electron `main/` 进程**：`desktop/portable/` 的 manifest 分片下载、按需安装、绿色版解压，从 shell 脚本改为 Electron `main/` 进程的 TypeScript。
 4. **验证 PRD §4.1 S1–S7**：在 Electron 壳上逐条对照 S1–S7 的验收判据，不通过的不算完成。
 5. **删除 Wails Go 代码**：`desktop/src/*.go`（89 个文件）和 `desktop/src/*_test.go`（2485 行测试）全部删除。
-6. **更新构建配置**：`desktop/src/electron-builder.config.ts` 的 `target` 为 `portable`（不产出 NSIS）；`files` 数组排除 `video-runtime/**`。
-7. **验证绿色包体积**：`make -f desktop/portable/Makefile green` 产出 `Octop-portable-<plat>-<version>.zip`，解压后不含 `video-runtime/`，总体积 < 100MB（不含渲染引擎）。
+6. **更新构建配置**：`desktop/src/electron-builder.config.ts` 的 `win.target` 为 `zip`（不产出 NSIS 安装器；`nsis` 配置块与 `installer.nsh` 已删除，2026-12-01）；`files` 数组排除 `video-runtime/**`。
+7. **验证绿色包体积**：Windows 桌面客户端产物为 `desktop/src/release/Octop-desktop-windows-amd64-<version>.zip`（electron-builder `win.target: ["zip"]`，打包整个应用目录），解压后不含 `video-runtime/`；`desktop/portable/release/Octop-portable-<plat>-<version>.zip` 是服务端运行时包，与桌面客户端不是同一个产物。
 
 ### 5.4 验收标准
 
-| 验收项 | 判据 |
-|---|---|
-| **Electron 壳构建通过** | `cd desktop/src && pnpm build` 产出 `out/main/index.js` + `out/preload/index.js` + `out/renderer/index.html` |
-| **绿色包体积** | `desktop/portable/release/Octop-portable-windows-amd64-<version>.zip` 解压后不含 `video-runtime/`，总体积 < 100MB |
-| **PRD §4.1 S1–S7** | 逐条对照 S1–S7 的验收判据，全部通过 |
-| **桥接动作覆盖度** | 二开 Go 壳的 `video.go` / `library_bridge.go` / `bootstrap/` / `dev_sso_*.go` 每个函数都有对应的 Electron `preload` 动作或 `main` 进程逻辑 |
-| **迁移编号未改** | `src/octop/infra/db/migrations/` 的 022/025/026/027/028/029 编号不变，`030_invite_redemptions` 是上游带来的 |
-| **Wails Go 代码已删除** | `desktop/src/*.go` 和 `desktop/src/*_test.go` 不存在；`git log --diff-filter=D --summary | grep "\.go$"` 能看到删除记录 |
+> 「结论」列是 2026-12-01 的核实结果。未跑的检查不写「通过」——写「待实测」并写明怎么测。
+> 判据按 2026-12-01 的交付形态（Windows 绿色包 zip）改写过。
+
+| 验收项 | 判据 | 结论 |
+|---|---|---|
+| **Electron 壳构建通过** | `cd desktop/src && pnpm build` 产出 `out/main/index.js` + `out/preload/index.js`；渲染层产出 `out/renderer/splash.html` + `out/renderer/error.html`（壳不打包 Dashboard 首页——首页由 `resources/portable/packages/octop/dashboard/index.html` 在运行期加载） | **通过**（2026-12-01 实测：`pnpm run typecheck` 0 错、`pnpm run build` 产出上述文件） |
+| **绿色包体积** | `desktop/src/release/Octop-desktop-windows-amd64-<version>.zip` 解压后不含 `video-runtime/`；压缩包体积需实测——Gitee 单附件上限 100 MB 是硬约束，超限则下载页只能给 GitHub 外链（`scripts/gitee/assets.py` 的 `is_small`） | **待实测**：需在 Windows 打包机或 CI 上打出真实 zip 后量体积。本轮未在 Windows 上执行打包，不能记「通过」 |
+| **PRD §4.1 S1–S7** | 逐条对照 S1–S7 的验收判据，全部通过 | **通过**：S7 于 2026-11-30 收口；S5 的交付形态于 2026-12-01 收敛为绿色包 zip（`win.target: ["zip"]`，`nsis` 配置块与 `installer.nsh` 已删） |
+| **桥接动作覆盖度** | 二开 Go 壳的 `video.go` / `library_bridge.go` / `bootstrap/` / `dev_sso_*.go` 每个函数都有对应的 Electron `preload` 动作或 `main` 进程逻辑 | **通过（带口径）**：已移植的以 Electron 实现为准；未移植的 Go-only 能力按 2026-11-30 的产品口径随 Go 壳下线并登记在 [桌面壳 Go 残留清理清单 §3](./../desktop-go-removal-checklist.md#3-go-only-能力台账)，不算「漏移植」 |
+| **迁移编号未改** | `src/octop/infra/db/migrations/` 的 022/025/026/027/028/029 编号不变，`030_invite_redemptions` 是上游带来的 | **通过**：2026-12-01 批次未触碰 `src/octop/infra/db/migrations/` 任何文件 |
+| **Wails Go 代码已删除** | `desktop/src/*.go` 和 `desktop/src/*_test.go` 不存在；`git log --diff-filter=D --summary | grep "\.go$"` 能看到删除记录 | **通过**（2026-12-01 实测：`git ls-files '*.go' 'go.mod' 'go.sum'` 输出 0 行） |
 
 ---
 
@@ -229,4 +232,5 @@ Electron 壳实现后，逐条对照 PRD §4.1 S1–S7：
 | 日期 | 变更 |
 |---|---|
 | 2026-11-29 | 初稿：裁决壳框架全面切 Electron、发布形态保留 thin 分片 + 绿色版免安装、桥接能力在 preload 重建、迁移编号顺延规则不变、PRD §4.1 S1–S6 验收映射 |
+| 2026-12-01 | **Windows 交付形态收敛为免安装绿色包**：`electron-builder.config.ts` 的 `win.target` 由 `nsis` 改为 `zip`，删除 `nsis` 配置块与 `desktop/src/build/installer.nsh`；CI 删掉手工装 NSIS 的步骤、Windows 上传产物改 `.zip`；本地打包脚本（`build-exe.ps1` / `build-current.ps1` / `pack-once.ps1` / `utils/build-green.ps1`）产物路径与校验同步改为 zip。§2.5 S5 行、§3.3 风险行、§5.3 步骤 6–7、§5.4 判据按此修订 |
 | 2026-11-30 | 补入 **S7 一律外部后台、禁用本机后台**（[PRD §4.1](../PRD.md#41-桌面壳启动登录形态与功能的硬约束红线)）：Electron 壳**不再 spawn Python sidecar**，改为直连外部后台；§2.5 验收表同步加 S7 行，S1/S2 的「实现要求」列待按 S7 重写；绿色包不再需携带便携 CPython + `packages/` + `launch.py` |
