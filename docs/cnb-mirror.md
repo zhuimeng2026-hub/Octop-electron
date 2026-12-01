@@ -199,6 +199,67 @@ git push cnb 606362301c06c735fb48fca687d4a33c88a124b7:refs/heads/main
 - **`Secrets` / `Variables` 是独立于 `Actions` 的仓库权限**。只勾 `Actions` 读写，写 Secret 的接口依然 403
   （`actions/permissions`、`environments` 能读，`actions/secrets`、`actions/variables` 403 就是这个症状）。
 
+### 7.2 本地凭据扫描钩子会拦镜像推送（2026-12-01 事故与修法）
+
+本机装了 gstack 的 `redact_prepush_hook`（`~/.claude/skills/gstack/bin/gstack-redact install-prepush-hook`
+装的 `.githooks/pre-push`，仓库 `core.hooksPath=.githooks`）。它**会对镜像脚本的每一次 `git push cnb` 生效**。
+
+**事故**：装上钩子后的 13:13 / 14:13 / 15:13 三轮 cron，`develop` 分支推送连续失败，
+报告里写的是：
+
+```
+分支 develop 推送失败：...printed more than 64 MiB, more than the guard reads in one pass
+(ENOBUFS, SPAWN_OUTPUT_INCOMPLETE) ...
+```
+
+**根因**：钩子靠本地 `refs/remotes/cnb/*` 计算"这次推送新增了哪些提交"。镜像脚本原先在推送前
+**从不知道 CNB 端的 tip**，钩子拿不到远端 tip 就退化成"扫全历史"，diff 一旦超过 64 MiB 就
+fail-closed 把推送整个拦掉。于是：
+
+- 报告里是 ENOBUFS，**和真正的失败原因毫无关系**——真正的失败（CNB 端分叉）被掩盖了；
+- 而且是 fail-closed：**扫不动就拦**，不会退让成放行。
+
+**修法**（`scripts/sync_github_to_cnb.sh`）：在推送循环**之前**先拉一次 CNB 的分支现状
+（`git_cnb fetch --no-tags "$CNB_REMOTE" "+refs/heads/*:refs/remotes/$CNB_REMOTE/*"`），
+只更新本地追踪引用、不动 CNB 端任何东西。钩子因此能算出正确范围，报告里也会显示真正的失败原因。
+
+**两个配套前提**：
+
+- **cron 的 PATH 里必须有 `bun`**：钩子体是 `bun .../gstack-redact-prepush`，而 bun 原本只在
+  nvm 目录里，cron 的干净 PATH（`/usr/local/bin:/usr/bin:/bin`）取不到 → 每次 push 都会因找不到
+  bun 而失败。已建软链 `/usr/local/bin/bun`。
+- **`.githooks/pre-push` 必须进 `.gitignore`**：它是机器特定的（写死了 `/root/.claude/...` 绝对路径），
+  不能入库。用一条 glob `.githooks/pre-push*` 覆盖 `pre-push` 与 `pre-push.local`；
+  写成两条时 `.local` 会被扫描器的 internal.hostname 规则当成内网主机名，每次推送多报一条 MEDIUM。
+
+### 7.3 待人工判断：CNB 端 develop 有 3 个 GitHub 没有的提交（2026-12-01）
+
+镜像是**单向**的（GitHub → CNB），CNB 端被直接改动不会自动回灌 GitHub。当前 CNB 的 `develop`
+比 GitHub 多 3 个提交（都只在 CNB 上，来源是别处直推 CNB）：
+
+```
+2665d455 fix(desktop): 恢复桌面壳左下角的账号昵称与头像
+118252ed fix(build): 构建前强杀残留 Octop 进程，避免文件占用导致打包失败
+ac2e952e fix(desktop): 修复微信快速登录桥被旧实现覆盖
+```
+
+三者的父提交都是 `bf0ae3c8`（GitHub develop 当时的 tip），所以是干净的分叉点。
+镜像脚本只做快进推送、不带 force，因此 `develop` 每轮都会报 `non-fast-forward` 并记进
+`.git-sync/anomalies/`，**这是设计行为，不是故障**。两条出路，都要人工决定：
+
+| 方案 | 动作 | 代价 |
+|---|---|---|
+| 把 CNB 端的改动带回 GitHub | 把这 3 个提交 merge 进 `develop` 再推 GitHub，镜像随后自动快进 CNB | 产生一个 merge commit；GitHub 侧多出这 3 个提交的内容 |
+| 丢弃 CNB 端的改动 | `git push --force-with-lease cnb <github 的 sha>:refs/heads/develop` | 这 3 个提交从 CNB develop 上消失（先备份到分支才不会丢） |
+
+判断命令（**跑 git 前先隔离凭据**，理由见 `scripts/sync_github_to_cnb.sh` 第 0 节的说明）：
+
+```bash
+git -C /opt/Octop-electron -c credential.helper= -c 'credential.helper=store --file=/tmp/iso-cred' \
+        -c credential.useHttpPath=true ls-remote cnb   # CNB 端现有引用
+git -C /opt/Octop-electron log --oneline origin/develop..refs/remotes/cnb/develop   # 只在 CNB 的提交
+```
+
 ## 8. 排障速查
 
 ```bash
