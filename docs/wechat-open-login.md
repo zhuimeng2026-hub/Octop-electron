@@ -98,3 +98,18 @@ Windows 适配的源码证据见 [授权窗口](../desktop/src/main/sso/desktop-
 聚焦验证在 `desktop/src` 执行 `node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/sso/desktop-sso.test.ts main/sso-validation.test.ts`，17 项通过。用例覆盖 URL、权限辅助判断和授权参数解析。Electron preload 执行、微信客户端探测、用户确认和后台真实回调仍需单独验证。
 
 续做点为核对绿色执行版的 preload、IPC、授权窗和部署回调，再补真机验收判据。
+
+### 第二阶段 · 登录代码质量与修复顺序
+
+| 优先级 | 代码证据与影响 | 建议与验收 |
+|---|---|---|
+| P0 | [完整 preload](../desktop/src/preload/index.ts#L173-L184) 先把 `window.octopDevSso` 绑定到 `devSsoRequest`，[文件末尾](../desktop/src/preload/index.ts#L236-L244) 又尝试绑定到 `ssoRequest`。Dashboard 只读这个全局键。Electron 拒绝覆盖已有桥接键，因此绿色版可能仍命中直接打开 `qrconnect` 的开发路径，快登组件链路可能未被调用。 | 先保留单一对外桥方法，让生产绿色包明确调用快登授权路径。用真实 Electron 执行 preload，断言只注册一次、无 preload 异常，点击后命中预期 IPC 并进入组件链路。现有 Node helper 测试和打包字符串检查覆盖不到运行时选择。 |
+| P0 | [权限请求回调](../desktop/src/main/sso/desktop-sso.ts#L59-L75) 优先用顶层 `webContents.getURL()`。嵌入模式顶层是 Octop HTTPS，实际申请权限的是微信 iframe。Electron 为子框架请求仍传顶层 WebContents，现有请求处理可能拒绝微信 iframe。纯函数测试只传入现成 URL。 | 权限判断使用 Electron 提供的实际请求方数据并限定可信微信 HTTPS origin 和隔离授权窗。补事件级测试，覆盖顶层 Octop 与微信 iframe 分属两个 origin 的情形，以及非授权来源被拒绝。Windows 中验证授权交互，保留二维码回退。 |
+| P1 | [正式授权窗](../desktop/src/main/sso/desktop-sso.ts#L166-L195) 主要监听完成码，和 [开发授权窗](../desktop/src/main/dev-sso.ts#L40-L119) 的 IPC 发送者、精确路由、单次尝试及新窗口规则分叉。正式路径的授权 URL、回调路径与授权窗日志也需要更严格的一致性。 | 复用现有验证逻辑，统一可信主框架、提供方和回调路由校验、窗口导航及新窗口约束。对同一登录窗口只允许一个进行中的尝试，结束时清理会话。日志统一用阶段和脱敏错误类别。用测试证明正常回调能通过，过期、取消和重复点击可恢复。 |
+| P1 | [正式授权窗](../desktop/src/main/sso/desktop-sso.ts#L197-L301) 运行时注入第三方组件，脚本构造成功即记录 `ok`，尚未证明 iframe 成功显示。回调的 `oidc_error` 也没有直接结束主窗口的等待。静态包、CSP、iframe、代理和远端授权域均会影响结果。 | 首轮保持现有 OAuth API，先区分组件加载、授权页就绪、回调错误和兑换结果。为组件失败提供可见且同窗口的二维码降级，回调错误立即通知主界面并允许重试。后续将授权页迁入专用同源页面再评估，避免把运行时脚本改造和接线修复放在同一批。 |
+
+后端现有 [state cookie](../src/octop/api/common/sso_cookie.py#L32-L49)、[OAuth 回调](../src/octop/api/routers/auth_oauth.py#L126-L176) 和 [一次性兑换](../src/octop/infra/auth/sso/service.py#L267-L401) 给两种微信交互共用。现阶段优先改 Electron 接线与授权窗，后台沿用既有身份链路。保持授权回跳为顶层导航，验证带部署前缀的 SameSite=Lax cookie 随回调发送。
+
+框架依据见 [Electron contextBridge 同名覆盖行为](https://github.com/electron/electron/issues/33460)、[Session 权限回调说明](https://www.electronjs.org/docs/latest/api/session) 和 [Electron 安全指南](https://www.electronjs.org/docs/latest/tutorial/security)。
+
+续做从本表两项 P0 开始。真机验证记录统一落在 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验)。在同一候选包确认免扫码和扫码都能进入 Octop 后，再以该候选 SHA 作为快登交付依据。
