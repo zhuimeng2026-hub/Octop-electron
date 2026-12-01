@@ -9426,6 +9426,16 @@
     "appMissingHint": "请先在「外部应用」中配置 rea-video 的 MCP 服务（路径指向 rea-video 目录）。",
     "desktopOnly": "当前环境不支持外部应用调用，请在桌面客户端中使用该功能。",
     "failed": "视频拆解失败。",
-    "timedOut": "拆解任务（{{id}}）长时间没有返回结果，请稍后重新查询。"
+    "timedOut": "拆解任务（{{id}}）长时间没有返回结果，请稍后重新查询。",
+    "stageProbing": "正在读取视频信息…",
+    "stageScanning": "正在检测镜头…",
+    "stageShots": "正在切分镜头、提取关键帧…",
+    "stageFrames": "正在逐镜头分析画面与文字…",
+    "stageStems": "正在分离人声与配乐…",
+    "stagePackaging": "正在整理素材、生成包装层…",
+    "stageReport": "正在生成报告…",
+    "stageDone": "拆解完成",
+    "stageFailed": "拆解失败",
+    "stageElapsed": "{{stage}}（已运行 {{time}}，任务 {{id}}）"
   }
 }

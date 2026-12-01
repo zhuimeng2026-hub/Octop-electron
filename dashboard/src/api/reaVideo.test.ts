@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 import {
+  deriveReaVideoStage,
   findReaVideoEntry,
   getReaVideoJob,
   loadReaVideoEntry,
@@ -173,5 +174,92 @@ describe("rea-video api", () => {
       "abc123",
     );
     expect(job).toBeNull();
+  });
+
+  it("derives a moving progress bar from the artifacts a job wrote", () => {
+    // rea-video has no percentage; it only says which files exist. Each step
+    // below is a real snapshot of the output directory as a job advances.
+    const stage = (artifacts: Record<string, unknown>, logTail = "") =>
+      deriveReaVideoStage({ status: "running", artifacts, logTail });
+
+    const steps = [
+      stage({}),
+      stage({}, "INFO detected 6 shots"),
+      stage({ shots: "…" }),
+      stage({ shots: "…", stems: "…" }),
+      stage({ shots: "…", stems: "…", packaging: "…" }),
+      stage({ shots: "…", stems: "…", packaging: "…", "report.html": "…" }),
+    ];
+
+    // Every snapshot is further along than the one before it: a bar that goes
+    // backwards is worse than one that does not move.
+    for (let i = 1; i < steps.length; i += 1) {
+      expect(steps[i].progress).toBeGreaterThan(steps[i - 1].progress);
+    }
+    expect(steps[0].stage).toBe("probing");
+    expect(steps[1].stage).toBe("scanning");
+    expect(steps[2].stage).toBe("shots");
+    expect(steps.at(-1)?.stage).toBe("report");
+    // Full only when the job says so, not when the report merely exists.
+    expect(steps.at(-1)?.progress).toBeLessThan(100);
+    expect(
+      deriveReaVideoStage({ status: "completed", artifacts: {}, logTail: "" }),
+    ).toEqual({ stage: "done", progress: 100 });
+  });
+
+  it("prefers the progress the tool reports over the artifact listing", async () => {
+    // The output directory is shared per video: when a video is broken down
+    // again it still holds the previous run's report, so counting artifacts
+    // would claim the new job is nearly done. The tool filters them by mtime
+    // and its number is the one to trust.
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue({
+        ok: true,
+        code: "",
+        message: "ok",
+        data: {
+          ok: true,
+          op: "get_job",
+          data: {
+            status: "running",
+            out: "D:\\rea-video\\out\\clip",
+            started: 1_796_135_096.1,
+            progress: 68,
+            artifacts: { "report.html": "…", stems: "…" },
+          },
+        },
+      }),
+    });
+
+    const job = await getReaVideoJob(
+      { id: "app-1", name: "rea-video", path: "D:\\rea-video" },
+      "abc123",
+    );
+    expect(job?.progress).toBe(68);
+    expect(job?.stage).toBe("stems");
+    expect(job?.startedAt).toBe(1_796_135_096_100);
+  });
+
+  it("reports the stage of a job started from start_breakdown", async () => {
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue({
+        ok: true,
+        code: "",
+        message: "ok",
+        data: {
+          ok: true,
+          op: "start_breakdown",
+          data: { job_id: "abc123", out_dir: "C:\\out", started: 1_796_135_096.1 },
+        },
+      }),
+    });
+
+    const job = await startReaVideoBreakdown(
+      { id: "app-1", name: "rea-video", path: "C:\\rea-video" },
+      "C:\\clips\\a.mp4",
+    );
+    expect(job?.stage).toBe("probing");
+    expect(job?.progress).toBeGreaterThan(0);
+    expect(job?.startedAt).toBe(1_796_135_096_100);
   });
 });

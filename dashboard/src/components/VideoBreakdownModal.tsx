@@ -9,6 +9,7 @@ import {
   startReaVideoBreakdown,
   type ReaVideoEntry,
   type ReaVideoJob,
+  type ReaVideoStage,
 } from "../api/reaVideo";
 import { message } from "../utils/antdMessage";
 import { getDesktopBridge } from "../utils/desktopBridge";
@@ -40,6 +41,27 @@ const POLL_DEADLINE_MS = 30 * 60_000;
 
 /** Where the last used video is remembered. */
 const VIDEO_KEY = "octop:rea-video:last-video";
+
+/** Locale key of each stage's description, in the order the job reaches them. */
+const STAGE_LABEL: Record<ReaVideoStage, string> = {
+  probing: "stageProbing",
+  scanning: "stageScanning",
+  shots: "stageShots",
+  frames: "stageFrames",
+  stems: "stageStems",
+  packaging: "stagePackaging",
+  report: "stageReport",
+  done: "stageDone",
+  failed: "stageFailed",
+};
+
+/** `m:ss` for the elapsed-time line, e.g. `1:07`. */
+function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
 
 function loadLastVideo(): string {
   try {
@@ -168,6 +190,31 @@ export default function VideoBreakdownModal({
 
   const running = job?.status === "running";
 
+  /**
+   * A ticking clock, only while a job runs.
+   *
+   * The bar alone cannot reassure anyone: rea-video reports no percentage, so
+   * a still bar is indistinguishable from a hung job. A clock that keeps
+   * counting is the cheapest honest evidence that the work is alive.
+   */
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!open || !running) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [open, running]);
+
+  const elapsed = job?.startedAt ? formatElapsed(now - job.startedAt) : "";
+  const stageText = job ? t(`videoBreakdown.${STAGE_LABEL[job.stage]}`) : "";
+  const percent = job
+    ? job.status === "completed"
+      ? 100
+      : job.status === "running"
+        ? Math.max(job.progress, 5)
+        : job.progress
+    : 0;
+
   return (
     <Modal
       open={open}
@@ -229,7 +276,7 @@ export default function VideoBreakdownModal({
         {job ? (
           <div>
             <Progress
-              percent={job.status === "running" ? 60 : 100}
+              percent={percent}
               status={
                 job.status === "failed"
                   ? "exception"
@@ -239,11 +286,17 @@ export default function VideoBreakdownModal({
               }
             />
             <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
-              {job.status === "running"
-                ? t("videoBreakdown.running", { id: job.id })
-                : job.status === "completed"
-                  ? t("videoBreakdown.completed", { dir: job.outDir })
-                  : t("videoBreakdown.failed")}
+              {job.status === "completed"
+                ? t("videoBreakdown.completed", { dir: job.outDir })
+                : job.status === "failed"
+                  ? t("videoBreakdown.failed")
+                  : elapsed
+                    ? t("videoBreakdown.stageElapsed", {
+                        stage: stageText,
+                        time: elapsed,
+                        id: job.id,
+                      })
+                    : t("videoBreakdown.running", { id: job.id })}
             </div>
           </div>
         ) : null}

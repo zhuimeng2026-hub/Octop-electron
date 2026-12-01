@@ -9426,6 +9426,16 @@
     "appMissingHint": "Add the rea-video MCP server under External Apps first (point it at the rea-video folder).",
     "desktopOnly": "External app calls are not available here. Please use the desktop client.",
     "failed": "Video breakdown failed.",
-    "timedOut": "Breakdown job {{id}} did not report a result in time. Please check it again later."
+    "timedOut": "Breakdown job {{id}} did not report a result in time. Please check it again later.",
+    "stageProbing": "Reading the video…",
+    "stageScanning": "Detecting shots…",
+    "stageShots": "Splitting shots and pulling key frames…",
+    "stageFrames": "Analysing each shot's frames and text…",
+    "stageStems": "Separating vocals from music…",
+    "stagePackaging": "Assembling assets and the packaging layer…",
+    "stageReport": "Writing the report…",
+    "stageDone": "Breakdown finished",
+    "stageFailed": "Breakdown failed",
+    "stageElapsed": "{{stage}} (running {{time}}, job {{id}})"
   }
 }

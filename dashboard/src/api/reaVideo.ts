@@ -147,6 +147,131 @@ export type ReaVideoJobStatus =
   | "failed"
   | "unknown";
 
+/**
+ * The stage a running breakdown has reached.
+ *
+ * rea-video reports no numeric progress, so the stage is inferred from the
+ * files the job has already written into its output directory (plus the log
+ * tail). The order matters: {@link STAGE_PERCENT} is what turns it into a
+ * percentage, and it never moves backwards.
+ */
+export type ReaVideoStage =
+  | "probing"
+  | "scanning"
+  | "shots"
+  | "frames"
+  | "stems"
+  | "packaging"
+  | "report"
+  | "done"
+  | "failed";
+
+/**
+ * Where each stage sits on the progress bar.
+ *
+ * The weights mirror what the pipeline spends its time on: shot detection and
+ * the per-shot analysis dominate, stem separation runs alongside them, and the
+ * packaging plus report are quick at the end. They are approximate on purpose —
+ * a bar that moves is worth more than a bar that lies precisely.
+ */
+const STAGE_PERCENT: Record<ReaVideoStage, number> = {
+  probing: 8,
+  scanning: 18,
+  shots: 40,
+  frames: 55,
+  stems: 68,
+  packaging: 85,
+  report: 95,
+  done: 100,
+  failed: 0,
+};
+
+/**
+ * Artifact name (as reported by `get_job`) → the stage reaching it proves.
+ *
+ * Ordered by increasing {@link STAGE_PERCENT}; the furthest entry wins.
+ */
+const ARTIFACT_LADDER: ReadonlyArray<readonly [string, ReaVideoStage]> = [
+  ["shots", "shots"],
+  ["frames", "frames"],
+  ["stems", "stems"],
+  ["moments", "packaging"],
+  ["video", "packaging"],
+  ["packaging", "packaging"],
+  ["report.md", "report"],
+  ["report.html", "report"],
+  ["VIDEO.md", "report"],
+];
+
+/** Stage inferred from the artifacts a job has already produced. */
+function stageFromArtifacts(artifacts: Record<string, unknown>): ReaVideoStage {
+  let stage: ReaVideoStage = "probing";
+  for (const [name, candidate] of ARTIFACT_LADDER) {
+    if (artifacts[name] !== undefined && STAGE_PERCENT[candidate] > STAGE_PERCENT[stage]) {
+      stage = candidate;
+    }
+  }
+  return stage;
+}
+
+/**
+ * Stage inferred from the tail of the job log.
+ *
+ * Only used before any artifact shows up: the log is the first thing written,
+ * so it is what tells "probing" apart from "detecting shots" in the opening
+ * seconds. Log lines arrive with a delay (stdout is buffered when it goes to a
+ * file), so this never overrides what the artifacts already proved.
+ */
+function stageFromLog(logTail: string): ReaVideoStage | null {
+  if (!logTail) return null;
+  if (/packaging layer|生成报告|writing report/i.test(logTail)) return "scanning";
+  if (/separating stems/i.test(logTail)) return "scanning";
+  if (/detected \d+ shots?/i.test(logTail)) return "scanning";
+  return null;
+}
+
+/**
+ * Derive the stage and percentage of a job from what it has written so far.
+ *
+ * Exported for the tests: the mapping is the whole point of this module, and
+ * it has to stay monotonic as a job advances.
+ */
+export function deriveReaVideoStage(input: {
+  status: ReaVideoJobStatus;
+  artifacts: Record<string, unknown>;
+  logTail: string;
+}): { stage: ReaVideoStage; progress: number } {
+  if (input.status === "completed") return { stage: "done", progress: 100 };
+  if (input.status === "failed") return { stage: "failed", progress: 0 };
+
+  const fromArtifacts = stageFromArtifacts(input.artifacts);
+  // The artifacts are ground truth; the log only fills the gap before the
+  // first one appears.
+  const stage =
+    fromArtifacts === "probing"
+      ? (stageFromLog(input.logTail) ?? fromArtifacts)
+      : fromArtifacts;
+  return { stage, progress: STAGE_PERCENT[stage] };
+}
+
+/**
+ * The furthest stage `progress` percent covers.
+ *
+ * Used when the tool reports a percentage itself: the number is authoritative,
+ * so the label follows it instead of the (possibly stale) artifact list.
+ */
+export function stageForProgress(progress: number): ReaVideoStage {
+  if (progress >= 100) return "done";
+  let stage: ReaVideoStage = "probing";
+  for (const [candidate, pct] of Object.entries(STAGE_PERCENT) as Array<
+    [ReaVideoStage, number]
+  >) {
+    if (candidate === "done" || candidate === "failed") continue;
+    if (pct <= progress && pct > STAGE_PERCENT[stage]) stage = candidate;
+  }
+  return stage;
+}
+
 /** The state of a background breakdown, as reported by `get_job`. */
 export interface ReaVideoJob {
   /** The job id returned by `start_breakdown`. */
@@ -155,6 +280,12 @@ export interface ReaVideoJob {
   outDir: string;
   /** Current state. */
   status: ReaVideoJobStatus;
+  /** Stage the job has reached, derived from its output. */
+  stage: ReaVideoStage;
+  /** Completion percentage, derived from {@link stage}. */
+  progress: number;
+  /** When the job started, in epoch milliseconds, when the tool knows. */
+  startedAt?: number;
   /** Summary of the finished breakdown, when there is one. */
   summary?: string;
   /** Error text of a failed job. */
@@ -195,6 +326,10 @@ export async function startReaVideoBreakdown(
     id,
     outDir: typeof data.out_dir === "string" ? data.out_dir : "",
     status: "running",
+    stage: "probing",
+    progress: STAGE_PERCENT.probing,
+    startedAt:
+      typeof data.started === "number" ? Math.round(data.started * 1000) : undefined,
   };
 }
 
@@ -228,10 +363,33 @@ export async function getReaVideoJob(
       : typeof data.out === "string"
         ? data.out
         : "";
+  const artifacts =
+    data.artifacts && typeof data.artifacts === "object"
+      ? (data.artifacts as Record<string, unknown>)
+      : {};
+  const logTail = typeof data.log_tail === "string" ? data.log_tail : "";
+  const derived = deriveReaVideoStage({ status, artifacts, logTail });
+  // The tool counts only the artifacts this job wrote, so its number beats our
+  // guess from the directory listing (which also holds the previous run's).
+  const reported = typeof data.progress === "number" ? data.progress : undefined;
+  const progress =
+    status === "completed" ? 100 : status === "failed" ? 0 : (reported ?? derived.progress);
+  const stage =
+    status === "completed"
+      ? "done"
+      : status === "failed"
+        ? "failed"
+        : reported === undefined
+          ? derived.stage
+          : stageForProgress(progress);
   return {
     id: jobId,
     outDir,
     status,
+    stage,
+    progress,
+    startedAt:
+      typeof data.started === "number" ? Math.round(data.started * 1000) : undefined,
     summary:
       typeof data.summary === "string"
         ? data.summary
