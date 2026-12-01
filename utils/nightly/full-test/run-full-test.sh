@@ -128,6 +128,24 @@ if ! flock -n 9; then
     exit 3
 fi
 
+# ── 守卫 2：发布验证时段 ─────────────────────────────────────────────────────
+# 全量测试单轮峰值约 11 GB（pytest -n 6 六个 worker），发布前的双轮验证
+# （BASELINE + CANDIDATE）会连跑两轮。这类批量验证必须压在 00:00–05:00 的
+# 非工作时段；白天跑会和常驻服务抢内存，2026-12-01 就这样把机器推到了
+# 零余量、swap 打满。
+# 默认只告警不拦截（临时排查确实可能需要白天跑），要强制拦截设
+# OCTOP_NIGHTLY_STRICT_WINDOW=1。
+# 时段外想跑，最好用 crond 排到夜里，而不是在交互会话里直接起。
+HOUR="$(date +%-H)"
+if [ "$HOUR" -ge 5 ]; then
+    if [ "${OCTOP_NIGHTLY_STRICT_WINDOW:-0}" = "1" ]; then
+        die "发布验证时段守卫：当前 $(date '+%H:%M') 不在 00:00–05:00 内，已拦截（OCTOP_NIGHTLY_STRICT_WINDOW=1）"
+    fi
+    log "⚠ 时段告警：当前 $(date '+%H:%M') 不在 00:00–05:00 的夜间窗口内。"
+    log "⚠ 全量测试单轮峰值约 11 GB，白天跑会与常驻服务抢内存（见 docs/nightly-jobs.md §3.4）。"
+    log "⚠ 批量验证请用 crond 排到夜里；确需白天跑，本次放行。"
+fi
+
 if [ "$JS_ONLY" != "1" ]; then
     [ -n "$UV" ] || die "找不到 uv 二进制（设置 OCTOP_UV 或安装 uv）"
 fi
