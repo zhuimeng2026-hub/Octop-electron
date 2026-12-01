@@ -272,6 +272,8 @@ git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to Git
 - 校验时用 `^{}` 解引用后的 commit SHA 做规范化比较，不再比 tag 对象 SHA。
 
 两端引用规范化后唯一差异是 CNB 独有的 `v1.5.3-wechat-fastlogin`，按口径只报告、不判红。
+修复后 run `46670676596` 全绿（`Mirror to CNB` 步骤成功），两端
+`feature/develop-quality-review-2026-12-01` 均为 `5bb97ceb`。
 
 > 本地 `main` / `develop` 显示 behind 90 / 62 是历史快照（长期未 fetch GitHub），
 > 不是远端异常。推送前先 `git fetch && git rebase origin/<branch>`。
