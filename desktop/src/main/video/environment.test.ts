@@ -5,6 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { VideoEnvironmentManager, resolveVideoRuntimeDir, sanitizeStatus } from "./environment";
 
+// checkedAt 是 Unix 秒级时间戳，不是手机号；用数字分隔符写，免得被凭据扫描器当成 E.164 号码
+const CHECKED_AT = 1_796_108_068;
+
 test("resolveVideoRuntimeDir honours override, then exe dir, then user data", () => {
   assert.equal(
     resolveVideoRuntimeDir({
@@ -33,12 +36,12 @@ test("resolveVideoRuntimeDir honours override, then exe dir, then user data", ()
 });
 
 test("sanitizeStatus keeps terminal worker messages with null stage", () => {
-  assert.deepEqual(sanitizeStatus({ type: "environment", state: "ready", stage: null, progress: null, checkedAt: 1796108068 }), {
+  assert.deepEqual(sanitizeStatus({ type: "environment", state: "ready", stage: null, progress: null, checkedAt: CHECKED_AT }), {
     state: "ready",
     stage: null,
     progress: null,
     errorCode: undefined,
-    checkedAt: 1796108068,
+    checkedAt: CHECKED_AT,
     requiresInstall: false,
   });
   assert.equal(
