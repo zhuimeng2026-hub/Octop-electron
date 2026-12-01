@@ -43,7 +43,7 @@ desktop_pkg_basename() {
   ver="$(octop_version)"
   case "$plat" in
     darwin-*) echo "Octop-desktop-${plat}-${ver}.dmg" ;;
-    windows-*) echo "Octop-desktop-${plat}-${ver}.exe" ;;
+    windows-*) echo "Octop-desktop-${plat}-${ver}.zip" ;;
     linux-*) echo "Octop-desktop-${plat}-${ver}.tar.gz" ;;
     *)
       echo "unknown platform: ${plat}" >&2
@@ -52,9 +52,9 @@ desktop_pkg_basename() {
   esac
 }
 
-# No-install zip (Windows only): the bare client exe inside an archive, no
-# NSIS installer. Windows blocks unsigned installers, so the zip is the
-# distribution form end users can unpack without an installer.
+# No-install zip (Windows only): the client application directory inside an
+# archive. S5 (ADR-004 §2.5): the green package is the only Windows delivery
+# form — no installer, so nothing is written to the registry or Program Files.
 #   desktop_green_zip_basename windows-amd64           → remote client
 #   desktop_green_zip_basename windows-amd64 slim      → runtime fetched on first launch
 desktop_green_zip_basename() {
