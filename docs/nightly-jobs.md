@@ -219,7 +219,7 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 | 02:30 | `/opt/scripts/pypi-mirror-sync/logs/cron.log` | 月度归档 `logs/sync-YYYYMM.log` |
 
 全量报告只汇总本轮所选检查。JSON 状态以临时文件写入后原子替换，记录 Asia/Shanghai 日期、
-完整 SHA、完整范围和聚合结论；预检失败也会留下 `blocked` 状态。LLM 复核提供归因建议，
+完整 SHA、完整范围、聚合结论和阻塞原因；预检失败也会留下 `blocked` 状态。Dashboard / Electron 阶段与依赖安装有超时，发送 TERM 后最多等待 30 秒再强制结束；超时作为阻塞，不能当成检查失败或通过。LLM 复核提供归因建议，
 后端报告会先于复核写出，模型凭据缺失或服务不可用时仍能执行测试且不改变测试结论。
 01:15 只读取当日、完整三组件范围、SHA 与巡检基线相同且已经结束的运行状态；若找不到，
 巡检报告会说明缺失、SHA 不匹配、范围不完整或仍在运行，不借用旧报告。

@@ -44,6 +44,15 @@ def _load():
     return module
 
 
+def _load_gate_context():
+    path = _SCRIPT.with_name("gate_context.py")
+    spec = importlib.util.spec_from_file_location("gate_context", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _git(repo: Path, *args: str) -> str:
     proc = subprocess.run(
         ["git", "-C", str(repo), *args], capture_output=True, text=True, check=False
@@ -176,6 +185,71 @@ def test_rebuilt_content_is_integrated_by_content(scenario, tmp_path):
     integrated = {item["sha"]: item for item in payload["integrated"]}
     assert scenario["up5"] in integrated
     assert integrated[scenario["up5"]]["reason"] == "content"
+
+
+def test_gate_summary_uses_aggregate_status_not_backend_status(tmp_path):
+    """JS failure must prevent a backend-pass report from appearing globally green."""
+    report = tmp_path / "summary.md"
+    report.write_text(
+        "- 被测版本：" + "a" * 40 + "\n- 结论：**fail**\n- 后端结论：**pass**\n",
+        encoding="utf-8",
+    )
+    gate = _load().read_gate_summary(report)
+    assert gate["verdict"] == "fail"
+    state = tmp_path / "run-state.json"
+    state.write_text(
+        json.dumps({"commit": "a" * 40, "status": "fail", "scheduled_date": "2026-12-01"}),
+        encoding="utf-8",
+    )
+    assert _load().read_gate_summary(state)["verdict"] == "fail"
+
+
+def test_gate_state_rejects_stale_mismatched_and_partial_runs(tmp_path):
+    """The 01:15 context must never fall back to yesterday or a partial run."""
+    select = _load_gate_context().select_gate_state
+    scope = "Python backend, Dashboard, Electron desktop"
+
+    def write(run_id, date, sha, run_scope, status="pass"):
+        path = tmp_path / run_id / "run-state.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "scheduled_date": date,
+                    "commit": sha,
+                    "scope": run_scope,
+                    "status": status,
+                }
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    sha = "a" * 40
+    write("yesterday", "2026-11-30", sha, scope)
+    path, note = select(tmp_path, sha, "2026-12-01")
+    assert path == "" and "当日没有" in note
+
+    wrong_sha = "b" * 40
+    write("wrong-sha", "2026-12-01", wrong_sha, scope)
+    path, note = select(tmp_path, sha, "2026-12-01")
+    assert path == "" and "SHA" in note
+    (tmp_path / "wrong-sha" / "run-state.json").unlink()
+
+    write("partial", "2026-12-01", sha, "Python backend")
+    path, note = select(tmp_path, sha, "2026-12-01")
+    assert path == "" and "范围不完整" in note
+    (tmp_path / "partial" / "run-state.json").unlink()
+
+    write("running", "2026-12-01", sha, scope, status="running")
+    path, note = select(tmp_path, sha, "2026-12-01")
+    assert path == "" and "仍在运行" in note
+    (tmp_path / "running" / "run-state.json").unlink()
+
+    full = write("full", "2026-12-01", sha, scope, status="fail")
+    path, note = select(tmp_path, sha, "2026-12-01")
+    assert path == str(full) and not note
 
 
 def test_unpicked_commits_are_pending_in_upstream_order(scenario, tmp_path):

@@ -56,7 +56,7 @@ BASE_REMOTE="cnb"
 BASE_REF="cnb/develop"                           # 二开线
 UPSTREAM_REMOTE="upstream"
 UPSTREAM_REF="upstream/develop"                  # 上游线
-GATE_REPORT_DIR="/opt/octop-nightly/reports"      # 00:30 全量门禁的汇总（做上下文）
+GATE_REPORT_DIR="${OCTOP_GATE_REPORT_DIR:-/opt/octop-nightly/run-reports}" # 00:30 的结构化运行状态
 PYTHON="${OCTOP_SCAN_PYTHON:-/usr/bin/python3}"
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -69,6 +69,7 @@ die() { log "前置检查失败：$*"; exit 2; }
 
 DRY_RUN=0
 [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
+RUN_DATE="$(TZ=Asia/Shanghai date '+%F')"
 
 mkdir -p "$PROBE_DIR" "$REPORT_DIR" "$LOG_DIR" 2>/dev/null \
     || die "建目录失败"
@@ -109,9 +110,12 @@ RUNNER="$SCRIPT_DIR/upstream_increment_scan.py"
 [ -x "$PYTHON" ] || die "找不到 python3：$PYTHON"
 log "巡检逻辑：$RUNNER"
 
-# 00:30 全量门禁的最近一份汇总，用来做上下文（读不到就算了，不影响巡检）
-GATE_SUMMARY="$(ls -1t "$GATE_REPORT_DIR"/summary-*.md 2>/dev/null | head -1)"
-[ -n "$GATE_SUMMARY" ] || GATE_SUMMARY=""
+# 只引用今天、同一 SHA、已结束的全量测试运行；不能借用昨晚或部分报告。
+GATE_SUMMARY=""
+GATE_NOTE=""
+GATE_RESULT="$(PYTHONPATH="$SCRIPT_DIR" "$PYTHON" -c 'import sys; from gate_context import select_gate_state; print("\t".join(select_gate_state(sys.argv[1], sys.argv[2], sys.argv[3])))' "$GATE_REPORT_DIR" "$BASE_SHA" "$RUN_DATE")" || die "读取全量测试状态失败"
+GATE_SUMMARY="${GATE_RESULT%%$'\t'*}"
+GATE_NOTE="${GATE_RESULT#*$'\t'}"
 
 if [ "$DRY_RUN" = "1" ]; then
     log "--dry-run：只做前置检查，不跑巡检"
@@ -130,7 +134,8 @@ log "开始巡检（run_id=$RUN_ID）"
     --probe-dir "$PROBE_DIR" \
     --report-dir "$REPORT_DIR" \
     --run-id "$RUN_ID" \
-    --gate-summary "$GATE_SUMMARY"
+    --gate-summary "$GATE_SUMMARY" \
+    --gate-note "$GATE_NOTE"
 RC=$?
 
 if [ "$RC" -eq 0 ]; then
