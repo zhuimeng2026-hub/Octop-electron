@@ -95,6 +95,7 @@
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
+| [design/video-production-workbench/rerender-result-preview.md](./design/video-production-workbench/rerender-result-preview.md) | 胶囊影棚重新渲染的成片预览、文件定位与验收 |
 | [design/desktop-video-bridge-contract.md](./design/desktop-video-bridge-contract.md) | 桌面视频桥接现行契约：全部桥接动作、状态机、错误码与 ZIP 安全不变量 |
 | [design/beginner-ui-refresh.md](./design/beginner-ui-refresh.md) | 新手界面优化设计，含功能保留清单、实施步骤与验收 |
 | [design/beginner-ui-audit/README.md](./design/beginner-ui-audit/README.md) | 新手界面审计（桌面首启、视频向导、本机素材库的空态与引导问题；A/B/C 已实施，D/E 未实施） |

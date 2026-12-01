@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -7,6 +7,7 @@ import test from "node:test";
 import {
   readTargets,
   safeVideoName,
+  streamVideoFile,
   validProjectId,
   validVideoTargets,
 } from "./job-manager";
@@ -20,6 +21,28 @@ const target = (over: Partial<VideoTargetRequest> = {}): VideoTargetRequest => (
   fps: 30,
   filename: "clip.mp4",
   ...over,
+});
+
+test("streamVideoFile clamps open-ended ranges and handles HEAD and invalid ranges", async () => {
+  const temp = await mkdtemp(join(tmpdir(), "octop-video-stream-"));
+  const path = join(temp, "clip.mp4");
+  try {
+    await writeFile(path, Buffer.from("0123456789"));
+    const response = await streamVideoFile(path, "clip.mp4", new Request("http://octop/video", { headers: { range: "bytes=4-" } }), { start: 4, end: Number.MAX_SAFE_INTEGER });
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get("Content-Range"), "bytes 4-9/10");
+    assert.equal(response.headers.get("Content-Length"), "6");
+    assert.equal(await response.text(), "456789");
+    const head = await streamVideoFile(path, "clip.mp4", new Request("http://octop/video", { method: "HEAD" }), null);
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("Content-Length"), "10");
+    assert.equal(await head.text(), "");
+    const invalid = await streamVideoFile(path, "clip.mp4", new Request("http://octop/video"), { start: 10, end: 20 });
+    assert.equal(invalid.status, 416);
+    assert.equal(invalid.headers.get("Content-Range"), "bytes */10");
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 });
 
 test("validProjectId allows only boring identifiers", () => {

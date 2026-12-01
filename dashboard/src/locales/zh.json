@@ -9386,7 +9386,8 @@
   },
   "videoReRender": {
     "title": "重新渲染视频",
-    "start": "开始渲染",
+    "start": "开始重新渲染",
+    "again": "再次渲染",
     "cancel": "取消",
     "workspaceLabel": "工作区目录",
     "workspacePlaceholder": "例如 run_20250101_120000 或其绝对路径",
@@ -9399,7 +9400,15 @@
     "desktopOnly": "当前环境不支持外部应用调用，请在桌面客户端中使用该功能。",
     "notSupported": "当前环境不支持外部应用调用。",
     "failed": "重新渲染失败。",
-    "succeeded": "重新渲染完成。"
+    "succeeded": "重新渲染完成。",
+    "completed": "重新渲染完成",
+    "previousResult": "上次成片",
+    "previousUnavailable": "上次成片文件已不可用或发生变化。",
+    "outputMissing": "重新渲染已返回成功，但未找到本次生成的有效成片。",
+    "running": "正在重新渲染，请稍候…",
+    "play": "播放",
+    "showInFolder": "在文件夹中显示",
+    "fileActionFailed": "无法打开或定位成片文件。"
   },
   "videoBreakdown": {
     "title": "视频拆解",

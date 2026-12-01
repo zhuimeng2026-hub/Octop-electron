@@ -177,6 +177,32 @@ export interface ExternalAppsBridge {
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
+  rerenderResult?: {
+    resolve(
+      appId: string,
+      workspaceDir: string,
+      outputPath: string | undefined,
+      startedAt: number,
+      checks?: {
+        baselineFingerprint?: string;
+        expectedFingerprint?: string;
+        baselineOnly?: boolean;
+      },
+    ): Promise<{
+      path: string;
+      filename: string;
+      size: number;
+      modifiedAt: number;
+      fingerprint: string;
+      playbackUrl: string;
+    } | null>;
+    open(
+      appId: string,
+      workspaceDir: string,
+      path: string,
+      action: "play" | "reveal",
+    ): Promise<boolean>;
+  };
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the
    * relay could not bind — both mean "derive the address from the page origin".
