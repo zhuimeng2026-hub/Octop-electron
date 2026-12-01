@@ -105,10 +105,10 @@ describe("<ProfileOverview />", () => {
 
     render(<ProfileOverview agentId="ZYWZTD" />);
 
-    await waitFor(() => {
-      expect(screen.getAllByText(/用户画像/).length).toBeGreaterThan(0);
-    });
-    expect(screen.getByText(/Octop 还在了解你/)).toBeInTheDocument();
+    // 标题（用户画像）在 firstLoading 期间就渲染，等它等于「没等」——loadAll 的
+    // Promise.allSettled 还没落地就去查空态提示，慢一拍的机器上只会看到骨架屏。
+    // 所以直接等加载完成后的空态文案。
+    expect(await screen.findByText(/Octop 还在了解你/)).toBeInTheDocument();
   });
 
   it("caps a section at 6 rows and shows 查看全部 that calls onViewAll", async () => {

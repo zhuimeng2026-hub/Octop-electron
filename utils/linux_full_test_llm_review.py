@@ -582,8 +582,11 @@ def git_info() -> tuple[str, str]:
         except OSError:
             return ""
 
+    # 必须给完整 SHA：报告里的 commit 是发布预检的比对凭据
+    # （utils/release_preflight.py 要求 baseline 与 candidate 都是仓库全 SHA），
+    # 短 SHA 会让 run-full-test.sh 的「SHA 与本轮不符」判定与预检一起误报。
     return _run(["rev-parse", "--abbrev-ref", "HEAD"]) or "(unknown)", _run(
-        ["rev-parse", "--short", "HEAD"]
+        ["rev-parse", "HEAD"]
     ) or "(unknown)"
 
 

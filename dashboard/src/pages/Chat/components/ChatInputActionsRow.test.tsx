@@ -33,6 +33,20 @@ vi.mock("../../../api/modules/preferences", () => ({
   preferencesApi: preferenceMocks,
 }));
 
+// 星标切换成功后会调 antd 的 message.success。静态方法是**自己挂一个 React
+// root** 到 body 外，RTL 的 cleanup() 收不到它；用例结束、环境拆掉之后它的
+// 关闭定时器仍会推进一次 React 提交，于是 react-dom 访问已销毁的 window：
+// Vitest 报 `Unhandled Error: ReferenceError: window is not defined` 并给非零
+// 退出码（断言全过也判红）。这里换成纯 mock，测试只关心"是否调了"。
+vi.mock("@/utils/antdMessage", () => ({
+  message: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+  },
+}));
+
 const models: ResolvedModel[] = [
   {
     provider_id: 1,
