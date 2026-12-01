@@ -135,6 +135,7 @@
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
 | [upstream-sync.md](./upstream-sync.md) | 与上游 TencentCloud/Octop 同步的基线、冲突面与固定流程 |
 | [nightly-jobs.md](./nightly-jobs.md) | 三条夜间定时作业的设计原理（01:15 巡检 / 02:00 全量测试 / 02:30 镜像预热）：时间安排、入口分层、老路为什么退役 |
+| [nightly-full-test-review.md](./nightly-full-test-review.md) | develop 夜间全量测试评估、历史误报与改造验收口径 |
 | [upstream-scan.md](./upstream-scan.md) | 上游增量巡检 nightly（每天 01:15）：算上游还差什么、冲突面多大，只查不改 |
 | [memory-slim.md](./memory-slim.md) | 手动在线整理 `memory.sqlite` |
 | [superagent-remote.md](./superagent-remote.md) | superagent（dsh-superagent）远程 systemd 部署 |

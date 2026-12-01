@@ -56,9 +56,9 @@ def read_tsv(tsv: Path) -> list[dict]:
                 "name": parts[0],
                 "exit_code": int(parts[1]) if parts[1].lstrip("-").isdigit() else None,
                 "duration_s": float(parts[2] or 0),
-                "log_path": parts[3],
-                "summary": parts[4],
-                "skipped": parts[5] if len(parts) > 5 else "",
+                "log_path": parts[5] if len(parts) > 6 else parts[3],
+                "summary": parts[6] if len(parts) > 6 else parts[4],
+                "skipped": "",
             }
         )
     return rows

@@ -42,9 +42,7 @@ die() { log "启动失败：$*"; exit 2; }
 
 cd "$REPO" || die "cd $REPO 失败"
 
-if ! git fetch "$REMOTE" "${REF#*/}" --quiet; then
-    log "WARN：fetch $REMOTE $REF 失败，用本地已有的 ref 继续"
-fi
+git fetch "$REMOTE" "${REF#*/}" --quiet || die "fetch $REMOTE $REF 失败"
 SHA="$(git rev-parse --verify "$REF^{commit}" 2>/dev/null)" || die "解析不了 $REF"
 
 # 目录被删但注册还在时，worktree add 会直接失败 → 先 prune。
@@ -62,5 +60,6 @@ fi
 TARGET="$WT/$REL"
 [ -f "$TARGET" ] || die "作业脚本不存在：$TARGET"
 log "工作树=$WT @ ${SHA:0:8}  作业=$REL"
+export OCTOP_JOB_SHA="$SHA"
 
 exec "$TARGET" "$@"
