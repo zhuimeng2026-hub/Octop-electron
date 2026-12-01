@@ -229,8 +229,9 @@ fail-closed 把推送整个拦掉。于是：
   nvm 目录里，cron 的干净 PATH（`/usr/local/bin:/usr/bin:/bin`）取不到 → 每次 push 都会因找不到
   bun 而失败。已建软链 `/usr/local/bin/bun`。
 - **`.githooks/pre-push` 必须进 `.gitignore`**：它是机器特定的（写死了 `/root/.claude/...` 绝对路径），
-  不能入库。用一条 glob `.githooks/pre-push*` 覆盖 `pre-push` 与 `pre-push.local`；
-  写成两条时 `.local` 会被扫描器的 internal.hostname 规则当成内网主机名，每次推送多报一条 MEDIUM。
+  不能入库。用一条 glob `.githooks/pre-push*`，同时覆盖主钩子文件和 gstack 链式保留的那个
+  带 local 后缀的文件；写成两条时，那个 local 后缀会被扫描器的 internal.hostname 规则
+  当成内网主机名，每次推送多报一条 MEDIUM。
 
 ### 7.3 待人工判断：CNB 端 develop 有 3 个 GitHub 没有的提交（2026-12-01）
 
