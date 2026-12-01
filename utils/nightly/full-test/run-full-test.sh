@@ -2,7 +2,7 @@
 #
 # run-full-test.sh —— Octop 全量测试 + LLM 复核 nightly（crond 入口层）
 #
-# 调度：系统 crond，每天 02:00。
+# 调度：系统 crond，每天 00:30。
 #   为什么不用 Claude 自己的定时器：那些是会话内存态，Claude 退出即消失，
 #   系统 crond 独立于交互会话。
 #
@@ -506,5 +506,5 @@ log "结束 $(date '+%Y-%m-%d %H:%M:%S')"
 exit "$FINAL_RC"
 
 # 本脚本由启动器 utils/nightly/run-from-develop.sh 从 cnb/develop 的工作树里调起：
-#   0 2 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
+#   30 0 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
 #     utils/nightly/full-test/run-full-test.sh >> /opt/octop-nightly/logs/cron.log 2>&1

@@ -1,6 +1,7 @@
 # 夜间作业：设计原理
 
-> **状态**：在用。本文件是三条夜间定时作业的**设计权威**——为什么这么排、跑什么、
+> **状态**：活文档。**最新核实：2026-12-01**（全量测试由 02:00 前移到 00:30）。
+> 本文件是三条夜间定时作业的**设计权威**——为什么这么排、跑什么、
 > 产物在哪、坏了怎么看。各作业自己的细节手册另见 §7。
 >
 > 取代的是 2026-12-01 之前那条「上游移植批次」（`scripts/nightly_port_upstream.sh`
@@ -10,17 +11,19 @@
 
 | 时间 | 作业 | 脚本（仓库内） | 做什么 | 产物 |
 |---|---|---|---|---|
+| **00:30** | Octop-electron 三组件检查 | `utils/nightly/full-test/run-full-test.sh` | 在同一 `develop` 提交上检查 Python 后端、Dashboard 和 Electron 桌面壳，按需附加模型诊断 | `/opt/octop-nightly/reports/` |
 | **01:15** | 上游增量巡检 | `utils/nightly/upstream-scan/run-scan.sh` | 上游相对二开**还差什么、接进来撞什么**——只查不改 | `/opt/octop-scan-reports/<run_id>/` |
-| **02:00** | Octop-electron 三组件检查 | `utils/nightly/full-test/run-full-test.sh` | 在同一 `develop` 提交上检查 Python 后端、Dashboard 和 Electron 桌面壳，按需附加模型诊断 | `/opt/octop-nightly/reports/` |
 | **02:30** | PyPI 镜像预热 | `utils/nightly/pypi-mirror-sync/sync-daily.sh` | 把 lock 里锁定的构件 GET 一遍，落进本机镜像缓存并校验 sha256 | nginx `proxy_cache`（`/var/cache/nginx/pypi`） |
 
-三条**互不重叠**：01:15 面向**上游**（差多少），02:00 面向**二开自己**（绿不绿），
+三条**互不重叠**：00:30 面向**二开自己**（绿不绿），01:15 面向**上游**（差多少），
 02:30 面向**依赖缓存**（装得快不快）。
 
 时间安排的理由：
 
-- 01:15 在 02:00 之前，让「上游有缺口」这件事当天早上就能看到，而不是等测试跑完；
-- 02:00 放在凌晨，此时机器空闲，全量 pytest + 前端 + 桌面壳没有并发干扰；
+- 00:30 放在凌晨，此时机器空闲，全量 pytest + 前端 + 桌面壳没有并发干扰；
+- 00:30 抢在**日配额重置**之后的第一批，LLM 复核趁额度充裕时跑完（2026-12-01 从 02:00 前移）；
+- 00:30 早于 01:15，于是巡检报告引用的是**当天**的门禁结论，而不是前一天那份；
+- 01:15 在上午，让「上游有缺口」这件事当天早上就能看到，而不是等测试跑完；
 - 02:30 独立预热 PyPI 缓存，供后续依赖同步使用。
 
 ## 2. 为什么是系统 crond
@@ -33,8 +36,8 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 所以 crontab 里只有三行（安装方式见 §5）：
 
 ```
+30 0 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest utils/nightly/full-test/run-full-test.sh  >> /opt/octop-nightly/logs/cron.log 2>&1
 15 1 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    utils/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
-0  2 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest utils/nightly/full-test/run-full-test.sh  >> /opt/octop-nightly/logs/cron.log 2>&1
 30 2 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   utils/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
 ```
 
@@ -67,7 +70,7 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 于是：
 
 - crond 调的路径固定存在，不受主工作区分支影响；
-- 启动器获取 `cnb/develop` 并将完整 SHA 交给 02:00 测试入口。本轮脚本和测试代码使用同一提交；
+- 启动器获取 `cnb/develop` 并将完整 SHA 交给 00:30 测试入口。本轮脚本和测试代码使用同一提交；
 - 作业逻辑只有一份（在仓库里），改一处就够，没有影子副本。
 
 启动器的**源**也在仓库里（`utils/nightly/run-from-develop.sh`）；
@@ -116,17 +119,19 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 
   | 时间 | 作业 |
   |---|---|
+  | **00:30** | **全量测试（约 20 min，峰值 11 GB）** |
   | 01:00 | disk-analysis（短） |
   | 01:15 | 上游增量巡检（短） |
   | 01:30 | cnb 分支分析（短） |
-  | **02:00** | **全量测试（约 20 min，峰值 11 GB）** |
   | 02:30 | PyPI 镜像预热 |
   | 03:10 | git 凭据体检（短） |
   | 04:30 | fleet-disk-check（短） |
 
-  02:00 这条已经占掉单轮位置。双轮验证可以跟在它后面的 **02:20 起**
-  （单轮约 20 分钟，02:20–02:40 一轮、02:40–03:00 一轮），或另排 03:30。
-  排之前先确认与 02:30 的镜像预热不撞——那条约几分钟，影响有限。
+  00:30 这条已经占掉单轮位置。双轮验证可以跟在它后面的 **00:50 起**
+  （单轮约 20 分钟，00:50–01:10 一轮、01:10–01:30 一轮），或另排 03:30。
+  排之前先确认与 01:00 的 disk-analysis、01:15 的巡检不撞——前一条约几分钟，
+  影响有限；后一条与巡检共用 `/opt/octop-nightly/fulltest-worktree`，
+  重叠时巡检的 `--gate-summary` 会读到上一轮的汇总。
 
 **不要**在白天工作时段起双轮验证。真要白天跑，先算一下当前 `available`
 是否够两轮峰值（≥ 22 GB 才有余量）。
@@ -169,8 +174,8 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 #    见 §2 的三行原文
 
 # 3. 本机专用覆盖（不进仓库）：模型凭据等
-#    /opt/octop-nightly/fulltest.env   —— 02:00 那条读
-#    共享层 /opt/envctl/shared.d/minimax.conf —— 02:00 那条也会 source
+#    /opt/octop-nightly/fulltest.env   —— 00:30 那条读
+#    共享层 /opt/envctl/shared.d/minimax.conf —— 00:30 那条也会 source
 ```
 
 ### 5.2 改动作业脚本之后
@@ -182,7 +187,7 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 
 ### 5.3 手动跑一轮
 
-02:00 作业默认检查三组。`--backend-only` 只检查后端，`--js-only` 检查 Dashboard 和 Electron。
+00:30 作业默认检查三组。`--backend-only` 只检查后端，`--js-only` 检查 Dashboard 和 Electron。
 `--dry-run` 用于预检。原 `run-full-test-parallel.sh` 路径继续可用，转到同一个入口按三组顺序执行。
 单独从仓库运行测试入口时可以用 `PINNED_SHA` 指定已有提交。
 
@@ -208,7 +213,7 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 | 作业 | 日志 | 报告 |
 |---|---|---|
 | 01:15 | `/opt/octop-scan/logs/nightly.log` | `/opt/octop-scan-reports/<run_id>/upstream-scan.md`（另有 `.json`） |
-| 02:00 | `/opt/octop-nightly/logs/cron.log` 和按 `run_id` 命名的阶段日志 | `/opt/octop-nightly/reports/summary-<run_id>.md`，以及本轮生成的后端 Markdown/JSON 报告 |
+| 00:30 | `/opt/octop-nightly/logs/cron.log` 和按 `run_id` 命名的阶段日志 | `/opt/octop-nightly/reports/summary-<run_id>.md`，以及本轮生成的后端 Markdown/JSON 报告 |
 | 02:30 | `/opt/scripts/pypi-mirror-sync/logs/cron.log` | 月度归档 `logs/sync-YYYYMM.log` |
 
 全量报告只汇总本轮所选检查。按完整 SHA 和 `run_id` 查找日志与报告。
@@ -218,8 +223,8 @@ LLM 复核提供归因建议，模型凭据缺失或服务不可用时仍能执�
 
 | 码 | 含义 |
 |---|---|
-| `0` | 本轮正常完成。02:00 所选检查均通过，01:15 正常产出巡检报告 |
-| `1` | 02:00 有实际检查失败 |
+| `0` | 本轮正常完成。00:30 所选检查均通过，01:15 正常产出巡检报告 |
+| `1` | 00:30 有实际检查失败 |
 | `2` | 运行阻塞，例如环境、ref、工具链、依赖或所选检查结果缺失 |
 | `3` | 跳过（拿不到锁，说明上一轮还在跑） |
 
@@ -234,7 +239,7 @@ LLM 复核提供归因建议，模型凭据缺失或服务不可用时仍能执�
 - **锁文件的索引 URL**：镜像预热读的是 lock 里的绝对 URL，
   改 lock 的索引源会连带影响预热清单。
 - **前端构建不在本机做**：本机是后端环境，`npm run build` 会 OOM。
-  02:00 那条只做 `npx tsc -b` 与前端测试，不产出 `src/octop/dashboard/` 制品
+  00:30 那条只做 `npx tsc -b` 与前端测试，不产出 `src/octop/dashboard/` 制品
   （见 [deployment-boundary.md](./deployment-boundary.md)）。
 
 ## 7. 相关
@@ -242,7 +247,7 @@ LLM 复核提供归因建议，模型凭据缺失或服务不可用时仍能执�
 | 文档 | 讲什么 |
 |---|---|
 | [upstream-scan.md](./upstream-scan.md) | 01:15 巡检的判定口径（三道证据）、产物怎么读、与 `git cherry` 的坑 |
-| [nightly-full-test-review.md](./nightly-full-test-review.md) | 02:00 三组件测试为何分组、历史误报和验收口径 |
+| [nightly-full-test-review.md](./nightly-full-test-review.md) | 00:30 三组件测试为何分组、历史误报和验收口径 |
 | [backend-nightly-repair.md](./backend-nightly-repair.md) | 旧 Octop 仓库的 02:10 后端候选修复流程及接入记录 |
 | [upstream-sync.md](./upstream-sync.md) | **人**去接上游的固定流程（接的动作在这里定义） |
 | [archive/port-upstream-1.0.3b8.md](./archive/port-upstream-1.0.3b8.md) | 已退役的老批次手册（历史证据，不是实现依据） |

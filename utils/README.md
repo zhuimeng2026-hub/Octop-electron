@@ -6,7 +6,7 @@
 
 ## nightly/ —— 三条夜间定时作业
 
-01:15 上游增量巡检、02:00 后端、Dashboard 和 Electron 三组件检查、02:30 PyPI 镜像预热。
+00:30 后端、Dashboard 和 Electron 三组件检查、01:15 上游增量巡检、02:30 PyPI 镜像预热。
 脚本住在仓库里（**唯一出处**），crond 经启动器 `utils/nightly/run-from-develop.sh`
 从 `cnb/develop` 的工作树调起——被测版本永远是最新的 develop，且不受主工作区分支影响。
 设计原理与运维口径见 [docs/nightly-jobs.md](../docs/nightly-jobs.md)。

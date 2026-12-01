@@ -15,7 +15,7 @@
 #   不改二开线任何一个文件。试摘只发生在临时工作树里，量完清掉。
 #
 # 真正干活的是同目录下的 upstream_increment_scan.py（逻辑 + 判定口径），
-# 本脚本只做 crond 环境适配、取版本、前置守卫与产物归档——与 02:00 那条
+# 本脚本只做 crond 环境适配、取版本、前置守卫与产物归档——与 00:30 那条
 # 全量测试作业（utils/nightly/full-test/run-full-test.sh）是同一套分工。
 #
 # 这个脚本从**启动器工作树**里跑（utils/nightly/run-from-develop.sh）：
@@ -56,7 +56,7 @@ BASE_REMOTE="cnb"
 BASE_REF="cnb/develop"                           # 二开线
 UPSTREAM_REMOTE="upstream"
 UPSTREAM_REF="upstream/develop"                  # 上游线
-GATE_REPORT_DIR="/opt/octop-nightly/reports"      # 02:00 全量门禁的汇总（做上下文）
+GATE_REPORT_DIR="/opt/octop-nightly/reports"      # 00:30 全量门禁的汇总（做上下文）
 PYTHON="${OCTOP_SCAN_PYTHON:-/usr/bin/python3}"
 
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -83,7 +83,7 @@ fi
 # ── 取版本 ──────────────────────────────────────────────────────────────────
 cd "$REPO" || die "cd $REPO 失败"
 
-# 二开线：跟 02:00 那条作业同一口径（cnb/develop = 二开 tip）。
+# 二开线：跟 00:30 那条作业同一口径（cnb/develop = 二开 tip）。
 log "拉取 $BASE_REMOTE ${BASE_REF#*/} ……"
 if ! git fetch "$BASE_REMOTE" "${BASE_REF#*/}" --quiet; then
     log "WARN：fetch $BASE_REMOTE 失败，用本地已有的 ref 继续"
@@ -109,7 +109,7 @@ RUNNER="$SCRIPT_DIR/upstream_increment_scan.py"
 [ -x "$PYTHON" ] || die "找不到 python3：$PYTHON"
 log "巡检逻辑：$RUNNER"
 
-# 02:00 全量门禁的最近一份汇总，用来做上下文（读不到就算了，不影响巡检）
+# 00:30 全量门禁的最近一份汇总，用来做上下文（读不到就算了，不影响巡检）
 GATE_SUMMARY="$(ls -1t "$GATE_REPORT_DIR"/summary-*.md 2>/dev/null | head -1)"
 [ -n "$GATE_SUMMARY" ] || GATE_SUMMARY=""
 

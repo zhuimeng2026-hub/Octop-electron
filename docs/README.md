@@ -135,7 +135,7 @@
 | [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
 | [upstream-sync.md](./upstream-sync.md) | 与上游 TencentCloud/Octop 同步的基线、冲突面与固定流程 |
-| [nightly-jobs.md](./nightly-jobs.md) | 三条夜间定时作业的设计原理（01:15 巡检 / 02:00 全量测试 / 02:30 镜像预热）：时间安排、入口分层、老路为什么退役 |
+| [nightly-jobs.md](./nightly-jobs.md) | 三条夜间定时作业的设计原理（00:30 全量测试 / 01:15 巡检 / 02:30 镜像预热）：时间安排、入口分层、老路为什么退役 |
 | [develop-quality-review-2026-12-01.md](./develop-quality-review-2026-12-01.md) | develop 代码质量抽查、聚焦验证与分阶段续做入口 |
 | [nightly-full-test-review.md](./nightly-full-test-review.md) | develop 夜间全量测试评估、历史误报与改造验收口径 |
 | [release-readiness.md](./release-readiness.md) | PRD §6 配套发布流程、候选 SHA 和全量证据检查 |

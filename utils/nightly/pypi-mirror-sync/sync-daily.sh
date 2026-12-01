@@ -19,7 +19,7 @@ LOG_DIR="$BASE_DIR/logs"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # sync_pypi.py 在本脚本旁边
 PY=/usr/bin/python3
 MIRROR_INDEX=http://127.0.0.1:4874/simple/
-# 锁文件：本机真正会 uv sync 的两份——二开仓库本体 + 02:00 全量测试作业的工作树
+# 锁文件：本机真正会 uv sync 的两份——二开仓库本体 + 00:30 全量测试作业的工作树
 # （路径去重后几乎不增加开销）。
 # ⚠ 2026-12-01 起不再指向 /opt/octop-port/*：那个「夜间移植批次」已退役，
 #   它的工作树连同在测/基线两份 lock 一起被删掉了。
