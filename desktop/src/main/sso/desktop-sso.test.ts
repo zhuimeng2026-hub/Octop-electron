@@ -9,6 +9,7 @@ import {
   resolveSsoRequestingPage,
   shouldGrantSsoPermission,
   standardBrowserUserAgent,
+  weChatProbeVersion,
   wechatEmbedArgs,
   SsoError,
 } from "./sso-url";
@@ -87,6 +88,26 @@ describe("WeChat Quick Login local-network access (Electron 45 / Chromium 142+)"
     );
   });
 
+  it("grants the split LNA names emitted by Electron 45 / Chromium 156", () => {
+    // Chromium split local-network-access into these two; the legacy code
+    // only matched the old name, so the Quick Login probe was denied.
+    for (const permission of ["local-network", "loopback-network"]) {
+      assert.equal(
+        shouldGrantSsoPermission(
+          permission,
+          "https://open.weixin.qq.com/connect/qrconnect?appid=wx123",
+        ),
+        true,
+        `${permission} must be granted to the WeChat iframe`,
+      );
+      assert.equal(
+        shouldGrantSsoPermission(permission, "https://ocbot.aixifs.com/videogen"),
+        false,
+        `${permission} must still deny unrelated origins`,
+      );
+    }
+  });
+
   it("denies local-network-access to every other origin", () => {
     assert.equal(
       shouldGrantSsoPermission("local-network-access", "https://ocbot.aixifs.com/videogen"),
@@ -124,11 +145,25 @@ describe("WeChat Quick Login local-network access (Electron 45 / Chromium 142+)"
 });
 
 describe("WeChat Quick Login (wxLogin.js embed)", () => {
-  it("recognizes only the local WeChat client probe endpoint", () => {
-    assert.equal(isWeChatLocalProbe("https://localhost.weixin.qq.com:13014/api/check-login"), true);
+  it("recognizes the probe endpoint for every WeChat version, not one pinned port", () => {
+    // WeChat 3.x probes 13014; 4.x uses 14013/14016/... Detection must be
+    // hostname-based so neither version is dropped.
+    for (const probe of [
+      "https://localhost.weixin.qq.com:13014/api/check-login",
+      "https://localhost.weixin.qq.com:14013/api/check-login",
+      "https://localhost.weixin.qq.com:14016/api/check-login",
+    ]) {
+      assert.equal(isWeChatLocalProbe(probe), true, `${probe} must be recognized`);
+    }
     assert.equal(isWeChatLocalProbe("http://localhost.weixin.qq.com:13014/"), false);
     assert.equal(isWeChatLocalProbe("https://127.0.0.1:13014/"), false);
     assert.equal(isWeChatLocalProbe("https://open.weixin.qq.com/connect/qrconnect"), false);
+  });
+
+  it("labels the probe port by WeChat version for diagnostics only", () => {
+    assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:13014/api/check-login"), "3.x");
+    assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:14013/api/check-login"), "4.x");
+    assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:15000/api/check-login"), "unknown");
   });
 
   it("strips Electron and app markers but keeps the Chrome version", () => {

@@ -39,9 +39,22 @@ export function isWeChatSsoOrigin(value: string): boolean {
   }
 }
 
+/**
+ * Chromium split the original `local-network-access` permission into
+ * `local-network` and `loopback-network`. Electron 45 ships Chromium 156 and
+ * emits the new names; granting only the legacy name silently denies the
+ * Quick Login probe (no permission-request callback, just a failed fetch).
+ * Keep all three: older Electron still emits `local-network-access`.
+ */
+const LNA_PERMISSIONS = new Set(["local-network-access", "local-network", "loopback-network"]);
+
+export function isLnaPermission(permission: string): boolean {
+  return LNA_PERMISSIONS.has(permission);
+}
+
 /** Minimal permission policy for the isolated SSO authorization session. */
 export function shouldGrantSsoPermission(permission: string, requestingUrl: string): boolean {
-  return permission === "local-network-access" && isWeChatSsoOrigin(requestingUrl);
+  return isLnaPermission(permission) && isWeChatSsoOrigin(requestingUrl);
 }
 
 /**
@@ -60,9 +73,11 @@ export function resolveSsoRequestingPage(
 
 /**
  * Quick Login probes the signed-in desktop WeChat client over HTTPS on
- * ``localhost.weixin.qq.com:13014`` (``/api/check-login``). Chromium treats
- * that as a local-network request, so both the permission grant and the
- * certificate of this one host matter. Nothing else gets a certificate bypass.
+ * ``localhost.weixin.qq.com:<port>/api/check-login``. The probing itself is
+ * done by WeChat's own wxLogin.js, which walks a port list; we only observe
+ * it for logging. The port changed across WeChat releases (3.x used 13014,
+ * 4.x uses 14013/14016/...), so detection is HOSTNAME-based, not port-based —
+ * pinning a port would silently drop other WeChat versions.
  */
 export function isWeChatLocalProbe(url: string): boolean {
   try {
@@ -70,6 +85,22 @@ export function isWeChatLocalProbe(url: string): boolean {
     return parsed.protocol === "https:" && parsed.hostname === "localhost.weixin.qq.com";
   } catch {
     return false;
+  }
+}
+
+/**
+ * Label the probe port for diagnostics only. Never gates behavior: the probe
+ * is issued by wxLogin.js and we must not assume one WeChat version.
+ * Known: 13014 (WeChat 3.x), 14013/14016/... (WeChat 4.x).
+ */
+export function weChatProbeVersion(url: string): "3.x" | "4.x" | "unknown" {
+  try {
+    const port = new URL(url).port;
+    if (port === "13014") return "3.x";
+    if (/^14\d{3}$/.test(port)) return "4.x";
+    return "unknown";
+  } catch {
+    return "unknown";
   }
 }
 

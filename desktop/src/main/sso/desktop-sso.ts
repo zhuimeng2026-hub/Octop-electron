@@ -5,6 +5,8 @@ import {
   DESKTOP_SSO_KIND,
   isCodeCompleteUrl,
   isWeChatLocalProbe,
+  isLnaPermission,
+  weChatProbeVersion,
   resolveSsoRequestingPage,
   shouldGrantSsoPermission,
   standardBrowserUserAgent,
@@ -61,7 +63,11 @@ function ssoSession(): ReturnType<typeof session.fromPartition> {
   const ses = session.fromPartition(SSO_SESSION_PARTITION);
   ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
     const granted = shouldGrantSsoPermission(String(permission), requestingOrigin);
-    if (String(permission).includes("local-network")) {
+    if (isLnaPermission(String(permission))) {
+      desktopLog().info(`[sso] permission check ${permission} origin=${requestingOrigin} granted=${granted}`);
+    } else {
+      // Log denials of everything LNA-ish too: a request that never reaches
+      // the LNA branch (e.g. a renamed permission) would otherwise be silent.
       desktopLog().info(`[sso] permission check ${permission} origin=${requestingOrigin} granted=${granted}`);
     }
     return granted;
@@ -84,11 +90,13 @@ function ssoSession(): ReturnType<typeof session.fromPartition> {
   // can be diagnosed from desktop.log instead of guessed at.
   ses.webRequest.onCompleted((details) => {
     if (!isWeChatLocalProbe(details.url)) return;
-    desktopLog().info(`[sso] wechat local probe ${details.statusCode} ${details.method} ${new URL(details.url).pathname}`);
+    const url = new URL(details.url);
+    desktopLog().info(`[sso] wechat local probe OK wx=${weChatProbeVersion(details.url)} ${details.statusCode} ${details.method} ${url.port} ${url.pathname}`);
   });
   ses.webRequest.onErrorOccurred((details) => {
     if (!isWeChatLocalProbe(details.url)) return;
-    desktopLog().warn(`[sso] wechat local probe FAILED ${details.error} ${new URL(details.url).pathname}`);
+    const url = new URL(details.url);
+    desktopLog().warn(`[sso] wechat local probe FAILED wx=${weChatProbeVersion(details.url)} ${details.error} ${url.port} ${url.pathname}`);
   });
   return ses;
 }
@@ -262,6 +270,11 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
             // qrconnect navigation always falls back to a QR code in Electron.
             // Keep the widget on the backend origin so Referer matches the
             // domain registered with the Open Platform.
+            //
+            // The diagnostic probe runs from the same origin as the widget and
+            // reports which local WeChat ports answer. That separates "the
+            // LNA permission was denied" from "the WeChat client is not
+            // listening" without guessing from the outside.
             const embedScript = `
               (function () {
                 var box = document.createElement("div");
@@ -282,6 +295,31 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
                         state: ${JSON.stringify(embed.state)},
                         fast_login: 1
                       });
+                      // WeChat's wxLogin.js emits the Quick Login iframe with only
+                      // allow="local-network-access". Chromium 156 split that legacy
+                      // token into "local-network" + "loopback-network" and no longer
+                      // treats the legacy alias as a delegation for the LOOPBACK space
+                      // the check-login probe actually targets. Without the loopback
+                      // delegation the Permissions-Policy layer rejects the probe
+                      // BEFORE it ever reaches setPermissionCheckHandler — so the
+                      // LNA grant never runs and the widget falls back to a QR code.
+                      // Rewrite the iframe's allow attribute to cover all three names.
+                      // wxLogin.js emits only allow="local-network-access"; the
+                      // check-login probe targets the loopback space, which needs
+                      // the explicit loopback-network delegation in Chromium 156+.
+                      var ifr = document.querySelector("#octop-wx-login iframe");
+                      if (ifr) {
+                        ifr.setAttribute("allow", "local-network-access; local-network; loopback-network");
+                      } else {
+                        var mo = new MutationObserver(function () {
+                          var f = document.querySelector("#octop-wx-login iframe");
+                          if (f) {
+                            f.setAttribute("allow", "local-network-access; local-network; loopback-network");
+                            mo.disconnect();
+                          }
+                        });
+                        mo.observe(box, { childList: true });
+                      }
                       resolve("ok");
                     } catch (e) { resolve("error:" + String(e)); }
                   };
@@ -289,6 +327,28 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
                   setTimeout(function () { resolve("timeout"); }, 8000);
                   document.head.appendChild(s);
                 });
+              })()
+            `;
+            // Diagnostic only: probe the local WeChat client from the page and
+            // report per-port outcomes. Never affects the login flow.
+            const probeScript = `
+              (function () {
+                var ports = [13013, 13014, 14013, 14014, 14015, 14016, 14017, 14019, 14020, 14021, 14022, 14023];
+                var results = [];
+                var done = 0;
+                return Promise.all(ports.map(function (port) {
+                  var ctrl = new AbortController();
+                  var timer = setTimeout(function () { ctrl.abort(); }, 1500);
+                  return fetch("https://localhost.weixin.qq.com:" + port + "/api/check-login", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ apiname: "qrconnectchecklogin", jsdata: { appid: ${JSON.stringify(embed.appid)} } }),
+                    signal: ctrl.signal
+                  })
+                    .then(function (r) { return "port=" + port + " status=" + r.status; })
+                    .catch(function (e) { return "port=" + port + " error=" + String(e && e.message || e); })
+                    .finally(function () { clearTimeout(timer); done++; });
+                })).then(function (list) { return list.join(" | "); });
               })()
             `;
             void win.webContents.executeJavaScript(embedScript, true).then(
@@ -304,6 +364,53 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
               (err: unknown) => {
                 desktopLog().warn(`[sso] wxLogin.js injection failed: ${String(err)} → direct fallback`);
                 void win.loadURL(authorizationUrl).catch(failStart);
+              },
+            );
+            // Diagnostic: probe the local WeChat client and report every
+            // port's outcome. Runs next to the widget, so a "permission
+            // denied" here means the LNA grant failed, while a connection
+            // error means the client is not serving that port.
+            void win.webContents.executeJavaScript(probeScript, true).then(
+              (probe: unknown) => {
+                if (settled || win.isDestroyed()) return;
+                desktopLog().info(`[sso] wechat port probe ${String(probe).slice(0, 900)}`);
+              },
+              (err: unknown) => {
+                desktopLog().warn(`[sso] wechat port probe failed: ${String(err).slice(0, 200)}`);
+              },
+            );
+            // Diagnostic: report the iframe's actual state a moment after the
+            // widget is created — its src, allow attribute, and whether it
+            // rendered the QR/Quick Login UI or fell back to a "not found"
+            // page. This pins down whether the LNA delegation change broke the
+            // frame itself (vs. only the check-login probe).
+            const frameProbeScript = `
+              new Promise(function (resolve) {
+                setTimeout(function () {
+                  try {
+                    var box = document.getElementById("octop-wx-login");
+                    var ifr = box ? box.querySelector("iframe") : null;
+                    if (!ifr) { resolve("iframe=missing box=" + (box ? "present" : "missing")); return; }
+                    var allow = ifr.getAttribute("allow") || "";
+                    var src = ifr.getAttribute("src") || "";
+                    var vis = ifr.offsetWidth + "x" + ifr.offsetHeight;
+                    var bodyText = "";
+                    try {
+                      // Cross-origin iframe content is opaque; catch and report.
+                      bodyText = ifr.contentDocument ? ifr.contentDocument.body ? (ifr.contentDocument.body.innerText || "").slice(0, 80) : "" : "";
+                    } catch (e) { bodyText = "<cross-origin>"; }
+                    resolve("iframe src=" + src.slice(0, 200) + " allow=" + allow + " size=" + vis + " body=" + bodyText);
+                  } catch (e) { resolve("frame-probe-error " + String(e)); }
+                }, 2500);
+              })
+            `;
+            void win.webContents.executeJavaScript(frameProbeScript, true).then(
+              (frameInfo: unknown) => {
+                if (settled || win.isDestroyed()) return;
+                desktopLog().info(`[sso] wx iframe state ${String(frameInfo).slice(0, 500)}`);
+              },
+              (err: unknown) => {
+                desktopLog().warn(`[sso] wx iframe state failed: ${String(err).slice(0, 200)}`);
               },
             );
           },
