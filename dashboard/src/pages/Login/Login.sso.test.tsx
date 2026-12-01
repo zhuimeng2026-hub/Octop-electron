@@ -210,4 +210,43 @@ describe("Login page SSO entry (S2)", () => {
 
     delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
   });
+  it("shows a pending status without presenting an empty-provider state", async () => {
+    let resolveStatus!: (value: { setup_required: boolean }) => void;
+    authApi.getAuthStatus.mockReturnValue(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("login.authStatusLoading");
+    expect(screen.queryByText("login.noProviderEnabled")).toBeNull();
+    resolveStatus({ setup_required: false });
+
+    expect(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a retry action after a status request fails and recovers on retry", async () => {
+    authApi.getAuthStatus
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ setup_required: false });
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "login.authStatusFailed",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
+
+    expect(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    ).toBeInTheDocument();
+    expect(authApi.getAuthStatus).toHaveBeenCalledTimes(2);
+  });
+
 });

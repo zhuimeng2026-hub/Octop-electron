@@ -465,6 +465,7 @@
     "componentBrowser": "Chromium browser used for rendering",
     "componentWorker": "Local video production worker",
     "openWizard": "Go to video production",
+    "returnToProduction": "Back to video production",
     "returnAndGenerate": "Return and render video",
     "stages": {
       "components": "Checking components",
@@ -7258,6 +7259,8 @@
     "managedNeedsExpert": "\"{{name}}\" is a managed expert. Choose another expert for this page."
   },
   "login": {
+    "authStatusLoading": "Checking available sign-in methods…",
+    "authStatusFailed": "Could not reach the sign-in service. Check your connection and try again.",
     "title": "Sign in",
     "subtitle": "An intelligent partner that understands you, helps you, and grows with you",
     "username": "Username or email",

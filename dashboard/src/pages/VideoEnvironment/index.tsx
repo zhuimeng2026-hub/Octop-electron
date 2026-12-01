@@ -262,8 +262,10 @@ export default function VideoEnvironmentPage({
             }
           >
             {t(
-              onReady || onReturn
+              onReady
                 ? "videoEnvironment.returnAndGenerate"
+                : onReturn
+                ? "videoEnvironment.returnToProduction"
                 : "videoEnvironment.openWizard",
             )}
           </Button>
@@ -382,7 +384,7 @@ export default function VideoEnvironmentPage({
               {t(
                 onReturn
                   ? "localVideoWizard.back"
-                  : "videoEnvironment.backToLibrary",
+                  : "videoEnvironment.returnToProduction",
               )}
             </Button>
           )}
