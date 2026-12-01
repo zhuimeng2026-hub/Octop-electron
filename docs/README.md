@@ -92,6 +92,7 @@
 | [product-library-import-architecture.md](./product-library-import-architecture.md) | 素材导入与 AI 识别架构：**推理职责边界的唯一权威**（服务端调远程多模态模型，客户端不跑模型）；素材字节落点见 [PRD.md §3.7](./PRD.md) |
 | [product-image-batch-import.md](./product-image-batch-import.md) | 目录图片批量识别与归档（M1 已实现、M3 桌面端目录对话框已实现，M2 任务持久化未实现）+ 大图体积处理（§11 已实现） |
 | [product-video-multi-category-materials.md](./product-video-multi-category-materials.md) | 跨产品分类选素材：使用说明（第一部分，面向创作者）+ 工程侧需求与验收（第二部分，**该主题需求与验收的唯一权威**） |
+| [rea-video-step-cache.md](./rea-video-step-cache.md) | rea-video 拆解分步缓存需求（stems / ASR / OCR 各自落盘、按指纹跳过；含 `.cache/` 布局、失效矩阵、`state.json` 进度改造与验收用例） |
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
