@@ -25,6 +25,8 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -DirOnly
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NoForceStopRunning
+        # ↑ 默认会在打包前强制结束当前产物目录里正在运行的 Octop.exe；此开关关闭该行为
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +34,8 @@ param(
     [switch]$SkipDashboardSync,
     [switch]$DirOnly,
     [switch]$Mirror,
-    [switch]$Check
+    [switch]$Check,
+    [switch]$NoForceStopRunning
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +52,58 @@ function Good([string]$m) {
 function Fail([string]$m) {
     Write-Host "[build] ERROR: $m" -ForegroundColor Red
     exit 1
+}
+
+# Electron-builder empties release\win-unpacked before packaging. On a
+# developer machine that directory is often still running, and Windows keeps
+# Octop.exe locked, so the build dies in safe-delete. Kill only processes whose
+# executable is THIS build's output — never every Octop.exe on the machine.
+function Stop-RunningBuildOutput([string]$ExePath) {
+    $target = [IO.Path]::GetFullPath($ExePath)
+    $filter = @(Get-CimInstance Win32_Process -Filter "Name = 'Octop.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            if (-not $_.ExecutablePath) { return $false }
+            try { ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $target) }
+            catch { $false }
+        })
+    if ($filter.Count -eq 0) { return }
+
+    Info "强制结束当前产物进程（$($filter.Count) 个）：$target"
+    foreach ($proc in $filter) {
+        try {
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop
+        }
+        catch {
+            Write-Host ("[build] 结束 PID {0} 失败：{1}" -f $proc.ProcessId, $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        $alive = @(Get-CimInstance Win32_Process -Filter "Name = 'Octop.exe'" -ErrorAction SilentlyContinue |
+            Where-Object {
+                if (-not $_.ExecutablePath) { return $false }
+                try { ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $target) }
+                catch { $false }
+            })
+        # A child process can appear after the first sweep; keep sweeping.
+        foreach ($proc in $alive) {
+            try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue } catch { }
+        }
+        $released = $false
+        try {
+            $stream = [IO.File]::Open($target, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            $stream.Dispose()
+            $released = $true
+        }
+        catch { }
+        if ($alive.Count -eq 0 -and $released) {
+            Good "当前产物进程已清理，文件锁已释放"
+            return
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Fail "当前产物进程仍在运行或文件仍被占用：$target（可用 -NoForceStopRunning 手动处理）"
 }
 
 # Run a native command and stream its output verbatim.
@@ -77,6 +132,7 @@ $dashboardSrc  = Join-Path $repo "src\octop\dashboard"
 # src\octop\dashboard 是唯一的 Dashboard 来源（由 make build-frontend 构建）。
 $stage         = Join-Path $shellDir "resources\portable"
 $releaseDir    = Join-Path $shellDir "release"
+$outExe        = Join-Path $releaseDir "win-unpacked\Octop.exe"
 $ebCli         = Join-Path $shellDir "node_modules\electron-builder\cli.js"
 $shellOut      = Join-Path $shellDir "out\main\index.js"
 $electronExe   = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
@@ -264,6 +320,15 @@ Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
 $savedLowerProxy = @{ http = $env:http_proxy; https = $env:https_proxy }
 Remove-Item Env:http_proxy -ErrorAction SilentlyContinue
 Remove-Item Env:https_proxy -ErrorAction SilentlyContinue
+
+# Only developer builds reach here (-Check already exited). Release packaging
+# must not be blocked by a stale Octop.exe from the same output directory.
+if ($NoForceStopRunning) {
+    Info "跳过强制清理当前产物进程（-NoForceStopRunning）"
+}
+else {
+    Stop-RunningBuildOutput -ExePath $outExe
+}
 
 Push-Location $shellDir
 try {

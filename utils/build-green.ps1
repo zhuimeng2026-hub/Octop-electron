@@ -37,6 +37,7 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoRun       # 打完不启动
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoMirror    # 不走镜像
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full        # 加打可分发的绿色包 zip
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoForceStopRunning  # 不强制结束正在运行的当前产物
       （-Run / -Mirror 仍兼容，等价于不写这两个开关）
 
     前置：setup-local-deps.ps1 已装齐工具链；Dashboard 与 Electron 壳已构建过
@@ -53,7 +54,8 @@ param(
     [switch]$Mirror,      # 兼容旧写法：默认已启用，显式写等价
     [string]$NodePath,    # 显式指定 node.exe（探测失败时用）
     [switch]$Check,       # 只做前置检查，不构建
-    [switch]$Verify       # 跳过构建，只对现有产物跑六项验收（只读，不启动）
+    [switch]$Verify,      # 跳过构建，只对现有产物跑六项验收（只读，不启动）
+    [switch]$NoForceStopRunning  # 关闭 build-exe.ps1 打包前的运行进程强制清理
 )
 
 # 默认开启 Run + Mirror；-NoRun / -NoMirror 用于显式关闭。
@@ -115,6 +117,7 @@ if ($Verify) {
     if (-not $Full) { $buildArgs += "-DirOnly" }   # 默认只出免安装目录版
     if ($doMirror)  { $buildArgs += "-Mirror" }
     if ($NodePath)  { $buildArgs += @("-NodePath", $NodePath) }
+    if ($NoForceStopRunning) { $buildArgs += "-NoForceStopRunning" }
     Info "调用 build-exe.ps1（这可能几分钟）..."
     & powershell @buildArgs
     if ($LASTEXITCODE -ne 0) { Fail "build-exe.ps1 失败（exit $LASTEXITCODE）" }
