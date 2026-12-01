@@ -34,6 +34,8 @@
 只有改了 `run-from-develop.sh` 才要重装启动器：
 
 ```bash
-install -m 755 /opt/Octop-electron/utils/nightly/run-from-develop.sh \
-              /opt/octop-nightly/run-from-develop.sh
+# 从 cnb/develop 取源（主工作区当前分支未必含 utils/nightly/）
+git -C /opt/Octop-electron show cnb/develop:utils/nightly/run-from-develop.sh \
+    > /opt/octop-nightly/run-from-develop.sh
+chmod 755 /opt/octop-nightly/run-from-develop.sh
 ```
