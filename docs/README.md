@@ -105,6 +105,8 @@
 
 | 文档 | 说明 |
 |---|---|
+| [desktop-go-removal-checklist.md](./desktop-go-removal-checklist.md) | 桌面壳 Go（Wails）残留收口清单与进度表（**本次收口的续做入口**） |
+| [electron-only-desktop.md](./electron-only-desktop.md) | Electron-only 桌面端收口实施方案（Go/Wails 清理批次与验收口径） |
 | [desktop-windows-build.md](./desktop-windows-build.md) | Windows 构建流程与本机坑（活文档） |
 | [desktop-bootstrap-installer.md](./desktop-bootstrap-installer.md) | Windows 瘦安装器与分层下载（**方案与路线图权威文档**） |
 | [desktop-runtime-layered-download-task.md](./desktop-runtime-layered-download-task.md) | 分层下载任务书（PR-0/PR-1 已实施） |
