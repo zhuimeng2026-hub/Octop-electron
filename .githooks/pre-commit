@@ -64,6 +64,15 @@ make lint
 make typecheck
 make test-smoke
 
+# The gate above runs `uv run`, which rewrites uv.lock's registry URLs to
+# whatever index this host is configured to use (see scripts/sync-deps.sh).
+# That leaves the worktree dirty and — worse — would stage the host's private
+# index URL into the commit. Restore it here, before the re-stage below.
+#
+# Not `|| true`: if the restore fails, the next `git add` would stage the
+# polluted lock. A failed restore must stop the commit.
+make restore-lock
+
 # If format rewrote files that were already staged, refresh the index so the
 # commit includes the formatted content (worktree vs index drift).
 if ((${#STAGED_FILES[@]} > 0)); then

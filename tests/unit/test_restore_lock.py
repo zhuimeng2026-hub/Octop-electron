@@ -1,0 +1,201 @@
+"""uv.lock 的索引 URL 还原：scripts/restore_lock.py。
+
+背景：uv 会把 lock 里的 registry / 文件 URL 改写成当前索引源（本机是内网
+镜像），任何一次 `uv run` 都会触发。仓库里只应保留一份规范形态的 lock，
+所以 pre-commit 在门禁之后调 `scripts/restore_lock.py` 把它还原回去。
+
+这个测试用真实的临时 git 仓库跑脚本的三个分支：
+工作树污染、暂存区污染、依赖确有变化（不许动）。
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = REPO_ROOT / "scripts" / "restore_lock.py"
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
+
+# 规范形态（公网 PyPI）与被污染形态（内网镜像）只差索引主机。
+CANON_LOCK = """version = 1
+revision = 3
+requires-python = ">=3.12"
+
+[[package]]
+name = "acme"
+version = "5.6.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e5/5e/acme-5.6.0.tar.gz", hash = "sha256:aaa" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e5/5e/acme-5.6.0-py3-none-any.whl", hash = "sha256:bbb" },
+]
+"""
+
+MIRROR_LOCK = CANON_LOCK.replace(
+    "https://pypi.org/simple", "http://192.168.20.173:4874/simple"
+).replace("https://files.pythonhosted.org", "http://192.168.20.173:4874")
+
+# 依赖确有变化：多一个包，索引源也跟着换。
+CHANGED_LOCK = MIRROR_LOCK.replace(
+    'name = "acme"\nversion = "5.6.0"',
+    'name = "acme"\nversion = "5.7.0"',
+).replace(
+    "acme-5.6.0",
+    "acme-5.7.0",
+)
+
+
+def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=str(cwd),
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def _make_repo(tmp_path: Path, staged: str, worktree: str) -> Path:
+    """搭一个仓库：HEAD 里是规范形态，暂存区/工作树按参数写入。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    (repo / "uv.lock").write_text(CANON_LOCK, encoding="utf-8")
+    (repo / "README.md").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", "uv.lock", "README.md")
+    _git(repo, "commit", "-qm", "init")
+
+    (repo / "uv.lock").write_text(staged, encoding="utf-8")
+    _git(repo, "add", "uv.lock")
+    (repo / "uv.lock").write_text(worktree, encoding="utf-8")
+    return repo
+
+
+def _run(repo: Path) -> subprocess.CompletedProcess[str]:
+    """跑脚本。脚本按 git 询问仓库根，所以只要 cwd 对了就行。
+
+    不把脚本拷进临时仓库——那样会在 `git status` 里留下未跟踪的 scripts/，
+    干扰「工作树是否干净」的断言。
+    """
+    return subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+    )
+
+
+@needs_git
+def test_worktree_pollution_is_restored_to_index(tmp_path: Path) -> None:
+    """工作树被 uv run 改写成镜像 URL → 还原成暂存区形态。"""
+    repo = _make_repo(tmp_path, staged=CANON_LOCK, worktree=MIRROR_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert "已还原成暂存形态" in proc.stdout
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
+    # 暂存区没被动过。
+    assert _git(repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+    assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+@needs_git
+def test_staged_pollution_is_restored_to_head(tmp_path: Path) -> None:
+    """暂存区里只有索引 URL 差异（多半是 `git add -A` 带进来的）→ 还原成 HEAD。"""
+    repo = _make_repo(tmp_path, staged=MIRROR_LOCK, worktree=MIRROR_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert "已从暂存区还原成 HEAD 形态" in proc.stdout
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
+    assert _git(repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+    assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+@needs_git
+def test_real_dependency_change_is_kept_and_blocks_commit(tmp_path: Path) -> None:
+    """依赖确有变化 → 内容一个字都不动，但索引源不对时拦下这次提交。
+
+    暂存的 lock 会被提交进仓库，索引源写进去别的环境就解析不了，私网地址
+    也会跟着公开——所以这里必须失败，不能只警告。
+    """
+    repo = _make_repo(tmp_path, staged=CHANGED_LOCK, worktree=CHANGED_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 1, proc.stdout
+    assert "依赖确有变化" in proc.stdout
+    assert "192.168.20.173:4874" in proc.stdout
+    assert "pypi.org/simple uv lock" in proc.stdout
+    # 内容原样保留。
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == CHANGED_LOCK
+    assert _git(repo, "diff", "--cached", "--name-only").stdout.strip() == "uv.lock"
+
+
+@needs_git
+def test_real_dependency_change_with_canonical_index_passes(tmp_path: Path) -> None:
+    """依赖确有变化、但索引源已是公网形态 → 放行。"""
+    changed_canon = CHANGED_LOCK.replace(
+        "http://192.168.20.173:4874/simple", "https://pypi.org/simple"
+    ).replace("http://192.168.20.173:4874", "https://files.pythonhosted.org")
+    repo = _make_repo(tmp_path, staged=changed_canon, worktree=changed_canon)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stdout
+    assert "依赖确有变化" in proc.stdout
+    assert "不是仓库的规范形态" not in proc.stdout
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == changed_canon
+
+
+@needs_git
+def test_real_change_kept_while_worktree_pollution_is_cleared(tmp_path: Path) -> None:
+    """暂存区是真实的依赖变更（公网形态），工作树被门禁改写成私网形态。
+
+    两条分支要一起生效：污染的工作树被还原成暂存形态，而暂存区里的真实
+    依赖变更一个字都不能动。
+    """
+    changed_canon = CHANGED_LOCK.replace(
+        "http://192.168.20.173:4874/simple", "https://pypi.org/simple"
+    ).replace("http://192.168.20.173:4874", "https://files.pythonhosted.org")
+    repo = _make_repo(tmp_path, staged=changed_canon, worktree=CHANGED_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stdout
+    assert "已还原成暂存形态" in proc.stdout
+    # 工作树回到暂存形态（公网 URL + 新依赖），暂存区原样未动。
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == changed_canon
+    assert _git(repo, "show", ":uv.lock").stdout == changed_canon
+    assert "tomli" not in proc.stdout  # 不是「未暂存的实质改动」那一类
+
+
+@needs_git
+def test_clean_repo_is_left_alone(tmp_path: Path) -> None:
+    """本来就干净 → 什么都不做，也不该报「依赖确有变化」。"""
+    repo = _make_repo(tmp_path, staged=CANON_LOCK, worktree=CANON_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert "依赖确有变化" not in proc.stdout
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
+    assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+@needs_git
+def test_unstaged_real_change_is_not_discarded(tmp_path: Path) -> None:
+    """工作树里有未暂存的实质改动 → 不许把它连同污染一起清掉。
+
+    未暂存的内容不进这次提交，所以不拦——只提醒。
+    """
+    repo = _make_repo(tmp_path, staged=CANON_LOCK, worktree=CHANGED_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stdout
+    assert "未暂存的实质改动" in proc.stdout
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == CHANGED_LOCK
