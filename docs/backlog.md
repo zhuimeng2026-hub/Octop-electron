@@ -478,6 +478,7 @@ uv run pytest tests/unit -k bridge -q                                # 契约相
 **状态**：待实施（登记日期：2026-12-02）
 **优先级**：P2 常规 —— 不进 P1 是因为 §2 要求 P1 必须能由夜间无人值守批次独立完成，而本条只能在 Windows runner 上验证；夜间批次跑在 Linux 上，看不见这条红点。
 **跟踪**：PR [#11](https://github.com/zhuimeng2026-hub/Octop-electron/pull/11) 的 CI 结果（run [46758697432](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/46758697432)，SHA `521f90b1`）；最近一次命中为 PR [#15](https://github.com/zhuimeng2026-hub/Octop-electron/pull/15) 的 run [46776702339](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/46776702339)，SHA `5db6ac86`
+> **2026-12-02 平台冻结后本条的口径变化**：`windows-arm64` 已按[支持平台与冻结口径](./RELEASE-MATRIX.md#7-支持平台矩阵与冻结口径2026-12-02-定)冻结，不再分配 runner，因此「CI 里 `windows-arm64` 变绿」不再是可达的验收标准。保留本条的理由是：同样的失败签名在 **`windows-amd64`（维护中的 Win10 目标平台）** 上于 `2872ae26` 那轮出现过——这是一个**潜在竞态**，只是那之后未再命中。验收改为「`windows-amd64` 连续两轮不红」。
 **语义来源**：[desktop-video-bridge-contract.md §5](./design/desktop-video-bridge-contract.md) 第 2 条「完成判定」——任务只有在渲染进程成功退出且校验出非空 MP4 之后才算完成。本条目不改该口径，只修测试与环境差异。
 **可无人值守执行**：**否**——复现与验证只能在 Windows runner 上完成，本机（Linux）10/10 通过；agent 无法自行判定修复是否真的生效，必须借助 PR 的 CI 结果。
 
@@ -541,25 +542,25 @@ uv run pytest tests/unit -k bridge -q                                # 契约相
 **前置条件**：
 1. 先读 [desktop-video-bridge-contract.md §3、§4、§5](./design/desktop-video-bridge-contract.md)；
 2. 先读 `desktop/src/main/library/render.ts` 的 `runWorker` / `handleEvent` / `fail`；
-3. 需要能触发 `Octop Desktop Package` 工作流的 Windows ARM64 job（提 PR 即可）。
+3. 需要能触发 `Octop Desktop Package` 工作流的 Windows x64 job（提 PR 即可；ARM64 已冻结，见上方口径变化）。
 
 **步骤**：
-1. 先**取证**不改逻辑：把 `makeDeps()` 的 `logger` 接到 `console.error`，让 `fail()` 打出真实 errorCode；再在 `settled()` 超时/终态非 `completed` 时打印最终 `job.state` 与 `errorCode`。只提交这一版，看 ARM64 的 CI 输出。
-2. 按证据二选一：若是 `settled()` 提前返回 → 改为「等到 `completed` 或明确的终态 + 断言终态为 `completed`」，失败时报出 state/errorCode 而不是让下游抛一个误导性的 `LIBRARY_NOT_FOUND`；若是 worker 真失败（exitCode≠0 或产物校验不过）→ 查 arm64 上的进程派生与产物路径。
+1. 先**取证**不改逻辑：把 `makeDeps()` 的 `logger` 接到 `console.error`，让 `fail()` 打出真实 errorCode；再在 `settled()` 超时/终态非 `completed` 时打印最终 `job.state` 与 `errorCode`。只提交这一版，看 Windows x64 的 CI 输出。
+2. 按证据二选一：若是 `settled()` 提前返回 → 改为「等到 `completed` 或明确的终态 + 断言终态为 `completed`」，失败时报出 state/errorCode 而不是让下游抛一个误导性的 `LIBRARY_NOT_FOUND`；若是 worker 真失败（exitCode≠0 或产物校验不过）→ 查 Windows 上的进程派生与产物路径。
 3. 若确认为「完成判定」口径被测试绕过，考虑让 `saveLocal` 在非 `completed` 时返回能区分「任务未完成」与「记录不存在」的错误码；**改动错误码必须同轮更新契约文档 §4**。
-4. 修完在 PR 上等到 `Octop Desktop Package` 的 windows-arm64 变绿，并确认 amd64 / darwin 未被带红。
+4. 修完在 PR 上等到 `Octop Desktop Package` 的 `windows-amd64` 变绿，并连续两轮不红（darwin/linux 已冻结，无从验证；见上方口径变化）。
 
 **验收命令**（Windows 侧只能靠 CI，本机仅能做类型与 Linux 回归）：
 ```bash
 cd desktop/src && node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test "main/library/render.test.ts"
 cd desktop/src && npm run typecheck
 ```
-通过标准：CI 的 `Octop Desktop Package / windows-arm64` 退出码 0；本机 Linux 上该文件仍 10/10 通过。
+通过标准：CI 的 `Octop Desktop Package / windows-amd64` 退出码 0，且**连续两轮**不红；本机 Linux 上该文件仍 10/10 通过。
 
 **停止条件**：
 - 需要改渲染产物格式、manifest 校验或不变量才能复现 → 停，报告；
 - 条目的白名单之外需要动 `main/video/**` 或 `session-reuse.test.ts` → 停，那属于相邻问题，另立条目；
-- 两轮 CI 仍无法定位（证据不足以区分时序与平台差异）→ 停在「取证」步骤，把日志贴进本条目，转人工在真机 ARM64 上复现；
+- 两轮 CI 仍无法定位（证据不足以区分时序与平台差异）→ 停在「取证」步骤，把日志贴进本条目，转人工在真机 Windows x64 上复现；
 - 需要放宽 `settled()` 之外的门禁（例如把这条用例 skip 掉）→ **不许可**；要么修好，要么记 blocked 并写明原因。
 
 **完成后回写**：

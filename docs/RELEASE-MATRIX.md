@@ -1,7 +1,7 @@
 # Octop 交付形态与渠道矩阵
 
 > 文档类型：产品交付/发布参考（Release & Delivery Reference）
-> 状态：活文档，最新核实 2026-11-28
+> 状态：活文档，最新核实 2026-12-02（新增 §7 支持平台与冻结口径）
 > 代码基线：分支 `develop`
 >
 > 本文固化「有哪些客户端形态、各自怎么构建、发到哪里、版本如何对齐」。
@@ -246,7 +246,47 @@ http://dw.mengxa.com/...    （兜底）
 
 ---
 
-## 7. 相关文档
+## 7. 支持平台矩阵与冻结口径（2026-12-02 定）
+
+本节是**平台支持范围**的唯一落点：哪些平台在维护、哪些被冻结、CI 怎么体现。
+
+### 7.1 口径
+
+| 产品线 | 目标平台 | 依据 |
+|---|---|---|
+| **系统后台** | Linux / Ubuntu（x86_64） | 后台实际部署在 Ubuntu 主机与飞牛 NAS 上 |
+| **桌面客户端** | Windows 10/11 x64（`windows-amd64`） | 客户端只做 Win10 |
+
+**其余平台一律冻结**：不再构建、不再跑测试、不再分配 runner 资源。
+「冻结」不等于「删除」——历史制品与代码路径保留，解冻时按 §7.3 恢复即可。
+
+### 7.2 当前状态
+
+| 平台 | 状态 | CI 落点 |
+|---|---|---|
+| `linux-amd64`（Ubuntu 后台） | ✅ 维护 | `ci.yml`（后台检查 / dashboard / helm / live）、`local-studio.yml`（渲染器）、`fnos-build-fpk.yml` |
+| `windows-amd64`（Win10 客户端） | ✅ 维护 | `m1-desktop-smoke.yml`、`octop-desktop.yml`（便携包 + 绿色版） |
+| `windows-arm64` | ⛔ 冻结（并入「忽略」） | 无 runner |
+| `darwin-arm64` / `darwin-amd64` | ⛔ 冻结 | 无 runner |
+| `linux-arm64` | ⛔ 冻结 | 无 runner（fnOS ARM 包走 `fnos-build-fpk.yml` 的 `native-arm64`，与桌面矩阵无关） |
+
+> `windows-arm64` 还有一条硬理由：`psycopg-binary` / `cryptography` 官方都没有
+> `win_arm64` wheel，服务端便携包在 arm64 上装不齐依赖（见
+> [桌面 Windows 构建 §5](./desktop-windows-build.md)）。
+
+### 7.3 解冻怎么做
+
+1. `octop-desktop.yml` 的 `select-platforms.all_plats` 加回对应条目；
+   PR 集合在同一步的 `sel` 里同步加。
+2. 该平台的 Electron 步骤与 artifact 上传在 `package` job 里按
+   `startsWith(matrix.plat, …)` 分支，重新启用时按同样格式加回。
+3. `m1-desktop-smoke.yml` 的 `desktop.matrix.os` 加回对应 runner。
+4. 后台类平台若要在 Windows 上跑后台检查，需单独解封 `ci.yml` 的
+   `test-windows` job（当前已删除）。
+
+---
+
+## 8. 相关文档
 
 - [PRD](./PRD.md) — 产品需求
 - [桌面 Windows 构建](./desktop-windows-build.md) — 构建流程与本机坑

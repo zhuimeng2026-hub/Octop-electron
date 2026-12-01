@@ -14,7 +14,7 @@
 | 文档 | 回答什么 |
 |---|---|
 | [PRD.md](./PRD.md) | 产品是什么、为谁服务、要做什么、做到什么程度算完成 |
-| [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 客户端形态（full/slim/thin）、构建方式、分发渠道、版本口径 |
+| [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 客户端形态（full/slim/thin）、构建方式、分发渠道、版本口径、**支持平台与冻结口径（§7）** |
 | [architecture.md](./architecture.md) | 技术分层、进程模型、存储、i18n |
 | [api.md](./api.md) | HTTP/WebSocket 接口契约 |
 | [configuration.md](./configuration.md) | 环境变量、`config.json`、SSO、存储配置 |
@@ -27,7 +27,7 @@
 | 文档 | 说明 |
 |---|---|
 | [PRD.md](./PRD.md) | 产品需求文档（活文档，含桌面壳七条产品硬约束 §4.1） |
-| [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 交付形态与渠道矩阵（活文档） |
+| [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 交付形态与渠道矩阵（活文档，含 §7 支持平台与冻结口径） |
 | [electron-only-desktop.md](./electron-only-desktop.md) | Electron 桌面端迁移、发布和验收方案 |
 | [personas.md](./personas.md) | 用户画像与人格模板 |
 | [expert-teams.md](./expert-teams.md) | 专家团队模式（AgentTeams）的设计与决策 |
