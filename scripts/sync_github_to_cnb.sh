@@ -99,6 +99,21 @@ else
     note "fetch $ORIGIN_REMOTE 完成"
 fi
 
+# ---------- 1.5 拉取 CNB 现状 ----------
+# 推送之前先知道 CNB 端各分支的 tip。除了校验用，还有个硬依赖：
+# 本地装了凭据扫描钩子（gstack-redact 的 pre-push），它靠本地
+# refs/remotes/cnb/* 来算「这次推送新增了哪些提交」。本地没有 CNB 端的
+# tip 时，它会退化成「扫全历史」，diff 一旦超过 64 MiB 就 fail-closed
+# 把推送整个拦掉（2026-12-01 实测：装钩子后连续三轮 cron 被这样拦掉，
+# 报的是 ENOBUFS，跟真正的推送失败原因完全无关）。
+# 只更新本地追踪引用，不动 CNB 端任何东西。
+if FETCH_CNB_OUT="$(git_cnb fetch --no-tags "$CNB_REMOTE" "+refs/heads/*:refs/remotes/$CNB_REMOTE/*" 2>&1)"; then
+    note "fetch $CNB_REMOTE 现状完成"
+else
+    log "拉取 CNB 现状失败：$(tail -n 2 <<<"$FETCH_CNB_OUT" | tr '\n' ' ')"
+    note "CNB 现状未知，推送可能因无法确定差异范围而被凭据扫描钩子拦下"
+fi
+
 # ---------- 2. 逐分支快进推送 ----------
 # 以 ls-remote 取 GitHub 的权威 SHA，不用 refs/remotes/origin/*：
 # origin 配了多个 push URL 时，git push 会更新远程追踪引用，哪怕只有其中一个
