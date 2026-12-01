@@ -1575,7 +1575,9 @@ async function boot(): Promise<void> {
     greenTemp: strictGreen?.temp,
     authBaseURL: () => backendBase,
     requireHttps: app.isPackaged,
-    minimalMode: app.isPackaged || process.env.OCTOP_DESKTOP_MINIMAL !== "0",
+    // Show the full sidebar (including Chat) by default in packaged builds.
+    // Set OCTOP_DESKTOP_MINIMAL=1 to opt back into the compact video-only shell.
+    minimalMode: process.env.OCTOP_DESKTOP_MINIMAL === "1",
     logger: (line) => desktopLog().info(line),
     jobs: jobManager,
   });
