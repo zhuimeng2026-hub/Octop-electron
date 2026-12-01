@@ -103,7 +103,7 @@ export default {
     // The zip (not the exe) is what users download, so Windows does not
     // quarantine the download itself; Unblock.bat next to the exe clears the
     // Mark-of-the-Web that survives the extraction.
-    target: ["portable"],
+    target: ["zip"],
     extraFiles: [
       { from: "build/windows/green/Unblock.bat", to: "Unblock.bat" },
       { from: "build/windows/green/README.txt", to: "README.txt" },
