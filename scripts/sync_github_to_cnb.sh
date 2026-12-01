@@ -125,6 +125,11 @@ fi
 # origin 配了多个 push URL 时，git push 会更新远程追踪引用，哪怕只有其中一个
 # pushurl 成功，追踪引用就可能指向"仅存在于另一端"的提交。
 PUSH_FAILURES=()
+# 本轮因本地暂缺对象而跳过的 ref：分支刚被创建时的竞态，下轮补齐。
+# 这些 ref 不参与第 4 节的校验口径——CNB 上暂时没有它是预期内的，
+# 不该把整轮判成"不一致"（2026-12-02 实测：b009 分支创建后 1 秒内推送，
+# 那一轮就因为缺对象把 CNB 少这个 ref 记成真异常）。
+SKIPPED_REFS=""
 if [ "$FETCH_OK" = "1" ]; then
     ORIGIN_HEADS="$(git ls-remote --heads "$ORIGIN_REMOTE" 2>/dev/null)"
     if [ -z "$ORIGIN_HEADS" ]; then
@@ -139,7 +144,11 @@ if [ "$FETCH_OK" = "1" ]; then
             git fetch --no-tags "$ORIGIN_REMOTE" "+$ref:refs/remotes/$ORIGIN_REMOTE/$branch" >/dev/null 2>&1 || true
         fi
         if ! git cat-file -e "$sha^{commit}" 2>/dev/null; then
-            anomaly "分支 $branch 的提交 $sha 本地不存在（可能刚被创建），本次跳过，下轮重试"
+            # 分支刚被创建、本机还没拿到这个对象——这是**竞态**不是异常：
+            # 下一轮（1 小时后）自然会补齐。记一条执行记录并跳过，
+            # 且不计入下面的校验口径（否则 CNB 少这个 ref 会把整轮判成不一致）。
+            note "分支 $branch 的提交 $sha 本地暂缺（可能刚被创建），本轮跳过，下轮补齐"
+            SKIPPED_REFS="${SKIPPED_REFS}${ref} "
             continue
         fi
         if OUT="$(git_cnb push "$CNB_REMOTE" "$sha:refs/heads/$branch" 2>&1)"; then
@@ -209,6 +218,11 @@ if [ "$FETCH_OK" = "1" ]; then
             sha="${line%%[[:space:]]*}"
             ref="${line#*[[:space:]]}"
             ref="${ref#*	}"
+            # 本轮因本地暂缺对象而跳过的 ref：CNB 上暂时没有它是预期内的，
+            # 不计入不一致（记一条执行记录即可）。
+            case " $SKIPPED_REFS " in
+                *" $ref "*) continue ;;
+            esac
             cnb_sha="$(awk -v r="$ref" '$2 == r {print $1}' <<<"$CNB_REFS")"
             if [ -z "$cnb_sha" ]; then
                 MISMATCH="${MISMATCH}missing:${ref} "

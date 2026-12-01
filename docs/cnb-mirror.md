@@ -409,6 +409,42 @@ git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to Git
 > 本地 `main` / `develop` 曾显示 behind 90 / 62 是长期未 fetch GitHub 的历史快照，
 > 不是远端异常。推送前先 `git fetch && git rebase origin/<branch>`。
 
+## 7.8 分支刚创建时的镜像竞态（2026-12-02 修复）
+
+**现象**：2026-12-02 07:07 把 `feature/docs-backlog-b009` 推到 GitHub，**1 秒后**
+又把 `develop` 推上去。`develop` 那轮镜像（run `46766634114`）变红，报的是：
+
+```
+push branch feature/docs-backlog-b009 8a07687b
+fatal: bad object 8a07687bdf65c78d98f4f0d6d214525163853807
+fatal: the remote end hung up unexpectedly
+error: failed to push some refs to 'https://cnb.cool/…git'
+::error::CNB 缺少 refs/heads/feature/docs-backlog-b009（origin 8a07687b…）
+::error::CNB 与 origin 的引用仍不一致，请人工介入
+```
+
+**根因**：`actions/checkout` 只 checkout **触发事件那一个 ref**，别的分支的提交对象
+本地并不存在；而工作流按 SHA 推送（`git push cnb <sha>:refs/heads/<branch>`），
+对象缺失就报 `fatal: bad object`。b009 是在 runner 取完 develop 之后才推上 GitHub 的，
+runner 手上没有这个对象 → 推不上 CNB → verifying 段判「CNB 缺少这个 ref」→ 整条 run 变红。
+
+**这不是数据问题**：CNB 端当时也确实没有这个分支；b009 自己的那轮镜像（run
+`46766655222`，checkout 就是 b009）随后把它推了过去，两端随即对齐。
+
+**修法**（工作流与本机脚本两处同治）：
+
+1. **先全量 fetch 再镜像**：工作流推送前跑
+   `git fetch --no-tags --force origin '+refs/heads/*:refs/remotes/origin/*'`，
+   把所有分支 tip 的对象取到本地——竞态窗口就此消失。
+2. **对象仍拿不到就跳过，不判红**：分支在 fetch 之后、推送之前才创建时，
+   逐分支补一次定向 fetch；仍拿不到就记一条 warning 跳过，
+   留给本机 `scripts/sync_github_to_cnb.sh`（每小时）补齐。
+   工作流把这类 ref 记进 `/tmp/unmirrored-refs.txt`，**verifying 段不再把它们算作不一致**；
+   本机脚本同理（`SKIPPED_REFS`），原先那条"本地不存在"记成**真异常**、
+   还会连带触发"校验仍不一致"——竞态被误判成故障。
+
+**判红口径不变**：CNB 端被直接改动导致的分叉（推送被拒）依然让工作流变红、等人介入。
+
 ## 8. 排障速查
 
 ```bash
