@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Input, Modal, Progress, Space, Tooltip } from "antd";
 import { FolderOpen, ScanLine } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -60,8 +60,13 @@ export default function VideoBreakdownModal({
   const [resolving, setResolving] = useState(false);
   const [job, setJob] = useState<ReaVideoJob | null>(null);
   const [error, setError] = useState("");
-  /** Guards against starting a second breakdown for the same click. */
-  const starting = useRef(false);
+  /**
+   * True while the start call is in flight.
+   *
+   * This has to be state, not a ref: the ref guards against a double click
+   * without re-rendering, but the button's loading state needs the render.
+   */
+  const [starting, setStarting] = useState(false);
 
   const shellAvailable = Boolean(getDesktopBridge()?.externalApps);
 
@@ -78,7 +83,7 @@ export default function VideoBreakdownModal({
     if (!open) {
       setJob(null);
       setError("");
-      starting.current = false;
+      setStarting(false);
       return;
     }
     let cancelled = false;
@@ -116,8 +121,8 @@ export default function VideoBreakdownModal({
 
   const start = useCallback(async () => {
     if (!entry) return;
-    if (starting.current) return;
-    starting.current = true;
+    if (starting) return;
+    setStarting(true);
     setError("");
     try {
       const started = await startReaVideoBreakdown(entry, videoPath);
@@ -130,9 +135,9 @@ export default function VideoBreakdownModal({
     } catch (err) {
       setError(err instanceof Error ? err.message : t("videoBreakdown.failed"));
     } finally {
-      starting.current = false;
+      setStarting(false);
     }
-  }, [entry, t, videoPath]);
+  }, [entry, starting, t, videoPath]);
 
   const handlePickFile = useCallback(async () => {
     const bridge = getDesktopBridge();
@@ -156,7 +161,7 @@ export default function VideoBreakdownModal({
       title={t("videoBreakdown.title")}
       okText={t("videoBreakdown.start")}
       cancelText={t("videoBreakdown.cancel")}
-      confirmLoading={starting.current}
+      confirmLoading={starting}
       onOk={() => void start()}
       okButtonProps={{
         disabled: !entry || !videoPath || running,

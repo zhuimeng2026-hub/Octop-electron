@@ -1,0 +1,176 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+
+import VideoReRenderModal from "./VideoReRenderModal";
+import VideoBreakdownModal from "./VideoBreakdownModal";
+
+/**
+ * The two video dialogs of the customer desktop shell.
+ *
+ * Both talk to a local MCP server through the shell bridge. When the tool is
+ * not configured yet, the dialog has to offer the one-click preset — without
+ * it the customer is stuck: the compact navigation has no external-app group,
+ * so the drawer is the only way to configure anything.
+ */
+
+/** A minimal shell bridge: only the external-app surface is needed. */
+function installBridge(overrides: Record<string, unknown> = {}) {
+  const list = vi.fn(async () => []);
+  const save = vi.fn(async () => []);
+  const invoke = vi.fn(async () => ({ ok: true, data: {} }));
+  (window as unknown as Record<string, unknown>).octopDesktop = {
+    externalApps: { list, save, invoke, remove: vi.fn() },
+    ...overrides,
+  };
+  return { list, save, invoke };
+}
+
+describe("video dialogs", () => {
+  beforeEach(() => {
+    installBridge();
+  });
+
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).octopDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("the breakdown dialog offers the one-click preset when the tool is missing", async () => {
+    render(<VideoBreakdownModal open onClose={() => {}} />);
+    // The preset block only renders once the lookup finished and found nothing.
+    await waitFor(() => {
+      expect(screen.getByText("检测到可自动配置的应用")).toBeTruthy();
+    });
+    expect(screen.getByText("胶囊影棚")).toBeTruthy();
+    expect(screen.getByText("rea-video")).toBeTruthy();
+    expect(screen.getAllByText("自动配置")).toHaveLength(2);
+  });
+
+  it("the re-render dialog offers the one-click preset when the tool is missing", async () => {
+    render(<VideoReRenderModal open onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByText("检测到可自动配置的应用")).toBeTruthy();
+    });
+    expect(screen.getByText("胶囊影棚")).toBeTruthy();
+    expect(screen.getByText("rea-video")).toBeTruthy();
+  });
+
+  it("writing a preset goes through the shell bridge and reports the result", async () => {
+    const { save } = installBridge();
+    save.mockResolvedValue([
+      {
+        id: "preset-capsule-cinema",
+        name: "胶囊影棚",
+        kind: "mcp",
+        path: "C:\\capsule-cinema",
+        enabled: true,
+        validation: { ok: true, code: "ok", message: "" },
+      },
+    ]);
+
+    render(<VideoBreakdownModal open onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getAllByText("自动配置").length).toBeGreaterThan(0);
+    });
+
+    const buttons = screen.getAllByText("自动配置");
+    buttons[0].click();
+
+    await waitFor(() => {
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+    const written = save.mock.calls[0][0] as Record<string, unknown>;
+    expect(written.id).toBe("preset-capsule-cinema");
+    expect(written.kind).toBe("mcp");
+    expect(written.path).toBe("C:\\capsule-cinema");
+    // The interpreter is absolute so the shell can spawn it, and the MCP
+    // server script travels in the arguments.
+    expect(String(written.command)).toContain("python.exe");
+    expect(written.args).toEqual(["scripts/mcp_server.py"]);
+    expect(written.cwd).toBe("C:\\capsule-cinema");
+  });
+
+  it("hides the preset block once the tool is configured", async () => {
+    installBridge({
+      externalApps: {
+        list: vi.fn(async () => [
+          {
+            id: "preset-rea-video",
+            name: "rea-video",
+            kind: "mcp",
+            path: "C:\\rea-video",
+            enabled: true,
+            validation: { ok: true, code: "ok", message: "" },
+          },
+        ]),
+        save: vi.fn(async () => []),
+        invoke: vi.fn(async () => ({ ok: true, data: {} })),
+        remove: vi.fn(),
+      },
+    });
+
+    render(<VideoBreakdownModal open onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.queryByText("检测到可自动配置的应用")).toBeNull();
+    });
+  });
+
+  it("shows the start button in a loading state while the call runs", async () => {
+    let release: (() => void) | null = null;
+    const invoke = vi.fn(
+      () =>
+        new Promise<{ ok: boolean; data: Record<string, unknown> }>((resolve) => {
+          release = () =>
+            resolve({
+              ok: true,
+              data: { job_id: "job-1", out_dir: "C:\\out" },
+            });
+        }),
+    );
+    installBridge({
+      externalApps: {
+        list: vi.fn(async () => [
+          {
+            id: "preset-rea-video",
+            name: "rea-video",
+            kind: "mcp",
+            path: "C:\\rea-video",
+            enabled: true,
+            validation: { ok: true, code: "ok", message: "" },
+          },
+        ]),
+        save: vi.fn(async () => []),
+        invoke,
+        remove: vi.fn(),
+      },
+    });
+
+    render(<VideoBreakdownModal open onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByText("videoBreakdown.start")).toBeTruthy();
+    });
+
+    const startButton = screen.getByText("videoBreakdown.start").closest("button");
+    expect(startButton?.className).not.toContain("ant-btn-loading");
+
+    fireEvent.change(screen.getByPlaceholderText("videoBreakdown.videoPlaceholder"), {
+      target: { value: "C:\\videos\\a.mp4" },
+    });
+    fireEvent.click(screen.getByText("videoBreakdown.start"));
+
+    // The button has to show the loading state while the MCP call is in
+    // flight — a ref would not re-render, so this asserts on real state.
+    await waitFor(() => {
+      expect(
+        screen.getByText("videoBreakdown.start").closest("button")?.className,
+      ).toContain("ant-btn-loading");
+    });
+
+    release?.();
+    await waitFor(() => {
+      expect(
+        screen.getByText("videoBreakdown.start").closest("button")?.className,
+      ).not.toContain("ant-btn-loading");
+    });
+  });
+});

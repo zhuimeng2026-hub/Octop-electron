@@ -33,9 +33,8 @@ export interface ExternalAppPreset {
 /**
  * The applications this build knows how to configure.
  *
- * The paths are the ones used on this machine. A preset whose directory does
- * not exist is skipped — the machine may have the app somewhere else, and the
- * user can still configure it by hand.
+ * The paths are the ones used on this machine. Whether an application is
+ * really installed there is decided by the shell when the entry is saved.
  */
 export const EXTERNAL_APP_PRESETS: readonly ExternalAppPreset[] = [
   {
@@ -90,13 +89,18 @@ export async function applyExternalAppPreset(
  *
  * A preset counts as configured when an entry with the same id exists, so
  * configuring one twice does not create a duplicate.
+ *
+ * Whether the application actually lives at the preset's path is not decided
+ * here — the renderer has no filesystem access. The shell validates the entry
+ * when it is saved and reports why it cannot be used, so a preset for an
+ * application that is not installed simply comes back with a readable reason.
  */
 export async function listUnconfiguredPresets(): Promise<ExternalAppPreset[]> {
   let entries: ExternalAppEntry[];
   try {
     entries = await listExternalApps();
   } catch {
-    return [...EXTERNAL_APP_PRESETS];
+    entries = [];
   }
   const configured = new Set(entries.map((entry) => entry.id));
   return EXTERNAL_APP_PRESETS.filter((preset) => !configured.has(preset.id));
