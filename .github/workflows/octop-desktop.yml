@@ -1,7 +1,7 @@
 name: Octop Desktop Package
 
 # 正式发版：Auto Tag 在打 v* 后与 Release / Docker Publish 一并 dispatch。
-# 每个原生 runner 打便携 zip + Electron 安装包，upsert 到同一 GitHub Release，
+# 每个原生 runner 打便携 zip + Electron 客户端包，upsert 到同一 GitHub Release，
 # 再上传到 COS octop/release/<version>/。
 # 手工补包：workflow_dispatch + release_tag（不必跑在 v* ref 上）。
 # attach_from_run 只挂已有 artifact、不重打。
@@ -163,45 +163,6 @@ jobs:
           echo "OCTOP_VERSION=${VER}" >> "$GITHUB_ENV"
           echo "version=${VER}"
 
-      # Slim installers fetch the runtime at first launch, so they need the URL
-      # of the portable zip. The runtime itself is ~290 MB, which does not fit
-      # a Gitee attachment (100 MB cap), so it stays on the GitHub Release and
-      # the Gitee page links to it.
-      #
-      # This round ships the Windows client only — the macOS and Linux
-      # portable runtimes cannot be assembled here, so no slim installer is
-      # built for them (see docs/desktop-windows-build.md).
-      #
-      # A pull request has no release to point at. There the URL is left empty
-      # and the slim build is skipped — a PR build only has to compile.
-      - name: Resolve the runtime download URL
-        id: runtime
-        env:
-          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
-        run: |
-          set -euo pipefail
-          case "${{ matrix.plat }}" in
-            windows-*) ;;
-            *)
-              echo "This round ships the Windows client only — skipping the slim build."
-              echo "url=" >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-          esac
-          tag="${RELEASE_TAG}"
-          if [[ -z "${tag}" && "${GITHUB_REF_NAME}" == v* ]]; then
-            tag="${GITHUB_REF_NAME}"
-          fi
-          if [[ -z "${tag}" ]]; then
-            echo "No release tag — skipping the slim build."
-            echo "url=" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          name="Octop-portable-${{ matrix.plat }}-${OCTOP_VERSION}.zip"
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${name}"
-          echo "url=${url}" >> "$GITHUB_OUTPUT"
-          echo "runtime url: ${url}"
-
       - uses: actions/download-artifact@v8
         with:
           name: dashboard-dist
@@ -268,71 +229,6 @@ jobs:
             verify_no_homebrew_dylibs "${staging}/packages" "${{ matrix.plat }}"
           fi
 
-      # Wails/Go desktop packaging was retired; the Electron build below needs
-      # neither the Go toolchain, the Wails CLI, nor GTK/WebKit dev packages.
-      # NSIS is kept only for electron-builder's Windows NSIS target.
-      #
-      # Best effort only. The artifacts this pipeline publishes (the green
-      # zip, the slim zip) do not need makensis, and electron-builder brings
-      # its own NSIS. The community Chocolatey feed served 503/504 for days,
-      # and that outage used to fail the whole Windows job before a single
-      # artifact was produced — so a missing NSIS is a warning here, not an
-      # error. The retry count stays low: when the feed is down, five
-      # attempts only add minutes to every Windows job.
-      - name: Install NSIS (best effort)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $nsisDir = "${env:ProgramFiles(x86)}\NSIS"
-          $makensis = Join-Path $nsisDir "makensis.exe"
-          function Test-Makensis { Test-Path -LiteralPath $makensis }
-
-          if (-not (Test-Makensis)) {
-            $installed = $false
-            for ($i = 1; $i -le 3; $i++) {
-              Write-Host "choco install nsis (attempt $i/3)"
-              try {
-                choco install nsis --yes --no-progress --execution-timeout=600
-              } catch {
-                Write-Warning "choco attempt $i failed: $_"
-              }
-              if (Test-Makensis) { $installed = $true; break }
-              Start-Sleep -Seconds ([Math]::Min(60, 10 * $i))
-            }
-
-            if (-not $installed) {
-              Write-Host "Chocolatey unavailable; downloading NSIS setup from SourceForge"
-              $setup = Join-Path $env:RUNNER_TEMP "nsis-setup.exe"
-              $urls = @(
-                "https://downloads.sourceforge.net/project/nsis/NSIS%203/3.11/nsis-3.11-setup.exe",
-                "https://sourceforge.net/projects/nsis/files/NSIS%203/3.11/nsis-3.11-setup.exe/download"
-              )
-              $downloaded = $false
-              foreach ($url in $urls) {
-                try {
-                  Invoke-WebRequest -Uri $url -OutFile $setup -UseBasicParsing -TimeoutSec 180
-                  if ((Test-Path -LiteralPath $setup) -and ((Get-Item $setup).Length -gt 1MB)) {
-                    $downloaded = $true
-                    break
-                  }
-                } catch {
-                  Write-Warning "NSIS download failed from $url : $_"
-                }
-              }
-              if (-not $downloaded) {
-                Write-Warning "NSIS install failed (Chocolatey and direct download); continuing without it"
-              } else {
-                Start-Process -FilePath $setup -ArgumentList "/S" -Wait
-              }
-            }
-          }
-
-          if (-not (Test-Makensis)) {
-            Write-Warning "makensis.exe missing; electron-builder uses its own NSIS"
-          } else {
-            Add-Content -Path $env:GITHUB_PATH -Value $nsisDir
-          }
-
       # Desktop packages use Electron. The separate portable runtime artifact
       # below is still published for server deployments.
 
@@ -377,7 +273,7 @@ jobs:
           pnpm run typecheck
           pnpm run test
 
-      - name: Build native Electron installers
+      - name: Build native Electron packages
         working-directory: desktop/src
         env:
           OCTOP_PLATFORM: ${{ matrix.plat }}
@@ -402,7 +298,7 @@ jobs:
           if [[ "${{ matrix.arch }}" == amd64 ]]; then arch=--x64; else arch=--arm64; fi
           pnpm exec electron-builder --config electron-builder.config.ts "$target" "$arch" --publish never
 
-      # archive:false preserves each installer; different formats must be uploaded
+      # archive:false preserves each artifact; different formats must be uploaded
       # separately (one file per artifact), not wrapped in an extra Actions zip.
       - uses: actions/upload-artifact@v7
         if: startsWith(matrix.plat, 'darwin-')
@@ -423,7 +319,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: startsWith(matrix.plat, 'windows-')
         with:
-          path: desktop/src/release/Octop-desktop-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.exe
+          path: desktop/src/release/Octop-desktop-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.zip
           archive: false
           if-no-files-found: error
           retention-days: 14
@@ -444,8 +340,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # The retired Wails slim NSIS installer and its wildcard upload are
-      # intentionally absent. Each Electron upload names one artifact.
+      # Each Electron upload names exactly one artifact.
 
   # PR-1: split the Windows portable zip into runtime shards + manifest.
   # Artifact-only on purpose — the release job below does not depend on this

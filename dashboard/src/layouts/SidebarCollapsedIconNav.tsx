@@ -2,13 +2,14 @@ import type { TFunction } from "i18next";
 import { Tooltip } from "antd";
 import cx from "classnames";
 import { prefetchRoute } from "../routes/prefetch";
-import type { NavItem } from "./sidebarNav";
+import type { NavAction, NavItem } from "./sidebarNav";
 import styles from "./Sidebar.module.less";
 
 export default function SidebarCollapsedIconNav({
   items,
   selectedKey,
   onNavigate,
+  onAction,
   role,
   hasUpdate,
   t,
@@ -16,6 +17,8 @@ export default function SidebarCollapsedIconNav({
   items: NavItem[];
   selectedKey: string;
   onNavigate: (path: string) => void;
+  /** Runs an action row instead of navigating. */
+  onAction?: (action: NavAction) => void;
   role: string | null;
   hasUpdate: boolean;
   t: TFunction<"translation", undefined>;
@@ -57,8 +60,16 @@ export default function SidebarCollapsedIconNav({
               aria-disabled={locked || undefined}
               aria-label={t(item.labelKey)}
               aria-current={active ? "page" : undefined}
-              onClick={() => onNavigate(item.path)}
-              onMouseEnter={() => prefetchRoute(item.path)}
+              onClick={() => {
+                if (item.action) {
+                  onAction?.(item.action);
+                  return;
+                }
+                if (item.path) onNavigate(item.path);
+              }}
+              onMouseEnter={() => {
+                if (item.path) prefetchRoute(item.path);
+              }}
             >
               {item.icon}
               {showUpdateBadge ? (

@@ -6,8 +6,34 @@
 
 ## [Unreleased]
 
+## [1.5.4] - 2026-12-01
+
+### 新增
+- 桌面端一律连外部后台、禁用本机后台（S7 收口）；绿色版接入微信 SSO 桌面桥，并把打包入口收敛为一条；桌面配置改为写入应用运行目录，支撑绿色版整体搬迁
+- 视频能力：Electron 视频桥补齐 8 个渲染任务动作；侧栏新增可配置的外部应用调用入口与「重新渲染视频」入口（调用胶囊影棚 MCP 重新渲染）；素材库补齐识别客户端与渲染桥接（G2/G2d）；聊天附件支持拖放（Electron 侧）
+- 工程工具：新增 Linux 全量测试 + 默认 LLM 复核脚本（`utils/linux_full_test_llm_review.py`）；新增发布就绪预检（`utils/release_preflight.py`），按候选提交核对全量测试证据；新增一键自举脚本（`utils/bootstrap-local.ps1`）、进程清理脚本（`utils/kill-octop.ps1`）与一键构建当前代码可用 exe 的 `scripts/build-current.ps1`
+- 夜间 01:15 的「上游移植批次」改成「上游增量巡检」（只查不改）：算出上游还差哪几个提交、接进来撞什么，出一份报告供人决策
+
 ### 修复
-- 桌面 slim 制品上传步骤一次命中两个文件而失败：`upload-artifact` 在 `archive: false` 下只接受单个文件，而通配 `Octop-desktop-slim-<plat>-<ver>.*` 同时命中 slim 安装器（`.exe`）与 slim 绿色包（`.zip`）——slim 绿色包修好文件名之后（此前误写成 thin 的文件名）才暴露出来，Windows 两个作业在这一步报「Found 2 files」而失败。按 develop 线的口径收口：**不再产出 slim NSIS 安装器**（产品线只发绿色包，见 [RELEASE-MATRIX §1.2](./docs/RELEASE-MATRIX.md)），CI 相应删掉 slim 安装器的打包与上传步骤；slim 形态以绿色包交付，由它自己的上传步骤（点名具体文件）处理
+- Electron 免安装版首屏 404：Dashboard 根目录补 portable 层级
+- 微信快速登录：改用官方 `wxLogin.js` 内嵌并复用项目内 Electron dist；补全 SSO 授权窗流程日志并修复窗口显示竞态；授权页授予本机网络权限以启用快速登录
+- 渲染链：修掉 G1 批量渲染路径缺陷与跨链路渲染互斥、渲染桥的三个真实缺陷；补齐 S7 引用的 runtime 分片模块，修复合并后构建失败
+- 打包：打包脚本不再被原生命令 stderr 中断，并预置缺失的打包工具链；slim 制品上传只命中一个文件
+- 登录：外部后台禁用设备会话，补齐 S2/D7 登录回归
+- 夜间作业：pytest 默认参数给 marker 加引号（原先被切成 `not`/`live`，一条测试都收集不到）；修掉夜间作业脚本搬进仓库后暴露的两处路径错误；全量测试结果绑定到单一 develop 快照（同一轮报告记录完整 SHA、run_id 与终态）；修掉移植验收里三个把真回归洗成抖动的判定 bug
+- 主机环境设置了 SOCKS 代理（如 `ALL_PROXY=socks5h://127.0.0.1:7890`）时，httpx 因缺少 `socksio` 在创建客户端时直接报 `ImportError`，专家启动、模型调用和模型服务商连通性测试全部失败；现在随 `httpx[socks]` 一起安装（Fixes #3111，上游 `59b3ed5d`）。
+- 上游同步：直接会话在渠道变更后重新绑定（#3232）；打包补齐 httpx SOCKS 支持（#3215）；CI 补上桌面壳检查（#3221）；修掉 v1.5.3 的三处流水线故障
+- `octop.__version__` 长期钉在 1.5.0，与实际发布号脱节，自更新与系统备份里的版本信息不可信；本次随发布号对齐
+
+### 变更
+- Windows 桌面客户端**只交付免安装绿色包，不再产出 NSIS 安装器**：`electron-builder.config.ts` 的 `win.target` 由 `["nsis"]` 改为 `["zip"]`，`nsis` 配置块与 `desktop/src/build/installer.nsh`（189 行）整条删除，CI 删掉手工装 NSIS 的步骤（Chocolatey 社区源连日 503/504，之前只是"装不上就告警"，现在是彻底不需要）。NSIS 安装器违反 PRD §4.1 S5——它要走安装向导、写 Program Files 与注册表，未签名的安装器正是 SmartScreen 拦截的对象；现在改为交付整个应用目录的 zip，解压到任意可写目录双击 `Octop.exe` 即用。这条链此前还带来一连串 CI 故障，一并收口：slim 制品上传步骤一次命中两个文件而失败（`upload-artifact` 在 `archive: false` 下只接受单个文件，而通配 `Octop-desktop-slim-<plat>-<ver>.*` 同时命中 slim 安装器 `.exe` 与 slim 绿色包 `.zip`，Windows 两个作业正是在这一步报「Found 2 files」）；slim 绿色包写出的是 thin 的文件名（go-task 的 `vars` 取值规则：脚本自己声明的 `vars` 优先于调用方传入的值，slim 变体因此写出 `Octop-desktop-windows-<arch>-<ver>.zip`，上传步骤找不到 `Octop-desktop-slim-windows-<arch>-<ver>.zip` 直接失败）。现在 CI 的「打包 slim」「上传 slim」两步与整个 NSIS 依赖一并删除，产物名统一为 `Octop-desktop-windows-<arch>-<version>.zip`（此前 slim/full 两种 `.exe` 全部停掉），下载页、发布说明与 Gitee 上传脚本的中英文模板一并改名。另删 `scripts/pack_green_client.py`（193 行，Python 打的裸 exe 绿色包，职责被 `pack-green-desktop.ps1` 取代）——删后两者在代码与 CI 中均无残留引用。绿色包目录新增 `Unblock.bat`：zip 解压出来的文件仍带"来自互联网"标记（Mark of the Web），双击 `Octop.exe` 会弹「Windows 已保护你的电脑」，需先运行它或手动解除锁定。**注意**：绿色包打的是整个 Electron 应用目录（含内嵌 Dashboard 静态资源约 50 MB），体积需在 CI 产物上实测——超过 Gitee 单附件 100 MB 上限时，下载页回退到 GitHub Release 外链（`scripts/gitee/assets.py` 的 `is_small`）。收口清单见 [docs/desktop-go-removal-checklist.md](./docs/desktop-go-removal-checklist.md)，分发口径见 [RELEASE-MATRIX §1.2](./docs/RELEASE-MATRIX.md)
+- 夜间定时作业的脚本收进仓库 `utils/nightly/`（唯一出处），并删掉已退役的「上游移植批次」（入口 `scripts/nightly_port_upstream.sh`、三段机械动作 `scripts/port_upstream_*.py`、提示词 `scripts/port_prompt_b1.md`、手册 `docs/port-upstream-1.0.3b8.md` 归档到 `docs/archive/`、以及它的回归用例 `tests/unit/test_port_upstream_acceptance.py`）。老路把上游**整分支**合进二开线，产出的候选树相对二开 tip 是 158 文件 / 1797 增 / 15791 删（删掉的正是二开自己的 `utils/` 与测试），验收的「零回归」是假绿——候选树与基线树**都**不含二开的新工作；它也回答不了「上游还差哪几个」。现在 01:15 跑**上游增量巡检**（只查不改），02:00 跑全量测试 + LLM 复核，02:30 预热 PyPI 镜像缓存。三条作业的脚本都在仓库里，crond 经启动器（`utils/nightly/run-from-develop.sh`）从 `cnb/develop` 的工作树调起——被测版本永远是最新的 develop，且不受主工作区当前分支影响。设计原理见 [docs/nightly-jobs.md](./docs/nightly-jobs.md)
+- 打包链全面切换到 Electron：活跃打包脚本与 CI 的桌面壳步骤都走 Electron，桌面壳绿色包剥离 Python runtime
+
+### 移除
+- 桌面端 Go/Wails 壳源码与构建链（桌面端只剩 Electron 壳）
+- Windows NSIS 安装器与 slim 安装器（只交付 zip 绿色包）
+- Python 打的裸 exe 绿色包脚本 `scripts/pack_green_client.py`
 
 ## [1.5.3] - 2026-11-30
 

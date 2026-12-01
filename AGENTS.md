@@ -46,7 +46,7 @@ Navigation guide for AI coding agents working in this repository.
 |---|---|---|
 | Backend (`src/octop/**`) | Import the module, boot the service, call the 1–2 endpoints the change touches, run the **single** test file that covers it | `uv run pytest` (whole suite) |
 | Frontend (`dashboard/**`) | `npx tsc -b`, build the touched page, run the **one** test file | `npm test` (whole suite) |
-| Desktop (`desktop/**`) | `pnpm run typecheck` in `desktop/src`, run the **changed** test file via `node --test` | `go test ./...` (retired Go shell), `pnpm run test` (whole suite) |
+| Desktop (`desktop/**`) | `pnpm run typecheck` in `desktop/src`, run the **changed** test file via `node --test` | `pnpm run test` (whole suite) |
 | Migrations | Apply against a scratch DB, check the version watermark | Migrating a shared database |
 
 - If a change spans several areas, run **one focused command per area** — never the union.
@@ -254,7 +254,9 @@ bash scripts/deploy-dashboard.sh        # [frontend-env only] sync built artifac
 > [Local verification is a smoke test, not the full suite](#local-verification-is-a-smoke-test-not-the-full-suite).
 > `make all` and the whole-suite pytest are **not** local steps; CI owns the full release gate.
 
-**Git hooks (required for local commits):** after cloning, run **`make install-hooks`** once. That sets `core.hooksPath=.githooks` so each commit runs `.githooks/pre-commit`: backend `make format`, `make lint`, `make typecheck`, and `make test-smoke`; staged dashboard changes additionally run frontend formatting and `npm run build`, unless `SKIP_FRONTEND=1` is set. A commit containing only root `README.md` / `README.*.md` changes skips these checks. After backend formatting, only the original staged ACMR paths that still exist are re-staged before the frontend formatter runs; dashboard-only formatting is not implied. Bypass only in emergencies: `SKIP_PRECOMMIT=1 git commit …` or `git commit --no-verify`. Do **not** skip hooks to land red tests — fix the suite first (CI runs on Linux **and** Windows).
+**Git hooks (required for local commits):** after cloning, run **`make install-hooks`** once. That sets `core.hooksPath=.githooks` so each commit runs `.githooks/pre-commit`: backend `make format`, `make lint`, `make typecheck`, `make test-smoke`, then `make restore-lock`; staged dashboard changes additionally run frontend formatting and `npm run build`, unless `SKIP_FRONTEND=1` is set. A commit containing only root `README.md` / `README.*.md` changes skips these checks. After backend formatting, only the original staged ACMR paths that still exist are re-staged before the frontend formatter runs; dashboard-only formatting is not implied. Bypass only in emergencies: `SKIP_PRECOMMIT=1 git commit …` or `git commit --no-verify`. Do **not** skip hooks to land red tests — fix the suite first (CI runs on Linux **and** Windows).
+
+`make restore-lock` is not optional bookkeeping: the gate's `uv run` rewrites `uv.lock`'s registry URLs to this host's configured index (see `scripts/sync-deps.sh` and `docs/deployment-pitfalls.md` §12). The step restores the lock's canonical form and **fails the commit** when the staged lock carries a real dependency change under a non-canonical index — committing that publishes the index URL to the repo.
 
 ## 7. Key patterns
 
@@ -460,6 +462,7 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
 | Engineering backlog / night-batch work items | `docs/backlog.md` (normative) |
 | Human or environment-specific todos | `docs/todo.md` |
 | Product requirement docs (PRD) | `docs/PRD.md`; per-topic requirement docs indexed in `docs/README.md` |
+| Desktop sidebar action rows + external-app MCP | `dashboard/src/layouts/sidebarNav.tsx` (`NavAction`), `dashboard/src/api/capsuleCinema.ts`, `desktop/src/main/external-apps/`; handbook: `docs/desktop-external-apps-mcp.md` (authoritative for the sidebar/external-app chain and the "exe built from a stale frontend" trap) |
 
 ## 10. Change workflow
 
@@ -479,11 +482,28 @@ area live here:
   the Web five steps and the desktop five steps are **implementation aliases** — do not invent a
   fifth naming, and do not change the phase model to fix a UI problem.
 - Desktop bridge actions, states, error codes and the ZIP safety invariants are defined in
-  `docs/design/desktop-video-bridge-contract.md`; read it before touching `desktop/src/video.go`
-  or the frontend bridge calls. Changing an action set means updating that contract in the same change.
+  `docs/design/desktop-video-bridge-contract.md`; read it before touching
+  `desktop/src/main/video/` or the frontend bridge calls. Changing an action set means updating that contract in the same change.
 - Engineering slices for this area are **not** in the PRD — they live in `docs/backlog.md` B-006.
 - Local vs remote frontend/backend build boundaries are governed by `docs/deployment-boundary.md`
   (§2 decision table) — a frontend change is a NO-OP + report in a backend environment.
+
+**Touching the desktop sidebar (action rows) or external-app MCP?** Read
+`docs/desktop-external-apps-mcp.md` first — it is authoritative for that chain. Two traps bite
+here and both look like "the feature was never implemented":
+
+- **`build-exe.ps1` does not build the frontend.** It consumes whatever is already in
+  `src/octop/dashboard/`, and its preflight only checks that the artifact *exists* — never that
+  it is *fresh*. After editing `dashboard/`, run `cd dashboard && npm run build` **before**
+  packaging, then prove the artifact carries the change:
+  `grep -c "<feature marker>" desktop/src/release/win-unpacked/resources/portable/packages/octop/dashboard/assets/*.js`.
+- **A new sidebar key must be synced in four places** (`SIDEBAR_NAV_KEYS` and
+  `SIDEBAR_GROUPED_NAV_KEYS` in `dashboard/src/layouts/sidebarNav.tsx`, `NEWLY_ADDED_NAV_KEYS`
+  in `sidebarNavLayout.ts`, and `SIDEBAR_NAV_KEYS` in `src/octop/infra/users/preferences.py`).
+  Miss `NEWLY_ADDED_NAV_KEYS` and every existing user's saved sidebar layout hides the new row.
+- External-app configuration lives in the **Electron userData** directory
+  (`%APPDATA%\octop-desktop\external-apps.json`), **not** in the repo and **not** in `~/.octop/`.
+  It is per-machine and never shipped with the installer.
 
 ### Branching & release
 

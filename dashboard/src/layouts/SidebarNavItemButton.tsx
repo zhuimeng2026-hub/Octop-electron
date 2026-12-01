@@ -5,7 +5,7 @@ import type { TFunction } from "i18next";
 import { prefetchRoute } from "../routes/prefetch";
 import { isMacPlatform, railShortcutAria, railShortcutLabel } from "../utils/railShortcuts";
 import { typeSize } from "../utils/mobileTypeScale";
-import type { NavItem } from "./sidebarNav";
+import type { NavAction, NavItem } from "./sidebarNav";
 import styles from "./Sidebar.module.less";
 
 /**
@@ -20,6 +20,7 @@ export default function NavItemButton({
   active,
   isMobile,
   onNavigate,
+  onAction,
   onToggleChatRail,
   showChatRailToggle,
   chatRailOpen,
@@ -31,6 +32,8 @@ export default function NavItemButton({
   active: boolean;
   isMobile?: boolean;
   onNavigate: (path: string) => void;
+  /** Runs an action row instead of navigating. */
+  onAction?: (action: NavAction) => void;
   onToggleChatRail?: () => void;
   showChatRailToggle?: boolean;
   chatRailOpen?: boolean;
@@ -50,6 +53,15 @@ export default function NavItemButton({
     : t("chat.expandHistorySidebar", "展开对话历史");
   const railHint = `${railLabel} (${railShortcutLabel("toggle-history", isMacPlatform())})`;
 
+  /** Action rows run their job; every other row opens its route. */
+  const activate = () => {
+    if (item.action) {
+      onAction?.(item.action);
+      return;
+    }
+    if (item.path) onNavigate(item.path);
+  };
+
   return (
     <div
       className={styles.navItemRow}
@@ -58,7 +70,7 @@ export default function NavItemButton({
         background: active ? "var(--fn-sidebar-item-active-bg)" : "transparent",
       }}
       onMouseEnter={(e) => {
-        prefetchRoute(item.path);
+        if (item.path) prefetchRoute(item.path);
         if (!active && !locked) {
           e.currentTarget.style.background = "var(--fn-sidebar-item-hover)";
         }
@@ -76,7 +88,7 @@ export default function NavItemButton({
           className={`${styles.navItemMain} ${
             locked ? styles.navItemLocked : ""
           }`}
-          onClick={() => onNavigate(item.path)}
+          onClick={activate}
           style={{
             color: active
               ? "var(--fn-sidebar-item-active-text)"

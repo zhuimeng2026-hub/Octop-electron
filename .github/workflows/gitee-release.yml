@@ -2,8 +2,8 @@ name: Gitee Release
 
 # 把某个 v* GitHub Release 上的合规产物发布到 Gitee。
 #
-# Gitee 单个附件上限 100 MB：完整客户端安装器（~300 MB）和 portable 运行时
-# （~290 MB）都超限，留在 GitHub Release 上，超限的产物在 Release 说明里给外链。
+# Gitee 单个附件上限 100 MB：portable 运行时（~290 MB）超限，留在 GitHub Release
+# 上，超限的产物在 Release 说明里给外链。
 #
 # Gitee 上只挂"远程版读者要装的东西"：客户端本身 + 视频制作组件。slim 客户端
 # （首次启动要另外下载运行时）与 wheel / sdist 不在这里分发 —— 下载页与 Release

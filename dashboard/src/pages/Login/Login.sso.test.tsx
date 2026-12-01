@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { message } from "@/utils/antdMessage";
 
 /**
  * S2: the login page renders exactly the SSO providers the external backend
@@ -63,6 +64,7 @@ const WECHAT = {
 describe("Login page SSO entry (S2)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
     authApi.getAuthStatus.mockResolvedValue({ setup_required: false });
     authApi.getLdapStatus.mockResolvedValue({ enabled: false });
     authApi.getOauthStatus.mockResolvedValue({ providers: [WECHAT] });
@@ -135,6 +137,30 @@ describe("Login page SSO entry (S2)", () => {
     delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
   });
 
+  it("desktop shell shows only the WeChat Open Platform provider", async () => {
+    (window as unknown as { octopDevSso?: unknown }).octopDevSso = {
+      request: vi.fn().mockResolvedValue("auth-code-1"),
+    };
+    authApi.getOauthStatus.mockResolvedValue({
+      providers: [
+        WECHAT,
+        { kind: "feishu", enabled: true, display_name: "飞书" },
+        { kind: "google", enabled: true, display_name: "Google" },
+      ],
+    });
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    await screen.findByRole("button", { name: /wechat_open|微信/ });
+    // WeChat is the only login route in the packaged client.
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /飞书|feishu/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /google/i })).toBeNull();
+
+    delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
+  });
+
   it("does not fabricate a provider when the backend reports none", async () => {
     authApi.getOauthStatus.mockResolvedValue({ providers: [] });
 
@@ -145,5 +171,43 @@ describe("Login page SSO entry (S2)", () => {
     expect(screen.queryByRole("button", { name: /wechat_open|微信/ })).toBeNull();
     // Guidance copy instead of a dead button.
     expect(screen.getByText(/login\.noProvider|login\.ssoUnavailable/)).toBeTruthy();
+  });
+
+  it("silently resets when the user closes the desktop SSO window", async () => {
+    // Electron wraps IPC rejections; the old exact `=== "cancelled"` check
+    // missed this shape and surfaced a red "Error invoking remote method" toast.
+    const wrapped = new Error(
+      "Error invoking remote method 'octop:sso:request': SsoError: cancelled",
+    );
+    const request = vi.fn().mockRejectedValue(wrapped);
+    (window as unknown as { octopDevSso?: unknown }).octopDevSso = { request };
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /wechat_open|微信/ }));
+
+    await waitFor(() => expect(request).toHaveBeenCalledOnce());
+    await waitFor(() => expect(message.error).not.toHaveBeenCalled());
+    expect(authApi.exchangeOidcCode).not.toHaveBeenCalled();
+    expect(setAuthToken).not.toHaveBeenCalled();
+
+    delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
+  });
+
+  it("shows a localized message for a real desktop SSO failure", async () => {
+    const wrapped = new Error(
+      "Error invoking remote method 'octop:sso:request': SsoError: timeout",
+    );
+    const request = vi.fn().mockRejectedValue(wrapped);
+    (window as unknown as { octopDevSso?: unknown }).octopDevSso = { request };
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /wechat_open|微信/ }));
+
+    await waitFor(() => expect(request).toHaveBeenCalledOnce());
+    await waitFor(() => expect(message.error).toHaveBeenCalledWith("login.oidcError.state"));
+
+    delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
   });
 });

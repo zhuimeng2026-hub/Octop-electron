@@ -369,6 +369,23 @@ systemd 默认 5 次：连续重启几次就会彻底放弃启动，unit 卡在 
 本机换源装依赖走 `bash scripts/sync-deps.sh`——它用内网镜像装完会把 lock 还原成
 规范形态；之后日常跑命令用 `uv run --frozen`（或 `--no-sync`），不会再改写 lock。
 
+**但 `make` 的门禁走的是 `uv run`**（不带 `--frozen`），所以每次
+`make format/lint/typecheck/test` 都会把 lock 重新改写成内网形态。为此
+pre-commit 在门禁之后多跑一步 `make restore-lock`（`scripts/restore_lock.py`）：
+
+| 情形 | 处理 |
+|------|------|
+| 工作树只有索引 URL 差异（门禁自己造成的） | 还原成暂存形态，`git status` 恢复干净 |
+| 暂存区只有索引 URL 差异（`git add -A` 带进来的） | 还原成 HEAD 形态，索引地址不进提交 |
+| 暂存区的**依赖确有变化** | 内容一个字不动，但索引源不是公网形态就**拦下这次提交**，提示改用 `UV_INDEX_URL=https://pypi.org/simple uv lock` 重新生成 |
+
+第三种情形之所以要拦：暂存的 lock 会被提交进仓库，索引源写进去别的环境就解析
+不了，私网地址也会跟着公开。
+
+> `uv run --frozen` 虽然不改写 lock，但**不会安装新加的依赖**——改了
+> `pyproject.toml` 又没更新 lock 时，它会拿旧环境静默跑测试。所以门禁不能靠
+> `--frozen` 绕开，只能事后还原。
+
 > 生产安装不走这条路：`scripts/install.sh` 用 `uv pip install` 装已构建的 wheel，
 > 选源逻辑在脚本自己的镜像列表里（腾讯云镜像优先），与 uv.lock 无关。
 

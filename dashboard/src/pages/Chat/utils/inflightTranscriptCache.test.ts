@@ -7,6 +7,12 @@ import {
 } from "./inflightTranscriptCache";
 import type { ChatMessage } from "../hooks/sseHelpers";
 
+/** Read storage without the in-memory tail that `flushInflightTail` just cleared. */
+function readFreshInflightTail(threadId: string): ChatMessage[] | null {
+  const raw = sessionStorage.getItem(`octop:inflight-transcript:${threadId}`);
+  return raw ? (JSON.parse(raw) as { tail: ChatMessage[] }).tail : null;
+}
+
 const thread = "inflight-cache-test";
 
 function msg(
@@ -93,15 +99,35 @@ describe("inflight transcript cache", () => {
 
   it("keeps the last successful cache if storage is full or a later tail is too large", () => {
     flushInflightTail(thread, [msg("u", "user", "keep")]);
-    const set = vi
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(() => {
-        throw new Error("quota");
-      });
-    flushInflightTail(thread, [msg("new", "user", "new")]);
-    expect(readInflightTail(thread)?.[0].content).toBe("keep");
-    set.mockRestore();
-    flushInflightTail(thread, [msg("huge", "user", "x".repeat(1600000))]);
-    expect(readInflightTail(thread)?.[0].content).toBe("keep");
+    const realSessionStorage = sessionStorage;
+    let writable = true;
+    // jsdom's Storage is a native Proxy: spying on its prototype/instance does
+    // not intercept writes, so swap in a plain Storage-shaped object.
+    const stub = {
+      getItem: (key: string) => realSessionStorage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (!writable) throw new Error("quota");
+        realSessionStorage.setItem(key, value);
+      },
+      removeItem: (key: string) => realSessionStorage.removeItem(key),
+      clear: () => realSessionStorage.clear(),
+      key: (index: number) => realSessionStorage.key(index),
+      get length() {
+        return realSessionStorage.length;
+      },
+    } as Storage;
+    vi.stubGlobal("sessionStorage", stub);
+    try {
+      writable = false;
+      flushInflightTail(thread, [msg("new", "user", "new")]);
+      // flush clears the in-memory tail before attempting the write. Read the
+      // value that actually reached storage, not the rejected in-memory tail.
+      expect(readFreshInflightTail(thread)?.[0].content).toBe("keep");
+      writable = true;
+      flushInflightTail(thread, [msg("huge", "user", "x".repeat(1600000))]);
+      expect(readFreshInflightTail(thread)?.[0].content).toBe("keep");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

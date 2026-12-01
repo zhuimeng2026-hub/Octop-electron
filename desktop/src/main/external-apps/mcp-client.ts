@@ -27,6 +27,13 @@ const CLIENT_VERSION = "1";
 const HANDSHAKE_TIMEOUT_MS = 20_000;
 /** How long a single tool call may run. */
 const CALL_TIMEOUT_MS = 180_000;
+/**
+ * How long a call that renders media may run.
+ *
+ * A production tool spends minutes in ffmpeg and in the provider SDKs, so it
+ * needs a bigger budget than the default one.
+ */
+export const LONG_CALL_TIMEOUT_MS = 3_600_000;
 
 interface JsonRpcResponse {
   jsonrpc?: string;
@@ -286,12 +293,13 @@ export async function callMcpTool(
   session: McpSession,
   tool: string,
   args: Record<string, unknown>,
+  timeoutMs: number = CALL_TIMEOUT_MS,
 ): Promise<ExternalAppInvokeResult> {
   try {
     const response = await session.request(
       "tools/call",
       { name: tool, arguments: args },
-      CALL_TIMEOUT_MS,
+      timeoutMs,
     );
     if (response.error) {
       return {

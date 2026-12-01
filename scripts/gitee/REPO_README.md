@@ -14,16 +14,21 @@ Octop 是一个开源自托管的 AI 助手平台：多用户、多智能体，�
 客户端连接我们已部署好的 Octop 服务：登录、产品库、素材库、AI 分镜和方案编辑
 都在服务器端，客户端只负责界面与本机渲染，**本机不需要安装 Python 运行时**。
 
-本构建未做代码签名，Windows SmartScreen 可能提示「未知发布者」，
-选择「更多信息 → 仍要运行」即可。本轮只提供 Windows 版，macOS 与 Linux 暂未发布。
+本构建未做代码签名。下载的压缩包解压后可能仍带「来自互联网」标记，Windows
+会拦下未知的 `Octop.exe`——先双击压缩包里的 `Unblock.bat` 解除标记，再启动
+即可。本轮只提供 Windows 版，macOS 与 Linux 暂未发布。
 
 ## 1. 客户端
 
-| 系统 | 下载 | 体积 |
-|---|---|---|
-| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) | 5.3 MB |
+| 系统 | 下载 |
+|---|---|
+| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) |
 
-解压后目录里是两个文件：`Octop.exe`（主程序）和 `README.txt`。
+各产物的体积见 [Releases]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases) 页面。
+
+解压后得到的是整个应用目录，不要只拷 `Octop.exe`：目录里有 `Octop.exe`（主程序）、
+`README.txt`（使用说明）、`Unblock.bat`（解除下载标记）、`resources\`（界面资源）、
+`locales\` 等运行时文件，缺一个就起不来。
 
 > 本仓库只提供这一个压缩包：包内的 `Octop.exe` 就是最新构建，不再单独提供裸 exe，
 > 避免两个下载入口混用不同版本的产物。
@@ -42,7 +47,7 @@ Octop 是一个开源自托管的 AI 助手平台：多用户、多智能体，�
 
 ## 用了什么
 
-- 需要 Microsoft Edge WebView2 Runtime（Windows 11 与多数 Windows 10 已自带）。
+- 不需要额外装浏览器运行时：客户端自带渲染内核。
 - 请把客户端解压到**可写目录**（不要放 `C:\Program Files`）：视频环境安装会写入程序同级目录。
 - 视频环境装好后，绿色版目录会多出一个 `video-runtime/` 子目录（约 500 MB）。
 

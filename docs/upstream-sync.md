@@ -78,6 +78,14 @@ deviation 已经到"每次同步都要人工判断"的程度，靠记忆不可�
 
 ## 3. 每次同步的固定流程
 
+> **接之前先看巡检报告**：夜间 01:15 的[上游增量巡检](upstream-scan.md)会算出
+> 「上游还差哪几个提交、接进来撞什么」，报告在 `/opt/octop-scan-reports/latest.md`。
+> 下面的流程是**人**去接的动作；巡检只提供输入，不落地任何改动。
+>
+> **二开接上游实际有两种接法**：逐个 cherry-pick 上游 PR（近期用的就是这种——二开侧
+> 那批对应物都是单父提交、且按上游顺序首尾串联），或整线合一次（历史基线 `e7d9b003`
+> 那次）。巡检认「已接」时同时看 patch-id 与标题，两种接法都能认出来。
+
 ```bash
 # 0. 前置：upstream remote 用 SSH（本机 https://github.com:443 拉大包会失败）
 git remote set-url upstream git@github.com:TencentCloud/Octop.git
@@ -87,6 +95,8 @@ git fetch upstream --prune --no-tags
 
 # 2. 先干跑，看冲突规模（不产生任何提交）
 git merge-tree --write-tree --name-only origin/develop upstream/develop | head -200
+#   ⚠ 本机 git 2.34 没有 --write-tree（2.38 才有），报 "usage: git merge-tree
+#     <base-tree> <branch1> <branch2>" 是正常的；改用三参数老形式，或直接看巡检报告
 
 # 3. 起同步分支（从上游起，merge 回我们；不要在 develop/main 上直接干）
 git checkout -b sync/upstream-<上游tag或日期> upstream/develop

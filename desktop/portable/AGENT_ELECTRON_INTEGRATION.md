@@ -27,14 +27,14 @@ Octop-<plat>/
 
 ## Spawn
 
-1. Ship the matching zip with the desktop application. The Wails packages embed
-   it in the Windows `.exe`, place it under `Contents/Resources` (macOS), or
-   beside the executable (Linux); the desktop shell does not download it at runtime.
+1. Ship the matching zip with the desktop application, or let the shell download
+   the shards named by `RUNTIME_MANIFEST_URL` (S7: the shell is a client only and
+   no longer embeds or spawns a Python backend).
 2. Extract to a writable user directory **outside** `app.asar`.
 3. On macOS, after checksum: `xattr -dr com.apple.quarantine <extractDir>`.
 4. Set `OCTOP_HOME` to Octop's default data dir (`~/.octop`, or `$OCTOP_HOME`
    if already set). Do **not** use the zip's `./data` folder when launching
-   from the Wails desktop shell (`desktop/src`).
+   from the Electron desktop shell (`desktop/src/main`).
    Extract the zip under `~/.octop/portable/` so runtime files stay next to
    user data without overwriting `octop.db`.
 5. Set `PYTHONNOUSERSITE=1` and `OCTOP_GREEN_PACKAGES=<extract>/packages`.

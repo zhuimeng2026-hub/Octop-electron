@@ -35,6 +35,7 @@ import { DeviceSessionClient } from "./session/device-session";
 import { requestDesktopSso } from "./dev-sso";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
+import { resolveAppDataDir, resolveUserDataRedirect } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
 import { newExternalAppId } from "./external-apps/ids";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
@@ -52,6 +53,7 @@ import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager }
 import { sha256File } from "./supervisor/sha256";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
 import { isApiPath, sanitizeForwardHeaders, toBackendUrl } from "./protocol/stream-proxy";
+import { serveDrop } from "./drop/protocol";
 import { parseWsUpstream, WsRelay } from "./protocol/ws-relay";
 import {
   channelHeadTag,
@@ -98,6 +100,7 @@ import {
   type WindowsMenuCommandId,
 } from "./windows/app-menu";
 import { createEarlyWindow } from "./windows/early-window";
+import { runDesktopSso, SsoError } from "./sso/desktop-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
@@ -152,6 +155,10 @@ let settingsStore: ClientSettingsStore;
 // Configured external applications (CLI / MCP). Built during boot, once the
 // user-data directory is known.
 let externalApps: ExternalAppManager;
+// The directory the shell writes its own data to. Resolved during boot: it is
+// next to the executable, so a green copy of the application keeps its
+// configuration when it is moved to another machine.
+let appDataDir = "";
 // §7 accounts: renews the Dashboard session without a password. Registered by
 // the renderer once it holds a JWT; used whenever that JWT has expired.
 let deviceSession: DeviceSessionClient | null = null;
@@ -209,6 +216,22 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
+
+// The green layout: Chromium's own storage (cache, local storage, GPU cache)
+// follows the application folder, so a copied directory leaves nothing behind
+// on the machine it was used on. This has to happen before the app is ready —
+// Electron creates the user-data directory during startup.
+//
+// A read-only installation (Program Files) keeps the default location: the
+// folder cannot be written to there, and Chromium would fail to start.
+const legacyUserDataDir = app.getPath("userData");
+const userDataRedirect = resolveUserDataRedirect({
+  override: process.env.OCTOP_DESKTOP_DATA_DIR,
+  executableDir: dirname(process.execPath),
+});
+if (userDataRedirect) {
+  app.setPath("userData", userDataRedirect);
+}
 
 function resourcesRoot(): string {
   return app.isPackaged ? process.resourcesPath : join(__dirname, "../../resources");
@@ -329,6 +352,7 @@ async function resolveLocalVideoStream(
     resolveVideoRuntimeDir({
       env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
       executableDir: dirname(process.execPath),
+      appDataDir,
       userDataDir: app.getPath("userData"),
     }),
     jobId,
@@ -380,6 +404,11 @@ function registerProtocol(staticRootDir: string): void {
     if (pathname.startsWith("/video/")) {
       return serveVideoStream(pathname, request);
     }
+
+    // A chat attachment dropped on the window: the shell mints an unguessable
+    // URL per file, so the page gets bytes without ever seeing a path.
+    const drop = serveDrop(pathname);
+    if (drop) return drop;
 
     if (isApiPath(pathname)) {
       if (apiAdmissionClosed) return new Response("update in progress", { status: 503 });
@@ -477,8 +506,8 @@ function updateDownloadDir(): string {
 async function handOffToInstaller(kind: InstallerKind, path: string): Promise<void> {
   if (kind === "appimage") await fs.chmod(path, 0o755);
   if (process.platform === "win32" && (kind === "exe" || kind === "msi")) {
-    // NSIS/MSI must replace the running shell: start the installer detached and
-    // let this process exit right after (§6.3 step 3).
+    // A Windows executable must replace the running shell: start it detached
+    // and let this process exit right after (§6.3 step 3).
     spawn(path, [], { detached: true, stdio: "ignore" }).unref();
     return;
   }
@@ -586,7 +615,11 @@ function registerExternalAppsIpc(): void {
         throw new Error("INVALID_CONFIG");
       }
       const options = args && typeof args === "object"
-        ? (args as { tool?: unknown; payload?: unknown })
+        ? (args as {
+            tool?: unknown;
+            payload?: unknown;
+            timeoutMs?: unknown;
+          })
         : {};
       return externalApps.invoke(id, {
         tool: typeof options.tool === "string" ? options.tool : undefined,
@@ -594,6 +627,10 @@ function registerExternalAppsIpc(): void {
           options.payload && typeof options.payload === "object"
             ? (options.payload as Record<string, unknown>)
             : {},
+        timeoutMs:
+          typeof options.timeoutMs === "number" && options.timeoutMs > 0
+            ? options.timeoutMs
+            : undefined,
       });
     },
   );
@@ -673,6 +710,44 @@ function registerIpcHandlers(): void {
       const options = {
         title: "选择应用目录",
         properties: ["openDirectory", "createDirectory"] as ("openDirectory" | "createDirectory")[],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, { ...options })
+        : await dialog.showOpenDialog({ ...options });
+      const picked = result.filePaths[0];
+      return result.canceled || !picked ? null : picked;
+    },
+  );
+
+  // File chooser. The contract and the preload already expose this channel;
+  // the handler was missing, so every call used to hang. Video files are the
+  // common case (the rea-video breakdown picks a clip), so the filter starts
+  // there but still allows any file.
+  ipcMain.handle(
+    IPC_CHANNELS.openFilePicker,
+    async (event): Promise<string | null> => {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const options = {
+        title: "选择文件",
+        properties: ["openFile"] as ("openFile")[],
+        filters: [
+          {
+            name: "视频文件",
+            extensions: [
+              "mp4",
+              "mov",
+              "mkv",
+              "avi",
+              "webm",
+              "flv",
+              "wmv",
+              "m4v",
+              "mpg",
+              "mpeg",
+            ],
+          },
+          { name: "所有文件", extensions: ["*"] },
+        ],
       };
       const result = win
         ? await dialog.showOpenDialog(win, { ...options })
@@ -814,6 +889,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.sessionRevoke, (_event, accessToken: unknown): Promise<boolean> => {
     if (!isUsableAccessToken(accessToken)) return Promise.resolve(false);
     return deviceSession?.revoke(accessToken) ?? Promise.resolve(false);
+  });
+
+  // WeChat SSO (S7): the shell owns the OAuth window and returns only the
+  // one-time exchange code. The renderer then calls /auth/oidc/exchange itself;
+  // no token, cookie or cross-origin postMessage crosses this bridge.
+  ipcMain.handle(IPC_CHANNELS.ssoRequest, (_event, kind: unknown): Promise<string> => {
+    if (typeof kind !== "string") return Promise.reject(new SsoError("start"));
+    if (!backendBase) return Promise.reject(new SsoError("start"));
+    return runDesktopSso(backendBase, kind).then((result) => result.code);
   });
 
   ipcMain.handle(IPC_CHANNELS.devSsoRequest, (event, kind: unknown): Promise<string> =>
@@ -1232,7 +1316,23 @@ async function boot(): Promise<void> {
   appVersion = await resolveProductVersion();
   installWindowsAppMenu(appVersion);
 
-  settingsStore = new ClientSettingsStore(defaultClientSettingsPath(app.getPath("userData")));
+  // Everything the shell writes lives in the application data directory, so
+  // the whole folder can be copied to another machine and keep working. The
+  // per-user location is only the fallback for a read-only install.
+  appDataDir = resolveAppDataDir({
+    override: process.env.OCTOP_DESKTOP_DATA_DIR,
+    executableDir: dirname(process.execPath),
+    userDataDir: legacyUserDataDir,
+  });
+  desktopLog().info(`desktop ${appVersion} data=${appDataDir}`);
+
+  settingsStore = new ClientSettingsStore(
+    defaultClientSettingsPath(appDataDir),
+    [defaultClientSettingsPath(legacyUserDataDir)],
+  );
+  // Adopt the settings from the old location once, so an existing install
+  // keeps its theme and startup behaviour.
+  settingsStore.migrate();
   const settings = settingsStore.load();
   closeBehavior = settings.closeBehavior;
   // Apply the source before resolving, so a stored "system" reads the OS
@@ -1245,10 +1345,12 @@ async function boot(): Promise<void> {
 
   const remoteUrl = resolveRemoteDashboardUrl(process.env, app.isPackaged);
   // Resolve OCTOP_HOME before either shell path: the video component cache and
-  // log must live in the same per-user root for remote and local builds.
+  // log must live in the same per-user root for remote and local builds. It
+  // points at the application data directory, so the runtime state travels
+  // with the application.
   const loginShellEnv =
     process.platform === "win32" ? {} : await readLoginShellEnv(process.env.SHELL);
-  const octopHome = resolveOctopHome(process.env, loginShellEnv);
+  const octopHome = resolveOctopHome(process.env, loginShellEnv, undefined, appDataDir);
   installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
@@ -1257,13 +1359,23 @@ async function boot(): Promise<void> {
   // value. The remote branch returns before the bridges are wired.
   backendBase = resolveBackendUrl(process.env, app.isPackaged);
 
-  // Configured external applications live in the user-data directory, next to
-  // the other client settings. The manager owns the list and is the only
-  // place that starts an external process.
+  // Configured external applications live in the application data directory,
+  // next to the other client settings. The manager owns the list and is the
+  // only place that starts an external process.
+  const externalAppStore = new ExternalAppStore(
+    defaultExternalAppsPath(appDataDir),
+    [defaultExternalAppsPath(legacyUserDataDir)],
+  );
+  // Adopt the list from the old location once, so an existing install keeps
+  // the applications the user configured.
+  const migratedApps = externalAppStore.migrate();
+  if (migratedApps.length > 0) {
+    desktopLog().info(
+      `desktop ${appVersion} migrated ${migratedApps.length} external app(s)`,
+    );
+  }
   externalApps = new ExternalAppManager({
-    store: new ExternalAppStore(
-      defaultExternalAppsPath(app.getPath("userData")),
-    ),
+    store: externalAppStore,
     logger: desktopLog(),
   });
 
@@ -1272,6 +1384,7 @@ async function boot(): Promise<void> {
   const runtimeDir = resolveVideoRuntimeDir({
     env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
     executableDir: dirname(process.execPath),
+    appDataDir,
     userDataDir: app.getPath("userData"),
   });
   // The render jobs live next to the component cache, so both survive a

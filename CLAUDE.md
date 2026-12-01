@@ -109,7 +109,7 @@ Layering and hard bans are defined in `AGENTS.md` §5; the short version — dep
 | `bootstrap/` | Lightweight GUI download bootstrapper (`Octop-Bootstrap.cmd/.ps1`, `bootstrap.sh`) — no Python runtime bundled |
 | `skills/remotion-video/` | Bundled skill that turns assets into `script.json` for local Remotion rendering |
 | `.cursor/skills/publish/SKILL.md` | Agent-facing release/publish flow — read it before tagging or publishing |
-| `.githooks/pre-commit` | Local commit gate: `make format` + `lint` + `typecheck` + `test-smoke`; dashboard build only when `dashboard/` changed; docs-only commits skip (bypass: `SKIP_PRECOMMIT=1`) |
+| `.githooks/pre-commit` | Local commit gate: `make format` + `lint` + `typecheck` + `test-smoke` + `restore-lock`; dashboard build only when `dashboard/` changed; docs-only commits skip (bypass: `SKIP_PRECOMMIT=1`) |
 | `src/octop/dashboard/` | **Build artifact** — edit `dashboard/` and rebuild, never this directory |
 
 ## Where to look first

@@ -17,15 +17,17 @@
 
 | 章节 | 状态 |
 |---|---|
-| §3.5 组件打包（`windows:components:*`） | ⚠️ 遗留 task 仍在 `desktop/src/build/windows/Taskfile.yml`，但整条链是 Go 时代的 |
+| §3.5 组件打包（`windows:components:*`） | ❌ Go 时代的 task 已随 `desktop/src/build/` 一并移除；组件现由壳运行时下载安装 |
 | §3.5.1 组件发布状态 / 节点表 | ✅ **仍然有效**，组件版本已更新到 1.4.4 |
 | §3.6 绿色版打包（`wails3 task` + Go ldflags） | ❌ 已不适用，见 §3.6「当前 Electron 壳的烘焙方式」 |
 | 组件 manifest URL / 多节点容灾 | ✅ **仍然有效**，且是当前壳的核心机制 |
+| **Windows 安装器（NSIS）** | ❌ **不再产出**（2026-12-01）：`electron-builder.config.ts` 的 `win.target` 为 `["zip"]`，`nsis` 配置块与 `desktop/src/build/installer.nsh` 已删除。Windows 只交付免安装绿色包 zip，解压双击 `Octop.exe` 即用 |
+| 绿色包体积（< 100 MB，Gitee 单附件上限） | ⚠️ **待实测**：绿色包打的是整个 Electron 应用目录（含内嵌 Dashboard 静态资源约 50 MB），体积需在 CI 产物上量；超限则下载页改为 GitHub Release 外链（`scripts/gitee/assets.py` 的 `is_small`） |
 
 **当前可用的打包入口**（仓库根目录）：
 
 ```powershell
-# 绿色执行版（默认/唯一主推交付物，内嵌静态 Dashboard + 外部后台 + 本机渲染，NSIS 单文件）
+# 绿色执行版（默认/唯一主推交付物，内嵌静态 Dashboard + 外部后台 + 本机渲染，免安装绿色包 zip）
 #   pack-once.ps1 是 build-exe.ps1 -Mirror 的包装，等价
 powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1
 #   或直接调 build-exe.ps1（可加 -DirOnly 出免安装目录验证）
@@ -81,12 +83,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
 |---|---|---|---|
 | 1 | `Octop-portable-windows-amd64-1.4.0.zip` | ~290 MB | GitHub Release（运行时下载源） |
 | 2 | `Octop-portable-windows-arm64-1.4.0.zip` | ~290 MB | GitHub Release |
-| 3 | `Octop-desktop-slim-windows-amd64-1.4.0.exe` | ~20 MB | Gitee Release |
-| 4 | `Octop-desktop-slim-windows-arm64-1.4.0.exe` | ~20 MB | Gitee Release |
-| 5 | `Octop-desktop-windows-amd64-1.4.0.exe`（远程版，可选） | ~18 MB | Gitee Release |
-| 6 | `octop-1.4.0-py3-none-any.whl` / `octop-1.4.0.tar.gz` | ~22 / ~21 MB | Gitee Release |
+| 3 | `Octop-desktop-windows-amd64-1.4.0.zip`（免安装绿色包） | 以 CI 实测为准（需 < 100 MB） | Gitee Release（超限则只给 GitHub 外链） |
+| 4 | `Octop-desktop-windows-arm64-1.4.0.zip`（免安装绿色包） | 以 CI 实测为准（需 < 100 MB） | Gitee Release（超限则只给 GitHub 外链） |
+| 5 | `octop-1.4.0-py3-none-any.whl` / `octop-1.4.0.tar.gz` | ~22 / ~21 MB | Gitee Release |
 
-**顺序**：先把 1、2 传到 GitHub Release（运行时必须先在），再用它们的 URL 打 3、4。
+**顺序**：先把 1、2 传到 GitHub Release（运行时必须先在），再分发客户端 3、4。
 
 ---
 
@@ -303,7 +304,7 @@ bash scripts/release-video-components.sh \
 > 本地渲染、视频桥）都在壳里，改了不重打壳就会带着旧能力发版，用户看到的是
 > "本机素材库仅在桌面客户端可用"这类"功能好像没生效"。下面是手工步骤，仅供本地排障参考。
 
-thin 壳编译完后，用仓库脚本组装成**免安装绿色包**（裸 exe + README，无 NSIS）：
+（历史流程）thin 壳编译完后，用仓库脚本组装成**免安装绿色包**（裸 exe + README，无 NSIS）：
 
 > ⚠️ **以下命令是 Go/Wails 时代的写法，当前项目（Electron 壳）已不适用。**
 > 当前做法见下方「当前 Electron 壳的烘焙方式」。
@@ -319,13 +320,12 @@ GOOS=windows CGO_ENABLED=0 GOARCH=amd64 go build -tags production,thin -trimpath
     -X main.defaultServerURL=https://ocbot.aixifs.com/videogen \
     -X main.defaultVideoComponentsURL=https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json" \
   -o bin/Octop.exe .
-
-# 2) 组装绿色包
-cd ../..
-python scripts/pack_green_client.py \
-  --exe desktop/src/bin/Octop.exe --out-dir desktop/src/bin --version 1.4.1
-# 产物：Octop-green-windows-amd64-1.4.1.zip (5.3 MB) 与 .7z (4.1 MB)
 ```
+
+> 原第 2 步「组装绿色包」用的 `scripts/pack_green_client.py` **已于 2026-12-01 删除**
+> （打裸 exe 的 Python 脚本，职责被 `pack-green-desktop.ps1` 取代；当时的产物是
+> `Octop-green-windows-amd64-1.4.1.zip` 5.3 MB 与 `.7z` 4.1 MB）。
+> 这里保留 Wails 时代的完整形态供对照，但**没有任何一步可以照抄执行**。
 
 #### 当前 Electron 壳的烘焙方式（2026-11-30 起适用）
 
@@ -384,7 +384,7 @@ PORTABLE_RUNTIME_URL=https://github.com/zhuimeng2026-hub/Octop/releases/download
 **这个 zip 必须先上传到该 Release，客户端才能用**——URL 里的 tag 和文件名要跟实际
 上传的对得上。先传 zip，再打客户端（打客户端不用等 zip，但发布顺序要对）。
 
-> 客户端支持逗号分隔的多个地址、按顺序 fallback（`download.go` 的 `runtimeURLs`），
+> 客户端支持逗号分隔的多个地址、按顺序 fallback（`main/runtime/download.ts` 的按序 fallback），
 > 将来要加对象存储/CDN 镜像时再补第二个地址，不用改客户端。
 
 > **如果只是想让国内用户用起来**：优先发**远程版**（thin）——它不下载运行时，
@@ -442,7 +442,7 @@ Gitee 页面给外链。
 ```bash
 # 在有 GitHub token 的机器上（token 放 ~/.github_token 首行，或设 $GH_TOKEN）
 bash scripts/gitee/upload_release_asset.sh <release-id> desktop/portable/release/Octop-portable-windows-amd64-1.4.0.zip
-bash scripts/gitee/upload_release_asset.sh <release-id> desktop/src/bin/Octop-desktop-slim-windows-amd64-1.4.0.exe
+bash scripts/gitee/upload_release_asset.sh <release-id> desktop/src/release/Octop-desktop-windows-amd64-1.4.0.zip
 ```
 
 ### 5.2 再发 Gitee
@@ -470,12 +470,12 @@ bash scripts/gitee/publish_from_github.sh \
 
 出包后逐项确认：
 
-- [ ] `Octop-desktop-slim-windows-amd64-1.4.0.exe` 体积 **< 100 MB**（Gitee 硬限制）
-- [ ] 在一台干净 Windows 上安装 → 启动 → 状态栏出现"正在下载运行环境… N%" → 完成后 dashboard 能打开
+- [ ] 测量 CI 产物 `Octop-desktop-windows-amd64-1.4.0.zip` 的体积，确认 **< 100 MB**（Gitee 单附件硬限制）；若超出，Gitee 下载页必须回退到 GitHub Release 外链（见 `scripts/gitee/assets.py` 的 `is_small`）
+- [ ] 在一台干净 Windows 上解压 → 双击 `Octop.exe` 运行 → 状态栏出现"正在下载运行环境… N%" → 完成后 dashboard 能打开
 - [ ] **断网再启**：已下载的运行时不再下载，直接可用（离线可用）
 - [ ] 下载中断（杀进程）后重启：从断点继续，不是从头再下
 - [ ] `Octop-portable-windows-amd64-1.4.0.zip` 已上传到 GitHub Release，**且 URL 可公开下载**（拿无痕窗口试）
-- [ ] 装完后运行时落在 `~/.octop/portable`（即 `OCTOP_HOME` 下，不是 Program Files）
+- [ ] 解压后运行时落在 `~/.octop/portable`（即 `OCTOP_HOME` 下，不是 Program Files）
 
 ---
 
@@ -484,7 +484,7 @@ bash scripts/gitee/publish_from_github.sh \
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | `wails3: command not found` | 没装或不在 PATH | `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13`，确认 `%GOPATH%\bin` 在 PATH |
-| `makensis not found` | 没装 NSIS | `choco install nsis`，或设 `OCTOP_DESKTOP_MAKENSIS` 指向本地 makensis.exe |
+| 双击 `Octop.exe` 提示"Windows 已保护你的电脑" | 解压出来的文件仍带"来自互联网"标记（Mark of the Web） | 先运行绿色包目录里的 `Unblock.bat`；或右键 exe → 属性 → 勾选"解除锁定"；也可右键 zip → 属性 → 勾选"解除锁定"后重新解压 |
 | 安装后首屏白屏 | 没构建前端 | 补 `make build-frontend` 再重打 |
 | `aliyun-python-sdk-core has no usable wheels` | 在 Linux/macOS 上交叉构建 Windows portable | portable 必须在 Windows 上构建 |
 | 装完提示找不到 `pywintypes` | pywin32 的 DLL 没就位 | `package.sh` 会自动拷；确认走的是 `package.sh` 而不是手工拼 staging |
@@ -503,8 +503,8 @@ bash scripts/gitee/publish_from_github.sh \
 
 | 位置 | 判据 | 不满足时的后果 |
 |---|---|---|
-| `desktop/src/video_environment.go` `videoOutputBatchSupported()` | `runtime.json` 的 `schema` / `templateVersion` / `outputBatchVersion` 都对 | `environmentStatus.outputBatchSupported=false` → 前端隐藏批量面板 |
-| `desktop/src/video.go` `startVariants()` | 同上 | 批量渲染直接返回 `BATCH_UNAVAILABLE` |
+| `desktop/src/main/video/environment.ts` `runtimeSupportsBatch()` | `runtime.json` 的 `schema` / `templateVersion` / `outputBatchVersion` 都对 | `environmentStatus.outputBatchSupported=false` → 前端隐藏批量面板 |
+| `desktop/src/main/video/job-manager.ts` 批量渲染 | 同上 | 批量渲染直接返回 `BATCH_UNAVAILABLE` |
 | `desktop/src/main/video/environment.ts`（Electron 壳） | `manifest.outputBatchVersion === 1` | 同上（Electron 侧同判据） |
 
 前端还有第三道闸门 `supportsLocalRenderTargets()`（读 `window.octopDesktopLibrary.renderTargetsVersion`），
@@ -692,12 +692,12 @@ runtime，`resources/portable` 下只有内嵌 Dashboard 静态前端。具体�
 | 位置 | 剥离前 | 剥离后 |
 |---|---|---|
 | `build-exe.ps1` | 校验 `runtime\python.exe` / `launch.py`，把整个绿色目录压成 `Octop-portable-*.zip` 放进 `resources/portable` | 只把 `src/octop/dashboard` 同步到 `resources/portable/packages/octop/dashboard`；构建前清除旧 zip / `portable-version.json` / `resources/sidecar`；断言产物无 `python.exe` / `launch.py` / `start.*` |
-| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；注释改为纯客户端口径 |
-| `installer.nsh` | `customInstall` 用 tar.exe 把 zip 解压到 `resources\sidecar` 并 `compileall` | `customInstall` 只保留静默快捷方式；卸载时兼容清理旧版 sidecar 残留 |
+| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；`nsis` 块与 `include` 已删除，`win.target` 改为 `["zip"]`（只出免安装绿色包） |
+| `installer.nsh` | `customInstall` 用 tar.exe 把 zip 解压到 `resources\sidecar` 并 `compileall` | **文件已删除**（随 NSIS 安装链一起移除，Windows 只交付免安装绿色包 zip） |
 | `pack-green.ps1` | 桌面壳打包链路的一部分 | **不再调用**；它产出的绿色服务端包仍含 runtime（属服务端部署范畴，合法） |
 
 **为什么这样做**：S7 收口后壳读 `<resources>/portable/packages/octop/dashboard`（展开目录），
-而旧打包链只往该目录放 zip、靠 NSIS 解压到 `resources/sidecar`——路径已错位。剥离顺带
+而旧 NSIS 打包链只往该目录放 zip、靠 NSIS 解压到 `resources/sidecar`——路径已错位。剥离顺带
 消除了这个错位：dashboard 直接以展开目录进包，壳无需任何解压即可读到。
 
 **实测验证**（`build-exe.ps1 -DirOnly`）：`win-unpacked/resources/portable` 下仅
@@ -716,11 +716,11 @@ runtime，`resources/portable` 下只有内嵌 Dashboard 静态前端。具体�
 ## 八、参考：CI 里对应做什么
 
 `.github/workflows/octop-desktop.yml` 的 `package` job 就是上面这套的自动化版本
-（`bootstrap-runtime.sh` → `package.sh` → `wails3 task package` → 上传 artifact →
+（`bootstrap-runtime.sh` → `package.sh` → `pnpm exec electron-builder --config electron-builder.config.ts --win --x64 --publish never` → 上传 `.zip` artifact →
 挂到 GitHub Release）。它的矩阵是 6 个平台，**本轮只取其中 windows-amd64 和
 windows-arm64**。Windows 相关的两个额外动作：
 
-1. 装 NSIS（choco 装不上时从 SourceForge 下 setup 静默安装）
+1. 打包走 electron-builder 的 `win.target: ["zip"]`（只出免安装绿色包，没有 NSIS 安装器）
 2. 用 `windows-latest` / `windows-11-arm` 原生 runner（不能交叉）
 
 > 该工作流目前在本 fork 跑不起来：fork 的 Actions 在 GitHub 侧被禁用
@@ -733,9 +733,9 @@ windows-arm64**。Windows 相关的两个额外动作：
 
 | 主题 | 位置 |
 |---|---|
-| 打包任务（三种变体的选择逻辑） | `desktop/src/build/windows/Taskfile.yml` |
+| 打包配置（Electron Builder） | `desktop/src/electron-builder.config.ts` |
 | portable 运行时构建 | `desktop/portable/package.sh`、`bootstrap-runtime.sh` |
 | 一键发布脚本 | `desktop/package-release.sh` |
-| 运行时下载实现（客户端侧） | `desktop/src/download.go` |
+| 运行时下载实现（客户端侧） | `desktop/src/main/runtime/`、`desktop/src/main/video/download.ts` |
 | Gitee 发布 | `docs/gitee-release.md`、`scripts/gitee/` |
 | 瘦安装器方案与未实现项 | `docs/desktop-bootstrap-installer.md` |

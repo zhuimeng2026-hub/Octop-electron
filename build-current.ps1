@@ -4,16 +4,17 @@
 
 .DESCRIPTION
     封装 build-exe.ps1（S7 后唯一主推的桌面打包入口），在其上加：
-      1. 前置 -Check（工具链 / Dashboard 产物 / 图标 / NSIS 脚本）
-      2. 构建（默认 NSIS 安装包；-Quick 只出免安装目录版，构建快）
-      3. 产物校验：PE 头、体积、runtime 分片模块进包、S7 红线（无本机后台）
+      1. 前置 -Check（工具链 / Dashboard 产物 / 图标）
+      2. 构建（默认绿色包 zip；-Quick 只出免安装目录版，构建快）
+      3. 产物校验：zip 体积、目录版 PE 头、runtime 分片模块进包、S7 红线（无本机后台）
       4. 可选 -Run：构建后启动目录版 exe 做冒烟（不写本机后台）
 
-    electron-builder 打 NSIS 时会先生成 win-unpacked 目录，因此默认一次构建
-    同时得到「安装包 exe」和「免安装目录版 Octop.exe」两种可执行形态。
+    S5：Windows 只交付免安装绿色包（zip），不再产出 NSIS 安装器。
+    electron-builder 打 zip 前会先生成 win-unpacked 目录，因此一次构建同时得到
+    「绿色包 zip」和「免安装目录版 Octop.exe」两种可执行形态。
 
     产物（desktop\src\release\）：
-      Octop-desktop-windows-amd64-<version>.exe   NSIS 安装包
+      Octop-desktop-windows-amd64-<version>.zip   绿色包（用户下载这个）
       win-unpacked\Octop.exe                      免安装目录版（双击即跑）
 
     业务 API/WS 走构建期烘焙的外部后台（默认 https://ocbot.aixifs.com/videogen），
@@ -29,7 +30,7 @@
 param(
     [switch]$Quick,       # 只出免安装目录版（electron-builder --dir），构建快
     [switch]$Run,         # 构建后启动目录版 exe 冒烟
-    [switch]$Mirror,      # 传给 build-exe.ps1：用国内镜像下载 NSIS / winCodeSign
+    [switch]$Mirror,      # 传给 build-exe.ps1：用国内镜像下载 Electron / winCodeSign
     [switch]$SkipCheck,   # 跳过前置 -Check
     [string]$BackendUrl,  # 覆盖外部后台地址（构建期烘焙）
     [switch]$Check        # 只做前置检查，不构建
@@ -50,13 +51,13 @@ $pyproject = Get-Content (Join-Path $repo "pyproject.toml") -Raw
 $verMatch = [regex]::Match($pyproject, '(?m)^version\s*=\s*"([^"]+)"')
 if (-not $verMatch.Success) { Fail "pyproject.toml 中找不到 version 字段" }
 $appVersion = $verMatch.Groups[1].Value
-$installerExe = Join-Path $releaseDir "Octop-desktop-windows-amd64-$appVersion.exe"
+$greenZip = Join-Path $releaseDir "Octop-desktop-windows-amd64-$appVersion.zip"
 $dirExe = Join-Path $releaseDir "win-unpacked\Octop.exe"
 $mainBundle = Join-Path $shellDir "out\main\index.js"
 $preloadBundle = Join-Path $shellDir "out\preload\index.js"
 
 Info "版本 = $appVersion"
-Info "形态 = $(if ($Quick) { '免安装目录版（--dir）' } else { 'NSIS 安装包 + 免安装目录版' })"
+Info "形态 = $(if ($Quick) { '免安装目录版（--dir）' } else { '绿色包 zip + 免安装目录版' })"
 
 # ---------------------------------------------------------------- 1. 前置检查
 if (-not $SkipCheck) {
@@ -84,20 +85,27 @@ if ($LASTEXITCODE -ne 0) { Fail "build-exe.ps1 失败（exit $LASTEXITCODE）" }
 Good "构建命令执行完成"
 
 # ---------------------------------------------------------------- 4. 产物校验
-$targets = @()
-if (-not $Quick) { $targets += $installerExe }
-$targets += $dirExe
-foreach ($t in $targets) {
-    if (-not (Test-Path -LiteralPath $t)) { Fail "产物缺失：$t" }
-    $item = Get-Item -LiteralPath $t
-    $fs = [System.IO.File]::OpenRead($t)
+# 绿色包是 zip（PK 头），目录版是可执行文件（MZ 头）——两者验的不是同一种东西。
+if (-not $Quick) {
+    if (-not (Test-Path -LiteralPath $greenZip)) { Fail "产物缺失：$greenZip" }
+    $zipItem = Get-Item -LiteralPath $greenZip
+    $zs = [System.IO.File]::OpenRead($greenZip)
     try {
-        $magic = New-Object byte[] 2
-        [void]$fs.Read($magic, 0, 2)
-    } finally { $fs.Dispose() }
-    if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { Fail "非 PE 可执行文件（MZ 头缺失）：$t" }
-    Good "产物 OK：$t ($([math]::Round($item.Length / 1MB, 1)) MB)"
+        $zipMagic = New-Object byte[] 4
+        [void]$zs.Read($zipMagic, 0, 4)
+    } finally { $zs.Dispose() }
+    if ($zipMagic[0] -ne 0x50 -or $zipMagic[1] -ne 0x4B) { Fail "不是 zip 文件（PK 头缺失）：$greenZip" }
+    Good "绿色包 OK：$greenZip ($([math]::Round($zipItem.Length / 1MB, 1)) MB)"
 }
+if (-not (Test-Path -LiteralPath $dirExe)) { Fail "产物缺失：$dirExe" }
+$dirItem = Get-Item -LiteralPath $dirExe
+$fs = [System.IO.File]::OpenRead($dirExe)
+try {
+    $magic = New-Object byte[] 2
+    [void]$fs.Read($magic, 0, 2)
+} finally { $fs.Dispose() }
+if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { Fail "非 PE 可执行文件（MZ 头缺失）：$dirExe" }
+Good "目录版 OK：$dirExe ($([math]::Round($dirItem.Length / 1MB, 1)) MB)"
 
 # Dashboard 静态入口必须落在 <resources>/portable/packages/octop/dashboard；
 # 少一层 portable 时首屏文档会直接 404（S7 路径回归防护）。

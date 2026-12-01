@@ -49,6 +49,7 @@ CNB 的 Personal Access Token（git 相关 scope）：
 | 生产机 `ocdev.aixifs.com` | `/root/.git-credentials`，`credential.helper = store`，**用户名固定 `cnb`** |
 | 同机条目 | 按仓库路径分四条：`Octop` / `weixin-ClawBot-API` / `obsidian-xiaolvshu` / `WeChatBridge` |
 | GitHub Actions | 仓库 Secrets `CNB_TOKEN`（必填）、`CNB_USERNAME`（选填，默认 `cnb`）、`CNB_REPO`（选填，默认 `mengxa.com/Octop`） |
+| Octop-electron 的 GitHub Actions | 仓库 Secrets `CNB_TOKEN`（必填）、`CNB_USERNAME`（选填，默认 `cnb-api`）、`CNB_REPO`（选填，默认 `mengxa.com/Octop-electron`）——2026-12-01 才补上，见 §7.1 |
 | 开发机（Windows） | `C:\Users\huawei\.git-credentials`，2026-11-01 从生产机同步 `Octop` 那一条 |
 
 凭据文件形如：
@@ -67,6 +68,7 @@ https://cnb:<TOKEN>@cnb.cool/mengxa.com/Octop.git
 | 生产机 cron | `/etc/cron.d/cnb-git-sync-all` → `/usr/local/bin/cnb-git-sync-all` | 每天 01:40 同步四个仓库（含 Octop） |
 | GitHub Actions | 同上工作流的 `schedule`（30 18 * * *，UTC+8 02:30） | 兜底；fork 下 schedule 通常不触发 |
 | 生产机 cron | `/etc/cron.d/cnb-check` | 每 4 小时 CNB → GitHub 只读体检，只报告不 merge |
+| 本机 cron（Octop-electron） | 本机 crontab：`13 * * * *` → `/opt/Octop-electron/scripts/sync_github_to_cnb.sh` | 每小时同步 Octop-electron（GitHub → CNB）；生产机那张表里没有这个仓 |
 
 ## 5. 远程配置（生产机与开发机现已对齐）
 
@@ -151,6 +153,51 @@ git push cnb HEAD:refs/heads/tmp/cred-check && git push cnb --delete tmp/cred-ch
 #    not allowed to push = 权限真有问题
 git push cnb 606362301c06c735fb48fca687d4a33c88a124b7:refs/heads/main
 ```
+
+### 7.1 Octop-electron 的镜像链路（2026-12-01）
+
+这个 fork 的坐标和上文 §2 不是一回事，别照抄：
+
+| | 上文（Octop） | 本仓（Octop-electron） |
+|---|---|---|
+| GitHub | `zhuimeng2026-hub/Octop` | `zhuimeng2026-hub/Octop-electron` |
+| CNB | `mengxa.com/Octop` | `mengxa.com/Octop-electron` |
+| CNB 用户 | `cnb`（`CNB_TOKEN_OCTOP`，绑在该单库上） | `cnb-api`（`CNB_TOKEN_WECHATBRIDGE_API`）——填错会 403 |
+
+**之前工作流是空转的**：仓库没配 `CNB_TOKEN` secret，推送步骤的 `if: env.CNB_TOKEN != ''`
+每次都判假跳过，而 run 照样显示 success——是"绿灯但没同步"，比报错更难发现。
+2026-12-01 补齐 Secret 并顺手修了三处：
+
+- 默认值改成 `mengxa.com/Octop-electron` + `cnb-api`（原值是上游 Octop 仓的坐标，配了 Secret 也会推错地方）；
+- 校验从"两边引用全集合 diff"改成**子集比较**（origin 有的 ref，CNB 必须有且 SHA 相同；CNB 独有的只列不判红）——
+  口径与 `scripts/sync_github_to_cnb.sh` 一致，`ci/reports` 与 `v1.5.3-wechat-fastlogin` 在 GitHub 上永远不存在，
+  全集合 diff 必然恒红；
+- Secret 缺失时补一个 warn 步骤，用 `::warning::` 标注"本次没有推送"，不让空跑伪装成同步成功。
+
+本机另加一条**每小时** cron 跑 `scripts/sync_github_to_cnb.sh` 作为工作流之外的兜底
+（生产机 `cnb-git-sync-all` 的表里没有这个仓）：
+
+```bash
+13 * * * * PATH=/usr/local/bin:/usr/bin:/bin HOME=/root GIT_TERMINAL_PROMPT=0 \
+ REPO_DIR=/opt/Octop-electron /opt/Octop-electron/scripts/sync_github_to_cnb.sh \
+  >> /opt/Octop-electron/scripts/logs/cnb-sync.log 2>&1
+```
+
+验证证据：
+
+| 检查 | 结果 |
+|---|---|
+| dispatch run 46573879745 | `Mirror to CNB` → completed success（不再是 skipped）；3 分支 + 2 标签推送；verify 段列出 CNB 独有标签但未判红 |
+| 端到端写入 | 在 GitHub 建 `tmp/mirror-selftest`，**10 秒内**出现在 CNB（push 事件触发的工作流），两端 SHA 一致；随后两端均已删除 |
+| 本机 cron | 12:13:08 自动触发，报告"全部引用已对齐"，退出码 0 |
+| Actions 是否计费 | 不计费：公开仓库用标准托管 runner 免费（`github.com/pricing` 与官方计费文档都写明 public repositories free；larger runner 才会收费） |
+
+两个踩过的坑：
+
+- **fine-grained PAT 改权限是延迟生效的**——实测约 3–5 分钟后 `actions/secrets` 才从 403 转 200。
+  别一改完就判定没生效就去重建 token；先隔几分钟再探。
+- **`Secrets` / `Variables` 是独立于 `Actions` 的仓库权限**。只勾 `Actions` 读写，写 Secret 的接口依然 403
+  （`actions/permissions`、`environments` 能读，`actions/secrets`、`actions/variables` 403 就是这个症状）。
 
 ## 8. 排障速查
 

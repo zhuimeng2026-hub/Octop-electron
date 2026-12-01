@@ -108,7 +108,17 @@ export default function LoginPage() {
           .getOauthStatus()
           .then((next) => {
             if (!cancelled) {
-              setProviders(next.providers.filter((item) => item.enabled));
+              // Desktop client policy: WeChat Open Platform is the only login
+              // route. Other providers may exist on the backend but must not
+              // surface in the packaged shell's login page. The desktop SSO
+              // bridge is present only in the packaged shell (never in a
+              // browser), which also makes this rule unit-testable.
+              const desktopSso = desktopSsoBridge();
+              setProviders(
+                next.providers.filter(
+                  (item) => item.enabled && (!desktopSso || item.kind === "wechat_open"),
+                ),
+              );
             }
           })
           .catch(() => {});
@@ -182,10 +192,17 @@ export default function LoginPage() {
         window.location.replace(withBase("/chat"));
         return;
       } catch (err) {
-        if (!(err instanceof Error && err.message === "cancelled")) {
-          const code = err instanceof Error ? err.message : "generic";
+        const raw = err instanceof Error ? err.message : String(err ?? "");
+        // Electron wraps IPC rejections as
+        // "Error invoking remote method 'octop:sso:request': SsoError: cancelled".
+        // Match the wrapped code too, otherwise a normal window close is shown
+        // as a red error instead of silently resetting the button.
+        const ssoCode = /SsoError:\s*([A-Za-z]+)/.exec(raw)?.[1] ?? "";
+        if (ssoCode !== "cancelled" && raw !== "cancelled") {
+          const key =
+            ssoCode === "timeout" ? "state" : ssoCode === "start" ? "generic" : ssoCode || "generic";
           message.error(
-            t(`login.oidcError.${code}`, {
+            t(`login.oidcError.${key}`, {
               defaultValue: apiErrorMessage(err, t("login.oidcStartFailed"), t),
             }),
           );

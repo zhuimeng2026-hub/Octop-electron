@@ -1,5 +1,10 @@
 # 桌面端进程互斥（单实例）复核
 
+> ⚠️ **历史记录（Go/Wails 时代）。** 本文的 `desktop/src/*.go` 实现已随 Go 壳一并删除；
+> 现在由 Electron 的 `app.requestSingleInstanceLock()` 承担
+> （`desktop/src/main/index.ts`），第二实例退出并把首实例的窗口拉到前台。
+> 下文保留当时的排查与验证记录，行号与命令不再适用。
+
 ## 2026-10-27：Windows 在 Wails 初始化前拦截重复启动
 
 针对重复启动后系统托盘出现残留图标的反馈，Windows 增加了入口级保护：

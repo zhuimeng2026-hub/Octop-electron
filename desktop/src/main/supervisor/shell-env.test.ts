@@ -33,6 +33,23 @@ test("resolveOctopHome falls back to login shell then ~/.octop", () => {
   assert.equal(resolveOctopHome({}, {}, "/home/u"), join("/home/u", ".octop"));
 });
 
+test("resolveOctopHome prefers the application data directory over ~/.octop", () => {
+  // The green layout: the runtime state travels with the application.
+  assert.equal(
+    resolveOctopHome({}, {}, "/home/u", "/app/data"),
+    "/app/data",
+  );
+  // An explicit setting still wins over the application directory.
+  assert.equal(
+    resolveOctopHome({ OCTOP_HOME: "/data/octop" }, {}, "/home/u", "/app/data"),
+    "/data/octop",
+  );
+  assert.equal(
+    resolveOctopHome({}, { OCTOP_HOME: "/from/shell" }, "/home/u", "/app/data"),
+    "/from/shell",
+  );
+});
+
 test("expandHome expands leading tilde", () => {
   assert.equal(expandHome("~/octop", "/home/u"), join("/home/u", "octop"));
   assert.equal(expandHome("~", "/home/u"), "/home/u");

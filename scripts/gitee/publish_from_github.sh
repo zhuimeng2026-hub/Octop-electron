@@ -93,10 +93,10 @@ while IFS=$'\t' read -r name size url; do
   url="${url%$'\r'}"
   echo "  downloading ${name}"
   # --fail: without it a 404 would be saved as the asset itself — a page of
-  # HTML that later gets uploaded to Gitee as if it were the installer.
+  # HTML that later gets uploaded to Gitee as if it were the artifact.
   curl -sSL --fail --max-time 1800 -H "Authorization: Bearer ${gh_token}" \
     -o "${assets_dir}/${name}" "$url"
-  # A truncated download would be uploaded as a broken installer. The size the
+  # A truncated download would be uploaded as a broken artifact. The size the
   # GitHub API reported is the contract.
   actual="$(wc -c < "${assets_dir}/${name}" | tr -d ' ')"
   if [[ -n "$size" && "$size" != "0" && "$actual" != "$size" ]]; then

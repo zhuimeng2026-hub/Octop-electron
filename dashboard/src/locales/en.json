@@ -378,6 +378,8 @@
     "videoAnalysisLockedHint": "Paid feature - not available for your current account type. Upgrade to unlock.",
     "video": "Video",
     "videoProduction": "Make video",
+    "videoReRender": "Re-render video",
+    "videoBreakdown": "Video breakdown",
     "tokens": "Terminal access",
     "moreSettings": "More settings",
     "adminMemory": "Memory Settings"
@@ -390,6 +392,10 @@
     "empty": "No external app configured yet",
     "notSupported": "External apps are not available in this environment",
     "hint": "External apps are stored in this machine's configuration. You pick the paths; nothing is uploaded to the server.",
+    "checkingApps": "Checking external apps…",
+    "presetTitle": "Apps that can be configured automatically",
+    "presetConfigure": "Configure",
+    "presetSaved": "Configured “{{name}}”",
     "fieldName": "Name",
     "fieldKind": "How to call",
     "fieldPath": "App directory",
@@ -9369,5 +9375,37 @@
     "skipRulesHint": "For example: one-off queries, casual small talk, temporary drafts, or noisy debugging output.",
     "skipRulesPlaceholder": "Describe what should be skipped during extraction (leave blank for built-in defaults)",
     "saveHint": "Saving applies immediately to experts set to \"Inherit global\" without affecting experts with custom overrides."
+  },
+  "videoReRender": {
+    "title": "Re-render video",
+    "start": "Start render",
+    "cancel": "Cancel",
+    "workspaceLabel": "Workspace directory",
+    "workspacePlaceholder": "e.g. run_20250101_120000 or an absolute path",
+    "pickFolder": "Pick workspace directory",
+    "studioFound": "Capsule Cinema connected ({{name}})",
+    "hint": "Re-runs voice, subtitles and the final assembly through the Capsule Cinema MCP server. No frames are regenerated.",
+    "workspaceRequired": "Please enter a workspace directory.",
+    "appMissing": "Capsule Cinema external app not found",
+    "appMissingHint": "Add the Capsule Cinema MCP server under External Apps first (point it at the capsule-cinema folder).",
+    "desktopOnly": "External app calls are not available here. Please use the desktop client.",
+    "notSupported": "External apps are not available in this environment.",
+    "failed": "Re-render failed.",
+    "succeeded": "Re-render finished."
+  },
+  "videoBreakdown": {
+    "title": "Video breakdown",
+    "start": "Start breakdown",
+    "cancel": "Cancel",
+    "videoLabel": "Video file",
+    "videoPlaceholder": "Pick a video to break down",
+    "pickFile": "Pick video file",
+    "running": "Breaking down (job {{id}})…",
+    "completed": "Breakdown finished, output: {{dir}}",
+    "hint": "Uses the rea-video MCP server to judge every shot (live action / AI / code render) and produce a remake plan.",
+    "appMissing": "rea-video external app not found",
+    "appMissingHint": "Add the rea-video MCP server under External Apps first (point it at the rea-video folder).",
+    "desktopOnly": "External app calls are not available here. Please use the desktop client.",
+    "failed": "Video breakdown failed."
   }
 }

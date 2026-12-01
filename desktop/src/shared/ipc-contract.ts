@@ -178,6 +178,21 @@ export interface ExternalAppTool {
   inputSchema?: Record<string, unknown> | null;
 }
 
+/** How one external application is invoked. */
+export interface ExternalAppInvokeOptions {
+  /** MCP tool to call. Required for MCP-backed entries. */
+  tool?: string;
+  /** Tool arguments, passed to the server as-is. */
+  payload?: Record<string, unknown>;
+  /**
+   * Budget for the call, in milliseconds.
+   *
+   * A tool that renders media needs minutes, so the caller may raise the
+   * default one.
+   */
+  timeoutMs?: number;
+}
+
 /** Outcome of invoking an external application. */
 export interface ExternalAppInvokeResult {
   ok: boolean;
@@ -236,6 +251,8 @@ export const IPC_CHANNELS = {
   sessionRegister: "octop:session:register",
   sessionRenew: "octop:session:renew",
   sessionRevoke: "octop:session:revoke",
+  /** Desktop WeChat SSO: shell owns the OAuth window, renderer gets a one-time code. */
+  ssoRequest: "octop:sso:request",
   devSsoRequest: "octop:dev-sso:request",
   videoBridgeInfo: "octop:video-bridge:info",
   videoRequest: "octop:video-bridge:request",

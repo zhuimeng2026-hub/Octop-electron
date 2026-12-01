@@ -357,7 +357,7 @@ git ls-remote origin refs/heads/main refs/heads/develop refs/heads/release/
 **范围（白名单）**：
 - `dashboard/src/pages/LocalVideoWizard/**`
 - `dashboard/src/api/localLibrary.ts`（仅新增配音/配乐选项的请求封装）
-- `desktop/src/video.go`（仅在桥接载荷需要 `language` 时扩展 `VideoTargetRequest`）
+- `desktop/src/main/video/`（仅在桥接载荷需要 `language` 时扩展 `VideoTargetRequest`）
 - `docs/eval/examples/video-production-workbench.yaml`（新建 VPW 任务集）
 - `docs/eval/README.md`（VPW 任务集登记与计数行）
 - `docs/design/video-production-workbench/PRD.md`（状态回写）
@@ -415,8 +415,8 @@ MCP / JSON-RPC 两种进程外接口与绿色（portable）模式，接入路径
 这类需求继续落在用户自己找外部编辑器，产物回不到 Octop 素材库，链路断在最后一段。
 
 **范围（白名单）**：
-- `desktop/src/concat_bridge.go`（**新建**：安装检测、启动进程、握手、导出路径交接、产物回收）
-- `desktop/src/video.go`（**仅**在需要扩展 `VideoTargetRequest` 载荷时）
+- `desktop/src/main/concat/`（**新建**：安装检测、启动进程、握手、导出路径交接、产物回收）
+- `desktop/src/main/video/`（**仅**在需要扩展 `VideoTargetRequest` 载荷时）
 - `dashboard/src/pages/**`（编辑入口与状态 UI）
 - `desktop/src/*_test.go`（Go 侧定向用例）
 - `docs/design/desktop-video-bridge-contract.md`（动作表、状态机、错误码同步）

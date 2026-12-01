@@ -28,6 +28,7 @@
 |---|---|
 | [PRD.md](./PRD.md) | 产品需求文档（活文档，含桌面壳七条产品硬约束 §4.1） |
 | [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 交付形态与渠道矩阵（活文档） |
+| [electron-only-desktop.md](./electron-only-desktop.md) | Electron 桌面端迁移、发布和验收方案 |
 | [personas.md](./personas.md) | 用户画像与人格模板 |
 | [expert-teams.md](./expert-teams.md) | 专家团队模式（AgentTeams）的设计与决策 |
 | [projects.md](./projects.md) | 项目模式设计（设计态，尚未实现） |
@@ -104,14 +105,17 @@
 
 | 文档 | 说明 |
 |---|---|
+| [desktop-go-removal-checklist.md](./desktop-go-removal-checklist.md) | 桌面壳 Go（Wails）残留收口清单与进度表（**本次收口的续做入口**） |
+| [electron-only-desktop.md](./electron-only-desktop.md) | Electron-only 桌面端收口实施方案（Go/Wails 清理批次与验收口径） |
 | [desktop-windows-build.md](./desktop-windows-build.md) | Windows 构建流程与本机坑（活文档） |
-| [desktop-bootstrap-installer.md](./desktop-bootstrap-installer.md) | Windows 瘦安装器与分层下载（**方案与路线图权威文档**） |
+| [desktop-bootstrap-installer.md](./desktop-bootstrap-installer.md) | Windows 瘦安装器与分层下载（**Go/Wails 时代方案存档**，实现已迁到 Electron，当前分发形态见 [desktop-windows-build.md](./desktop-windows-build.md)） |
 | [desktop-runtime-layered-download-task.md](./desktop-runtime-layered-download-task.md) | 分层下载任务书（PR-0/PR-1 已实施） |
 | [desktop-runtime-layered-download-pr3-pr5.md](./desktop-runtime-layered-download-pr3-pr5.md) | PR-3/PR-5 下载进度面板与可选组件设计 |
 | [desktop-runtime-layered-download-report-pr0.md](./desktop-runtime-layered-download-report-pr0.md) | PR-0 交付报告（依赖瘦身） |
 | [desktop-runtime-layered-download-report-pr1.md](./desktop-runtime-layered-download-report-pr1.md) | PR-1 报告（源码层制品） |
 | [desktop-runtime-layered-download-report-pr35.md](./desktop-runtime-layered-download-report-pr35.md) | PR-3/PR-5 设计与最小实现报告 |
 | [desktop-single-instance.md](./desktop-single-instance.md) | 桌面端进程互斥（单实例）复核（权威） |
+| [desktop-external-apps-mcp.md](./desktop-external-apps-mcp.md) | 桌面端侧栏动作行 + 外部应用 MCP 接入手册（**面向 AI Agent / LLM 的排障手册**：症状→根因判定表、外部应用配置格式与落点、MCP 调用要点、**打包不构建前端的坑**） |
 | [concat-editor-integration.md](./concat-editor-integration.md) | Concat 视频编辑器接入 PC 客户端的可行性结论（原生 Slint 界面**不能同窗嵌入**；推荐双窗口路径 A；AGPL 独立进程边界；Win10 绿色免安装可行性与分发口径三候选） |
 
 ## 8. 部署与运维
@@ -126,10 +130,14 @@
 | [cnb-mirror.md](./cnb-mirror.md) | CNB 镜像链路（GitHub → CNB） |
 | [cnb-openapi.md](./cnb-openapi.md) | CNB Open API 调用方法与踩坑 |
 | [cnb-branch-analysis.md](./cnb-branch-analysis.md) | CNB 分支情况每日分析机制（每日 01:30 自动出带日期的快照，活文档） |
-| [gitee-release.md](./gitee-release.md) | Gitee 发布通道 |
+| [gitee-release.md](./gitee-release.md) | Gitee 发布通道（**Go/Wails 时代历史记录**；当前规则见 `scripts/gitee/assets.py` 与 [RELEASE-MATRIX.md](./RELEASE-MATRIX.md)） |
 | [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
 | [upstream-sync.md](./upstream-sync.md) | 与上游 TencentCloud/Octop 同步的基线、冲突面与固定流程 |
+| [nightly-jobs.md](./nightly-jobs.md) | 三条夜间定时作业的设计原理（01:15 巡检 / 02:00 全量测试 / 02:30 镜像预热）：时间安排、入口分层、老路为什么退役 |
+| [nightly-full-test-review.md](./nightly-full-test-review.md) | develop 夜间全量测试评估、历史误报与改造验收口径 |
+| [release-readiness.md](./release-readiness.md) | PRD §6 配套发布流程、候选 SHA 和全量证据检查 |
+| [upstream-scan.md](./upstream-scan.md) | 上游增量巡检 nightly（每天 01:15）：算上游还差什么、冲突面多大，只查不改 |
 | [memory-slim.md](./memory-slim.md) | 手动在线整理 `memory.sqlite` |
 | [superagent-remote.md](./superagent-remote.md) | superagent（dsh-superagent）远程 systemd 部署 |
 | [backend-nightly-repair.md](./backend-nightly-repair.md) | 后端 02:10 全量测试的隔离、失败归因、候选修复与报告交接（规范性；唯一运行手册） |
@@ -155,6 +163,7 @@
 |---|---|
 | [archive/product-library-mvp.md](./archive/product-library-mvp.md) | 素材库第一批 MVP 的历史设计与实施约定（已被 [导入架构](./product-library-import-architecture.md) 与 [批量导入](./product-image-batch-import.md) 取代） |
 | [archive/backend-full-test.md](./archive/backend-full-test.md) | 旧后端全量测试脚本的历史背景与证据口径（执行口径以 [backend-nightly-repair.md](./backend-nightly-repair.md) 为准） |
+| [archive/port-upstream-1.0.3b8.md](./archive/port-upstream-1.0.3b8.md) | 已退役的「上游移植批次」手册（2026-12-01 归档；历史证据，不是实现依据） |
 | [archive/backend-ai-storyboard-mvp.md](./archive/backend-ai-storyboard-mvp.md) | 服务端 LLM 分镜 MVP 快照（已被 [api.md](./api.md) 与 [工作台 PRD](./design/video-production-workbench/PRD.md) 取代） |
 | [archive/product-library-unified-import-entry.md](./archive/product-library-unified-import-entry.md) | 素材库统一导入入口的早期设计与实施约定（已实现，被 [导入架构](./product-library-import-architecture.md) 取代） |
 | [archive/product-library-agent-scope-fix.md](./archive/product-library-agent-scope-fix.md) | 产品库页 agent 下拉 403 的一次性修复说明（已修复） |

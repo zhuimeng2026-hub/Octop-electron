@@ -1,5 +1,15 @@
 # Gitee 发布通道
 
+> ⚠️ **本文主体是 Go/Wails 时代的历史记录**（2026-12-01 标注）。其中的体积实测、
+> `wails3 task package` 产物名与「NSIS stub + Octop.exe」分发形态都已不适用。
+>
+> 当前口径：Windows 桌面客户端是**免安装绿色包 zip**（`Octop-desktop-windows-amd64-<version>.zip`，
+> electron-builder `win.target: ["zip"]`），不再有安装器；Gitee 上挂什么、超限怎么外链，
+> 规则只有一处实现——`scripts/gitee/assets.py`。下载页模板见
+> `scripts/gitee/REPO_README*.md`，发布矩阵见
+> [RELEASE-MATRIX.md](./RELEASE-MATRIX.md)，构建入口见
+> [desktop-windows-build.md](./desktop-windows-build.md)。以下内容保留作决策沿革。
+
 > Gitee 单个 Release 附件上限 **100 MB**。Octop 的完整客户端安装器是 **200–340 MB**，
 > 直接传不上去。这条通道发的是 **slim 客户端**（~20 MB），运行时在首次启动时下载。
 

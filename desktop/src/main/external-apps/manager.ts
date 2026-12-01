@@ -93,7 +93,12 @@ export class ExternalAppManager {
    */
   async invoke(
     id: string,
-    args?: { tool?: string; payload?: Record<string, unknown> },
+    args?: {
+      tool?: string;
+      payload?: Record<string, unknown>;
+      /** Budget for a long-running tool call, in milliseconds. */
+      timeoutMs?: number;
+    },
   ): Promise<ExternalAppInvokeResult> {
     const entry = this.find(id);
     if (!entry) {
@@ -121,7 +126,7 @@ export class ExternalAppManager {
     );
 
     return entry.kind === "mcp"
-      ? this.invokeMcp(entry, args?.tool, args?.payload ?? {})
+      ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs)
       : this.invokeCli(entry);
   }
 
@@ -247,6 +252,7 @@ export class ExternalAppManager {
     entry: ExternalAppConfig,
     tool: string | undefined,
     payload: Record<string, unknown>,
+    timeoutMs?: number,
   ): Promise<ExternalAppInvokeResult> {
     if (!tool) {
       return {
@@ -267,7 +273,12 @@ export class ExternalAppManager {
       };
     }
     try {
-      const result = await callMcpTool(started.session, tool, payload);
+      const result = await callMcpTool(
+        started.session,
+        tool,
+        payload,
+        timeoutMs,
+      );
       if (!result.ok) {
         this.logger.warn(
           `[external-apps] mcp tool failed entry=${entry.id} tool=${tool}`,

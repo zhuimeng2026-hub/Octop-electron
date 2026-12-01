@@ -32,6 +32,10 @@ UV   := $(shell command -v uv 2>/dev/null)
 RUN  := $(if $(UV),uv run,)
 PYTHON := $(if $(UV),uv run python,python3)
 PIP  := $(if $(UV),uv pip,python3 -m pip)
+# Same as PYTHON, but never re-resolves dependencies: `uv run` rewrites
+# uv.lock's registry URLs to whatever index this host is configured to use
+# (see scripts/sync-deps.sh). Tools that only read the repo must not do that.
+PYTHON_FROZEN := $(if $(UV),uv run --no-sync python,python3)
 # Parallel workers for make test / make test-fast (override: make test PYTEST_JOBS=4)
 PYTEST_JOBS ?= auto
 
@@ -262,6 +266,15 @@ test-live:
 # is local feedback only, so a missed cross-module impact is caught there.
 .PHONY: precommit
 precommit: format lint typecheck test-smoke
+
+# Restore uv.lock's canonical form after the gate ran. Every `uv run` (which
+# is what format/lint/typecheck/test all use) rewrites the lock's registry
+# URLs to this host's configured index — leaving the worktree dirty and, if
+# the file is re-staged, committing a private index URL into the repo.
+.PHONY: restore-lock
+restore-lock:
+	@echo "[restore-lock] Restoring uv.lock index URLs..."
+	$(PYTHON_FROZEN) scripts/restore_lock.py
 
 # NOTE: do NOT pass `-m` here — pytest-testmon deactivates its affected-test
 # selection whenever a marker expression is present, which would fall back to

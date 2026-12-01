@@ -36,7 +36,7 @@
 > 本机只保留渲染 worker 等执行器。因此打包时**不再需要**把后台运行时（`portable/`、Python 运行时）
 > 塞进产物，产物更轻；**但渲染引擎（`video-runtime/`）仍按需下载**，两者不要混淆。
 
-### 1.1 当前已构建的产物
+### 1.1 已构建的产物（2026-11-19 快照）
 
 | 文件 | 体积 | 形态 | 构建时间 |
 |---|---|---|---|
@@ -44,6 +44,10 @@
 | `Octop-desktop-slim-windows-amd64-1.4.0.exe` | 13 MB | slim | 2026-11-19 |
 | `Octop-desktop-windows-amd64-1.4.0.exe` | 13 MB | thin（远程） | 2026-11-19 |
 | `Octop-portable-windows-amd64-1.4.0.zip` | 164 MB | portable 运行时包 | 2026-11-19 |
+
+> **历史快照，非当前交付物清单**：上表记录的是 2026-11-19 那次构建（1.4.0）的产物。
+> Windows 客户端已改为**免安装绿色包**，**不再产出 `.exe` 安装器**；
+> 当前 Windows 产物是 `Octop-desktop-windows-amd64-<version>.zip`（解压到任意可写目录，双击 `Octop.exe` 即可）。
 
 ### 1.2 何时用哪种
 
@@ -70,8 +74,9 @@
 
 slim 首启下载运行时，采用**分层 + 多分片 + 多节点**策略：
 
-- **下载器无需开发**：`desktop/src/bootstrap/` 已支持多分片、断点续传、SHA256 校验、
-  多 URL failover（并在视频组件上生产验证）。
+- **下载器无需开发**：这套能力由 Electron 主进程承担 —— `desktop/src/main/runtime/`
+  与 `desktop/src/main/video/download.ts` 已支持多分片、断点续传、SHA256 校验、
+  多 URL failover（并在视频组件上生产验证）；Go 时代的 `desktop/src/bootstrap/` 已删除。
 - **真正减体积靠依赖瘦身**（PR-0），单纯切分片不减总下载量 —— 详见
   [分层下载任务书](./desktop-runtime-layered-download-task.md) 与设计权威文档
   [桌面引导安装器](./desktop-bootstrap-installer.md)。
@@ -104,7 +109,7 @@ http://dw.mengxa.com/...    （兜底）
 > server → 404；现已改为 80 端口直接提供 `/video-components/`、`/runtime-shards/` 文件。
 
 **容错能力**：任意一个 scheme 失效时，客户端自动从仍有效的源下载。该行为由
-`bootstrap_test.go` 中「坏源自动切好源」的用例保护。
+`desktop/src/main/video/download.test.ts` 与 `network.test.ts` 中「坏源自动切好源」的用例保护。
 
 ### 2.4 节点现状（dw.mengxa.com）
 
@@ -135,16 +140,16 @@ http://dw.mengxa.com/...    （兜底）
 
 | 渠道 | 内容 | 约束 |
 |---|---|---|
-| **GitHub Release** | 运行时 zip（246 MB）、安装包 | 无 100 MB 限制 |
+| **GitHub Release** | 运行时 zip（246 MB）、桌面客户端绿色包（zip） | 无 100 MB 限制 |
 | **CNB**（cnb.cool） | 镜像 + quality-gate（仅 main:push/tag） | 推任意 tag 触发整条发行流水线 |
-| **Gitee**（`https://gitee.com/webheat/octop_client.git`） | **客户端构建产物直接发布到此仓库**（Release 附件） | 单附件 100 MB 上限；slim exe 与 Python 包**不**上 Gitee |
+| **Gitee**（`https://gitee.com/webheat/octop_client.git`） | **客户端构建产物直接发布到此仓库**（Release 附件） | 单附件 100 MB 上限；超 100 MB 的客户端产物与 Python 包**不**上 Gitee（只在 GitHub Release 外链） |
 | **dw.mengxa.com** | 运行时分片 + 视频组件（多节点 CDN） | 客户端按需下载 |
 
 > **Gitee 发布仓口径**：客户端构建产物**直接发布到
 > `https://gitee.com/webheat/octop_client.git`**（`owner=webheat`，`repo=octop_client`），
 > 以该仓库的 Release 附件形式交付。源码仍只在 GitHub / CNB，此仓库只放客户端产物。
 
-> Gitee 分发范围收窄是明确决定：完整安装器 200–340 MB 超 100 MB 上限，故改 slim 首启拉运行时；
+> **历史决定（Gitee 分发范围收窄）**：完整安装器 200–340 MB 超 100 MB 上限，故改 slim 首启拉运行时；
 > 下载页与 Release 说明都按 tag/owner/repo 动态渲染，防止指向旧版本。
 
 ---
@@ -175,6 +180,8 @@ http://dw.mengxa.com/...    （兜底）
 
 ## 5. 发布前检查清单
 
+发布分支、候选 SHA、全量证据和合并顺序见 [发布分支与验收流程](./release-readiness.md)。本节用于按交付形态验收产物。
+
 - [ ] 前端代码改动已构建并部署（远程壳改服务器；slim 改 CDN 分片；full 重新内嵌）
 - [ ] **视频能力按产物形态验收**：若宣称桌面端可直接出片，确认产物是注入 `octopDesktopLibrary` 的
       **本地完整版**；thin 远程壳按 Web 路径验收即可（显示「本机视频制作仅在桌面客户端中可用」
@@ -185,8 +192,8 @@ http://dw.mengxa.com/...    （兜底）
       壳日志无 `starting sidecar on 127.0.0.1:<port>`；API/WS 指向外部后台
 - [ ] 后端改动已同步（服务器 editable 安装 `git pull` + `systemctl restart`，或精准补丁）
 - [ ] 下载链路逐节点探活：manifest 200、分片 Range 206、各节点 sha256 一致
-- [ ] exe 内嵌 URL / sha256 / 版本资源校验通过（见 [Windows 构建文档](./desktop-windows-build.md)）
-- [ ] full exe（>100 MB）不走 Gitee 附件，改本地分发或外链
+- [ ] 打包产物内嵌 URL / sha256 / 版本资源校验通过（见 [Windows 构建文档](./desktop-windows-build.md)）
+- [ ] 超过 100 MB 的产物（绿色包同样适用）不走 Gitee 附件，改本地分发或外链
 - [ ] 版本号口径按 §4 对齐；Gitee 下载页 tag 指向本次发布
 - [ ] 数据库已备份（部署前）
 - [ ] 启动方式：GUI exe 须经 `.bat` → explorer 在用户会话启动（工具会话直拉 WebView2 会崩溃）

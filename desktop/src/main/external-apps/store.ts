@@ -23,16 +23,46 @@ const MAX_DESCRIPTION_LEN = 200;
 
 export class ExternalAppStore {
   private readonly filePath: string;
+  /** Where the list used to live, read once when the new file is absent. */
+  private readonly legacyPaths: readonly string[];
 
-  constructor(filePath: string) {
+  constructor(filePath: string, legacyPaths: readonly string[] = []) {
     this.filePath = filePath;
+    this.legacyPaths = legacyPaths;
   }
 
   /** The stored entries, oldest first. A broken file yields an empty list. */
   load(): ExternalAppConfig[] {
-    if (!existsSync(this.filePath)) return [];
+    return this.readFrom(this.filePath);
+  }
+
+  /**
+   * Adopt the list from where it used to live.
+   *
+   * The application moved its data next to the executable, so a list written
+   * to the old location would otherwise be lost. This runs once at boot, not
+   * on every read: a read that migrated would silently merge the old entries
+   * into a list the user is editing.
+   *
+   * Returns the entries that were carried over.
+   */
+  migrate(): ExternalAppConfig[] {
+    if (existsSync(this.filePath)) return [];
+    for (const legacy of this.legacyPaths) {
+      const migrated = this.readFrom(legacy);
+      if (migrated.length > 0) {
+        this.save(migrated);
+        return migrated;
+      }
+    }
+    return [];
+  }
+
+  /** Read and sanitize one file. A broken or missing file yields an empty list. */
+  private readFrom(path: string): ExternalAppConfig[] {
+    if (!existsSync(path)) return [];
     try {
-      const raw = JSON.parse(readFileSync(this.filePath, "utf8")) as unknown;
+      const raw = JSON.parse(readFileSync(path, "utf8")) as unknown;
       const entries = Array.isArray(raw) ? raw : [];
       return entries
         .map((entry) => sanitizeEntry(entry))
@@ -76,9 +106,9 @@ export class ExternalAppStore {
   }
 }
 
-/** Where the external-application list lives inside the user-data directory. */
-export function defaultExternalAppsPath(userDataDir: string): string {
-  return join(userDataDir, "external-apps.json");
+/** Where the external-application list lives inside the application data directory. */
+export function defaultExternalAppsPath(appDataDir: string): string {
+  return join(appDataDir, "external-apps.json");
 }
 
 /**

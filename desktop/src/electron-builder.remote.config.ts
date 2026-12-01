@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 /**
  * Remote thin-shell packaging.
  *
- * Both this build and the local NSIS build (electron-builder.config.ts) ship
+ * Both this build and the local green build (electron-builder.config.ts) ship
  * no Python runtime — the shell is a pure client in either form (S7). The
  * difference is only where the Dashboard comes from: this one loads a remote
  * URL via REMOTE_DASHBOARD_URL baked in at build time (a frozen delivery form,

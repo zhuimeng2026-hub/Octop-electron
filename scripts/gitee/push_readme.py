@@ -13,7 +13,7 @@ The page is a template (REPO_README*.md) with {{TAG}}, {{VERSION}}, {{OWNER}},
 {{REPO}} and {{GITEE_WEB}} placeholders; they are rendered for the release being
 published. The rendered page must mention this release's tag and must not carry
 any other version or tag — a page still pointing at the previous release would
-silently send users to old installers.
+silently send users to old downloads.
 
 Files are only written when their content actually changed.
 """
@@ -88,7 +88,7 @@ def version_of(tag: str) -> str:
 def render(text: str, *, web: str, owner: str, repo: str, tag: str, version: str) -> str:
     """Fill the download-page template and refuse a page that still points
     somewhere else: a leftover tag or version would silently serve the
-    previous release's installers."""
+    previous release's downloads."""
     rendered = (
         text.replace("{{GITEE_WEB}}", web)
         .replace("{{OWNER}}", owner)

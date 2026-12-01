@@ -498,10 +498,19 @@ export class VideoEnvironmentManager {
   }
 }
 
-/** Resolve the persistent runtime directory used by check and install. */
+/**
+ * Resolve the persistent runtime directory used by check and install.
+ *
+ * The runtime is a downloaded component, so it belongs with the rest of the
+ * application's data. When the application folder already carries a runtime
+ * (a green build shipped with one), that copy wins — it is the one the
+ * release was tested against.
+ */
 export function resolveVideoRuntimeDir(options: {
   env?: string;
   executableDir: string;
+  /** The application data directory, next to the executable. */
+  appDataDir?: string;
   userDataDir: string;
   exists?: (path: string) => boolean;
 }): string {
@@ -510,5 +519,7 @@ export function resolveVideoRuntimeDir(options: {
   if (override) return override;
   const besideExe = join(options.executableDir, "video-runtime");
   if (exists(besideExe)) return besideExe;
+  const dataDir = (options.appDataDir ?? "").trim();
+  if (dataDir) return join(dataDir, "video-runtime");
   return join(options.userDataDir, "video-runtime");
 }

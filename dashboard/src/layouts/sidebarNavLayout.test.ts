@@ -79,7 +79,11 @@ describe("sidebarNavLayout", () => {
       "personalization",
     ]);
     expect(applied[2]?.groupKey).toBe("nav.control");
-    expect(applied[3]?.items.map((item) => item.key)).toEqual(["video-wizard"]);
+    expect(applied[3]?.items.map((item) => item.key)).toEqual([
+      "video-wizard",
+      "video-rerender",
+      "video-breakdown",
+    ]);
   });
 
   it("sends keys missing from a saved layout to hidden", () => {
@@ -188,13 +192,21 @@ describe("newly added nav entries", () => {
     };
     const editor = editorFromCatalog(sections, legacy);
     expect(editor.hidden).not.toContain("video-wizard");
-    expect(editor.itemsByGroup.video).toEqual(["video-wizard"]);
+    expect(editor.itemsByGroup.video).toEqual([
+      "video-wizard",
+      "video-rerender",
+      "video-breakdown",
+    ]);
     // The entry the user had placed keeps its placement.
     expect(editor.itemsByGroup.control).toEqual(["video-environment"]);
 
     const applied = sectionsFromLayout(sections, legacy);
     const video = applied.find((section) => section.id === "video");
-    expect(video?.items.map((item) => item.key)).toEqual(["video-wizard"]);
+    expect(video?.items.map((item) => item.key)).toEqual([
+      "video-wizard",
+      "video-rerender",
+      "video-breakdown",
+    ]);
   });
 
   it("keeps a newly added entry hidden when the user hid it explicitly", () => {

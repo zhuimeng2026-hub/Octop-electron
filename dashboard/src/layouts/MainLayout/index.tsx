@@ -1,4 +1,4 @@
-import { Button, Layout } from "antd";
+import { Layout } from "antd";
 import { lazy, Suspense, useEffect, useState, useCallback } from "react";
 import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "../Sidebar";
@@ -37,6 +37,10 @@ import { DesktopVideoJobsProvider } from "../../context/DesktopVideoJobsContext"
 import DesktopVideoGlobalStatus from "../../components/DesktopVideoGlobalStatus";
 import { useRailShortcuts } from "../../hooks/useRailShortcuts";
 import { useDesktopMinimalLanding } from "../../hooks/useDesktopMinimalMode";
+import VideoReRenderModal from "../../components/VideoReRenderModal";
+import VideoBreakdownModal from "../../components/VideoBreakdownModal";
+import ExternalAppsDrawer from "../../components/ExternalAppsDrawer";
+import DesktopMinimalNav from "./DesktopMinimalNav";
 
 const Chat = lazy(() => import("../../pages/Chat"));
 const WorkbenchPage = lazy(() => import("../../pages/Control/Workbench"));
@@ -77,6 +81,9 @@ export default function MainLayout() {
   const [collapsed, setCollapsed] = useState(() => getSavedCollapsed());
   const [chatSidebarOpen, setChatSidebarOpen] = useChatSidebarOpen();
   const [workbenchMounted, setWorkbenchMounted] = useState(() => onWorkbench);
+  const [reRenderOpen, setReRenderOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [externalAppsOpen, setExternalAppsOpen] = useState(false);
 
   useEffect(() => {
     if (onWorkbench) {
@@ -266,33 +273,13 @@ export default function MainLayout() {
             )}
 
             {desktopMinimal && (
-              <nav
-                aria-label={t("nav.video")}
-                style={{
-                  width: 200,
-                  flexShrink: 0,
-                  padding: 16,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 8,
-                }}
-              >
-                {[
-                  ["/local-video-wizard", "nav.videoProduction"],
-                  ["/local-library", "nav.localLibrary"],
-                  ["/video-environment", "nav.videoEnvironment"],
-                ].map(([path, label]) => (
-                  <Button
-                    key={path}
-                    type={currentPath === path ? "primary" : "text"}
-                    aria-current={currentPath === path ? "page" : undefined}
-                    onClick={() => navigate(path)}
-                    style={{ textAlign: "left", justifyContent: "flex-start" }}
-                  >
-                    {t(label)}
-                  </Button>
-                ))}
-              </nav>
+              <DesktopMinimalNav
+                currentPath={currentPath}
+                onNavigate={navigate}
+                onReRender={() => setReRenderOpen(true)}
+                onBreakdown={() => setBreakdownOpen(true)}
+                onExternalApps={() => setExternalAppsOpen(true)}
+              />
             )}
             {!desktopMinimal && (
               <div
@@ -404,6 +391,18 @@ export default function MainLayout() {
                   <DesktopVideoGlobalStatus />
                   <PwaUpdatePrompt />
                   <PwaAutoPrompt />
+                  <VideoReRenderModal
+                    open={reRenderOpen}
+                    onClose={() => setReRenderOpen(false)}
+                  />
+                  <VideoBreakdownModal
+                    open={breakdownOpen}
+                    onClose={() => setBreakdownOpen(false)}
+                  />
+                  <ExternalAppsDrawer
+                    open={externalAppsOpen}
+                    onClose={() => setExternalAppsOpen(false)}
+                  />
 
                   {workbenchMounted && (
                     <div

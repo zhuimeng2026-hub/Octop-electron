@@ -14,3 +14,10 @@
 export const EARLY_IPC = {
   restart: "octop:early-restart",
 } as const;
+
+/**
+ * A drop on the Dashboard window. The shell's dom-ready script forwards the
+ * absolute paths here because a sandboxed page cannot read them from the
+ * ``DataTransfer`` itself; the main process answers with per-file URLs.
+ */
+export const DROP_REPORT_CHANNEL = "octop:desktop-drop-report";

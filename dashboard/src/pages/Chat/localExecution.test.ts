@@ -34,9 +34,12 @@ function setKey(key: string, value: LocalExecutionChoice): void {
 }
 
 function clearAll(): void {
-  for (const key of Object.keys(localStorage)) {
-    if (key.startsWith("octop.bridge.exec.")) localStorage.removeItem(key);
+  const keys: string[] = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (key?.startsWith("octop.bridge.exec.")) keys.push(key);
   }
+  keys.forEach((key) => localStorage.removeItem(key));
 }
 
 describe("localExecution", () => {

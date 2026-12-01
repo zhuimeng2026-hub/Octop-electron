@@ -8,8 +8,9 @@ const S_IFLNK = 0o120000;
 
 /**
  * Expanded runtimes shipped beside the app, checked before any first-launch unzip.
- * Windows NSIS writes ``resources/sidecar``. macOS and Linux packaging copy
- * the assembled tree into ``resources/portable`` before the app is packed.
+ * The green package stages the assembled tree into ``resources/portable`` on every
+ * platform; ``resources/sidecar`` is the historical Windows location kept for
+ * installs produced before the switch to the no-install green package.
  * A directory that only holds the zip is not an installed runtime.
  */
 const INSTALLED_RUNTIME_DIRS = ["sidecar", "portable"] as const;
