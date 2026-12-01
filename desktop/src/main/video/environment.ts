@@ -37,11 +37,11 @@ interface RuntimeManifest {
   outputBatchVersion?: number;
 }
 
-interface WorkerMessage {
+export interface WorkerMessage {
   type?: string;
   state?: string;
-  stage?: string;
-  progress?: number;
+  stage?: string | null;
+  progress?: number | null;
   errorCode?: string;
   checkedAt?: number;
   requiresInstall?: boolean;
@@ -96,12 +96,15 @@ function outputBatchSupported(runtimeDir: string): boolean {
   );
 }
 
-function sanitizeStatus(value: WorkerMessage): VideoEnvironmentStatus | null {
+export function sanitizeStatus(value: WorkerMessage): VideoEnvironmentStatus | null {
   const states = new Set(["unknown", "checking", "installing", "needs_setup", "verifying", "ready", "failed"]);
   const stages = new Set(["components", "browser", "render_test"]);
   if (!value.state || !states.has(value.state)) return null;
-  if (value.stage !== undefined && !stages.has(value.stage)) return null;
-  if (value.progress !== undefined && (value.progress < 0 || value.progress > 1)) return null;
+  // The worker emits explicit nulls for "no stage" / "no progress" on
+  // terminal states; treating null as an invalid stage discarded `ready`
+  // and surfaced a generic ENV_CHECK_FAILED after a successful render.
+  if (value.stage != null && !stages.has(value.stage)) return null;
+  if (value.progress != null && (value.progress < 0 || value.progress > 1)) return null;
   return {
     state: value.state as VideoEnvironmentStatus["state"],
     stage: (value.stage as VideoEnvironmentStatus["stage"]) ?? null,
