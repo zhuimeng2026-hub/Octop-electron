@@ -1,5 +1,10 @@
 import { Button } from "antd";
 import { useTranslation } from "react-i18next";
+import AvatarDropdown from "../../components/AvatarDropdown";
+import {
+  useCurrentUser,
+  useSetCurrentUser,
+} from "../../hooks/useCurrentUser";
 
 /**
  * The compact navigation of the customer-facing desktop shell.
@@ -7,7 +12,7 @@ import { useTranslation } from "react-i18next";
  * The full sidebar (`layouts/Sidebar.tsx`) is not rendered in minimal mode, so
  * every entry the customer needs has to exist here too. Keeping this list in
  * its own component makes that contract testable: the shell's whole product
- * surface is these six rows.
+ * surface — navigation rows plus the account footer — lives here.
  */
 export default function DesktopMinimalNav({
   currentPath,
@@ -28,6 +33,8 @@ export default function DesktopMinimalNav({
   onExternalApps: () => void;
 }) {
   const { t } = useTranslation();
+  const user = useCurrentUser();
+  const setUser = useSetCurrentUser();
 
   return (
     <nav
@@ -87,6 +94,16 @@ export default function DesktopMinimalNav({
       >
         {t("externalApps.groupLabel", "外部应用")}
       </Button>
+      {/* The full Sidebar owns the signed-in account footer. This nav replaces
+          it in the desktop shell, so mount the same trigger here — otherwise
+          the user's name and avatar vanish after login. */}
+      <div style={{ marginTop: "auto", paddingTop: 12 }}>
+        <AvatarDropdown
+          user={user}
+          onUserChange={setUser}
+          placement="sidebar"
+        />
+      </div>
     </nav>
   );
 }

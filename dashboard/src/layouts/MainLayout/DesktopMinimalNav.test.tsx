@@ -1,18 +1,46 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 
 import DesktopMinimalNav from "./DesktopMinimalNav";
 
+/** The account footer comes from AuthGuard's current-user context. */
+const accountMock = vi.hoisted(() => ({
+  user: null as { display_name: string } | null,
+}));
+
+vi.mock("../../hooks/useCurrentUser", () => ({
+  useCurrentUser: () => accountMock.user,
+  useSetCurrentUser: () => vi.fn(),
+}));
+
+vi.mock("../../components/AvatarDropdown", () => ({
+  default: ({
+    user,
+    placement,
+  }: {
+    user: { display_name: string } | null;
+    placement: string;
+  }) => (
+    <div data-testid="account-footer" data-placement={placement}>
+      {user?.display_name ?? "—"}
+    </div>
+  ),
+}));
+
 /**
  * The customer-facing desktop shell renders this compact nav instead of the
- * full sidebar. Its whole product surface is these six rows, so a missing
- * entry is a silent feature loss in the shipped client — exactly the bug
- * that hid the re-render and breakdown entries.
+ * full sidebar. Its whole product surface is these rows plus the account
+ * footer, so a missing entry is a silent feature loss in the shipped client —
+ * exactly the bug that hid the re-render and breakdown entries.
  *
  * The test setup's `t` returns the translation key, so the assertions use
  * the keys rather than the rendered Chinese text.
  */
 describe("DesktopMinimalNav", () => {
+  beforeEach(() => {
+    accountMock.user = null;
+  });
+
   const setup = () => {
     const handlers = {
       navigate: vi.fn(),
@@ -78,5 +106,13 @@ describe("DesktopMinimalNav", () => {
     fireEvent.click(screen.getByText("外部应用"));
     expect(handlers.externalApps).toHaveBeenCalledTimes(1);
     expect(handlers.navigate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the signed-in user's name and avatar in the bottom footer", () => {
+    accountMock.user = { display_name: "微信昵称" };
+    setup();
+    const footer = screen.getByTestId("account-footer");
+    expect(footer.textContent).toBe("微信昵称");
+    expect(footer.getAttribute("data-placement")).toBe("sidebar");
   });
 });
