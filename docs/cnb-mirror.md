@@ -264,20 +264,20 @@ git -C /opt/Octop-electron log --oneline origin/develop..refs/remotes/cnb/develo
 跑 git 前先隔离凭据，理由见 `scripts/sync_github_to_cnb.sh` 第 0 节的说明（不隔离会让
 credential store 把共享的 path 级条目折叠掉）。
 
-### 7.4 推送顺序约定：直推可以，但别只推一边
+### 7.4 推送顺序约定：只推 GitHub，CNB 由流水线同步
 
-**直推 CNB 本身没问题**（`git push cnb develop` 照旧可用），也不必所有提交都绕道镜像脚本。
-约定只有一条：**同一批提交，要么两边都推，要么只推 GitHub 让镜像搬——不要只推 CNB。**
+**本机不再直推 CNB**（2026-12-01 起）。`cnb` remote 的 pushurl 已设为哨兵，
+`git push cnb` 会直接失败；所有推送走 GitHub 的 `origin`。约定只有一条：
+**同一批提交只推 GitHub，让镜像单向搬过去；不要只推 CNB。**
 
 | 做法 | 结果 |
 |---|---|
-| 只推 GitHub，交给脚本/工作流搬到 CNB | 单向镜像的本义；脚本每小时补漏 + 校验 |
-| 直推 CNB，**同一批也推 GitHub** | 两端一致；脚本每小时只是确认一致，没有噪音 |
-| 直推 CNB，**没推 GitHub** | CNB 单边前进 → 脚本每小时报一次 `non-fast-forward`（见 §7.3），且在 CNB 的 tip 不在本地时凭据钩子会先 fail-closed 拦掉推送、报成 ENOBUFS，把真正的原因掩盖（见 §7.2） |
+| 只推 GitHub，交给脚本/工作流搬到 CNB | ✅ 唯一推荐路径；脚本每小时补漏 + 校验 |
+| 直推 CNB，同一批也推 GitHub | 两端能一致，但本机哨兵已拦，属于绕过约定 |
+| 直推 CNB，没推 GitHub | ❌ CNB 单边前进 → 分叉熔断（见 §7.3），凭据钩子还会把原因掩盖成 ENOBUFS（见 §7.2） |
 
-推 CNB 那一侧有两种做法，按你顺手来：脚本 `scripts/sync_github_to_cnb.sh`（每小时 cron，
-或手动跑）推的是 **GitHub 上的权威 SHA**，所以必须先有 GitHub 那一侧；GitHub Actions 工作流
-则在每次推送 GitHub 后自动搬。
+同步由两条自动链路完成：GitHub Actions（push 后即时）与本机每小时 cron（补漏）。
+两条都推 GitHub 上的权威 SHA，不需要人工在两端各推一次。
 
 **什么时候会不一致**：同一批提交里，CNB 侧推成功、GitHub 侧被拒（常见于并发会话各自提交、
 GitHub 那边非快进），就会只留下 CNB 单边前进。2026-12-01 那 3 个提交就是这么来的——
@@ -349,6 +349,65 @@ GitHub 上多一个 merge commit，镜像随即快进 CNB，两端重新对齐�
 `merge(feature/wechat-quick-login-lna-fix)` 27f2e523），GitHub 上只有 1 个
 （镜像修复提交），两边互不含对方。`git merge --no-ff cnb/develop` 后推 GitHub，
 再跑一次 `scripts/sync_github_to_cnb.sh`，两端即对齐，工作流转绿。
+
+### 7.7 本机 remote 配置：GitHub 为唯一可写源（2026-12-01）
+
+⚠️ **§5 的双写配置是上游 `Octop` 仓的历史状态，不要照抄到本仓。**
+本仓（Octop-electron）本机 `C:\Octop-electron` 现在的配置：
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| `origin` (fetch/push) | `git@github.com:zhuimeng2026-hub/Octop-electron.git` | **唯一可写目标** |
+| `cnb` (fetch) | `https://cnb.cool/mengxa.com/Octop-electron` | 只读镜像，仅用于排障比对 |
+| `cnb` (push) | `DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead` | 人为设置的哨兵 URL，直推必失败 |
+| `push.default` | `simple` | 显式固定，避免被改成 `matching` 后误推 |
+| 本地分支 upstream | 全部指向 `refs/remotes/origin/*` | 关键：`git remote rename` 会把 upstream 一起改名，必须逐个改回来 |
+
+**关键坑**：`git remote rename origin cnb` 会把所有本地分支的 upstream 一起改成
+`refs/remotes/cnb/*` —— 不改回来的话 `git push` 仍会推到 CNB。哨兵只拦显式 `git push cnb`，
+挡不住 upstream 指向 cnb 的默认推送。
+
+复现配置（换机器或误改回来时）：
+
+```bash
+git remote rename origin cnb
+git remote add origin git@github.com:zhuimeng2026-hub/Octop-electron.git
+git config push.default simple
+git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead"
+git fetch origin --prune && git fetch cnb --prune
+# upstream 必须逐分支改到 origin，否则 git push 仍会推 cnb
+git branch --set-upstream-to=origin/main main
+git branch --set-upstream-to=origin/develop develop
+git branch --set-upstream-to=origin/feature/develop-quality-review-2026-12-01 feature/develop-quality-review-2026-12-01
+# GitHub 上不存在的分支直接去掉 upstream
+git branch --unset-upstream feature/login-video-chain-alignment
+git branch --unset-upstream g2/render
+```
+
+**为什么不做双向流水线**：双向会让"直推 CNB"被自动回灌掩盖，冲突需要人工仲裁，
+且可能静默丢代码。现在的"分叉即红"是熔断器：CNB 一旦被直推产生分叉，镜像推送被拒、
+工作流变红，逼迫人工处理。恢复规则见 §7.3 —— 必须把 CNB 独有提交 **merge 回 GitHub**
+（保留祖先关系），再由流水线快进同步到 CNB；**不要 cherry-pick**（SHA 会变，两端判定仍分叉）。
+
+例外：确需从本机写 CNB 时（极少，通常不该发生），临时解除保护：
+
+```bash
+git config remote.cnb.pushurl https://cnb.cool/mengxa.com/Octop-electron.git
+# ... 操作完立即恢复 ...
+git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead"
+```
+
+验证证据（2026-12-01）：
+
+| 检查 | 结果 |
+|---|---|
+| `git push --dry-run` | `To github.com:zhuimeng2026-hub/Octop-electron.git`，方向正确 |
+| `git push cnb --dry-run main` | `Could not resolve hostname disallowed` —— 哨兵生效 |
+| 切换前后两端引用 | 完全一致：`main` `42bb0aa7`、`develop` `bd28772c` |
+| 合入 develop 后 | run `46670676596` / `46670879897` 全绿（分支同步） |
+
+> 本地 `main` / `develop` 曾显示 behind 90 / 62 是长期未 fetch GitHub 的历史快照，
+> 不是远端异常。推送前先 `git fetch && git rebase origin/<branch>`。
 
 ## 8. 排障速查
 
