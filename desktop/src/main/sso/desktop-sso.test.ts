@@ -9,7 +9,12 @@ import {
   resolveSsoRequestingPage,
   shouldGrantSsoPermission,
   standardBrowserUserAgent,
+  weChatProbeVersion,
+  webRequestErrorCategory,
   wechatEmbedArgs,
+  withLnaResponsePolicy,
+  isSsoPolicyDocument,
+  LNA_RESPONSE_POLICY,
   SsoError,
 } from "./sso-url";
 
@@ -62,13 +67,45 @@ describe("desktop SSO code extraction (S7)", () => {
 });
 
 describe("WeChat Quick Login local-network access (Electron 45 / Chromium 142+)", () => {
-  it("recognizes WeChat authorization origins only over https", () => {
+  it("limits the response policy to the configured backend login main frame", () => {
+    const backend = "https://ocbot.aixifs.com/videogen";
+    assert.equal(isSsoPolicyDocument("mainFrame", `${backend}/login`, backend), true);
+    assert.equal(isSsoPolicyDocument("mainFrame", `${backend}/chat`, backend), false);
+    assert.equal(isSsoPolicyDocument("subFrame", "https://open.weixin.qq.com/connect/qrconnect", backend), false);
+    assert.equal(isSsoPolicyDocument("subFrame", "https://res.wx.qq.com/connect/widget", backend), false);
+    assert.equal(isSsoPolicyDocument("subFrame", "https://evil.example/frame", backend), false);
+    assert.equal(isSsoPolicyDocument("mainFrame", "http://ocbot.aixifs.com/videogen/login", backend), false);
+    assert.equal(isSsoPolicyDocument("mainFrame", `${backend}/login`, "https://ocbot.aixifs.com:8443/videogen"), false);
+  });
+
+  it("injects a LNA Permissions-Policy on document responses without dropping other directives", () => {
+    const result = withLnaResponsePolicy({
+      "Content-Security-Policy": ["default-src 'self'"],
+      "Permissions-Policy": ["camera=(), local-network-access=(self)"],
+    });
+    assert.deepEqual(result["Content-Security-Policy"], ["default-src 'self'"]);
+    const policy = result["Permissions-Policy"]?.[0] ?? "";
+    assert.match(policy, /camera=\(\)/);
+    assert.ok(policy.includes(LNA_RESPONSE_POLICY));
+    assert.match(policy, /loopback-network=\(self "https:\/\/open\.weixin\.qq\.com"\)/);
+    assert.doesNotMatch(policy, /\*/);
+    assert.doesNotMatch(policy, /local-network-access=\(self\)/);
+  });
+
+  it("adds a LNA Permissions-Policy when the response has none", () => {
+    const result = withLnaResponsePolicy({ "X-Test": ["1"] });
+    assert.deepEqual(result["X-Test"], ["1"]);
+    assert.deepEqual(result["Permissions-Policy"], [LNA_RESPONSE_POLICY]);
+  });
+
+  it("recognizes only the exact HTTPS WeChat authorization origin", () => {
     assert.equal(isWeChatSsoOrigin("https://open.weixin.qq.com"), true);
     assert.equal(
       isWeChatSsoOrigin("https://open.weixin.qq.com/connect/qrconnect?appid=wx"),
       true,
     );
     assert.equal(isWeChatSsoOrigin("http://open.weixin.qq.com"), false);
+    assert.equal(isWeChatSsoOrigin("https://open.weixin.qq.com:8443"), false);
     assert.equal(isWeChatSsoOrigin("https://evil.example"), false);
     assert.equal(isWeChatSsoOrigin("not a url"), false);
   });
@@ -83,8 +120,28 @@ describe("WeChat Quick Login local-network access (Electron 45 / Chromium 142+)"
     );
     assert.equal(
       shouldGrantSsoPermission("local-network-access", "https://res.wx.qq.com/"),
-      true,
+      false,
     );
+  });
+
+  it("grants the split LNA names emitted by Electron 45 / Chromium 156", () => {
+    // Chromium split local-network-access into these two; the legacy code
+    // only matched the old name, so the Quick Login probe was denied.
+    for (const permission of ["local-network", "loopback-network"]) {
+      assert.equal(
+        shouldGrantSsoPermission(
+          permission,
+          "https://open.weixin.qq.com/connect/qrconnect?appid=wx123",
+        ),
+        true,
+        `${permission} must be granted to the WeChat iframe`,
+      );
+      assert.equal(
+        shouldGrantSsoPermission(permission, "https://ocbot.aixifs.com/videogen"),
+        false,
+        `${permission} must still deny unrelated origins`,
+      );
+    }
   });
 
   it("denies local-network-access to every other origin", () => {
@@ -124,11 +181,30 @@ describe("WeChat Quick Login local-network access (Electron 45 / Chromium 142+)"
 });
 
 describe("WeChat Quick Login (wxLogin.js embed)", () => {
-  it("recognizes only the local WeChat client probe endpoint", () => {
-    assert.equal(isWeChatLocalProbe("https://localhost.weixin.qq.com:13014/api/check-login"), true);
+  it("recognizes the probe endpoint for every WeChat version, not one pinned port", () => {
+    // WeChat 3.x probes 13014; 4.x uses 14013/14016/... Detection must be
+    // hostname-based so neither version is dropped.
+    for (const probe of [
+      "https://localhost.weixin.qq.com:13014/api/check-login",
+      "https://localhost.weixin.qq.com:14013/api/check-login",
+      "https://localhost.weixin.qq.com:14016/api/check-login",
+    ]) {
+      assert.equal(isWeChatLocalProbe(probe), true, `${probe} must be recognized`);
+    }
     assert.equal(isWeChatLocalProbe("http://localhost.weixin.qq.com:13014/"), false);
     assert.equal(isWeChatLocalProbe("https://127.0.0.1:13014/"), false);
     assert.equal(isWeChatLocalProbe("https://open.weixin.qq.com/connect/qrconnect"), false);
+  });
+
+  it("labels the probe port by WeChat version for diagnostics only", () => {
+    assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:13014/api/check-login"), "3.x");
+    assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:14013/api/check-login"), "4.x");
+    assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:15000/api/check-login"), "unknown");
+  });
+
+  it("keeps only stable network error categories in diagnostics", () => {
+    assert.equal(webRequestErrorCategory("net::ERR_CONNECTION_CLOSED"), "net::ERR_CONNECTION_CLOSED");
+    assert.equal(webRequestErrorCategory("authorization code leaked"), "network-error");
   });
 
   it("strips Electron and app markers but keeps the Chrome version", () => {

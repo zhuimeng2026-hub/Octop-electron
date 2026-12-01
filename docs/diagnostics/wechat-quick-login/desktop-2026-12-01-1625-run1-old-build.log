@@ -1,0 +1,24 @@
+2026-12-01T08:24:41.635Z INFO desktop 1.5.3 home=D:\Octop-electron-quality-review\desktop\src\release\Octop-desktop-windows-amd64-1.5.3\data
+2026-12-01T08:24:41.639Z INFO desktop 1.5.3 migrated 3 external app(s)
+2026-12-01T08:24:41.747Z INFO tray icon ready
+2026-12-01T08:24:41.747Z INFO desktop 1.5.3 -> external backend https://ocbot.aixifs.com/videogen
+2026-12-01T08:24:45.827Z INFO [sso] request kind=wechat_open backend=https://ocbot.aixifs.com/videogen
+2026-12-01T08:24:45.851Z INFO [sso] auth window created partition=octop-wechat-sso
+2026-12-01T08:24:45.852Z INFO [sso] user-agent Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.48 Safari/537.36
+2026-12-01T08:24:45.852Z INFO [sso] loading backend same-origin page https://ocbot.aixifs.com/videogen/login
+2026-12-01T08:24:48.114Z INFO [sso] backend page loaded; starting oauth in-page
+2026-12-01T08:24:48.114Z WARN [sso] ready-to-show missed; forcing window show
+2026-12-01T08:24:48.465Z INFO [sso] oauth/start returned authorization_url
+2026-12-01T08:24:48.467Z INFO [sso] IdP authorization url https://open.weixin.qq.com/connect/qrconnect
+2026-12-01T08:24:48.550Z INFO [sso] frame navigation https://open.weixin.qq.com/connect/qrconnect
+2026-12-01T08:24:48.551Z INFO [sso] wxLogin.js embedded: jssdk + fast_login=1 + LNA iframe
+2026-12-01T08:24:48.979Z WARN [sso] wechat local probe FAILED net::ERR_CONNECTION_REFUSED /api/check-login
+2026-12-01T08:24:48.980Z WARN [sso] wechat local probe FAILED net::ERR_CONNECTION_REFUSED /api/check-login
+2026-12-01T08:24:48.981Z WARN [sso] wechat local probe FAILED net::ERR_CONNECTION_REFUSED /api/check-login
+2026-12-01T08:24:48.981Z WARN [sso] wechat local probe FAILED net::ERR_CONNECTION_REFUSED /api/check-login
+2026-12-01T08:24:48.982Z WARN [sso] wechat local probe FAILED net::ERR_CONNECTION_CLOSED /api/check-login
+2026-12-01T08:24:48.983Z WARN [sso] wechat local probe FAILED net::ERR_CONNECTION_REFUSED /api/check-login
+2026-12-01T08:25:00.466Z INFO [sso] frame navigation https://ocbot.aixifs.com/videogen/api/auth/oauth/callback
+2026-12-01T08:25:00.467Z INFO [sso] navigation https://ocbot.aixifs.com/videogen/api/auth/oauth/callback
+2026-12-01T08:25:01.003Z INFO [sso] navigation https://ocbot.aixifs.com/videogen/login/oidc/complete
+2026-12-01T08:25:01.003Z INFO [sso] oidc-complete code captured; resolving
