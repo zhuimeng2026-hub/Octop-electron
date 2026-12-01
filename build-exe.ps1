@@ -25,6 +25,12 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -DirOnly
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
+
+    构建前默认强杀仍在运行的 Octop 进程：绿色版打完会自动启动，上次启动的实例
+    仍持有 win-unpacked 下的文件锁，electron-builder 覆盖时会失败。调试期统一
+    先杀干净再构建；只匹配 Octop* 或本仓库内的 electron dev 壳，不误伤其他程序。
+    -Check 只读模式不杀进程。
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +38,8 @@ param(
     [switch]$SkipDashboardSync,
     [switch]$DirOnly,
     [switch]$Mirror,
-    [switch]$Check
+    [switch]$Check,
+    [switch]$NoKill       # 跳过构建前的残留进程清理（默认强杀，避免文件占用导致构建失败）
 )
 
 $ErrorActionPreference = "Stop"
@@ -145,6 +152,40 @@ if ($bad) { Fail "缺少前置文件。先跑 setup-local-deps.ps1 并确认 npm
 if ($Check) {
     Good "check-only 通过：工具链与运行时齐全，未执行打包。"
     exit 0
+}
+
+# ---------------------------------------------------------------- 2.1 构建前强杀残留进程
+# 绿色版默认「打完直接启动」（utils\build-green.ps1），上次启动的 Octop.exe 仍持有
+# win-unpacked 下的文件锁，electron-builder 覆盖时会失败。调试期统一先杀干净再构建。
+# 只匹配 Octop* 或本仓库内的 electron dev 壳，不误伤其他程序；-Check 只读不走这里。
+if ($NoKill) {
+    Info "已跳过进程清理（-NoKill）；若有 Octop 进程在跑，构建可能因文件占用失败"
+} else {
+    $killTargets = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $n = $_.Name
+        $p = $_.ExecutablePath
+        if ($n -like 'Octop*') { $true }
+        elseif ($n -like 'electron*' -and $p -and $p.StartsWith($repo, [System.StringComparison]::OrdinalIgnoreCase)) { $true }
+        else { $false }
+    })
+    if ($killTargets.Count -eq 0) {
+        Info "构建前进程检查：无 Octop / 本仓库 electron 进程存活"
+    } else {
+        Info "构建前强杀残留进程（$($killTargets.Count) 个）："
+        foreach ($proc in $killTargets) {
+            Info ("  PID {0}  {1}  {2}" -f $proc.ProcessId, $proc.Name, $proc.ExecutablePath)
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        # Stop-Process 是异步的，立刻覆盖仍可能撞锁；等句柄释放再继续。
+        Start-Sleep -Milliseconds 900
+        $survivors = @($killTargets | Where-Object {
+            Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+        })
+        if ($survivors.Count -gt 0) {
+            Fail "以下进程未能终止，构建会因文件占用失败：PID $($survivors.ProcessId -join ', ')"
+        }
+        Good "残留进程已清空，开始构建"
+    }
 }
 
 # ---------------------------------------------------------------- 2.5 重建壳产物

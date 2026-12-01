@@ -37,7 +37,12 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoRun       # 打完不启动
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoMirror    # 不走镜像
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full        # 加打可分发的绿色包 zip
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoKill      # 跳过进程清理（默认强杀残留 Octop 进程）
       （-Run / -Mirror 仍兼容，等价于不写这两个开关）
+
+    构建前会强杀仍在运行的 Octop 进程：本脚本默认「打完直接启动」，上次启动的实例
+    仍持有 win-unpacked 下的文件锁，不杀掉构建会失败。只精确匹配 Octop* 或本仓库
+    内的 electron dev 壳。-Check / -Verify 只读模式不杀进程。
 
     前置：setup-local-deps.ps1 已装齐工具链；Dashboard 与 Electron 壳已构建过
     （build-exe.ps1 内部会强制重建壳并同步 Dashboard）。本地只做 -Check 冒烟即可，
@@ -52,6 +57,7 @@ param(
     [switch]$Run,         # 兼容旧写法：默认已启用，显式写等价
     [switch]$Mirror,      # 兼容旧写法：默认已启用，显式写等价
     [string]$NodePath,    # 显式指定 node.exe（探测失败时用）
+    [switch]$NoKill,      # 跳过构建前的残留 Octop 进程清理（默认强杀）
     [switch]$Check,       # 只做前置检查，不构建
     [switch]$Verify       # 跳过构建，只对现有产物跑六项验收（只读，不启动）
 )
@@ -85,6 +91,7 @@ Info "后台地址 = $BackendUrl"
 Info "形态     = $(if ($Full) { '免安装目录版 + 可分发绿色包 zip' } else { '免安装目录版（绿色直接运行）' })"
 Info "镜像     = $(if ($doMirror) { '开（国内镜像）' } else { '关' })"
 Info "打完启动 = $(if ($doRun -and -not $Verify -and -not $Check) { '开' } else { '关（只读模式/显式 -NoRun）' })"
+Info "进程清理 = $(if ($NoKill) { '关（-NoKill，构建可能因文件占用失败）' } else { '开（构建前强杀残留 Octop 进程）' })"
 
 if ($BackendUrl -notmatch '^https://') {
     Fail "远程真实后台必须是 https:// 地址，拒绝 http / 空值（S7 要求连真实后台）。当前：$BackendUrl"
@@ -114,6 +121,7 @@ if ($Verify) {
     $buildArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $builder)
     if (-not $Full) { $buildArgs += "-DirOnly" }   # 默认只出免安装目录版
     if ($doMirror)  { $buildArgs += "-Mirror" }
+    if ($NoKill)    { $buildArgs += "-NoKill" }    # 透传：跳过构建前强杀
     if ($NodePath)  { $buildArgs += @("-NodePath", $NodePath) }
     Info "调用 build-exe.ps1（这可能几分钟）..."
     & powershell @buildArgs
