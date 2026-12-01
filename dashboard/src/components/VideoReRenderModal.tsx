@@ -106,7 +106,7 @@ export default function VideoReRenderModal({
   const [isPrevious, setIsPrevious] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const shell = getDesktopBridge();
-  const shellAvailable = Boolean(shell?.externalApps && shell.rerenderResult);
+  const shellAvailable = Boolean(shell?.externalApps);
 
   const reloadEntry = useCallback(async () => {
     const found = await loadCapsuleCinemaEntry();
@@ -162,36 +162,34 @@ export default function VideoReRenderModal({
       return;
     }
     const resultBridge = getDesktopBridge()?.rerenderResult;
-    if (!resultBridge) {
-      setError(t("videoReRender.notSupported"));
-      return;
-    }
     const startedAt = Date.now();
     setRunning(true);
     setIsPrevious(Boolean(checkedResult));
     setError("");
     setNotice("");
+    const refreshPrevious = async () => {
+      if (!checkedResult || !resultBridge) return;
+      const stillValid = await resultBridge
+        .resolve(
+          checkedResult.appId,
+          checkedResult.workspaceDir,
+          checkedResult.path,
+          0,
+          {
+            expectedFingerprint: checkedResult.fingerprint,
+          },
+        )
+        .catch(() => null);
+      setCheckedResult(stillValid ? { ...checkedResult, ...stillValid } : null);
+    };
     try {
-      const baseline = await resultBridge.resolve(
+      const baseline = await resultBridge?.resolve(
         entry.id,
         workspace,
         undefined,
         0,
         { baselineOnly: true },
       );
-      const refreshPrevious = async () => {
-        if (!checkedResult) return;
-        const stillValid = await resultBridge.resolve(
-          checkedResult.appId,
-          checkedResult.workspaceDir,
-          checkedResult.path,
-          0,
-          { expectedFingerprint: checkedResult.fingerprint },
-        );
-        setCheckedResult(
-          stillValid ? { ...checkedResult, ...stillValid } : null,
-        );
-      };
       const result = await reassembleWorkspace(entry, workspace);
       if (!result) {
         await refreshPrevious();
@@ -201,6 +199,12 @@ export default function VideoReRenderModal({
       if (!result.ok) {
         await refreshPrevious();
         setError(result.message || t("videoReRender.failed"));
+        return;
+      }
+      storageSet(workspaceKey, workspaceDir);
+      storageSet(LEGACY_WORKSPACE_KEY, workspaceDir);
+      if (!resultBridge) {
+        setNotice(t("videoReRender.previewUnavailable"));
         return;
       }
       const outputPath = outputPathFrom(result);
@@ -224,28 +228,13 @@ export default function VideoReRenderModal({
         completedAt: Date.now(),
         fingerprint: checked.fingerprint,
       };
-      storageSet(workspaceKey, workspaceDir);
-      storageSet(LEGACY_WORKSPACE_KEY, workspaceDir);
       storageSet(resultKey, JSON.stringify(next));
       setSavedResult(next);
       setCheckedResult({ ...next, ...checked });
       setIsPrevious(false);
       message.success(t("videoReRender.succeeded"));
     } catch (err) {
-      if (checkedResult) {
-        const stillValid = await resultBridge
-          .resolve(
-            checkedResult.appId,
-            checkedResult.workspaceDir,
-            checkedResult.path,
-            0,
-            { expectedFingerprint: checkedResult.fingerprint },
-          )
-          .catch(() => null);
-        setCheckedResult(
-          stillValid ? { ...checkedResult, ...stillValid } : null,
-        );
-      }
+      await refreshPrevious();
       setError(err instanceof Error ? err.message : t("videoReRender.failed"));
     } finally {
       setRunning(false);
@@ -391,6 +380,7 @@ export default function VideoReRenderModal({
                 <Button
                   type="text"
                   size="small"
+                  aria-label={t("videoReRender.pickFolder")}
                   icon={<FolderOpen size={14} />}
                   onClick={() => void handlePickFolder()}
                   disabled={running}

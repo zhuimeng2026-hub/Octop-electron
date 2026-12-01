@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   render: vi.fn(),
   resolve: vi.fn(),
   open: vi.fn(),
+  legacyShell: false,
   entry: { id: "studio", name: "Capsule Cinema", path: "/studio" },
 }));
 
@@ -28,7 +29,10 @@ vi.mock("../utils/desktopBridge", () => {
     externalApps: {},
     rerenderResult: { resolve: mocks.resolve, open: mocks.open },
   };
-  return { getDesktopBridge: () => bridge };
+  const legacyBridge = { externalApps: bridge.externalApps };
+  return {
+    getDesktopBridge: () => (mocks.legacyShell ? legacyBridge : bridge),
+  };
 });
 vi.mock("./ExternalAppPresets", () => ({ default: () => null }));
 vi.mock("../utils/antdMessage", () => ({
@@ -69,6 +73,7 @@ async function startRender() {
 describe("VideoReRenderModal", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.legacyShell = false;
     const getComputedStyle = window.getComputedStyle.bind(window);
     vi.spyOn(window, "getComputedStyle").mockImplementation((element) =>
       getComputedStyle(element),
@@ -177,5 +182,18 @@ describe("VideoReRenderModal", () => {
       (await screen.findByRole("dialog")).querySelector("video"),
     ).toBeNull();
     expect(mocks.render).not.toHaveBeenCalled();
+  });
+
+  it("keeps re-rendering available in a desktop shell without an inline preview bridge", async () => {
+    mocks.legacyShell = true;
+    const { onClose } = openDialog();
+    await startRender();
+
+    await waitFor(() =>
+      expect(screen.getByText("videoReRender.previewUnavailable")).toBeVisible(),
+    );
+    expect(mocks.render).toHaveBeenCalledOnce();
+    expect(mocks.resolve).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

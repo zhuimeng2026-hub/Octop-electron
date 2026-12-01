@@ -9404,9 +9404,10 @@
     "completed": "Re-render complete",
     "previousResult": "Previous video",
     "previousUnavailable": "The previous video is missing or has changed.",
+    "previewUnavailable": "Re-render complete. Update the desktop app to preview the video here.",
     "outputMissing": "The re-render returned success, but no valid video from this run was found.",
     "running": "Re-rendering. Please wait…",
-    "play": "Play",
+    "play": "Play video",
     "showInFolder": "Show in folder",
     "fileActionFailed": "Could not open or locate the video file."
   },
