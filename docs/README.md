@@ -108,6 +108,7 @@
 | [desktop-go-removal-checklist.md](./desktop-go-removal-checklist.md) | 桌面壳 Go（Wails）残留收口清单与进度表（**本次收口的续做入口**） |
 | [electron-only-desktop.md](./electron-only-desktop.md) | Electron-only 桌面端收口实施方案（Go/Wails 清理批次与验收口径） |
 | [desktop-windows-build.md](./desktop-windows-build.md) | Windows 构建流程与本机坑（活文档） |
+| [windows-minimal-download-plan.md](./windows-minimal-download-plan.md) | Windows 最小绿色包、Gitee 分发与本机渲染按需下载实施方案 |
 | [desktop-bootstrap-installer.md](./desktop-bootstrap-installer.md) | Windows 瘦安装器与分层下载（**Go/Wails 时代方案存档**，实现已迁到 Electron，当前分发形态见 [desktop-windows-build.md](./desktop-windows-build.md)） |
 | [desktop-runtime-layered-download-task.md](./desktop-runtime-layered-download-task.md) | 分层下载任务书（PR-0/PR-1 已实施） |
 | [desktop-runtime-layered-download-pr3-pr5.md](./desktop-runtime-layered-download-pr3-pr5.md) | PR-3/PR-5 下载进度面板与可选组件设计 |
