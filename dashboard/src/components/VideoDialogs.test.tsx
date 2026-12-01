@@ -159,6 +159,7 @@ describe("video dialogs", () => {
     );
     const { presets, openFilePicker } = installBridge();
     installBridge({
+      openFilePicker,
       externalApps: {
         list: vi.fn(async () => [
           {
