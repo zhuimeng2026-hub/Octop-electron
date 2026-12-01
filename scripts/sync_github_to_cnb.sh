@@ -156,6 +156,8 @@ fi
 # 同样按 GitHub 上的权威 SHA 推送；附注标签只推标签对象本身，
 # '^{}' 解引用项随标签本体一起生效，不单独推。
 if [ "$FETCH_OK" = "1" ]; then
+    # CNB 端的标签现状（一次拉全，后面逐个比对用）。
+    CNB_TAG_REFS="$(git_cnb ls-remote --tags "$CNB_REMOTE" 2>/dev/null)"
     while IFS=$'\t' read -r sha ref; do
         [ -z "${sha:-}" ] && continue
         case "$ref" in
@@ -167,6 +169,17 @@ if [ "$FETCH_OK" = "1" ]; then
         fi
         if ! git cat-file -e "$sha" 2>/dev/null; then
             anomaly "标签 $tag 的对象 $sha 本地不存在（可能刚被创建），本次跳过，下轮重试"
+            continue
+        fi
+        # 两端的标签对象可能不同、却指向同一个提交：CNB 的发布流水线会用自己的
+        # 机器身份再打一遍同名 tag（tagger、时间、消息全不同，2026-12-01 的
+        # v1.5.4 就是如此）。这种差异不改变发布内容，硬推会被 git 以
+        # "already exists" 拒掉、每轮报一次假异常。所以先比解引用后的提交，
+        # 一致就跳过。
+        origin_commit="$(git rev-parse --verify -q "$sha^{commit}" 2>/dev/null || echo "$sha")"
+        cnb_commit="$(awk -v r="refs/tags/$tag^{}" '$2 == r {print $1}' <<<"$CNB_TAG_REFS")"
+        if [ -n "$cnb_commit" ] && [ "$cnb_commit" = "$origin_commit" ]; then
+            note "标签 $tag 两端已指向同一提交 $origin_commit（标签对象元数据不同，跳过推送）"
             continue
         fi
         if ! TAG_OUT="$(git_cnb push "$CNB_REMOTE" "$sha:refs/tags/$tag" 2>&1)"; then
@@ -200,6 +213,18 @@ if [ "$FETCH_OK" = "1" ]; then
             if [ -z "$cnb_sha" ]; then
                 MISMATCH="${MISMATCH}missing:${ref} "
             elif [ "$cnb_sha" != "$sha" ]; then
+                # 标签：两端标签对象不同、但解引用后是同一个提交 → 算一致
+                # （CNB 的发布流水线会用自己的机器身份再打一遍同名 tag，
+                #  标签元数据不同不代表发布内容不同，见第 3 节）。
+                case "$ref" in
+                    refs/tags/*)
+                        origin_commit="$(git rev-parse --verify -q "$sha^{commit}" 2>/dev/null || echo "$sha")"
+                        cnb_commit="$(git rev-parse --verify -q "$cnb_sha^{commit}" 2>/dev/null || echo "$cnb_sha")"
+                        if [ "$origin_commit" = "$cnb_commit" ]; then
+                            continue
+                        fi
+                        ;;
+                esac
                 MISMATCH="${MISMATCH}differs:${ref} "
             fi
         done <<<"$ORIGIN_REFS"
