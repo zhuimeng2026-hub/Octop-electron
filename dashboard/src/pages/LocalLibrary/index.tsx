@@ -563,7 +563,7 @@ export default function LocalLibraryPage() {
                   })
                 }
               >
-                {t("localLibrary.makeVideo")}
+                {t("localLibrary.makeSelectedVideo", { count: selectedAssets.length })}
               </Button>
             )}
           </Space>
@@ -769,7 +769,7 @@ export default function LocalLibraryPage() {
                   })
                 }
               >
-                {t("localLibrary.makeVideo")}
+                {t("localLibrary.makeSelectedVideo", { count: selectedAssets.length })}
               </Button>
             </Space>
           }

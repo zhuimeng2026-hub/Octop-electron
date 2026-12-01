@@ -216,6 +216,18 @@ it("shows all eight marketing platforms as wrapping checkboxes", async () => {
   await user.click(
     await screen.findByRole("button", { name: zh.localVideoWizard.next }),
   );
+  expect(document.activeElement).toBe(
+    document.querySelector('[data-step-heading="1"]'),
+  );
+  expect(
+    screen.getByRole("textbox", { name: zh.localVideoWizard.videoTitle }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("combobox", { name: zh.localVideoWizard.format }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("textbox", { name: zh.localVideoWizard.purpose }),
+  ).not.toBeInTheDocument();
   await user.click(button(zh.localVideoWizard.moreParameters));
 
   expect(screen.getAllByRole("checkbox")).toHaveLength(8);
@@ -290,7 +302,7 @@ it("keeps imported photos usable when AI recognition fails and carries only the 
   expect(library.recognizeExisting).toHaveBeenCalledWith(["front", "detail"]);
   expect(library.ingest).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("checkbox", { name: "front.jpg" }));
-  await user.click(button(zh.localLibrary.makeVideo));
+  await user.click(button(zh.localLibrary.makeSelectedVideo.replace("{{count}}", "1")));
 
   expect(
     await screen.findByRole("checkbox", { name: "front.jpg" }),
@@ -331,6 +343,11 @@ it("keeps selected materials across independently selected product categories", 
     state: {},
   });
 
+  expect(
+    await screen.findByRole("group", {
+      name: zh.localVideoWizard.materialSources,
+    }),
+  ).toBeInTheDocument();
   const supportSource = await screen.findByRole("checkbox", {
     name: "辅助产品",
   });
@@ -401,6 +418,9 @@ it("keeps storyboard edits across the sidebar and component setup and retries wi
   await user.clear(duration);
   await user.type(duration, "7");
   await user.tab();
+  expect(
+    screen.getByText("1 个镜头 · 预计 7 秒 · 竖屏"),
+  ).toBeInTheDocument();
   await user.click(button(zh.localVideoWizard.next));
 
   await user.click(screen.getByRole("link", { name: "组件设置侧栏入口" }));

@@ -96,6 +96,7 @@
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
 | [design/desktop-video-bridge-contract.md](./design/desktop-video-bridge-contract.md) | 桌面视频桥接现行契约：全部桥接动作、状态机、错误码与 ZIP 安全不变量 |
+| [design/beginner-ui-refresh.md](./design/beginner-ui-refresh.md) | 新手界面优化设计，含功能保留清单、实施步骤与验收 |
 | [design/beginner-ui-audit/README.md](./design/beginner-ui-audit/README.md) | 新手界面审计（桌面首启、视频向导、本机素材库的空态与引导问题；A/B/C 已实施，D/E 未实施） |
 | [remotion-video-pipeline.md](./remotion-video-pipeline.md) | 服务端产出脚本 → 本机 Remotion 渲染流水线（**agent 对话式**路径；产品向导式路径见上表两篇向导文档） |
 | [local-studio-package.md](./local-studio-package.md) | 本机 Remotion 制作包结构合同 |

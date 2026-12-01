@@ -377,6 +377,8 @@
     "videoAnalysis": "Analyze target video",
     "videoAnalysisLockedHint": "Paid feature - not available for your current account type. Upgrade to unlock.",
     "video": "Video",
+    "minimalStart": "Get started",
+    "minimalTools": "Tools",
     "videoProduction": "Make video",
     "videoReRender": "Re-render video",
     "videoBreakdown": "Video breakdown",
@@ -463,6 +465,7 @@
     "componentBrowser": "Chromium browser used for rendering",
     "componentWorker": "Local video production worker",
     "openWizard": "Go to video production",
+    "returnToProduction": "Back to video production",
     "returnAndGenerate": "Return and render video",
     "stages": {
       "components": "Checking components",
@@ -7256,6 +7259,8 @@
     "managedNeedsExpert": "\"{{name}}\" is a managed expert. Choose another expert for this page."
   },
   "login": {
+    "authStatusLoading": "Checking available sign-in methods…",
+    "authStatusFailed": "Could not reach the sign-in service. Check your connection and try again.",
     "title": "Sign in",
     "subtitle": "An intelligent partner that understands you, helps you, and grows with you",
     "username": "Username or email",
@@ -9092,6 +9097,7 @@
     "selectedCount": "{{count}} selected",
     "regroup": "Regroup",
     "makeVideo": "Make video from selection",
+    "makeSelectedVideo": "Make a video with {{count}} selected",
     "title": "Local Material Library",
     "subtitle": "Material stays on your machine; the server only runs AI recognition",
     "desktopOnlyTitle": "Available in the desktop app only",
@@ -9206,7 +9212,9 @@
       "other": "Scene"
     },
     "storyboardHint": "Review the scenes and adjust their durations before rendering.",
+    "storyboardSummary": "{{count}} scenes · {{seconds}} seconds total · {{format}}",
     "sceneDuration": "Duration (seconds)",
+    "sceneDurationLabel": "Scene {{index}} duration (seconds)",
     "sceneCount": "{{count}} scenes",
     "localRender": "The video will be rendered on this computer using your local materials.",
     "render": "Start rendering",
@@ -9220,7 +9228,7 @@
     "aiHint": "Uses classification details from selected materials to choose and arrange scenes through the existing service. If unavailable, select the quick storyboard and retry.",
     "languageHint": "Language is used for AI storyboard instructions.",
     "beginnerSummaryTitle": "Quick setup",
-    "beginnerSummary": "{{format}}, {{seconds}} seconds per material, {{sellingPoints}}.",
+    "beginnerSummary": "{{format}}, {{generator}}, {{seconds}} seconds per material, {{sellingPoints}}.",
     "beginnerDefaults": "Quick-production defaults are applied. Expand more parameters to specify audience, platforms, or style.",
     "moreParameters": "More parameters",
     "hideMoreParameters": "Hide more parameters",

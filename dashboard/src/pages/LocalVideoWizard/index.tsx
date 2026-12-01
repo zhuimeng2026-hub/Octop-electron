@@ -191,6 +191,10 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
   );
   const [savingOutput, setSavingOutput] = useState(false);
   const [step, setStep] = useState(draft?.step ?? 0);
+  const stepHeadingRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    stepHeadingRef.current?.focus();
+  }, [step]);
   const [showEnvironment, setShowEnvironment] = useState(false);
   const [plan, setPlan] = useState<LocalPlanResult | null>(draft?.plan || null);
   const [job, setJob] = useState<Job | null>(draft?.job || null);
@@ -909,7 +913,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
             />
           )}
           {step === 0 && (
-            <Card title={t("localVideoWizard.steps.materials")}>
+            <Card title={<span tabIndex={-1} ref={step === 0 ? stepHeadingRef : undefined} data-step-heading="0">{t("localVideoWizard.steps.materials")}</span>}>
               <Space direction="vertical" style={{ width: "100%" }}>
                 {browserMode && (
                   <>
@@ -962,7 +966,11 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                         <Typography.Text strong>
                           {t("localVideoWizard.materialSources")}
                         </Typography.Text>
-                        <Space wrap>
+                        <Space
+                          wrap
+                          role="group"
+                          aria-label={t("localVideoWizard.materialSources")}
+                        >
                           {[
                             ...products,
                             { id: "", name: t("localVideoWizard.inbox") },
@@ -1065,22 +1073,63 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
             </Card>
           )}
           {step === 1 && (
-            <Card title={t("localVideoWizard.steps.settings")}>
+            <Card title={<span tabIndex={-1} ref={step === 1 ? stepHeadingRef : undefined} data-step-heading="1">{t("localVideoWizard.steps.settings")}</span>}>
               <Space direction="vertical" style={{ width: "100%" }}>
                 <Typography.Title level={4} style={{ margin: 0 }}>
                   {t("localVideoWizard.beginnerSummaryTitle")}
                 </Typography.Title>
+                <Typography.Text strong>
+                  {title || product?.name || t("localVideoWizard.defaultTitle")}
+                </Typography.Text>
                 <Typography.Paragraph type="secondary">
                   {t("localVideoWizard.beginnerSummary", {
                     format: t(`localVideoWizard.formats.${format}`),
+                    generator: t(`localVideoWizard.${generator === "llm" ? "ai" : "template"}`),
                     seconds,
                     sellingPoints: sellingPoints
                       ? t("localVideoWizard.sellingPointsEnabled")
                       : t("localVideoWizard.sellingPointsDisabled"),
                   })}
                 </Typography.Paragraph>
+                <Space wrap>
+                  <label>
+                    {t("localVideoWizard.videoTitle")}
+                    <Input
+                      aria-label={t("localVideoWizard.videoTitle")}
+                      value={title}
+                      maxLength={200}
+                      placeholder={product?.name || t("localVideoWizard.defaultTitle")}
+                      onChange={(e) => setTitle(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    {t("localVideoWizard.format")}{" "}
+                    <Select
+                      aria-label={t("localVideoWizard.format")}
+                      value={format}
+                      onChange={setFormat}
+                      options={["portrait", "landscape", "square"].map((v) => ({
+                        value: v,
+                        label: t(`localVideoWizard.formats.${v}`),
+                      }))}
+                    />
+                  </label>
+                  <label>
+                    {t("localVideoWizard.generator")}{" "}
+                    <Select
+                      aria-label={t("localVideoWizard.generator")}
+                      value={generator}
+                      onChange={setGenerator}
+                      options={[
+                        { value: "template", label: t("localVideoWizard.template") },
+                        ...(browserMode ? [{ value: "llm", label: t("localVideoWizard.ai") }] : []),
+                      ]}
+                    />
+                  </label>
+                </Space>
                 <Button
                   type="link"
+                  aria-expanded={advancedSettings}
                   onClick={() => setAdvancedSettings((value) => !value)}
                 >
                   {advancedSettings
@@ -1093,169 +1142,85 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                   </Typography.Text>
                 )}
                 {advancedSettings && (
-                  <Collapse
-                    defaultActiveKey={["settings"]}
-                    items={[
-                      {
-                        key: "settings",
-                        label: t("localVideoWizard.moreParameters"),
-                        children: (
-                          <Space direction="vertical" style={{ width: "100%" }}>
-                            <label>
-                              {t("localVideoWizard.videoTitle")}
-                              <Input
-                                value={title}
-                                maxLength={200}
-                                placeholder={
-                                  product?.name ||
-                                  t("localVideoWizard.defaultTitle")
-                                }
-                                onChange={(e) => setTitle(e.target.value)}
-                              />
-                            </label>
-                            <label>
-                              {t("localVideoWizard.format")}{" "}
-                              <Select
-                                value={format}
-                                onChange={setFormat}
-                                options={[
-                                  "portrait",
-                                  "landscape",
-                                  "square",
-                                ].map((v) => ({
-                                  value: v,
-                                  label: t(`localVideoWizard.formats.${v}`),
-                                }))}
-                              />
-                            </label>
-                            <label>
-                              {t("localVideoWizard.generator")}{" "}
-                              <Select
-                                value={generator}
-                                onChange={setGenerator}
-                                options={[
-                                  {
-                                    value: "template",
-                                    label: t("localVideoWizard.template"),
-                                  },
-                                  ...(browserMode ? [{
-                                    value: "llm",
-                                    label: t("localVideoWizard.ai"),
-                                  }] : []),
-                                ]}
-                              />
-                            </label>
-                            {generator === "llm" && (
-                              <Typography.Text type="secondary">
-                                {t("localVideoWizard.aiHint")}
-                              </Typography.Text>
-                            )}
-                            {generator === "llm" && (
-                              <label>
-                                {t("localVideoWizard.language")}{" "}
-                                <Select
-                                  value={language}
-                                  onChange={setLanguage}
-                                  options={[
-                                    { value: "zh", label: "中文" },
-                                    { value: "en", label: "English" },
-                                  ]}
-                                />
-                              </label>
-                            )}
-                            <label>
-                              {t("localVideoWizard.seconds")}{" "}
-                              <InputNumber
-                                min={1}
-                                max={15}
-                                value={seconds}
-                                onChange={(v) => setSeconds(v ?? 4)}
-                              />
-                            </label>
-                            <label>
-                              {t("localVideoWizard.sellingPoints")}{" "}
-                              <Switch
-                                checked={sellingPoints}
-                                onChange={setSellingPoints}
-                              />
-                            </label>
-                            {generator === "llm" && (
-                              <label>
-                                {t("localVideoWizard.instructions")}
-                                <Input.TextArea
-                                  value={instructions}
-                                  maxLength={3000}
-                                  onChange={(e) =>
-                                    setInstructions(e.target.value)
-                                  }
-                                />
-                              </label>
-                            )}
-                            <label>
-                              {t("localVideoWizard.purpose")}
-                              <Input
-                                value={purpose}
-                                onChange={(e) => setPurpose(e.target.value)}
-                              />
-                            </label>
-                            <label>
-                              {t("localVideoWizard.audience")}
-                              <Input
-                                value={audience}
-                                onChange={(e) => setAudience(e.target.value)}
-                              />
-                            </label>
-                            <label>
-                              {t("localVideoWizard.platforms")}
-                              <Checkbox.Group
-                                value={platforms}
-                                onChange={(values) =>
-                                  setPlatforms(values as string[])
-                                }
-                                style={{
-                                  display: "flex",
-                                  flexWrap: "wrap",
-                                  gap: "8px 16px",
-                                }}
-                              >
-                                {platformOptions.map(([value, label]) => (
-                                  <Checkbox key={value} value={value}>
-                                    {label}
-                                  </Checkbox>
-                                ))}
-                              </Checkbox.Group>
-                            </label>
-                            <label>
-                              {t("localVideoWizard.targetDuration")}
-                              <Input
-                                value={targetDuration}
-                                onChange={(e) =>
-                                  setTargetDuration(e.target.value)
-                                }
-                              />
-                            </label>
-                            <label>
-                              {t("localVideoWizard.style")}
-                              <Input
-                                value={style}
-                                onChange={(e) => setStyle(e.target.value)}
-                              />
-                            </label>
-                            <label>
-                              {t("localVideoWizard.supplementalRequirements")}
-                              <Input.TextArea
-                                value={supplementalRequirements}
-                                maxLength={1000}
-                                onChange={(e) =>
-                                  setSupplementalRequirements(e.target.value)
-                                }
-                              />
-                            </label>
-                          </Space>
-                        ),
-                      },
-                    ]}
-                  />
+                  <Space direction="vertical" style={{ width: "100%" }}>
+                    {generator === "llm" && (
+                      <Typography.Text type="secondary">
+                        {t("localVideoWizard.aiHint")}
+                      </Typography.Text>
+                    )}
+                    {generator === "llm" && (
+                      <label>
+                        {t("localVideoWizard.language")}{" "}
+                        <Select
+                          value={language}
+                          onChange={setLanguage}
+                          options={[
+                            { value: "zh", label: "中文" },
+                            { value: "en", label: "English" },
+                          ]}
+                        />
+                      </label>
+                    )}
+                    <label>
+                      {t("localVideoWizard.seconds")}{" "}
+                      <InputNumber
+                        min={1}
+                        max={15}
+                        value={seconds}
+                        onChange={(v) => setSeconds(v ?? 4)}
+                      />
+                    </label>
+                    <label>
+                      {t("localVideoWizard.sellingPoints")}{" "}
+                      <Switch checked={sellingPoints} onChange={setSellingPoints} />
+                    </label>
+                    {generator === "llm" && (
+                      <label>
+                        {t("localVideoWizard.instructions")}
+                        <Input.TextArea
+                          value={instructions}
+                          maxLength={3000}
+                          onChange={(e) => setInstructions(e.target.value)}
+                        />
+                      </label>
+                    )}
+                    <label>
+                      {t("localVideoWizard.purpose")}
+                      <Input value={purpose} onChange={(e) => setPurpose(e.target.value)} />
+                    </label>
+                    <label>
+                      {t("localVideoWizard.audience")}
+                      <Input value={audience} onChange={(e) => setAudience(e.target.value)} />
+                    </label>
+                    <label>
+                      {t("localVideoWizard.platforms")}
+                      <Checkbox.Group
+                        value={platforms}
+                        onChange={(values) => setPlatforms(values as string[])}
+                        style={{ display: "flex", flexWrap: "wrap", gap: "8px 16px" }}
+                      >
+                        {platformOptions.map(([value, label]) => (
+                          <Checkbox key={value} value={value}>{label}</Checkbox>
+                        ))}
+                      </Checkbox.Group>
+                    </label>
+                    <label>
+                      {t("localVideoWizard.targetDuration")}
+                      <Input value={targetDuration} onChange={(e) => setTargetDuration(e.target.value)} />
+                    </label>
+                    <label>
+                      {t("localVideoWizard.style")}
+                      <Input value={style} onChange={(e) => setStyle(e.target.value)} />
+                    </label>
+                    <label>
+                      {t("localVideoWizard.supplementalRequirements")}
+                      <Input.TextArea
+                        value={supplementalRequirements}
+                        maxLength={1000}
+                        onChange={(e) => setSupplementalRequirements(e.target.value)}
+                      />
+                    </label>
+                  </Space>
                 )}
                 <Space>
                   <Button onClick={() => setStep(0)}>
@@ -1273,11 +1238,34 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
             </Card>
           )}
           {step === 2 && plan && (
-            <Card title={t("localVideoWizard.steps.storyboard")}>
+            <Card title={<span tabIndex={-1} ref={step === 2 ? stepHeadingRef : undefined} data-step-heading="2">{t("localVideoWizard.steps.storyboard")}</span>}>
               <Space direction="vertical" style={{ width: "100%" }}>
                 <Typography.Text>
                   {t("localVideoWizard.storyboardHint")}
                 </Typography.Text>
+                <Alert
+                  type="info"
+                  showIcon
+                  message={t("localVideoWizard.storyboardSummary", {
+                    count: plan.script.scenes.length,
+                    seconds: Number(
+                      plan.script.scenes
+                        .reduce((total, scene) => total + (Number(scene.duration) || 0), 0)
+                        .toFixed(2),
+                    ),
+                    format: t(
+                      `localVideoWizard.formats.${plan.script.width === plan.script.height ? "square" : plan.script.width > plan.script.height ? "landscape" : "portrait"}`,
+                    ),
+                  })}
+                />
+                <Space>
+                  <Button onClick={() => setStep(1)}>
+                    {t("localVideoWizard.back")}
+                  </Button>
+                  <Button type="primary" onClick={() => setStep(3)}>
+                    {t("localVideoWizard.next")}
+                  </Button>
+                </Space>
                 {plan.script.scenes.map((scene, i) => {
                   const assetId = plan.assets.find(
                     (asset) => asset.export_name === scene.asset,
@@ -1422,6 +1410,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                         <Space>
                           <span>{t("localVideoWizard.sceneDuration")}</span>
                           <InputNumber
+                            aria-label={t("localVideoWizard.sceneDurationLabel", { index: i + 1 })}
                             min={0.25}
                             max={15}
                             step={0.25}
@@ -1471,19 +1460,11 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                     ? t("localVideoWizard.hideFineAdjustments")
                     : t("localVideoWizard.fineAdjustments")}
                 </Button>
-                <Space>
-                  <Button onClick={() => setStep(1)}>
-                    {t("localVideoWizard.back")}
-                  </Button>
-                  <Button type="primary" onClick={() => setStep(3)}>
-                    {t("localVideoWizard.next")}
-                  </Button>
-                </Space>
               </Space>
             </Card>
           )}
           {step === 3 && plan && (
-            <Card title={t("localVideoWizard.steps.confirm")}>
+            <Card title={<span tabIndex={-1} ref={step === 3 ? stepHeadingRef : undefined} data-step-heading="3">{t("localVideoWizard.steps.confirm")}</span>}>
               <Space direction="vertical" style={{ width: "100%" }}>
                 <Typography.Text>
                   {name} · {plan.script.width} × {plan.script.height} ·{" "}
@@ -1590,7 +1571,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
             </Card>
           )}
           {step === 4 && job && (
-            <Card title={t("localVideoWizard.steps.result")}>
+            <Card title={<span tabIndex={-1} ref={step === 4 ? stepHeadingRef : undefined} data-step-heading="4">{t("localVideoWizard.steps.result")}</span>}>
               {batchHistory.map((historyJob) => (
                 <LocalVideoJobResults
                   key={historyJob.id}
