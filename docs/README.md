@@ -143,6 +143,7 @@
 | [backend-nightly-repair.md](./backend-nightly-repair.md) | 后端 02:10 全量测试的隔离、失败归因、候选修复与报告交接（规范性；唯一运行手册） |
 | [release-1.5.2-verification.md](./release-1.5.2-verification.md) | v1.5.2 发布前的后端全量测试结果与判定依据（一次性验收记录；证据，非需求） |
 | [release-1.5.3-verification.md](./release-1.5.3-verification.md) | v1.5.3 发布前的验证结果与判定依据（一次性验收记录；证据，非需求） |
+| [release-1.5.4-verification.md](./release-1.5.4-verification.md) | v1.5.4 发布前的两轮全量测试、发布前检查与合并一致性记录（一次性验收记录；证据，非需求） |
 
 ## 9. 研发规范与评测
 
