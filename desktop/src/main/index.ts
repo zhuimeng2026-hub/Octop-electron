@@ -1699,6 +1699,8 @@ app.on("before-quit", (event) => {
   destroySystemTray();
   const relay = wsRelay;
   videoEnvironment?.shutdown();
+  // Close the MCP sessions so no server process outlives the shell.
+  externalApps?.dispose();
   if (!relay) return;
   // The relay listens on a loopback socket, which would keep the process
   // alive. Give it the grace window, then really quit.

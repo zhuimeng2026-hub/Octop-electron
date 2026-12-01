@@ -220,9 +220,17 @@ export async function getReaVideoJob(
     rawStatus === "failed"
       ? rawStatus
       : "unknown";
+  // The tool reports the output directory as `out`; `out_dir` is what
+  // start_breakdown returns. Accept both so the path is never lost.
+  const outDir =
+    typeof data.out_dir === "string"
+      ? data.out_dir
+      : typeof data.out === "string"
+        ? data.out
+        : "";
   return {
     id: jobId,
-    outDir: typeof data.out_dir === "string" ? data.out_dir : "",
+    outDir,
     status,
     summary:
       typeof data.summary === "string"
