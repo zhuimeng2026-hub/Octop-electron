@@ -155,6 +155,29 @@ export interface ExternalAppEntry extends ExternalAppConfig {
 }
 
 /**
+ * A known application the shell can configure on this machine.
+ *
+ * The renderer has no filesystem access, so the shell resolves where each
+ * known application lives instead of the page naming a directory.
+ */
+export interface ExternalAppPresetInfo {
+  /** Stable id used as the external-application entry id. */
+  id: string;
+  /** Display name. */
+  name: string;
+  /** Where the application was found; empty when it is not installed. */
+  path: string;
+  /** The absolute interpreter that runs the server script. */
+  command: string;
+  /** The server script, relative to {@link path}. */
+  script: string;
+  /** What the application does. */
+  description: string;
+  /** False when the application is not installed on this machine. */
+  available: boolean;
+}
+
+/**
  * The external-application surface of the desktop bridge.
  *
  * Absent on an older shell and in a browser — feature detection gates every
@@ -172,6 +195,8 @@ export interface ExternalAppsBridge {
   ): Promise<ExternalAppInvokeResult>;
   /** Tools exposed by an MCP-backed entry. */
   tools(id: string): Promise<ExternalAppTool[]>;
+  /** Where the known applications live on this machine. */
+  presets?(): Promise<ExternalAppPresetInfo[]>;
 }
 
 export interface OctopDesktopBridge {

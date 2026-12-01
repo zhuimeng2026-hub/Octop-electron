@@ -13,16 +13,41 @@ import VideoBreakdownModal from "./VideoBreakdownModal";
  * so the drawer is the only way to configure anything.
  */
 
+/** One preset as the shell reports it. */
+function shellPreset(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "preset-rea-video",
+    name: "rea-video",
+    path: "D:\\rea-video",
+    command: "D:\\rea-video\\.venv\\Scripts\\python.exe",
+    script: "scripts/rea_video_mcp.py",
+    description: "逐镜头视频拆解（MCP）",
+    available: true,
+    ...overrides,
+  };
+}
+
 /** A minimal shell bridge: only the external-app surface is needed. */
 function installBridge(overrides: Record<string, unknown> = {}) {
   const list = vi.fn(async () => []);
   const save = vi.fn(async () => []);
   const invoke = vi.fn(async () => ({ ok: true, data: {} }));
+  const presets = vi.fn(async () => [
+    shellPreset({
+      id: "preset-capsule-cinema",
+      name: "胶囊影棚",
+      path: "D:\\capsule-cinema",
+      command: "D:\\capsule-cinema\\.venv\\Scripts\\python.exe",
+      script: "scripts/mcp_server.py",
+      description: "视频合成与重新渲染（MCP）",
+    }),
+    shellPreset(),
+  ]);
   (window as unknown as Record<string, unknown>).octopDesktop = {
-    externalApps: { list, save, invoke, remove: vi.fn() },
+    externalApps: { list, save, invoke, remove: vi.fn(), presets },
     ...overrides,
   };
-  return { list, save, invoke };
+  return { list, save, invoke, presets };
 }
 
 describe("video dialogs", () => {
@@ -62,7 +87,7 @@ describe("video dialogs", () => {
         id: "preset-capsule-cinema",
         name: "胶囊影棚",
         kind: "mcp",
-        path: "C:\\capsule-cinema",
+        path: "D:\\capsule-cinema",
         enabled: true,
         validation: { ok: true, code: "ok", message: "" },
       },
@@ -82,15 +107,17 @@ describe("video dialogs", () => {
     const written = save.mock.calls[0][0] as Record<string, unknown>;
     expect(written.id).toBe("preset-capsule-cinema");
     expect(written.kind).toBe("mcp");
-    expect(written.path).toBe("C:\\capsule-cinema");
+    // The path comes from the shell, so it works wherever the project lives.
+    expect(written.path).toBe("D:\\capsule-cinema");
     // The interpreter is absolute so the shell can spawn it, and the MCP
     // server script travels in the arguments.
     expect(String(written.command)).toContain("python.exe");
     expect(written.args).toEqual(["scripts/mcp_server.py"]);
-    expect(written.cwd).toBe("C:\\capsule-cinema");
+    expect(written.cwd).toBe("D:\\capsule-cinema");
   });
 
   it("hides the preset block once the tool is configured", async () => {
+    const { presets } = installBridge();
     installBridge({
       externalApps: {
         list: vi.fn(async () => [
@@ -98,7 +125,7 @@ describe("video dialogs", () => {
             id: "preset-rea-video",
             name: "rea-video",
             kind: "mcp",
-            path: "C:\\rea-video",
+            path: "D:\\rea-video",
             enabled: true,
             validation: { ok: true, code: "ok", message: "" },
           },
@@ -106,6 +133,7 @@ describe("video dialogs", () => {
         save: vi.fn(async () => []),
         invoke: vi.fn(async () => ({ ok: true, data: {} })),
         remove: vi.fn(),
+        presets,
       },
     });
 
@@ -127,6 +155,7 @@ describe("video dialogs", () => {
             });
         }),
     );
+    const { presets } = installBridge();
     installBridge({
       externalApps: {
         list: vi.fn(async () => [
@@ -134,7 +163,7 @@ describe("video dialogs", () => {
             id: "preset-rea-video",
             name: "rea-video",
             kind: "mcp",
-            path: "C:\\rea-video",
+            path: "D:\\rea-video",
             enabled: true,
             validation: { ok: true, code: "ok", message: "" },
           },
@@ -142,6 +171,7 @@ describe("video dialogs", () => {
         save: vi.fn(async () => []),
         invoke,
         remove: vi.fn(),
+        presets,
       },
     });
 

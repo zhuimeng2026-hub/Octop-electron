@@ -28,6 +28,16 @@ import ExternalAppPresets from "./ExternalAppPresets";
 /** How often the job status is checked while a breakdown runs. */
 const POLL_INTERVAL_MS = 5_000;
 
+/**
+ * How long the dialog keeps polling without a final answer.
+ *
+ * A breakdown takes minutes, so the limit is generous. It exists so a job
+ * that never reports a terminal state cannot leave the dialog spinning on
+ * the progress bar forever — after the limit the dialog says so and lets
+ * the user look the job up.
+ */
+const POLL_DEADLINE_MS = 30 * 60_000;
+
 /** Where the last used video is remembered. */
 const VIDEO_KEY = "octop:rea-video:last-video";
 
@@ -104,6 +114,7 @@ export default function VideoBreakdownModal({
   useEffect(() => {
     if (!open || !entry || !job) return;
     if (job.status !== "running") return;
+    const startedAt = Date.now();
     const timer = window.setInterval(() => {
       void getReaVideoJob(entry, job.id).then((next) => {
         if (!next) return;
@@ -113,6 +124,10 @@ export default function VideoBreakdownModal({
           onClose();
         } else if (next.status === "failed") {
           setError(next.error || t("videoBreakdown.failed"));
+        } else if (Date.now() - startedAt > POLL_DEADLINE_MS) {
+          // The job never reached a terminal state. Say so instead of
+          // leaving the progress bar spinning forever.
+          setError(t("videoBreakdown.timedOut", { id: job.id }));
         }
       });
     }, POLL_INTERVAL_MS);

@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { PRESET_APPS, resolvePreset, type PresetApp } from "./preset-paths";
+
+/** A preset app whose candidates point at a temporary directory. */
+async function tempApp(
+  dir: string,
+  overrides: Partial<PresetApp> = {},
+): Promise<PresetApp> {
+  const appDir = join(dir, "app");
+  await mkdir(join(appDir, ".venv", "Scripts"), { recursive: true });
+  await writeFile(join(appDir, ".venv", "Scripts", "python.exe"), "stub");
+  return {
+    id: "preset-test",
+    name: "test",
+    candidates: [appDir],
+    script: "scripts/server.py",
+    interpreters: [".venv\\Scripts\\python.exe"],
+    description: "test app",
+    ...overrides,
+  };
+}
+
+test("a preset resolves to the directory and interpreter that exist", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "octop-preset-"));
+  try {
+    const app = await tempApp(dir);
+    const expected = app.candidates[0] as string;
+    const resolved = resolvePreset(app);
+    assert.ok(resolved);
+    assert.equal(resolved?.path, expected);
+    assert.equal(
+      resolved?.command,
+      join(expected, ".venv", "Scripts", "python.exe"),
+    );
+    assert.equal(resolved?.script, app.script);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the first candidate that exists wins", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "octop-preset-"));
+  try {
+    const app = await tempApp(dir);
+    const missing = join(dir, "not-here");
+    const resolved = resolvePreset({ ...app, candidates: [missing, ...app.candidates] });
+    assert.equal(resolved?.path, app.candidates[0]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a preset without any existing directory does not resolve", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "octop-preset-"));
+  try {
+    const app = await tempApp(dir);
+    const resolved = resolvePreset({
+      ...app,
+      candidates: [join(dir, "missing-a"), join(dir, "missing-b")],
+    });
+    assert.equal(resolved, null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a directory without the interpreter does not resolve", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "octop-preset-"));
+  try {
+    const app = await tempApp(dir);
+    const resolved = resolvePreset({
+      ...app,
+      candidates: [join(dir, "empty")],
+    });
+    assert.equal(resolved, null);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the known presets name a script and at least one candidate", () => {
+  for (const app of PRESET_APPS) {
+    assert.ok(app.id, "a preset has an id");
+    assert.ok(app.candidates.length > 0, `${app.id} has candidates`);
+    assert.ok(app.script, `${app.id} has a script`);
+    assert.ok(app.interpreters.length > 0, `${app.id} has interpreters`);
+  }
+});

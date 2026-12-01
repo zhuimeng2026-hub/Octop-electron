@@ -56,7 +56,7 @@ export interface McpCallOutcome {
  * {@link close}. Every exchange is request/response over a shared pipe pair,
  * matched by the JSON-RPC id.
  */
-class McpSession {
+export class McpSession {
   private readonly child: ChildProcessWithoutNullStreams;
   private buffer = "";
   private nextId = 1;
@@ -189,6 +189,17 @@ class McpSession {
       // The process may already have exited.
     }
     this.pending.clear();
+  }
+
+  /**
+   * True while the session can still serve calls.
+   *
+   * A reused session has to be checked before use: the server process may
+   * have exited on its own, and a call on a dead session would hang until
+   * the timeout instead of failing fast.
+   */
+  get alive(): boolean {
+    return !this.closed && this.child.exitCode === null && !this.child.killed;
   }
 }
 

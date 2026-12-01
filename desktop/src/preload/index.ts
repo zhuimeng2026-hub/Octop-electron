@@ -6,6 +6,7 @@ import {
   type ExternalAppEntry,
   type ExternalAppInvokeOptions,
   type ExternalAppInvokeResult,
+  type ExternalAppPresetInfo,
   type ExternalAppTool,
   type ExternalAppValidation,
   type IssuedSession,
@@ -161,6 +162,10 @@ const bridge = {
     /** Tools exposed by an MCP-backed entry. */
     tools(id: string): Promise<ExternalAppTool[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
+    },
+    /** Where the known applications live on this machine. */
+    presets(): Promise<ExternalAppPresetInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsPresets);
     },
   },
   /**

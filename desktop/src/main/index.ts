@@ -742,6 +742,8 @@ function registerExternalAppsIpc(): void {
     else if (await shell.openPath(result.path)) throw new Error("OPEN_FAILED");
     return true;
   });
+  ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
+
 }
 
 async function capsuleOutputRoot(appId: string): Promise<string | null> {
@@ -1772,6 +1774,8 @@ app.on("before-quit", (event) => {
   destroySystemTray();
   const relay = wsRelay;
   videoEnvironment?.shutdown();
+  // Close the MCP sessions so no server process outlives the shell.
+  externalApps?.dispose();
   if (!relay) return;
   // The relay listens on a loopback socket, which would keep the process
   // alive. Give it the grace window, then really quit.
