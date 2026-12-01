@@ -6,10 +6,15 @@
 
 ## nightly/ —— 三条夜间定时作业
 
-01:15 上游增量巡检、02:00 后端全量测试 + LLM 复核、02:30 PyPI 镜像预热。
+01:15 上游增量巡检、02:00 后端、Dashboard 和 Electron 三组件检查、02:30 PyPI 镜像预热。
 脚本住在仓库里（**唯一出处**），crond 经启动器 `utils/nightly/run-from-develop.sh`
 从 `cnb/develop` 的工作树调起——被测版本永远是最新的 develop，且不受主工作区分支影响。
 设计原理与运维口径见 [docs/nightly-jobs.md](../docs/nightly-jobs.md)。
+
+## release_preflight.py —— 发布前证据检查
+
+检查 `develop` 全量报告、发布分支继承关系和候选 SHA 的全量报告。命令示例、退出结果及人工验收见
+[发布分支与验收流程](../docs/release-readiness.md)。
 
 ## bootstrap-local.ps1 —— 一键自举本机依赖（打包前的入口）
 
