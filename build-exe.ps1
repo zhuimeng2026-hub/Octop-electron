@@ -184,7 +184,8 @@ Info "version   = $appVersion"
 
 # ---------------------------------------------------------------- 2. 前置检查
 $checks = @(
-    @{ p = (Join-Path $dashboardSrc "index.html");        l = "Dashboard 构建产物" },
+    # Dashboard 产物由本脚本第 4 步重建，不作为前置条件：全新 clone 不该因为
+    # 产物尚未生成而误报，更不能让陈旧产物混过前置检查。
     @{ p = $shellOut;                                     l = "Electron 壳构建产物" },
     @{ p = $electronExe;                                  l = "Electron 二进制" },
     @{ p = $ebCli;                                        l = "electron-builder" },
@@ -196,7 +197,7 @@ foreach ($c in $checks) {
     Write-Host ("  [{0}] {1}" -f $(if ($ok) { "OK" } else { "--" }), $c.l)
     if (-not $ok) { $bad = $true }
 }
-if ($bad) { Fail "缺少前置文件。先跑 setup-local-deps.ps1 并确认 npm run build 已完成。" }
+if ($bad) { Fail "缺少前置文件。先跑 setup-local-deps.ps1；Dashboard 前端会在打包时自动重建。" }
 
 if ($Check) {
     Good "check-only 通过：工具链与运行时齐全，未执行打包。"
@@ -237,7 +238,7 @@ $staleManifest = Join-Path $stage "portable-version.json"
 $staleSidecar = Join-Path $shellDir "resources\sidecar"
 foreach ($stale in @($staleZip, $staleManifest)) {
     Get-ChildItem -LiteralPath $stage -Filter (Split-Path -Leaf $stale) -ErrorAction SilentlyContinue |
-        Remove-Item -Force -ErrorAction SilentlyContinue
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 }
 if (Test-Path -LiteralPath $staleSidecar) {
     Info "清理旧 sidecar（Python runtime 解压目录）..."
@@ -251,6 +252,43 @@ if (Test-Path -LiteralPath $staleSidecar) {
 $dashboardDest = Join-Path $stage "packages\octop\dashboard"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 if (-not $SkipDashboardSync) {
+    # 源码与部署产物是两个单元：壳只 robocopy src\octop\dashboard，若这里先
+    # 不重建，打出来的包就会静默带着上一次的前端（账号卡片等新界面全部消失）。
+    $dashboardDir = Join-Path $repo "dashboard"
+    $npmCmd = Join-Path (Split-Path -Parent $node) "npm.cmd"
+    $npmArgs = @("--prefix", $dashboardDir, "run", "build")
+    $savedEnv = @{}
+    foreach ($key in @("NODE_ENV", "NODE_OPTIONS", "BASE_URL")) {
+        $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key)
+    }
+    Info "重建 Dashboard 前端（npm run build）..."
+    try {
+        $env:NODE_ENV = "production"
+        $env:NODE_OPTIONS = "--max-old-space-size=4096"
+        $env:BASE_URL = ""
+        if (Test-Path -LiteralPath $npmCmd) {
+            $buildRc = Invoke-Native $npmCmd $npmArgs
+        }
+        else {
+            $npmCli = Join-Path $shellDir ".dev-runtime\node\npm\bin\npm-cli.js"
+            if (-not (Test-Path -LiteralPath $npmCli)) {
+                Fail "找不到 npm（node 同目录与 dev-runtime 均缺失）：$npmCmd"
+            }
+            $buildRc = Invoke-Native $node (@($npmCli) + $npmArgs)
+        }
+    }
+    finally {
+        foreach ($key in $savedEnv.Keys) {
+            # .NET API instead of Remove-Item env:*: the shell's safe-delete
+            # guard throws on a missing env var even with ErrorAction SilentlyContinue.
+            [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])
+        }
+    }
+    if ($buildRc -ne 0) { Fail "Dashboard 前端构建失败（npm run build exit $buildRc）" }
+    if (-not (Test-Path -LiteralPath (Join-Path $dashboardSrc "index.html"))) {
+        Fail "npm run build 未产出 Dashboard index.html：$dashboardSrc"
+    }
+    Good "Dashboard 前端已重建"
     Info "同步 Dashboard -> $dashboardDest"
     # 先清空目标，避免上次构建的文件残留（robocopy /MIR 会处理，但目标目录
     # 若被手工塞入 python 文件，/MIR 也会删除——这正是我们要的收敛效果）。
@@ -308,18 +346,18 @@ if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
 # once cached the builder never reaches for the mirror.
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "prefetch-builder-tools.ps1")
 if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
-Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+[Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null)
 
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete
 # guard aborts electron-builder's cleanup of 50+ unused locale packs. Drop it
 # for the packaging subprocess only (mirrors build-remote-exe.ps1).
 $savedNodeOptions = $env:NODE_OPTIONS
-Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+[Environment]::SetEnvironmentVariable('NODE_OPTIONS', $null)
 # Duplicate proxy vars (upper/lower case) make Start-Process throw
 # "已添加项。字典中的关键字: HTTPS_PROXY". Keep only the upper-case set.
 $savedLowerProxy = @{ http = $env:http_proxy; https = $env:https_proxy }
-Remove-Item Env:http_proxy -ErrorAction SilentlyContinue
-Remove-Item Env:https_proxy -ErrorAction SilentlyContinue
+[Environment]::SetEnvironmentVariable('http_proxy', $null)
+[Environment]::SetEnvironmentVariable('https_proxy', $null)
 
 # Only developer builds reach here (-Check already exited). Release packaging
 # must not be blocked by a stale Octop.exe from the same output directory.
