@@ -2,7 +2,7 @@
 标题: Octop 产品需求文档（PRD）
 类型: 需求
 状态: 活文档
-最新核实: 2026-11-30
+最新核实: 2026-12-01
 代码基线: /opt/Octop @ develop
 代码核对日期: 2026-11-30
 飞书文档: https://my.feishu.cn/docx/UEaUdKWvhogGGKxDdp6cjRYinoh
@@ -11,7 +11,7 @@
 # Octop 产品需求文档（PRD）
 
 > 文档类型：产品需求文档（Product Requirements Document）
-> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-11-30
+> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-12-01
 > 代码基线：分支 `develop`（版本口径见 [交付矩阵 §4](./RELEASE-MATRIX.md)）
 >
 > 本文回答「产品是什么、为谁服务、要做什么、做到什么程度算完成」。
@@ -21,13 +21,16 @@
 > 专题规格与步骤模型见 [视频生产工作台 PRD](./design/video-production-workbench/PRD.md)，
 > 桌面桥接动作与错误码见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)。
 
-**最近一次修订（2026-11-30）**：新增 **§4.1.1.2 登录身份来源与设备会话边界**（绿色执行版复用外部后台
+**最近一次修订（2026-12-01）**：新增 **§3.8 用户额度与用量体系（积分体系复核结论）**——记录「当前无积分体系、
+已有 Token 配额 + 用量账本且与 LLM 调用关联」的复核结论、代码落点与接积分所需补齐项。
+
+**上次修订（2026-11-30）**：新增 **§4.1.1.2 登录身份来源与设备会话边界**（绿色执行版复用外部后台
 微信 SSO；设备会话在外部后台下自动禁用）；新增 **§4.1 S7「一律使用外部后台、禁用本机后台」**（红线级，
 调试与正式部署同口径）与 **§4.1.1 执行口径**（含收口清单与判定命令）；新增 §3.2.1
 「PC 桌面端视频制作能力范围、入口与打包义务」（远程 thin 壳显示「本机视频制作仅在桌面客户端中可用」
 属**预期行为**，不改壳、不补桥）；新增踩坑 D5。
 
-**上次修订（2026-11-26）**：按「一个主题一份文档」瘦身本文——删除与 [交付矩阵](./RELEASE-MATRIX.md)、
+**更早修订（2026-11-26）**：按「一个主题一份文档」瘦身本文——删除与 [交付矩阵](./RELEASE-MATRIX.md)、
 [README 路线图](../README.md#-roadmap)、[docs/README.md 索引](./README.md) 重复的 §7/§9/§10，
 把 §6 的执行细节指向 [后端夜间全量测试运行手册](./backend-nightly-repair.md)，把 §4.1 的打包事实
 指向 [桌面 Windows 构建](./desktop-windows-build.md)；补入多平台规格导出能力、
@@ -44,6 +47,7 @@
 | 2026-11-30 | 新增 §4.1 S7「一律使用外部后台、禁用本机后台」红线与 §3.2.1 桌面端视频制作能力范围 | §4.1 / §4.1.1 / §3.2.1 |
 | 2026-11-30 | 补回 §4.3 微信登录调试开关（D7）——上游有完整原文但二开线迁移时未随迁，导致文档与 DSK-003~006 引用断链 | §4.3 |
 | 2026-11-30 | 新增 §4.1.1.2 登录身份来源与设备会话边界：绿色执行版复用外部后台微信 SSO，`DeviceSessionClient` 在非回环后端（S7 外部后台）下自动禁用，不产生 `/api/auth/device/*` 请求 | §4.1.1.2 |
+| 2026-12-01 | 复核用户积分体系：确认无积分/余额体系，已有 Token 配额与用量账本并已关联 LLM 调用；记录补齐积分所需的账户、流水、预扣与旁路覆盖 | §3.8 |
 
 ---
 
@@ -345,6 +349,50 @@
 2. 服务端删除任意素材记录/文件后，本机已缓存的素材仍可用；本机新增素材不依赖服务端留存。
 3. 视频生成全链路中不出现 `storyboard-package` / `assets/{id}/download` 的素材下载请求。
 4. 分类结果与产品元数据持久化在本机数据库，重启客户端不丢失。
+
+---
+
+### 3.8 用户额度与用量体系（积分体系复核结论，2026-12-01）
+
+> 状态：**已核实的产品现状**（代码核对日期 2026-12-01，工作区 `C:/Octop-electron`）。
+> 本节只回答「有没有积分、现在靠什么限制 LLM 用量、要接积分还缺什么」；
+> 技术实现细节以本节列出的代码落点为准，不在其他文档另立第二套判定。
+
+**结论一句话**：**当前没有用户积分（points / credits）体系**；已有的是**「Token 配额（quota）+ 用量账本（usage_log）」**，
+它已经与 LLM 调用关联，但属于「上限拦截 + 事后统计」，**不是**可充值、可扣减、可结转的积分账户。
+
+| 能力 | 现状 | 用户可感知结果 |
+|---|---|---|
+| 积分 / 余额账户 | ❌ 不存在（无 credit / points / balance / recharge 表或字段，无收发流水） | 用户看不到「剩余积分」，也没有充值/赠送入口 |
+| Token 配额 | ✅ 已有：按用户设置 `token_quota`，可选窗口 `all`（默认）/`today`/`last_7d`/`last_30d`/`month`/`day` | 达到上限后该账号的 agent 回合被拒绝，提示「已达到 token 配额上限」；窗口滚动后自动恢复 |
+| 用量账本 | ✅ 已有：按回合记录 user / agent / thread / model / input+output tokens / source，并区分缓存命中与推理 token | 管理员可查汇总、按天/专家/模型/用户分组、导出 Excel；普通用户查本人用量 |
+| 积分计价与扣减 | ❌ 不存在：没有 token→积分换算、按模型/缓存差异定价、预扣与结算 | 无法做「不同模型扣不同积分」或余额消费 |
+
+**与真正积分体系的关键差距（要做积分必须补齐）**：
+
+1. **账户与流水**：需新增积分账户表 + 收支流水表（充值/赠送/消费/退款，带业务单号做幂等），不能用 `user_policies.value` 存余额；
+2. **计价规则**：需定义 token→积分换算（区分模型、输入/输出、缓存命中/写入、推理 token）；
+3. **预扣与结算**：当前是「回合开始前检查配额、回合结束后记用量」，单回合内多次模型调用只在开头校验一次，
+   存在单回合超额与并发超额；积分必须改成**预扣 + 结算 + 幂等**；
+4. **覆盖边界**：agent 会话与定时任务走 usage 链路；**直连模型的旁路**（如 `product_library/vision.py` 的 `model.invoke`）
+   既不记 `usage_log` 也不过配额，接积分时需统一补上带 user_id 的上报；
+5. **可见性与维度**：前端只暴露「配额数字」，**没有** `token_quota_window` 的 UI（窗口只能走 API/CLI）；
+   统计只按 user 维度，没有按用户组 / 按专家的独立或共享积分池（用户组表已存在但未接入配额）。
+
+**代码回查落点（复核时按此查，避免重复全库搜索）**：
+
+| 主题 | 位置 |
+|---|---|
+| 用量表 | `src/octop/infra/db/migrations/001_initial.sql` 的 `usage_log`；后续迁移补 cache/reasoning 列 |
+| 策略表 | `src/octop/infra/db/migrations/014_user_policy.sql` 的 `user_policies`（通用 KV，存 `token_quota` / `token_quota_window`） |
+| 配额校验 | `src/octop/infra/users/resource_policy.py` 的 `assert_token_quota_available()`、`TOKEN_QUOTA_WINDOWS` |
+| LLM 调用挂点 | `src/octop/infra/agents/middleware/token_quota.py`（`before_agent` / `abefore_agent`），挂载于 `src/octop/infra/agents/manager.py` |
+| 用量采集 | `src/octop/infra/gateway/process/usage_record.py` 的 `UsageTracker` / `record_turn_usage()`；调用方为 gateway `processor.py` 与 `infra/cron/delivery.py` |
+| 管理接口与界面 | `src/octop/api/routers/users.py`、`user_roles.py`、`usage.py`；`dashboard/src/pages/Admin/Users/UsersListPanel.tsx` |
+| 错误文案 | `src/octop/i18n/{zh,en}.json` 的 `TOKEN_QUOTA_EXCEEDED` |
+
+**若要接入积分，建议挂点**：前置预扣放在 `TokenQuotaMiddleware` 旁的新中间件（复用 `configurable.user`），
+结算放在 `record_turn_usage()` 之后按 usage 折算积分写流水；账户与流水独立建表，旁路模型调用统一补 usage 上报。
 
 ---
 
