@@ -141,6 +141,11 @@ export function weChatProbeVersion(url: string): "3.x" | "4.x" | "unknown" {
   }
 }
 
+/** Keep only Electron's stable network error enum for diagnostics. */
+export function webRequestErrorCategory(error: string): string {
+  return /^net::ERR_[A-Z0-9_]+$/.test(error) ? error : "network-error";
+}
+
 /** WeChat Quick Login rejects Electron's default UA; keep a plain Chrome one. */
 export function standardBrowserUserAgent(electronUa: string): string {
   const cleaned = electronUa

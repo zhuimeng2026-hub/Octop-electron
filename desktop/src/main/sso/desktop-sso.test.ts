@@ -10,6 +10,7 @@ import {
   shouldGrantSsoPermission,
   standardBrowserUserAgent,
   weChatProbeVersion,
+  webRequestErrorCategory,
   wechatEmbedArgs,
   withLnaResponsePolicy,
   LNA_RESPONSE_POLICY,
@@ -184,6 +185,11 @@ describe("WeChat Quick Login (wxLogin.js embed)", () => {
     assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:13014/api/check-login"), "3.x");
     assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:14013/api/check-login"), "4.x");
     assert.equal(weChatProbeVersion("https://localhost.weixin.qq.com:15000/api/check-login"), "unknown");
+  });
+
+  it("keeps only stable network error categories in diagnostics", () => {
+    assert.equal(webRequestErrorCategory("net::ERR_CONNECTION_CLOSED"), "net::ERR_CONNECTION_CLOSED");
+    assert.equal(webRequestErrorCategory("authorization code leaked"), "network-error");
   });
 
   it("strips Electron and app markers but keeps the Chrome version", () => {
