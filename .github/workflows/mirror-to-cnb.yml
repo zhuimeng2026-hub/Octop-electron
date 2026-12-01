@@ -71,24 +71,43 @@ jobs:
           git remote add cnb "$url"
 
           # 用 ls-remote 按 SHA 枚举，避免浅克隆/HEAD 带来的引用缺失。
-          # 逐 ref 推送：任何一个被拒绝就整体失败（红），不自动覆盖 CNB 上的改动。
+          # 逐 ref 推送，**单个 ref 被拒绝不中断整条镜像**：记一条 error 后继续推剩下的，
+          # 最终由下面的 verifying 段统一判定红绿（那里比对的是全量引用）。
+          # 被拒绝通常是 CNB 端被直接改动导致分叉——不自动覆盖 CNB 上的改动。
           echo "::group::pushing branches"
           git ls-remote --heads origin | while read -r sha ref; do
             branch="${ref#refs/heads/}"
             echo "push branch ${branch} ${sha}"
-            git push cnb "${sha}:refs/heads/${branch}"
+            if ! git push cnb "${sha}:refs/heads/${branch}"; then
+              echo "::error::分支 ${branch} 推送失败（CNB 端可能已分叉），已跳过，继续推送其余分支"
+            fi
           done
           echo "::endgroup::"
 
           echo "::group::pushing tags"
-          git ls-remote --tags origin | while read -r sha ref; do
+          # 同名标签在两端的**标签对象 SHA 可以不同但指向同一提交**（CNB 的发布流水线
+          # 会用自己的机器身份再打一遍同名 tag）。按对象 SHA 推会被 git 以
+          # "already exists" 拒绝，而 tag 没法快进——所以先按**解引用后的提交**比对，
+          # 提交相同就跳过推送，只记一行说明。
+          # 口径与 scripts/sync_github_to_cnb.sh 一致（见 docs/cnb-mirror.md §7.5）。
+          git ls-remote --tags origin > /tmp/origin-tag-all.txt
+          git ls-remote --tags cnb    > /tmp/cnb-tag-all.txt
+          while read -r sha ref; do
             case "$ref" in
               refs/tags/*'^{}') continue ;;   # 附注标签的解引用项，随标签本体一起推
             esac
             tag="${ref#refs/tags/}"
+            origin_commit="$(awk -v r="refs/tags/${tag}^{}" '$2 == r {print $1}' /tmp/origin-tag-all.txt)"
+            cnb_commit="$(awk -v r="refs/tags/${tag}^{}" '$2 == r {print $1}' /tmp/cnb-tag-all.txt)"
+            if [ -n "$origin_commit" ] && [ "$origin_commit" = "$cnb_commit" ]; then
+              echo "tag ${tag} 两端已指向同一提交 ${origin_commit}（标签对象元数据不同，跳过推送）"
+              continue
+            fi
             echo "push tag ${tag} ${sha}"
-            git push cnb "${sha}:refs/tags/${tag}"
-          done
+            if ! git push cnb "${sha}:refs/tags/${tag}"; then
+              echo "::error::标签 ${tag} 推送失败，已跳过，继续推送其余标签"
+            fi
+          done < <(grep -v '\^{}$' /tmp/origin-tag-all.txt)
           echo "::endgroup::"
 
           echo "::group::verifying"
@@ -98,26 +117,41 @@ jobs:
           #   - ci/reports 是 CNB 自己推的 CI 产物分支，GitHub 侧永远没有；
           #   - CNB 侧打的标签（如 v1.5.3-wechat-fastlogin）同样只在 CNB 上存在。
           # 早先这里做的是两边引用的全集合 diff，多一个 CNB 独有 ref 就恒红。
-          git ls-remote --heads --tags origin | grep -v '\^{}$' | sort > /tmp/origin-refs.txt
-          git ls-remote --heads --tags cnb    | grep -v '\^{}$' | sort > /tmp/cnb-refs.txt
+          git ls-remote --heads --tags origin > /tmp/origin-refs-all.txt
+          git ls-remote --heads --tags cnb    > /tmp/cnb-refs-all.txt
+
+          # 比对口径：分支按提交 SHA；**标签按解引用后的提交**。附注标签在两端的标签
+          # 对象 SHA 可能不同（CNB 发布流水线会用自己的机器身份再打一遍同名 tag），
+          # 但指向同一个提交就不算不一致。轻量标签没有 ^{} 项，回落成自身 SHA。
+          # 口径与 scripts/sync_github_to_cnb.sh 一致（见 docs/cnb-mirror.md §7.5）。
+          effective_commit() {
+            local file="$1" ref="$2" deref
+            deref="$(awk -v r="${ref}^{}" '$2 == r {print $1}' "$file")"
+            if [ -n "$deref" ]; then printf '%s' "$deref"; return; fi
+            awk -v r="$ref" '$2 == r {print $1}' "$file"
+          }
 
           failed=0
           while read -r sha ref; do
+            case "$ref" in
+              refs/tags/*'^{}') continue ;;   # 解引用项已并入标签本体一起比
+            esac
             [ -z "${sha:-}" ] && continue
-            cnb_sha="$(awk -v r="$ref" '$2 == r {print $1}' /tmp/cnb-refs.txt)"
+            origin_sha="$(effective_commit /tmp/origin-refs-all.txt "$ref")"
+            cnb_sha="$(effective_commit /tmp/cnb-refs-all.txt "$ref")"
             if [ -z "$cnb_sha" ]; then
               echo "::error::CNB 缺少 ${ref}（origin ${sha}）"
               failed=1
-            elif [ "$cnb_sha" != "$sha" ]; then
-              echo "::error::${ref} 不一致：origin ${sha} / CNB ${cnb_sha}"
+            elif [ "$cnb_sha" != "$origin_sha" ]; then
+              echo "::error::${ref} 不一致：origin ${origin_sha} / CNB ${cnb_sha}"
               failed=1
             fi
-          done < /tmp/origin-refs.txt
+          done < <(grep -v '\^{}$' /tmp/origin-refs-all.txt | sort)
 
           echo "CNB 独有的 ref（保留，不判失败）："
           comm -13 \
-            <(awk '{print $2}' /tmp/origin-refs.txt | sort) \
-            <(awk '{print $2}' /tmp/cnb-refs.txt | sort) \
+            <(awk '{print $2}' /tmp/origin-refs-all.txt | grep -v '\^{}$' | sort) \
+            <(awk '{print $2}' /tmp/cnb-refs-all.txt | grep -v '\^{}$' | sort) \
             | sed 's/^/  - /'
 
           if [ "$failed" = "1" ]; then

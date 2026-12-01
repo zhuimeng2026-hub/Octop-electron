@@ -307,6 +307,40 @@ CNB   侧 v1.5.4 → tagger cnb.dQ1kL4C0gHA <...@noreply.api.cnb.cool>，消息�
 都比 `^{commit}`——一致就跳过推送并记一行执行记录（"标签对象元数据不同"），不一致才算
 真异常。`v1.5.2` / `v1.5.3` / `v1.5.4` 三个都属于这一类。
 
+**2026-12-01 补记**：脚本早就按这个口径处理了，但 **Actions 工作流没跟上**——
+`.github/workflows/mirror-to-cnb.yml` 原来直接推标签**对象** SHA，于是每次推送都被
+git 以 `! [rejected] ... -> v1.5.4 (already exists)` 拒掉，工作流整轮变红；标签又
+没法快进，所以这个拒绝无法靠重试消除。工作流的推送与校验两段现已改成按解引用后的
+提交比对，提交相同就跳过推送（同样只记一行"标签对象元数据不同"）。
+
+## 7.6 工作流里单个 ref 失败会中断整条镜像（2026-12-01 修复）
+
+`mirror-to-cnb.yml` 的推送循环原来跑在 `set -euo pipefail` 下，**任何一个 ref 被拒绝
+就整个 job 中止**——循环是 `git ls-remote … | while read …` 的管道子 shell，失败退出
+会让后面还没推的分支**根本没机会推**。
+
+实测（2026-12-01）：CNB 端 `feature/develop-quality-review-2026-12-01` 被直推了 5 个
+提交，与 GitHub 分叉，镜像推该分支必然被拒。工作流在它上面就中止了，
+`feature/wechat-quick-login-lna-fix`、`main` 等后面的分支一次都没推过——只有本机的
+cron 脚本还在把它们补上（脚本一直是**逐分支容错**的：单个失败记进
+`.git-sync/anomalies/`，其余分支照推）。
+
+现已改成：推送循环里每个 ref 用 `if ! git push …; then echo "::error::…"; fi`，
+失败只记一条 error 就继续推剩下的分支；**红绿由后面的 verifying 段统一判定**
+（它比对全量引用，不一致就 `exit 1`）。这样单个分叉的分支不会再连累其他分支，
+而真正的分叉依然会让工作流变红、等着人工介入。
+
+实测（本地两个裸仓构造分叉 + 缺分支）：分叉分支被拒后，缺失的分支照推成功，
+verifying 段仍如实报 `不一致` 并以退出码 1 结束。
+
+**这条故障的另一半是数据问题**：CNB 端多出来的提交要带回 GitHub。
+GitHub 端是 CNB 端祖先时（`merge-base --is-ancestor` 成立），直接把 CNB 的 tip
+推到 GitHub 即可，是纯快进、不丢内容、不需要 force：
+
+```bash
+git push origin cnb/<分支>:<分支>
+```
+
 ## 8. 排障速查
 
 ```bash
