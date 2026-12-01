@@ -35,7 +35,12 @@ import { DeviceSessionClient } from "./session/device-session";
 import { requestDesktopSso } from "./dev-sso";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
-import { resolveAppDataDir, resolveUserDataRedirect } from "./storage/app-data-dir";
+import {
+  prepareWindowsGreenPaths,
+  resolveAppDataDir,
+  resolveUserDataRedirect,
+  windowsGreenPaths,
+} from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
 import { newExternalAppId } from "./external-apps/ids";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
@@ -185,6 +190,7 @@ let backendBase: string | null = null;
 // The render jobs. Created during boot; the protocol handler reads it per
 // request, so the file is only ever touched after the job manager exists.
 let videoJobs: VideoJobManager | null = null;
+let videoRuntimeDir = "";
 
 /**
  * The per-owner local libraries the shell has seen this session.
@@ -217,6 +223,33 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+const strictWindowsGreen = app.isPackaged && process.platform === "win32";
+const strictGreen = strictWindowsGreen ? windowsGreenPaths(dirname(process.execPath)) : null;
+let strictGreenStartupFailure: string | null = null;
+if (strictGreen) {
+  const portableDir = (process.env.PORTABLE_EXECUTABLE_DIR ?? "").trim();
+  const failure = portableDir
+    ? "检测到自解压便携启动目录。请解压 ZIP 后直接运行应用目录中的 Octop.exe。"
+    : prepareWindowsGreenPaths(strictGreen)
+      ? "应用目录不可写。请将 ZIP 解压到可写目录后重试。"
+      : null;
+  strictGreenStartupFailure = failure;
+  if (failure) {
+    dialog.showErrorBox("Octop 绿色版无法启动", failure);
+    app.quit();
+  } else {
+    app.setPath("userData", strictGreen.data);
+    app.setPath("sessionData", strictGreen.sessionData);
+    app.setPath("temp", strictGreen.temp);
+    app.setPath("logs", strictGreen.logs);
+    app.setPath("crashDumps", strictGreen.crashDumps);
+    process.env.TEMP = strictGreen.temp;
+    process.env.TMP = strictGreen.temp;
+    delete process.env.OCTOP_LOG_DIR;
+    installDesktopLog(strictGreen.data);
+  }
+}
+
 // The green layout: Chromium's own storage (cache, local storage, GPU cache)
 // follows the application folder, so a copied directory leaves nothing behind
 // on the machine it was used on. This has to happen before the app is ready —
@@ -225,7 +258,7 @@ protocol.registerSchemesAsPrivileged([
 // A read-only installation (Program Files) keeps the default location: the
 // folder cannot be written to there, and Chromium would fail to start.
 const legacyUserDataDir = app.getPath("userData");
-const userDataRedirect = resolveUserDataRedirect({
+const userDataRedirect = strictWindowsGreen ? null : resolveUserDataRedirect({
   override: process.env.OCTOP_DESKTOP_DATA_DIR,
   executableDir: dirname(process.execPath),
 });
@@ -291,6 +324,7 @@ async function resolveProductVersion(): Promise<string> {
   return resolveAppVersion({
     readBundled: async () => (await readBundledPortable()).version,
     readDevRuntime: async () => {
+      if (strictWindowsGreen) return null;
       const dir = (process.env.OCTOP_PORTABLE_DIR ?? "").trim();
       if (!dir) return null;
       const raw = JSON.parse(await fs.readFile(join(dir, "version.json"), "utf8")) as {
@@ -349,12 +383,7 @@ async function resolveLocalVideoStream(
   if (localLibraryStores.size === 0) return null;
   return resolveLibraryStream(
     [...localLibraryStores.values()],
-    resolveVideoRuntimeDir({
-      env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
-      executableDir: dirname(process.execPath),
-      appDataDir,
-      userDataDir: app.getPath("userData"),
-    }),
+    videoRuntimeDir,
     jobId,
     capability,
     targetId,
@@ -844,6 +873,15 @@ function registerIpcHandlers(): void {
       return;
     }
 
+    if (strictWindowsGreen) {
+      await showShellMessage(
+        win,
+        "绿色版请手动更新",
+        "请下载新的 ZIP 并解压到新目录。退出旧版后，将原有 data 目录复制到新目录。",
+      );
+      return;
+    }
+
     const outcome = await runShellUpdate(win, selected);
     if (!outcome.ok) {
       await showShellError(win, "升级失败", outcome.message);
@@ -1303,6 +1341,7 @@ function destroySystemTray(): void {
 }
 
 async function boot(): Promise<void> {
+  if (strictGreenStartupFailure) return;
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
     app.quit();
@@ -1319,16 +1358,18 @@ async function boot(): Promise<void> {
   // Everything the shell writes lives in the application data directory, so
   // the whole folder can be copied to another machine and keep working. The
   // per-user location is only the fallback for a read-only install.
-  appDataDir = resolveAppDataDir({
-    override: process.env.OCTOP_DESKTOP_DATA_DIR,
-    executableDir: dirname(process.execPath),
-    userDataDir: legacyUserDataDir,
-  });
+  appDataDir = strictGreen
+    ? strictGreen.data
+    : resolveAppDataDir({
+      override: process.env.OCTOP_DESKTOP_DATA_DIR,
+      executableDir: dirname(process.execPath),
+      userDataDir: legacyUserDataDir,
+    });
   desktopLog().info(`desktop ${appVersion} data=${appDataDir}`);
 
   settingsStore = new ClientSettingsStore(
     defaultClientSettingsPath(appDataDir),
-    [defaultClientSettingsPath(legacyUserDataDir)],
+    strictWindowsGreen ? [] : [defaultClientSettingsPath(legacyUserDataDir)],
   );
   // Adopt the settings from the old location once, so an existing install
   // keeps its theme and startup behaviour.
@@ -1350,8 +1391,10 @@ async function boot(): Promise<void> {
   // with the application.
   const loginShellEnv =
     process.platform === "win32" ? {} : await readLoginShellEnv(process.env.SHELL);
-  const octopHome = resolveOctopHome(process.env, loginShellEnv, undefined, appDataDir);
-  installDesktopLog(octopHome);
+  const octopHome = strictWindowsGreen
+    ? appDataDir
+    : resolveOctopHome(process.env, loginShellEnv, undefined, appDataDir);
+  if (!strictWindowsGreen) installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
   // S7: the shell hosts no backend. The green build talks to this external
@@ -1364,7 +1407,7 @@ async function boot(): Promise<void> {
   // only place that starts an external process.
   const externalAppStore = new ExternalAppStore(
     defaultExternalAppsPath(appDataDir),
-    [defaultExternalAppsPath(legacyUserDataDir)],
+    strictWindowsGreen ? [] : [defaultExternalAppsPath(legacyUserDataDir)],
   );
   // Adopt the list from the old location once, so an existing install keeps
   // the applications the user configured.
@@ -1382,17 +1425,20 @@ async function boot(): Promise<void> {
   // Restore the video-environment bridge. The old Go shell injected it into
   // the page; the Electron shell must expose the same contract through IPC.
   const runtimeDir = resolveVideoRuntimeDir({
-    env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
+    env: strictWindowsGreen ? undefined : process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
     executableDir: dirname(process.execPath),
     appDataDir,
     userDataDir: app.getPath("userData"),
+    strictGreen: strictWindowsGreen,
   });
+  videoRuntimeDir = runtimeDir;
   // The render jobs live next to the component cache, so both survive a
   // restart of the shell.
   const jobManager = new VideoJobManager({
     baseURL: () => backendBase,
     octopHome,
     runtimeDir,
+    greenTemp: strictGreen?.temp,
     serverScope: backendBase ?? "unconfigured",
     logger: (line) => desktopLog().info(line),
     exporter: { save: saveVideoToDisk },
@@ -1403,6 +1449,7 @@ async function boot(): Promise<void> {
     manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
     octopHome,
     runtimeDir,
+    greenTemp: strictGreen?.temp,
     authBaseURL: () => backendBase,
     requireHttps: app.isPackaged,
     minimalMode: app.isPackaged || process.env.OCTOP_DESKTOP_MINIMAL !== "0",
@@ -1474,6 +1521,7 @@ async function boot(): Promise<void> {
             store,
             jobs: jobManager,
             runtimeDir,
+            greenTemp: strictGreen?.temp,
             logger: (line) => desktopLog().info(line),
             exporter: { save: saveVideoToDisk },
           },
@@ -1557,7 +1605,7 @@ async function boot(): Promise<void> {
   // bundledDashboardDir directly would look one level too high and 404.
   const dashboardDir = resolveBundledDashboardDir(
     resourcesRoot(),
-    process.env.OCTOP_DASHBOARD_DIR,
+    strictWindowsGreen ? undefined : process.env.OCTOP_DASHBOARD_DIR,
   );
 
   // §7 accounts: the device credential lives in the data root, next to the

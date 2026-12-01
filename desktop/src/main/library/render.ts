@@ -35,6 +35,7 @@ import {
 } from "../video/render-slot";
 import { LibraryError } from "./library-types";
 import { libraryToken, LocalLibraryStore, storeJobOwner } from "./store";
+import { videoWorkerEnv } from "../video/worker-env";
 
 /** One render may take this long before the shell gives up. */
 const RENDER_TIMEOUT_MS = 30 * 60_000;
@@ -56,6 +57,7 @@ export interface LocalRenderDeps {
   store: LocalLibraryStore;
   jobs: import("../video/job-manager").VideoJobManager;
   runtimeDir: string;
+  greenTemp?: string;
   logger: (line: string) => void;
   /** Native save dialog; injected by the shell (same source as the G1 exporter). */
   exporter?: VideoExporter;
@@ -256,7 +258,7 @@ async function runWorker(
 
     const child: ChildProcess = spawn(nodePath, args, {
       cwd: outDir,
-      env: { ...process.env, OCTOP_DESKTOP_VIDEO_CACHE: outDir },
+      env: videoWorkerEnv(deps.runtimeDir, outDir, deps.greenTemp),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });

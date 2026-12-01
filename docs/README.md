@@ -106,6 +106,7 @@
 
 | 文档 | 说明 |
 |---|---|
+| [windows-green-directory.md](./windows-green-directory.md) | Windows 正式绿色版的数据、日志和渲染环境目录契约与验收 |
 | [desktop-go-removal-checklist.md](./desktop-go-removal-checklist.md) | 桌面壳 Go（Wails）残留收口清单与进度表（**本次收口的续做入口**） |
 | [electron-only-desktop.md](./electron-only-desktop.md) | Electron-only 桌面端收口实施方案（Go/Wails 清理批次与验收口径） |
 | [desktop-windows-build.md](./desktop-windows-build.md) | Windows 构建流程与本机坑（活文档） |
