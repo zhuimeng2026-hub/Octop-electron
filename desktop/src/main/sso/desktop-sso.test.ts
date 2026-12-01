@@ -11,6 +11,8 @@ import {
   standardBrowserUserAgent,
   weChatProbeVersion,
   wechatEmbedArgs,
+  withLnaResponsePolicy,
+  LNA_RESPONSE_POLICY,
   SsoError,
 } from "./sso-url";
 
@@ -63,6 +65,24 @@ describe("desktop SSO code extraction (S7)", () => {
 });
 
 describe("WeChat Quick Login local-network access (Electron 45 / Chromium 142+)", () => {
+  it("injects a LNA Permissions-Policy on document responses without dropping other directives", () => {
+    const result = withLnaResponsePolicy({
+      "Content-Security-Policy": ["default-src 'self'"],
+      "Permissions-Policy": ["camera=(), local-network-access=(self)"],
+    });
+    assert.deepEqual(result["Content-Security-Policy"], ["default-src 'self'"]);
+    const policy = result["Permissions-Policy"]?.[0] ?? "";
+    assert.match(policy, /camera=\(\)/);
+    assert.ok(policy.includes(LNA_RESPONSE_POLICY));
+    assert.doesNotMatch(policy, /local-network-access=\(self\)/);
+  });
+
+  it("adds a LNA Permissions-Policy when the response has none", () => {
+    const result = withLnaResponsePolicy({ "X-Test": ["1"] });
+    assert.deepEqual(result["X-Test"], ["1"]);
+    assert.deepEqual(result["Permissions-Policy"], [LNA_RESPONSE_POLICY]);
+  });
+
   it("recognizes WeChat authorization origins only over https", () => {
     assert.equal(isWeChatSsoOrigin("https://open.weixin.qq.com"), true);
     assert.equal(

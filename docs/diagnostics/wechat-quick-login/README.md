@@ -42,12 +42,62 @@
 [sso] wechat local probe OK/FAILED wx=3.x|4.x ...      ← wxLogin.js 的 check-login 探测结果
 ```
 
-## 已知背景与结论（截至本分支提交时）
+## 根因确认（2026-12-01 第二轮日志 + 本机直连验证）
 
-- 根因假设：Electron 45 / Chromium 156 把 `local-network-access` 拆成 `local-network` + `loopback-network`；
-  微信 check-login 探测 `localhost.weixin.qq.com`（loopback 空间），但 wxLogin.js 生成的 iframe 只带
-  `allow="local-network-access"`，导致 Permissions-Policy 层拒绝，请求不进 `setPermissionCheckHandler`。
-- 已做修复（见分支提交 a2c99abb）：权限名集合兼容三个名字；注入后给 iframe 补
-  `allow="local-network-access; local-network; loopback-network"`；加日志 override 与 iframe 诊断。
-- **未完成**：真机第二轮仍显示 "not found" 白屏，根因未定位。需用上述新日志定位。
-- 分支：`feature/wechat-quick-login-lna-fix`（commit a2c99abb，基于 c809704c）。
+第二轮日志 `D:/Octop-sso-test/desktop.log`（17:41 本地）关键行：
+
+```
+09:41:31.150 WARN wechat local probe FAILED ... net::ERR_CONNECTION_REFUSED 13014
+09:41:31.157 WARN wechat local probe FAILED ... net::ERR_CONNECTION_CLOSED  14022
+09:41:31.177 INFO wxLogin.js embedded: jssdk + fast_login=1 + LNA iframe
+09:41:33.643 INFO wx iframe state ... allow=local-network-access; local-network; loopback-network
+09:41:57.842 INFO frame navigation .../oauth/callback        ← 仍是用户扫码
+```
+
+本机独立验证（排除环境问题）：
+
+- `Get-Process Weixin`：微信 4.x 在运行；`Get-NetTCPConnection -State Listen`：
+  **14013 / 14016 / 14019 / 14022 / 14023 全部由 Weixin.exe 监听**。
+- `curl --noproxy '*' -X POST https://localhost.weixin.qq.com:14013/api/check-login`
+  → **HTTP 200**，证书有效，响应头 `Access-Control-Allow-Origin: https://open.weixin.qq.com`。
+- 环境代理 `https_proxy=http://127.0.0.1:50767` 的 NO_PROXY **不含** `localhost.weixin.qq.com`。
+
+结论（三个叠加问题）：
+
+1. **微信客户端和服务端都正常**，卡点全在 Electron 请求路径。
+2. **Permissions-Policy 注入时机错了**：iframe 的 `allow` 在导航提交时就解析冻结，
+   旧代码在 `new WxLogin()` 之后才 `setAttribute("allow", ...)` —— 太晚。
+   而且顶层 backend 文档响应头没有 LNA 策略，iframe 的 `allow` 无法委派父文档没有的能力。
+   所以探测在 Permissions-Policy 层就被拒，日志里**完全没有 LNA permission check 回调**。
+3. **环境变量代理劫持 loopback**：Electron SSO session 继承 `http(s)_proxy`，
+   把 `localhost.weixin.qq.com` 探测送进沙箱代理，得到 `ERR_CONNECTION_ABORTED/CLOSED`。
+
+## 本轮修复（feature/wechat-quick-login-lna-fix）
+
+- `sso-url.ts`：新增 `LNA_IFRAME_ALLOW`、`LNA_RESPONSE_POLICY`、`withLnaResponsePolicy()`，
+  注入 Permissions-Policy 时保留其他指令、去掉旧的 LNA 声明。
+- `desktop-sso.ts`：
+  - SSO session `setProxy({ mode: "direct" })`，强制直连，绕过 env 代理；
+  - `webRequest.onHeadersReceived` 在 mainFrame/subFrame 文档上注入
+    `Permissions-Policy: local-network-access=*, local-network=*, loopback-network=*`；
+  - 在加载 wxLogin.js **之前** patch `document.createElement("iframe")`，
+    让 iframe 一创建就带完整 allow（`local-network-access; local-network; loopback-network`）；
+  - 新增诊断行：`wechat local probe SENT`、`LNA permission state`、
+    `LNA permissions-policy injected`、session proxy 状态。
+- 聚焦单测 21 项全绿，`tsc --noEmit` 通过；全量测试交 CI。
+
+## 下一步验证
+
+重跑 `D:/Octop-sso-test/启动.cmd`，看新 `desktop.log` 是否出现：
+
+```
+[sso] session proxy = direct
+[sso] LNA permissions-policy injected resource=mainFrame ...
+[sso] LNA permission state local-network=granted | loopback-network=granted | ...
+[sso] wechat local probe OK wx=4.x 200 POST 14013 /api/check-login
+```
+
+若出现 `probe OK` 但仍二维码 → 问题在 wxLogin.js 与微信客户端握手，不在 Electron 权限层。
+若 `LNA permission state` 仍 `prompt/denied` → 需进一步在 session 层预授权限。
+
+分支：`feature/wechat-quick-login-lna-fix`。

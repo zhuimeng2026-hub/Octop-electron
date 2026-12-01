@@ -11,6 +11,8 @@ import {
   shouldGrantSsoPermission,
   standardBrowserUserAgent,
   wechatEmbedArgs,
+  LNA_IFRAME_ALLOW,
+  withLnaResponsePolicy,
   SsoError,
 } from "./sso-url";
 
@@ -86,8 +88,39 @@ function ssoSession(): ReturnType<typeof session.fromPartition> {
     callback(granted);
   });
 
+  // Force a DIRECT network path for the isolated SSO session. WorkBuddy /
+  // sandboxed shells inject http(s)_proxy env vars; an inherited proxy would
+  // swallow the loopback probe (ERR_CONNECTION_ABORTED/CLOSED) even though the
+  // WeChat client answers curl on 127.0.0.1. The session is dedicated to this
+  // one authorization window, so forcing direct has no effect on the app.
+  void ses.setProxy({ mode: "direct" }).then(
+    () => desktopLog().info("[sso] session proxy = direct (local probes bypass any env proxy)"),
+    (err: unknown) => desktopLog().warn(`[sso] setProxy(direct) failed: ${String(err)}`),
+  );
+
+  // Permissions-Policy is parsed when a document's navigation commits — not
+  // when JS later mutates the DOM. The top-level backend page must own the LNA
+  // capability before the wxLogin.js iframe can delegate it via `allow`.
+  // Inject the policy on every document response in this dedicated session.
+  ses.webRequest.onHeadersReceived((details, callback) => {
+    if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") {
+      callback({});
+      return;
+    }
+    const responseHeaders = withLnaResponsePolicy(
+      (details.responseHeaders ?? {}) as Record<string, string[]>,
+    );
+    desktopLog().info(`[sso] LNA permissions-policy injected resource=${details.resourceType} url=${details.url.slice(0, 80)}`);
+    callback({ responseHeaders });
+  });
+
   // Quick Login lives or dies on this one probe. Log it so a QR-code-only page
   // can be diagnosed from desktop.log instead of guessed at.
+  ses.webRequest.onBeforeRequest((details) => {
+    if (!isWeChatLocalProbe(details.url)) return;
+    const url = new URL(details.url);
+    desktopLog().info(`[sso] wechat local probe SENT wx=${weChatProbeVersion(details.url)} ${details.method} ${url.port} ${url.pathname}`);
+  });
   ses.webRequest.onCompleted((details) => {
     if (!isWeChatLocalProbe(details.url)) return;
     const url = new URL(details.url);
@@ -277,12 +310,27 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
             // listening" without guessing from the outside.
             const embedScript = `
               (function () {
-                var box = document.createElement("div");
+                // Permissions-Policy is frozen when the iframe's navigation
+                // commits. Setting the allow attribute after WxLogin() returns is TOO LATE —
+                // wxLogin.js has already created and navigated the iframe, so the
+                // loopback probe is evaluated against the original policy and
+                // rejected before setPermissionCheckHandler is ever called.
+                // Patch createElement BEFORE wxLogin.js runs so every iframe it
+                // creates is born with the full LNA delegation.
+                var nativeCreateElement = document.createElement.bind(document);
+                document.createElement = function (tag) {
+                  var el = nativeCreateElement(tag);
+                  if (String(tag).toLowerCase() === "iframe") {
+                    el.setAttribute("allow", ${JSON.stringify(LNA_IFRAME_ALLOW)});
+                  }
+                  return el;
+                };
+                var box = nativeCreateElement("div");
                 box.id = "octop-wx-login";
                 box.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:#fff;display:flex;align-items:center;justify-content:center";
                 (document.body || document.documentElement).appendChild(box);
                 return new Promise(function (resolve) {
-                  var s = document.createElement("script");
+                  var s = nativeCreateElement("script");
                   s.src = "https://res.wx.qq.com/connect/zh_CN/htmledition/js/wxLogin.js";
                   s.onload = function () {
                     try {
@@ -295,31 +343,10 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
                         state: ${JSON.stringify(embed.state)},
                         fast_login: 1
                       });
-                      // WeChat's wxLogin.js emits the Quick Login iframe with only
-                      // allow="local-network-access". Chromium 156 split that legacy
-                      // token into "local-network" + "loopback-network" and no longer
-                      // treats the legacy alias as a delegation for the LOOPBACK space
-                      // the check-login probe actually targets. Without the loopback
-                      // delegation the Permissions-Policy layer rejects the probe
-                      // BEFORE it ever reaches setPermissionCheckHandler — so the
-                      // LNA grant never runs and the widget falls back to a QR code.
-                      // Rewrite the iframe's allow attribute to cover all three names.
-                      // wxLogin.js emits only allow="local-network-access"; the
-                      // check-login probe targets the loopback space, which needs
-                      // the explicit loopback-network delegation in Chromium 156+.
+                      // Belt-and-braces: also re-assert after creation in case
+                      // wxLogin.js clones the element or overwrites the allow attribute.
                       var ifr = document.querySelector("#octop-wx-login iframe");
-                      if (ifr) {
-                        ifr.setAttribute("allow", "local-network-access; local-network; loopback-network");
-                      } else {
-                        var mo = new MutationObserver(function () {
-                          var f = document.querySelector("#octop-wx-login iframe");
-                          if (f) {
-                            f.setAttribute("allow", "local-network-access; local-network; loopback-network");
-                            mo.disconnect();
-                          }
-                        });
-                        mo.observe(box, { childList: true });
-                      }
+                      if (ifr) ifr.setAttribute("allow", ${JSON.stringify(LNA_IFRAME_ALLOW)});
                       resolve("ok");
                     } catch (e) { resolve("error:" + String(e)); }
                   };
@@ -329,6 +356,25 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
                 });
               })()
             `;
+            // Diagnostic: report the browser's REAL view of LNA permission
+            // state. If this says "denied", a permissions-policy or session
+            // grant failed; if "granted", the block is elsewhere.
+            const permissionStateScript = `
+              Promise.all(["local-network", "loopback-network", "local-network-access"].map(function (name) {
+                return navigator.permissions.query({ name: name })
+                  .then(function (s) { return name + "=" + s.state; })
+                  .catch(function (e) { return name + "=error:" + String(e && e.message || e); });
+              })).then(function (list) { return list.join(" | "); })
+            `;
+            void win.webContents.executeJavaScript(permissionStateScript, true).then(
+              (state: unknown) => {
+                if (settled || win.isDestroyed()) return;
+                desktopLog().info(`[sso] LNA permission state ${String(state)}`);
+              },
+              (err: unknown) => {
+                desktopLog().warn(`[sso] LNA permission state probe failed: ${String(err).slice(0, 200)}`);
+              },
+            );
             // Diagnostic only: probe the local WeChat client from the page and
             // report per-port outcomes. Never affects the login flow.
             const probeScript = `

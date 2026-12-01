@@ -52,6 +52,43 @@ export function isLnaPermission(permission: string): boolean {
   return LNA_PERMISSIONS.has(permission);
 }
 
+/** All Chromium LNA permission names, for the iframe `allow` attribute. */
+export const LNA_IFRAME_ALLOW = "local-network-access; local-network; loopback-network";
+
+/**
+ * Permissions-Policy response header value that delegates every LNA token to
+ * any origin. iframe `allow` can only DELEGATE a capability the parent
+ * document already has; when the top-level backend page is served without a
+ * `local-network-access` policy, adding `allow` to the child iframe is a
+ * no-op. This value must be injected on the top-level document AND the
+ * wxLogin.js iframe document at response time (before navigation commits).
+ */
+export const LNA_RESPONSE_POLICY = "local-network-access=*, local-network=*, loopback-network=*";
+
+/**
+ * Add the LNA Permissions-Policy to a response, preserving unrelated
+ * directives. Electron/Chromium parses this on navigation commit — injecting
+ * it by mutating the DOM afterwards is too late.
+ */
+export function withLnaResponsePolicy(headers: Record<string, string[]>): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  let existing: string | undefined;
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === "permissions-policy") {
+      existing = Array.isArray(value) ? value.join(", ") : value;
+      continue;
+    }
+    result[name] = value;
+  }
+  const kept = (existing ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part && !/^(local-network-access|local-network|loopback-network)\s*=/.test(part));
+  kept.push(LNA_RESPONSE_POLICY);
+  result["Permissions-Policy"] = [kept.join(", ")];
+  return result;
+}
+
 /** Minimal permission policy for the isolated SSO authorization session. */
 export function shouldGrantSsoPermission(permission: string, requestingUrl: string): boolean {
   return isLnaPermission(permission) && isWeChatSsoOrigin(requestingUrl);
