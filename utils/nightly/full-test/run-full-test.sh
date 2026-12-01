@@ -26,8 +26,14 @@
 # （/opt/Octop-electron，有并发会话在改代码）不参与，nightly 不会被拖下水。
 # 上游出新版会**自动**跟随 cnb/develop；想钉死某个版本就在 PINNED_SHA 写死 SHA。
 #
-# 用法：run-full-test.sh [--dry-run] [--backend-only|--js-only]
+# 用法：run-full-test.sh [--full|--backend-only|--js-only|--dry-run] [--emit-gate <路径>]
 # 退出码：0 = 所选检查通过或预检完成；1 = 检查失败；2 = 运行阻塞；3 = 已有一轮在跑。
+#
+# ⚠ 退出码 0 **不**证明「完整模式 + 通过」。--dry-run、--backend-only、--js-only
+#   通过时同样是 0，失败/阻塞时 last-tested-rev 也照样会被写。夜间推进 main 的
+#   判据不是这个退出码，而是 --emit-gate 写出的 gate-<run_id>.json 四件套
+#   （run_id / 被测 SHA / scope=full / conclusion=pass），由
+#   utils/nightly/orchestrate/gate.py 核验。
 # =============================================================================
 set -uo pipefail
 
@@ -79,15 +85,29 @@ die() { log "前置检查失败：$*"; exit 2; }
 DRY_RUN=0
 BACKEND_ONLY=0
 JS_ONLY=0
-for arg in "$@"; do
-    case "$arg" in
+FULL=0
+EMIT_GATE=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --dry-run) DRY_RUN=1 ;;
         --backend-only) BACKEND_ONLY=1 ;;
         --js-only) JS_ONLY=1 ;;
-        *) echo "未知参数：$arg" >&2; exit 2 ;;
+        --full) FULL=1 ;;
+        --emit-gate)
+            [ "$#" -ge 2 ] || { echo "--emit-gate 需要一个路径" >&2; exit 2; }
+            EMIT_GATE="$2"; shift ;;
+        --emit-gate=*) EMIT_GATE="${1#--emit-gate=}" ;;
+        *) echo "未知参数：$1" >&2; exit 2 ;;
     esac
+    shift
 done
 [ "$BACKEND_ONLY" = 0 ] || [ "$JS_ONLY" = 0 ] || { echo "不能同时指定 --backend-only 与 --js-only" >&2; exit 2; }
+if [ "$FULL" = 1 ] && { [ "$BACKEND_ONLY" = 1 ] || [ "$JS_ONLY" = 1 ]; }; then
+    echo "--full 不能与 --backend-only / --js-only 同用" >&2; exit 2
+fi
+if [ -n "$EMIT_GATE" ]; then
+    case "$EMIT_GATE" in /*) ;; *) EMIT_GATE="$PWD/$EMIT_GATE" ;; esac
+fi
 
 # ── 凭据：共享层是唯一真源，脚本自己 source ─────────────────────────────────
 # 共享层里是 MINIMAX_API_KEY；本脚本要的是 TEST_MODEL_API_KEY。
@@ -238,6 +258,11 @@ if [ "$DRY_RUN" = 1 ]; then
         [ -f "$WORKTREE/desktop/src/pnpm-lock.yaml" ] || die "被测版本缺少 desktop/src/pnpm-lock.yaml"
     fi
     log "--dry-run：前置检查通过，不跑测试也不调模型"
+    RUN_ID="dryrun-$(date -u +%Y%m%dT%H%M%SZ)"
+    RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    # 预检通过也写门禁文件，但 scope=dry-run —— 编排器据此判「没有执行任何检查」，
+    # 不会因为退出码 0 就放行。
+    emit_gate "skipped"
     exit 0
 fi
 
@@ -247,6 +272,48 @@ RUN_REPORT_DIR="$(mktemp -d "$FULLTEST_HOME/run-reports/$(date -u +%Y%m%dT%H%M%S
 RUN_ID="${RUN_REPORT_DIR##*/}"
 
 RUN_LOG="$LOG_DIR/full-test-$RUN_ID.log"
+
+# ── 本轮范围 ─────────────────────────────────────────────────────────────────
+# scope 是门禁证据的一部分：--full 才算「完整范围」，其余都只是局部或预检。
+if [ "$DRY_RUN" = 1 ]; then
+    SCOPE="dry-run"
+elif [ "$BACKEND_ONLY" = 1 ]; then
+    SCOPE="backend"
+elif [ "$JS_ONLY" = 1 ]; then
+    SCOPE="js"
+else
+    SCOPE="full"
+fi
+RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# ── 门禁证据 ─────────────────────────────────────────────────────────────────
+# 结论只在**走到终点**时写；中途 die 掉时文件不存在，编排器据此判「证据缺失」
+# 并拒绝推进 main，而不是让一个半截状态冒充通过。
+# 真正的测试确认脚本，就在仓里：与测试脚本同版本，不存在「第二份口径」。
+GATE_MODULE_DIR="${OCTOP_NIGHTLY_GATE_DIR:-$SCRIPT_DIR/../orchestrate}"
+GATE_STATE_DIR="$LOG_DIR/gate-state-$RUN_ID"
+mkdir -p "$GATE_STATE_DIR" 2>/dev/null || die "无法创建门禁状态目录：$GATE_STATE_DIR"
+GATE_STAGE_FILE="$GATE_STATE_DIR/stages.tsv"
+: > "$GATE_STAGE_FILE" || die "无法创建门禁阶段文件：$GATE_STAGE_FILE"
+
+# gate_record_stage <id> <退出码> <用时秒> [摘要]
+gate_record_stage() {
+    local summary="${4:-}"
+    summary="$(printf '%s' "$summary" | tr '\t\n' '  ' | cut -c1-300)"
+    printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$summary" >> "$GATE_STAGE_FILE" \
+        || log "WARN：门禁阶段写入失败（$1）"
+}
+
+# emit_gate <结论> —— 由 gate.py 负责序列化，口径只有一处实现
+emit_gate() {
+    [ -n "$EMIT_GATE" ] || return 0
+    PYTHONPATH="$GATE_MODULE_DIR${PYTHONPATH:+:$PYTHONPATH}" \
+        "$PYTHON" -m gate emit \
+        --out "$EMIT_GATE" --run-id "$RUN_ID" --sha "$TARGET_SHA" --scope "$SCOPE" \
+        --conclusion "$1" --target-ref "$UPSTREAM_REF" --started-at "$RUN_STARTED_AT" \
+        --summary-path "${SUMMARY_MD:-}" --stages "$GATE_STAGE_FILE" \
+        || log "WARN：门禁文件写入失败：$EMIT_GATE"
+}
 
 # ── 阶段收集（前端 / 桌面壳）────────────────────────────────────────────────
 # 阶段结果写成 TSV：id / 退出码 / 用时 / UTC 开始结束 / 日志 / 摘要
@@ -285,6 +352,7 @@ run_stage() {
 
 # ── 跑 ──────────────────────────────────────────────────────────────────────
 BACKEND_CONCLUSION="skipped"
+BACKEND_T0=$SECONDS
 if [ "$JS_ONLY" != "1" ]; then
     log "开始：后端全量门禁（pytest 并行 $TEST_JOBS 进程，超时 ${TEST_TIMEOUT}s）"
     log "日志：$RUN_LOG"
@@ -297,6 +365,7 @@ if [ "$JS_ONLY" != "1" ]; then
         1) BACKEND_CONCLUSION="fail" ;;
         *) BACKEND_CONCLUSION="error" ;;
     esac
+    gate_record_stage "backend" "$BACKEND_RC" "$((SECONDS - BACKEND_T0))" "$BACKEND_CONCLUSION"
     log "后端结论：$BACKEND_CONCLUSION"
 
 else
@@ -366,6 +435,12 @@ if [ "$BACKEND_ONLY" != "1" ]; then
         fi
     fi
 fi
+
+# 阶段结果同步进门禁证据（独立于 TSV：TSV 是给人看的，门禁是给机器判的）
+while IFS=$'\t' read -r id rc dur _started _ended _logf summary; do
+    [ -z "$id" ] && continue
+    gate_record_stage "$id" "$rc" "$dur" "$summary"
+done < "$STAGE_TSV"
 
 if [ "$BACKEND_CONCLUSION" = "fail" ] && [ -n "$TEST_MODEL_API_KEY" ]; then
     ANALYSIS_DIR="$RUN_REPORT_DIR/backend-analysis"
@@ -454,12 +529,17 @@ SUMMARY_MD="$REPORT_DIR/summary-$RUN_ID.md"
     echo "- 时间：$(date '+%Y-%m-%d %H:%M:%S')"
     echo "- 被测版本：$TARGET_SHA"
     echo "- 结论：**$FINAL_STATUS**"
-    if [ "$BACKEND_ONLY" = 1 ]; then
-        echo "- 范围：Python 后端"
+    if [ "${FULL:-0}" = 1 ]; then
+        echo "- 范围：Python 后端、Dashboard、Electron 桌面壳（--full，可作为发布门禁）"
+    elif [ "$BACKEND_ONLY" = 1 ]; then
+        echo "- 范围：Python 后端（--backend-only，**不可**作为发布门禁）"
     elif [ "$JS_ONLY" = 1 ]; then
-        echo "- 范围：Dashboard、Electron 桌面壳"
+        echo "- 范围：Dashboard、Electron 桌面壳（--js-only，**不可**作为发布门禁）"
     else
         echo "- 范围：Python 后端、Dashboard、Electron 桌面壳"
+    fi
+    if [ -n "$EMIT_GATE" ]; then
+        echo "- 机器可读门禁：\`$EMIT_GATE\`"
     fi
     if [ "$BACKEND_CONCLUSION" = "skipped" ]; then
         echo "- 后端结论：skipped（本轮未跑后端）"
@@ -485,9 +565,17 @@ SUMMARY_MD="$REPORT_DIR/summary-$RUN_ID.md"
     fi
 } > "$SUMMARY_MD" || die "汇总报告写入失败：$SUMMARY_MD"
 log "汇总报告：$SUMMARY_MD"
-if [ "$FINAL_RC" != 2 ]; then
+# last-tested-rev 只记「完整模式、全部通过」的那一版。
+# 原行为是「只要不是阻塞就写」，于是失败的一轮也会把 SHA 写进去，
+# 下游拿它当「上一版是绿的」来用——这是个会骗人的指针。
+if [ "$SCOPE" = "full" ] && [ "$FINAL_RC" = 0 ]; then
     echo "$TARGET_SHA" > "$STATE_DIR/last-tested-rev"
+else
+    log "不更新 last-tested-rev（scope=$SCOPE，结论=$FINAL_STATUS）"
 fi
+
+# 门禁证据：结论已定，落盘。缺这个文件即「本轮不可信」。
+emit_gate "$FINAL_STATUS"
 
 # ── 日志留存 ─────────────────────────────────────────────────────────────────
 # 每晚的 pytest 日志可能有几十 MB，留 14 天，够回看就行。
