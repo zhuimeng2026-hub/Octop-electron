@@ -168,7 +168,7 @@ them through `extraResources` and `directories.buildResources`.
 | File | Used for | Rule |
 |------|----------|------|
 | `src/resources/icon.png` | Linux window/tray + `extraResources` | Full-bleed 512×512 artwork |
-| `src/resources/icon.ico` | Windows bundle, NSIS and tray | Generated from the PNG |
+| `src/resources/icon.ico` | Windows bundle and tray | Generated from the PNG |
 | `src/resources/icon.icns` | macOS bundle (`mac.icon`) | 1024×1024 canvas, artwork 824×824 centred |
 
 macOS sizes the Dock icon from the bundle's `icns` only, and the Dock follows

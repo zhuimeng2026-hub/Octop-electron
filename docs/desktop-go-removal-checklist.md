@@ -39,10 +39,10 @@
 | S0 | 基线核对 + 并发会话隔离（独立 worktree `.worktrees/go-removal`） | ✅ 完成 | 分支 `feature/desktop-go-removal` |
 | S1 | 并行复核：Go 文件库存 / CI 引用 / 功能对位 / 打包脚本 / 文档残留 | ✅ 完成 | 结论：89 文件、CI 无 Go 调用点、Go-only 能力清单 |
 | S2 | 与 CNB 侧 develop 复核，消除重复工作，基线切到 `cnb/develop` | ✅ 完成 | 本提交 |
-| S3 | CI 死步骤收尾（删「Resolve the runtime download URL」——已无消费者） | ⬜ 未开始 | |
-| S4 | **Windows 交付形态按 S5 收敛为绿色包**：`win.target` → `zip`、删 `nsis` 块与 `installer.nsh`、CI 上传改 `.zip`、删手工 NSIS 安装步、本地脚本与 Gitee 下载页口径同步 | ⬜ 未开始 | |
-| S5 | 文档收口（`docs/RELEASE-MATRIX.md`、`docs/desktop-windows-build.md`、`deploy/desktop/README*.md`、`docs/README.md` 索引、PRD 引用） | ⬜ 未开始 | |
-| S6 | Go-only 能力台账定稿 + ADR-004 §5.4 验收勾选 | ⬜ 未开始 | |
+| S3 | CI 死步骤收尾（删「Resolve the runtime download URL」——已无消费者） | ✅ 完成 | 随 S4 一并落在 `68b45cbb` |
+| S4 | **Windows 交付形态按 S5 收敛为绿色包**：`win.target` → `zip`、删 `nsis` 块与 `installer.nsh`、CI 上传改 `.zip`、删手工 NSIS 安装步、本地脚本与 Gitee 下载页口径同步 | ✅ 完成（代码）/ ✅ 完成（文档） | 代码：`68b45cbb`；文档：见 §4 会话记录 |
+| S5 | 文档收口（`docs/RELEASE-MATRIX.md`、`docs/desktop-windows-build.md`、`docs/README.md` 索引、PRD 引用） | ✅ 完成 | `deploy/desktop/README*.md` 无需改——两份文件通篇是 Go/Wails 时代排查记录且已在文首自行标注「命令已不适用」 |
+| S6 | Go-only 能力台账定稿 + ADR-004 §5.4 验收勾选 | ✅ 完成 | 台账见本文 §3；ADR-004 §5.4 已加「结论」列（5 项通过 / 1 项待实测） |
 | S7 | 验证（desktop typecheck + build + 聚焦测试 + 全仓无 Go 活跃调用点） | ⬜ 未开始 | |
 | S8 | 合流：`feature/desktop-go-removal` → `develop` → `release/*` → `main` | ⬜ 未开始 | |
 
@@ -88,6 +88,13 @@ cd desktop/src && pnpm run typecheck && pnpm run build
 > S5 形态变更带来的连带下线（随 NSIS 安装器一起消失）：安装向导、桌面快捷方式创建、
 > 「应用正在运行」检测（`build/installer.nsh`）。绿色包不再写注册表、不写 Program Files。
 
+### 3.1 本轮发现的两处连带影响（已登记，未擅自扩大改动范围）
+
+| 影响 | 事实 | 处置 |
+|---|---|---|
+| **Windows 端内更新没有可安装产物** | `desktop/src/main/update/installer.ts` 的 `EXTENSION_KINDS` 只认 `dmg`/`pkg`/`exe`/`msi`/`appimage`/`deb`；绿色包是 `.zip`，落不到任何一项 → `installerKindFor()` 返回 `unsupported`，`installUpdate()` 以 `reason: "unsupported"` 优雅退出 | **登记，不改代码**。Windows 用户的更新方式变为「重新下载绿色包并覆盖解压目录」。要恢复内更新需要另一份需求（自更新解包 + 进程交接），不在本轮范围。改动前 Windows 的 `.exe` 安装器是可被内更新消费的——这是 S5 的既定代价 |
+| **绿色包体积逼近 Gitee 100 MB 单附件上限** | 旧下载页的「5.3 MB」是 Wails 裸壳 zip 的体积；新绿色包打的是**整个 Electron 应用目录**（Electron 运行时 + `app.asar` + `resources/portable` 内嵌 Dashboard 静态资源约 50 MB） | **登记，需实测**。`scripts/gitee/assets.py` 的 `is_small()` 会把超限产物划到 `large` 桶，下载页改为给 GitHub Release 外链，不会 404；但「Gitee 直接挂附件」这条路可能失效。已在 ADR-004 §5.4「绿色包体积」行记为**待实测**，需在 Windows 打包机或 CI 上打出真实 zip 后量体积 |
+
 ---
 
 ## 4. 会话记录
@@ -97,3 +104,5 @@ cd desktop/src && pnpm run typecheck && pnpm run build
 | 2026-11-30 | `01528e20` | 建清单，定口径与步骤表（基于 `origin/develop`） |
 | 2026-11-30 | `faf5b3f1` | CI 摘掉 Go 制品链路（该批改动已由 CNB 侧 `707beb17` 覆盖，基线切换后不再重复） |
 | 2026-12-01 | （本提交） | 与 CNB 侧 develop 复核：删除重复工作，基线切到 `cnb/develop`，步骤表按剩余项重排 |
+| 2026-12-01 | `68b45cbb` | S3 + S4（代码）：删 CI 的 NSIS 手工安装步与死步骤、Windows 上传改 `.zip`、`win.target` → `zip`、删 `nsis` 块与 `installer.nsh`、本地打包脚本产物路径与校验改 zip、删 `scripts/pack_green_client.py` |
+| 2026-12-01 | （本提交） | S4（文档）+ S5：Gitee 下载页模板、GitHub Release 说明生成器与 README 的 Windows 产物口径；PRD §4.1 S5 与 §5.1 D3 行；ADR-004 §2.2 / §2.5 / §3.3 / §5.3 / §5.4 与 §7 变更记录；`RELEASE-MATRIX.md`、`desktop-windows-build.md`、`electron-only-desktop.md`、`desktop-w2-minimal-removal-checklist.md`、`desktop-external-apps-mcp.md` 同步 |

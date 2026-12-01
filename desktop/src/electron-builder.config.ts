@@ -52,7 +52,10 @@ export default {
     // because dpkg deletes the install tree first.
     { from: "build/linux-desktop-shortcut.sh", to: "linux-desktop-shortcut.sh" },
   ],
-  files: ["out/**/*", "package.json"],
+  // video-runtime/ is the locally installed renderer (Node + Remotion +
+  // Chromium, ~500 MB). It is fetched on demand after login and never
+  // belongs in the package — ADR-004 §3.3 states this exclusion.
+  files: ["out/**/*", "package.json", "!video-runtime/**"],
   directories: { output: "release", buildResources: "resources" },
   mac: {
     target: ["dmg", "zip"],

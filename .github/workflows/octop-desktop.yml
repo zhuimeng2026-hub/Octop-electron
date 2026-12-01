@@ -1,7 +1,7 @@
 name: Octop Desktop Package
 
 # 正式发版：Auto Tag 在打 v* 后与 Release / Docker Publish 一并 dispatch。
-# 每个原生 runner 打便携 zip + Electron 安装包，upsert 到同一 GitHub Release，
+# 每个原生 runner 打便携 zip + Electron 客户端包，upsert 到同一 GitHub Release，
 # 再上传到 COS octop/release/<version>/。
 # 手工补包：workflow_dispatch + release_tag（不必跑在 v* ref 上）。
 # attach_from_run 只挂已有 artifact、不重打。
@@ -273,7 +273,7 @@ jobs:
           pnpm run typecheck
           pnpm run test
 
-      - name: Build native Electron installers
+      - name: Build native Electron packages
         working-directory: desktop/src
         env:
           OCTOP_PLATFORM: ${{ matrix.plat }}
@@ -298,7 +298,7 @@ jobs:
           if [[ "${{ matrix.arch }}" == amd64 ]]; then arch=--x64; else arch=--arm64; fi
           pnpm exec electron-builder --config electron-builder.config.ts "$target" "$arch" --publish never
 
-      # archive:false preserves each installer; different formats must be uploaded
+      # archive:false preserves each artifact; different formats must be uploaded
       # separately (one file per artifact), not wrapped in an extra Actions zip.
       - uses: actions/upload-artifact@v7
         if: startsWith(matrix.plat, 'darwin-')

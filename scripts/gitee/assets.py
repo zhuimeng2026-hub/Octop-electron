@@ -2,8 +2,8 @@
 
 Three rules decide it:
 
-* Gitee carries what a remote-client reader installs: the client itself plus
-  the video components. The slim installer (it runs a local runtime the user
+* Gitee carries what a remote-client reader needs: the client itself plus
+  the video components. The slim build (it runs a local runtime the user
   fetches separately) and the Python packages stay on the GitHub Release —
   the download page and the release notes do not offer them, so carrying them
   here would leave attachments nobody links to;
@@ -66,7 +66,7 @@ def select(assets: list[dict], platform: str | None) -> tuple[list[dict], list[d
 
     The first list fits both the attachment limit and the platform, the
     second holds everything that is too big for a Gitee attachment. Assets that
-    are not distributed on Gitee at all (the slim installer, the Python
+    are not distributed on Gitee at all (the slim build, the Python
     packages) are in neither list.
     """
     wanted = [

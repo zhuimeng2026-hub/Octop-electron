@@ -62,17 +62,21 @@ Windows 绿色包必须跑通微信登录、本机中文配音、首次组件安
 |---|---|
 | `git ls-files '*.go' 'go.mod' 'go.sum' '**/go.mod' '**/go.sum' '**/Taskfile.yml'` | 无输出 |
 | 删除范围 | 89 个 `.go`（含 `bootstrap/` 9 个、`cmd/devserver` 1 个）、`go.mod`/`go.sum`、`Taskfile.yml`、`build/{Taskfile,config}.yml` + `build/{darwin,linux,windows}/` + `build/stamp_version.py` + `build/appicon*.png`、`assets/`（托盘图标与内嵌页）、`navprobe.js`、`dev_sso_*.js`、`bundled/` |
-| 保留的共享资源 | `desktop/src/resources/*`（`electron-builder` 的 `extraResources` / `buildResources`）、`build/installer.nsh`（NSIS `include`）、`build/linux-after-*.sh` + `linux-desktop-shortcut.sh`（deb/rpm 维护脚本）、`desktop/portable/`（发布链仍在用） |
+| 保留的共享资源 | `desktop/src/resources/*`（`electron-builder` 的 `extraResources` / `buildResources`）、`build/linux-after-*.sh` + `linux-desktop-shortcut.sh`（deb/rpm 维护脚本）、`desktop/portable/`（发布链仍在用）；`build/installer.nsh` 当时按 NSIS `include` 保留，随 NSIS→zip 切换（`68b45cbb`）一并删除 |
 | 补齐的功能缺口 | 聊天附件拖放：新增 `desktop/src/main/drop/`，复用 Dashboard 既有的 `octop:desktop-file-drop` 契约；沙箱页拿不到 `File.path`，由 dom-ready 脚本上报路径、主进程铸一次性 URL |
 | 清理的失效探测 | Dashboard 侧 `DesktopWindowControls`（只发 `_wails.invoke`）、`utils/desktopExternalLinks.ts`、`octopDesktopShell` 标记位 |
 | 同步的活跃引用 | `.gitignore`（去掉 Wails 产物规则）、`desktop/src/.gitignore`、`.github/CODEOWNERS` 注释、两个桌面 workflow 注释、`AGENTS.md` 本地验证表、`desktop/README.md`（整篇改为 Electron 现状）、`desktop/portable/AGENT_ELECTRON_INTEGRATION.md` |
 
 **未在本轮完成（仍按上文验收）**：功能验收表里的 Windows 实机项（微信登录同机快捷确认、
-SAPI 本机配音、绿色包首启与升级）标为**待验收**；`build-exe.ps1` 仍走 NSIS 目标，改成
-portable 属产品口径变更（PRD §4.1.1.1），不在本轮清理范围内。
+SAPI 本机配音、绿色包首启与升级）标为**待验收**。
+
+**后续已交付（`68b45cbb`，分支 `feature/desktop-go-removal`）**：NSIS→免安装绿色包的切换已完成。
+`desktop/src/electron-builder.config.ts` 的 `win.target` 改为 `["zip"]`，`nsis` 配置块与
+`build/installer.nsh` 一并删除；`build-exe.ps1` 不再走 NSIS 目标，Windows 交付物是
+`Octop-desktop-windows-amd64-<version>.zip`（免安装绿色包，解压到任意可写目录后双击 `Octop.exe`）。
 
 本地验证：`desktop/src` 的 `pnpm run typecheck`、`pnpm run build`、`main/drop/*.test.ts`（9 例）
 通过；`dashboard` 的 `npx tsc -b` 与 `desktopShellDetection` / `desktopFileDrop` /
 `useChatAttachments`（28 例）通过。跨平台真机与完整套件交 CI。
 
-本文记录实施与验收要求。方案落地按功能、打包、清理三个批次提交，每批在 PR 里留下验证结果与待实机确认项；本轮已交付「清理」批次，功能与打包批次的实机验收仍未执行。
+本文记录实施与验收要求。方案落地按功能、打包、清理三个批次提交，每批在 PR 里留下验证结果与待实机确认项；本轮已交付「清理」批次，「打包」批次的 NSIS→免安装绿色包 zip 切换已随 `68b45cbb` 交付，功能与打包批次的实机验收仍未执行。

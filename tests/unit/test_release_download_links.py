@@ -30,8 +30,9 @@ def test_render_download_section_matches_github_asset_names() -> None:
     mod = _load()
     body = mod.render_download_section("0.9.31")
     base = "https://github.com/TencentCloud/Octop/releases/download/v0.9.31"
-    assert f"{base}/Octop-desktop-windows-amd64-0.9.31.exe" in body
-    assert f"{base}/Octop-desktop-windows-arm64-0.9.31.exe" in body
+    # Windows ships the no-install green package (ADR-004 §2.5 S5), not an installer.
+    assert f"{base}/Octop-desktop-windows-amd64-0.9.31.zip" in body
+    assert f"{base}/Octop-desktop-windows-arm64-0.9.31.zip" in body
     assert f"{base}/Octop-portable-windows-amd64-0.9.31.zip" in body
     assert f"{base}/Octop-portable-windows-arm64-0.9.31.zip" in body
     assert f"{base}/Octop-desktop-darwin-arm64-0.9.31.dmg" in body
@@ -67,7 +68,7 @@ def test_patch_release_body_drops_unpublished_fnos_packages() -> None:
     present = [
         "Octop-fnos-docker-0.9.31.fpk",
         "Octop-fnos-native-amd64-0.9.31.fpk",
-        "Octop-desktop-windows-amd64-0.9.31.exe",
+        "Octop-desktop-windows-amd64-0.9.31.zip",
     ]
     patched = mod.patch_release_body(body, "0.9.31", present)
     assert "Octop-fnos-docker-lite-0.9.31.fpk" not in patched
@@ -76,7 +77,7 @@ def test_patch_release_body_drops_unpublished_fnos_packages() -> None:
     assert "Octop-fnos-docker-0.9.31.fpk" in patched
     assert "Octop-fnos-native-amd64-0.9.31.fpk" in patched
     assert "Native ARM64" not in patched
-    assert "Octop-desktop-windows-amd64-0.9.31.exe" in patched
+    assert "Octop-desktop-windows-amd64-0.9.31.zip" in patched
     assert "## What's Changed" in patched
     assert "- kept" in patched
 

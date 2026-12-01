@@ -20,18 +20,24 @@ library, material library, AI storyboards and plan approval all live on the
 server; the client only renders the UI and the video, and **no Python runtime
 is needed locally**.
 
-These builds are not code-signed, so Windows SmartScreen may warn about an
-unknown publisher — choose **More info → Run anyway**. This round ships the
-Windows build only; macOS and Linux are not published yet.
+These builds are not code-signed. A freshly unzipped archive can still carry
+the "downloaded from the internet" mark, and Windows then blocks the unknown
+`Octop.exe` — run `Unblock.bat` from the archive once, then start it. This
+round ships the Windows build only; macOS and Linux are not published yet.
 
 ## 1. The client
 
-| System | Download | Size |
-|---|---|---|
-| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) | 5.3 MB |
+| System | Download |
+|---|---|
+| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) |
 
-The folder holds two files after unzipping: `Octop.exe` (the program) and
-`README.txt`.
+Each artifact's size is listed on the
+[Releases]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases) page.
+
+Unzipping gives you the whole application directory — do not copy `Octop.exe`
+on its own. It holds `Octop.exe` (the program), `README.txt` (usage notes),
+`Unblock.bat` (clears the download mark), `resources\` (UI assets) and the
+`locales\` runtime files; the client will not start without them.
 
 > This repository ships that one archive only: the `Octop.exe` inside it is the
 > latest build. A standalone exe is no longer published, so two download
@@ -55,7 +61,7 @@ the program.
 
 ## Requirements
 
-- Microsoft Edge WebView2 Runtime (shipped with Windows 11 and most Windows 10).
+- No separate browser runtime to install: the client ships its own.
 - Unzip the client into a **writable folder** (not `C:\Program Files`): the
   video environment is installed next to the program.
 - After the video environment is installed the folder gains a `video-runtime/`
