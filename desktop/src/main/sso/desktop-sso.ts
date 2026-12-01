@@ -5,6 +5,7 @@ import {
   DESKTOP_SSO_KIND,
   isCodeCompleteUrl,
   isWeChatLocalProbe,
+  resolveSsoRequestingPage,
   shouldGrantSsoPermission,
   standardBrowserUserAgent,
   wechatEmbedArgs,
@@ -66,9 +67,14 @@ function ssoSession(): ReturnType<typeof session.fromPartition> {
     return granted;
   });
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    // Judge by the requesting page, not the request target: a loopback fetch
-    // targets 127.0.0.1 but must be granted to the WeChat page that issued it.
-    const requestingPage = webContents?.getURL?.() || details.requestingUrl || "";
+    // Judge by the requesting FRAME, not the request target (loopback) and
+    // not the top-level page (our backend /login). wxLogin.js puts the
+    // Quick Login probe in an open.weixin.qq.com iframe; only its URL is in
+    // details.requestingUrl. webContents.getURL() would deny the grant.
+    const requestingPage = resolveSsoRequestingPage(
+      webContents?.getURL?.(),
+      details.requestingUrl,
+    );
     const granted = shouldGrantSsoPermission(String(permission), requestingPage);
     desktopLog().info(`[sso] permission request ${permission} page=${requestingPage.slice(0, 120)} granted=${granted}`);
     callback(granted);

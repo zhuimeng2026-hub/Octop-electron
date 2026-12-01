@@ -6,6 +6,7 @@ import {
   isCodeCompleteUrl,
   isWeChatLocalProbe,
   isWeChatSsoOrigin,
+  resolveSsoRequestingPage,
   shouldGrantSsoPermission,
   standardBrowserUserAgent,
   wechatEmbedArgs,
@@ -104,6 +105,21 @@ describe("WeChat Quick Login local-network access (Electron 45 / Chromium 142+)"
       shouldGrantSsoPermission("geolocation", "https://open.weixin.qq.com"),
       false,
     );
+  });
+
+  it("uses the requesting iframe URL, not the top-level backend page", () => {
+    const topLevel = "https://ocbot.aixifs.com/videogen/login";
+    const iframe = "https://open.weixin.qq.com/connect/login?appid=wx123";
+    const page = resolveSsoRequestingPage(topLevel, iframe);
+    assert.equal(page, iframe);
+    assert.equal(shouldGrantSsoPermission("local-network-access", page), true);
+    // The old webContents.getURL()-first order denied the grant.
+    assert.equal(shouldGrantSsoPermission("local-network-access", topLevel), false);
+  });
+
+  it("falls back to the top-level URL only when no frame URL is supplied", () => {
+    assert.equal(resolveSsoRequestingPage("https://top.example/", undefined), "https://top.example/");
+    assert.equal(resolveSsoRequestingPage(undefined, undefined), "");
   });
 });
 

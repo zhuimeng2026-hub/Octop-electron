@@ -45,6 +45,20 @@ export function shouldGrantSsoPermission(permission: string, requestingUrl: stri
 }
 
 /**
+ * `webContents.getURL()` is always the TOP-level page (our backend `/login`),
+ * while the Quick Login probe is issued by the wxLogin.js iframe on
+ * `open.weixin.qq.com`. Electron exposes the iframe's URL as
+ * `details.requestingUrl`; use it first or the local-network-access grant is
+ * evaluated against the wrong origin and the page falls back to a QR code.
+ */
+export function resolveSsoRequestingPage(
+  webContentsUrl: string | undefined,
+  detailsRequestingUrl: string | undefined,
+): string {
+  return detailsRequestingUrl || webContentsUrl || "";
+}
+
+/**
  * Quick Login probes the signed-in desktop WeChat client over HTTPS on
  * ``localhost.weixin.qq.com:13014`` (``/api/check-login``). Chromium treats
  * that as a local-network request, so both the permission grant and the
