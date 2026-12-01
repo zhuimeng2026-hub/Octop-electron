@@ -81,25 +81,59 @@ jobs:
           echo "::endgroup::"
 
           echo "::group::pushing tags"
-          git ls-remote --tags origin | while read -r sha ref; do
+          # annotated tag 在两端分别创建时，tag 对象 SHA 天然不同（创建者/时间/消息不同），
+          # 但可能指向同一 commit。这类标签内容等价，跳过推送，避免 'already exists' 误判。
+          # 判断口径与下方 verifying 一致：比较 ^{} 解引用后的 commit SHA。
+          git ls-remote --tags origin > /tmp/origin-tags-raw.txt
+          git ls-remote --tags cnb > /tmp/cnb-tags-raw.txt
+          tag_target_commit() {
+            local file="$1" ref="$2" sha
+            sha="$(awk -v r="${ref}^{}" '$2 == r {print $1}' "$file")"
+            [ -z "$sha" ] && sha="$(awk -v r="$ref" '$2 == r {print $1}' "$file")"
+            printf '%s' "$sha"
+          }
+          while read -r sha ref; do
             case "$ref" in
               refs/tags/*'^{}') continue ;;   # 附注标签的解引用项，随标签本体一起推
             esac
             tag="${ref#refs/tags/}"
+            origin_commit="$(tag_target_commit /tmp/origin-tags-raw.txt "$ref")"
+            cnb_commit="$(tag_target_commit /tmp/cnb-tags-raw.txt "$ref")"
+            if [ -n "$cnb_commit" ] && [ "$cnb_commit" = "$origin_commit" ]; then
+              echo "skip tag ${tag}（两端均指向 ${origin_commit}，tag 对象不同但内容等价）"
+              continue
+            fi
             echo "push tag ${tag} ${sha}"
             git push cnb "${sha}:refs/tags/${tag}"
-          done
+          done < /tmp/origin-tags-raw.txt
           echo "::endgroup::"
 
           echo "::group::verifying"
           # 口径与 scripts/sync_github_to_cnb.sh 一致：**只要求「origin 有的 ref，
-          # CNB 必须有且 SHA 相同」**。CNB 独有的 ref 只报告、不判失败——
+          # CNB 必须有且指向同一 commit」**。CNB 独有的 ref 只报告、不判失败——
           # 镜像的语义是把 GitHub 上的内容搬过去，不是替 CNB 删东西：
           #   - ci/reports 是 CNB 自己推的 CI 产物分支，GitHub 侧永远没有；
           #   - CNB 侧打的标签（如 v1.5.3-wechat-fastlogin）同样只在 CNB 上存在。
-          # 早先这里做的是两边引用的全集合 diff，多一个 CNB 独有 ref 就恒红。
-          git ls-remote --heads --tags origin | grep -v '\^{}$' | sort > /tmp/origin-refs.txt
-          git ls-remote --heads --tags cnb    | grep -v '\^{}$' | sort > /tmp/cnb-refs.txt
+          # annotated tag 用 ^{} 解引用后的 commit 做比较：两端各自建 tag 时对象 SHA 不同，
+          # 但指向同一 commit 就是内容一致。早先按 tag 对象 SHA 比较会把 v1.5.4 恒判红。
+          normalize_refs() {
+            awk '
+              /refs\/tags\/.*\^\{\}$/ {
+                ref = $2; sub(/\^\{\}$/, "", ref); tag_commit[ref] = $1; next
+              }
+              $2 ~ /^refs\/(heads|tags)\// { refs[$2] = $1 }
+              END {
+                for (r in refs) {
+                  sha = (r in tag_commit) ? tag_commit[r] : refs[r]
+                  print sha, r
+                }
+              }
+            ' "$1" | sort
+          }
+          git ls-remote --heads --tags origin > /tmp/origin-all-raw.txt
+          git ls-remote --heads --tags cnb > /tmp/cnb-all-raw.txt
+          normalize_refs /tmp/origin-all-raw.txt > /tmp/origin-refs.txt
+          normalize_refs /tmp/cnb-all-raw.txt > /tmp/cnb-refs.txt
 
           failed=0
           while read -r sha ref; do

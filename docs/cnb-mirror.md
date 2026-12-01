@@ -262,6 +262,17 @@ git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to Git
 | `git push cnb --dry-run main` | `Could not resolve hostname disallowed` —— 保护生效 |
 | 切换前后两端引用 | 完全一致：`main` `42bb0aa7`、`develop` `bd28772c`，8 个分支逐一相同 |
 
+**同步链路的标签口径坑（2026-12-01，已修）**：`v1.5.4` 在 GitHub 与 CNB 的 annotated tag
+对象 SHA 不同（`9566fbda` vs `cac5fac0`），但都指向同一 commit `42bb0aa7`。
+原镜像逻辑拿 tag 对象 SHA 比对并直接 `git push <sha>:refs/tags/<tag>`，
+导致推送被 `already exists` 拒绝、工作流恒红（run `46670072308`）。
+现已同时修 `.github/workflows/mirror-to-cnb.yml` 与 `scripts/sync_github_to_cnb.sh`：
+
+- 推送前若两端标签指向同一 commit，跳过 —— 内容等价，无需覆盖；
+- 校验时用 `^{}` 解引用后的 commit SHA 做规范化比较，不再比 tag 对象 SHA。
+
+两端引用规范化后唯一差异是 CNB 独有的 `v1.5.3-wechat-fastlogin`，按口径只报告、不判红。
+
 > 本地 `main` / `develop` 显示 behind 90 / 62 是历史快照（长期未 fetch GitHub），
 > 不是远端异常。推送前先 `git fetch && git rebase origin/<branch>`。
 

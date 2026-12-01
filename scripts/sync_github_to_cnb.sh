@@ -134,13 +134,29 @@ fi
 # ---------- 3. 推送标签 ----------
 # 同样按 GitHub 上的权威 SHA 推送；附注标签只推标签对象本身，
 # '^{}' 解引用项随标签本体一起生效，不单独推。
+# annotated tag 在两端分别创建时 tag 对象 SHA 天然不同（创建者/时间/消息不同），
+# 但可能指向同一 commit。这类标签内容等价，跳过推送，避免 'already exists' 误判。
+mirror_tag_target() {
+    local raw="$1" ref="$2" sha
+    sha="$(awk -v r="${ref}^{}" '$2 == r {print $1}' <<<"$raw")"
+    [ -z "$sha" ] && sha="$(awk -v r="$ref" '$2 == r {print $1}' <<<"$raw")"
+    printf '%s' "$sha"
+}
 if [ "$FETCH_OK" = "1" ]; then
+    ORIGIN_TAGS_RAW="$(git ls-remote --tags "$ORIGIN_REMOTE" 2>/dev/null)"
+    CNB_TAGS_RAW="$(git_cnb ls-remote --tags "$CNB_REMOTE" 2>/dev/null)"
     while IFS=$'\t' read -r sha ref; do
         [ -z "${sha:-}" ] && continue
         case "$ref" in
             refs/tags/*'^{}') continue ;;
         esac
         tag="${ref#refs/tags/}"
+        origin_commit="$(mirror_tag_target "$ORIGIN_TAGS_RAW" "$ref")"
+        cnb_commit="$(mirror_tag_target "$CNB_TAGS_RAW" "$ref")"
+        if [ -n "$cnb_commit" ] && [ "$cnb_commit" = "$origin_commit" ]; then
+            log "  - tag $tag 两端均指向 ${origin_commit}，跳过（tag 对象不同但内容等价）"
+            continue
+        fi
         if ! git cat-file -e "$sha" 2>/dev/null; then
             git fetch --no-tags "$ORIGIN_REMOTE" "+$ref:refs/tags/$tag" >/dev/null 2>&1 || true
         fi
@@ -151,7 +167,7 @@ if [ "$FETCH_OK" = "1" ]; then
         if ! TAG_OUT="$(git_cnb push "$CNB_REMOTE" "$sha:refs/tags/$tag" 2>&1)"; then
             anomaly "标签 $tag 推送失败：$(tr '\n' ' ' <<<"$TAG_OUT" | tail -c 400)"
         fi
-    done <<<"$(git ls-remote --tags "$ORIGIN_REMOTE" 2>/dev/null)"
+    done <<<"$ORIGIN_TAGS_RAW"
 fi
 
 # ---------- 4. 校验：远端逐 ref 比对 ----------
@@ -164,6 +180,24 @@ CNB_REFS=""
 if [ "$FETCH_OK" = "1" ]; then
     ORIGIN_REFS="$(git ls-remote --heads --tags "$ORIGIN_REMOTE" 2>/dev/null)"
     CNB_REFS="$(git_cnb ls-remote --heads --tags "$CNB_REMOTE" 2>/dev/null)"
+    # annotated tag 用 ^{} 解引用后的 commit 作比较口径：两端各自建 tag 时
+    # tag 对象 SHA 不同但指向同一 commit，按对象 SHA 比较会恒判 differs。
+    mirror_normalize_refs() {
+        awk '
+            /refs\/tags\/.*\^\{\}$/ {
+                ref = $2; sub(/\^\{\}$/, "", ref); tag_commit[ref] = $1; next
+            }
+            $2 ~ /^refs\/(heads|tags)\// { refs[$2] = $1 }
+            END {
+                for (r in refs) {
+                    sha = (r in tag_commit) ? tag_commit[r] : refs[r]
+                    print sha "\t" r
+                }
+            }
+        ' <<<"$1"
+    }
+    ORIGIN_REFS="$(mirror_normalize_refs "$ORIGIN_REFS")"
+    CNB_REFS="$(mirror_normalize_refs "$CNB_REFS")"
     if [ -z "$ORIGIN_REFS" ]; then
         anomaly "无法读取 $ORIGIN_REMOTE 的远端引用（凭据或网络问题），本次未做任何校验"
     fi
