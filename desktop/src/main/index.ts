@@ -673,6 +673,8 @@ function registerExternalAppsIpc(): void {
       return externalApps.listTools(id);
     },
   );
+
+  ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
 }
 
 /**

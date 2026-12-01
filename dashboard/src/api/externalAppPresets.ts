@@ -1,59 +1,48 @@
 /**
  * Known external applications and how to configure them.
  *
- * The customer-facing desktop shell renders a compact navigation that does not
- * include the sidebar's external-application group, so the video tools it
+ * The customer-facing desktop shell renders a compact navigation that does
+ * not include the sidebar's external-application group, so the video tools it
  * depends on (Capsule Cinema for re-rendering, rea-video for breakdowns) would
  * otherwise be unreachable: the user could not configure them at all.
  *
  * A preset knows the application directory, the MCP server inside it and the
  * interpreter that runs it. Configuring one is a single save — the shell
  * validates it and reports why it cannot be used.
+ *
+ * The paths are resolved by the shell, not here: the renderer has no
+ * filesystem access, so a directory hard-coded in this file would silently
+ * break whenever the project lives somewhere else. The shell probes its
+ * candidate folders and reports what it found.
  */
 
 import { listExternalApps, saveExternalApp } from "./externalApps";
-import type { ExternalAppConfig, ExternalAppEntry } from "../utils/desktopBridge";
+import type {
+  ExternalAppConfig,
+  ExternalAppEntry,
+  ExternalAppPresetInfo,
+} from "../utils/desktopBridge";
 
-/** One known application. */
-export interface ExternalAppPreset {
-  /** Stable id used as the entry id, so a preset is configured only once. */
-  id: string;
-  /** Display name shown in the sidebar. */
-  name: string;
-  /** The application directory on this machine. */
-  path: string;
-  /** The MCP server script, relative to {@link path}. */
-  script: string;
-  /** The interpreter, relative to {@link path}. */
-  interpreter: string;
-  /** What the application does, shown next to the entry. */
-  description: string;
-}
+/** One known application, as the shell resolved it on this machine. */
+export interface ExternalAppPreset extends ExternalAppPresetInfo {}
 
 /**
  * The applications this build knows how to configure.
  *
- * The paths are the ones used on this machine. Whether an application is
- * really installed there is decided by the shell when the entry is saved.
+ * The shell owns the list; this module only forwards it. When the bridge has
+ * no preset surface (an older shell), the list is empty and the drawer shows
+ * nothing to configure.
  */
-export const EXTERNAL_APP_PRESETS: readonly ExternalAppPreset[] = [
-  {
-    id: "preset-capsule-cinema",
-    name: "胶囊影棚",
-    path: "C:\\capsule-cinema",
-    script: "scripts/mcp_server.py",
-    interpreter: ".venv\\Scripts\\python.exe",
-    description: "视频合成与重新渲染（MCP）",
-  },
-  {
-    id: "preset-rea-video",
-    name: "rea-video",
-    path: "C:\\rea-video",
-    script: "scripts/rea_video_mcp.py",
-    interpreter: ".venv\\Scripts\\python.exe",
-    description: "逐镜头视频拆解（MCP）",
-  },
-];
+export async function listExternalAppPresets(): Promise<ExternalAppPreset[]> {
+  const bridge = getBridge();
+  if (!bridge?.presets) return [];
+  try {
+    return await bridge.presets();
+  } catch {
+    // A failed probe must not break the sidebar.
+    return [];
+  }
+}
 
 /** The entry a preset would create. */
 export function presetToConfig(preset: ExternalAppPreset): ExternalAppConfig {
@@ -63,7 +52,7 @@ export function presetToConfig(preset: ExternalAppPreset): ExternalAppConfig {
     kind: "mcp",
     path: preset.path,
     // The interpreter is absolute, so the script goes into the arguments.
-    command: `${preset.path}\\${preset.interpreter}`,
+    command: preset.command,
     args: [preset.script],
     cwd: preset.path,
     description: preset.description,
@@ -90,18 +79,22 @@ export async function applyExternalAppPreset(
  * A preset counts as configured when an entry with the same id exists, so
  * configuring one twice does not create a duplicate.
  *
- * Whether the application actually lives at the preset's path is not decided
- * here — the renderer has no filesystem access. The shell validates the entry
- * when it is saved and reports why it cannot be used, so a preset for an
- * application that is not installed simply comes back with a readable reason.
+ * Whether the application actually lives on this machine is decided by the
+ * shell: a preset that is not installed is left out, so the drawer does not
+ * offer a configuration that can only fail.
  */
 export async function listUnconfiguredPresets(): Promise<ExternalAppPreset[]> {
-  let entries: ExternalAppEntry[];
-  try {
-    entries = await listExternalApps();
-  } catch {
-    entries = [];
-  }
+  const [presets, entries] = await Promise.all([
+    listExternalAppPresets(),
+    listExternalApps().catch(() => [] as ExternalAppEntry[]),
+  ]);
   const configured = new Set(entries.map((entry) => entry.id));
-  return EXTERNAL_APP_PRESETS.filter((preset) => !configured.has(preset.id));
+  return presets.filter(
+    (preset) => preset.available && !configured.has(preset.id),
+  );
+}
+
+/** The bridge, when the shell exposes it. */
+function getBridge() {
+  return typeof window === "undefined" ? null : window.octopDesktop?.externalApps ?? null;
 }

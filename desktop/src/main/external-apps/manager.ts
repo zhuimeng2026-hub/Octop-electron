@@ -2,6 +2,7 @@ import type {
   ExternalAppConfig,
   ExternalAppEntry,
   ExternalAppInvokeResult,
+  ExternalAppPresetInfo,
   ExternalAppTool,
 } from "../../shared/ipc-contract";
 import {
@@ -11,6 +12,7 @@ import {
   startMcpSession,
 } from "./mcp-client";
 import { spawnExternal } from "./spawn";
+import { PRESET_APPS, resolvePreset } from "./preset-paths";
 import { ExternalAppStore } from "./store";
 import { resolveCommand, resolveCwd, validateEntry } from "./validate";
 
@@ -83,6 +85,28 @@ export class ExternalAppManager {
   /** The stored entry with the given id, or null. */
   find(id: string): ExternalAppConfig | null {
     return this.store.load().find((entry) => entry.id === id) ?? null;
+  }
+
+  /**
+   * Where the known applications live on this machine.
+   *
+   * The renderer has no filesystem access, so it cannot name a directory
+   * itself. The shell resolves the candidates and reports what it found, so a
+   * preset that lives on another drive still works.
+   */
+  listPresets(): ExternalAppPresetInfo[] {
+    return PRESET_APPS.map((app) => {
+      const resolved = resolvePreset(app);
+      return {
+        id: app.id,
+        name: app.name,
+        path: resolved?.path ?? "",
+        command: resolved?.command ?? "",
+        script: app.script,
+        description: app.description,
+        available: resolved !== null,
+      };
+    });
   }
 
   /**
