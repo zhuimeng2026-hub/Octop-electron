@@ -1,4 +1,8 @@
-# 微信开放平台（网站应用）扫码登录
+# 微信开放平台（网站应用）登录
+
+> 类型：参考
+> 状态：活文档
+> 最新核实：2026-12-01
 
 Octop 的 Dashboard 可以用**微信开放平台网站应用**的扫码登录代替账号密码登录：
 浏览器打开微信官方的扫码页 → 用微信扫 → 授权后微信带 `code` 回调 Octop →
@@ -70,3 +74,27 @@ Octop 的 Dashboard 可以用**微信开放平台网站应用**的扫码登录�
 | 回调后报 `state` 错误 | 登录态 cookie 丢了（跨站或被中间层剥掉），或超过 10 分钟有效期 |
 | 回调 404 | Octop 的 `base_path` 与反向代理转发方式不一致（见 `docs/deployment-pitfalls.md`） |
 | 登录成功但没有昵称 | `/sns/userinfo` 被限流，登录本身是成功的 |
+
+## 2026-12-01 develop 评估
+
+评估仓库为 `zhuimeng2026-hub/Octop-electron`，基线为 `develop@bf0ae3c806db7c159b33fb148c6c6b7b8a490fbc`。以下结论基于源码、历史提交和聚焦测试。真机验收统一从 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验) 继续。
+
+### 第一阶段 · 免扫码可行性
+
+**能做成「点击微信登录 → 在电脑上确认 → 进入 Octop」。当前绿色版代码已包含接入，实际安装包是否能完成这条链路仍需验证。** 微信网站应用快速登录使用本机已登录、未锁定的 Windows 微信，由微信呈现确认或二维码。可用性受微信版本、环境及微信侧策略影响。公开说明记录的 Windows 版本起点为 3.9.11，实际支持范围以候选包实测为准。
+
+| 入口 | 基线行为 |
+|---|---|
+| Windows 绿色执行版 | Dashboard 调用 preload 中的登录桥。目标路径由主进程打开隔离授权窗，加载后端同源页，再嵌入微信 `wxLogin.js`（`fast_login: 1`、`self_redirect: false`）。组件加载失败则跳转官方二维码页。该路径在 `aa1ff130` 引入。 |
+| 浏览器及冻结的远程薄壳 | Dashboard 走普通 OAuth 弹窗，访问后端返回的 `qrconnect`。远程薄壳只注入视频桥。快捷确认能否出现由实际微信授权页和运行环境决定，不能沿用绿色版的代码结论。 |
+| 桌面开发桥 | `main/dev-sso.ts` 维护另一条授权窗链路，直接打开 `qrconnect`。调试或新版打包前须确认 Dashboard 命中的实际 IPC。 |
+
+微信授权后，原有外部 HTTPS 后台验证 OAuth state cookie、换取微信身份并按网站应用的 `openid` 建立 Octop 用户会话。绿色版 IPC 设计是交给 Dashboard 一个可向后台兑换的短效一次性登录码，再由 Dashboard 换取会话。该流程沿用现有网站应用 AppID、回调域与账号映射。Octop 快速登录要求用户明确确认。已有 Octop 会话仍然有效时可继续使用，远端绿色版的本地设备会话续期为禁用状态。
+
+仓库旧版对照记录将 Wails 时的免扫码体验归于同一微信网站授权交互。此次没有旧 Wails 候选包、原机日志或账号条件，无法确认当时的具体渲染模式与可用范围。历史入口见 [旧版差距对照](./GAP-ANALYSIS-octop-vs-octop-electron.md)。
+
+Windows 适配的源码证据见 [授权窗口](../desktop/src/main/sso/desktop-sso.ts#L197-L301)、[权限和 URL 辅助函数](../desktop/src/main/sso/sso-url.ts) 与 [外部 HTTPS 后台约束](./PRD.md#411-禁用本机后台s7的执行口径)。公开资料见 [微信开放平台网站应用登录文档](https://developers.weixin.qq.com/doc/oplatform/Website_App/WeChat_Login/Wechat_Login.html)、[腾讯云社区的组件参数说明](https://developer.cloud.tencent.com/article/2434546?policyId=1004) 和 [Windows 快速登录公开记录](https://blog.boringhex.top/posts/3e7a1f899fa8/)。本次官方文档和组件地址无法直接读取，最低版本及适用条件按公开记录与候选包实测核对。
+
+聚焦验证在 `desktop/src` 执行 `node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/sso/desktop-sso.test.ts main/sso-validation.test.ts`，17 项通过。用例覆盖 URL、权限辅助判断和授权参数解析。Electron preload 执行、微信客户端探测、用户确认和后台真实回调仍需单独验证。
+
+续做点为核对绿色执行版的 preload、IPC、授权窗和部署回调，再补真机验收判据。
