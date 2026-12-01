@@ -377,6 +377,8 @@
     "videoAnalysis": "Analyze target video",
     "videoAnalysisLockedHint": "Paid feature - not available for your current account type. Upgrade to unlock.",
     "video": "Video",
+    "minimalStart": "Get started",
+    "minimalTools": "Tools",
     "videoProduction": "Make video",
     "videoReRender": "Re-render video",
     "videoBreakdown": "Video breakdown",

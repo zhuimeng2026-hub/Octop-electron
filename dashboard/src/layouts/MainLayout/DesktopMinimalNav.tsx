@@ -1,14 +1,53 @@
+import {
+  AppstoreOutlined,
+  PictureOutlined,
+  ReloadOutlined,
+  SettingOutlined,
+  VideoCameraAddOutlined,
+  VideoCameraOutlined,
+} from "@ant-design/icons";
 import { Button } from "antd";
+import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 
-/**
- * The compact navigation of the customer-facing desktop shell.
- *
- * The full sidebar (`layouts/Sidebar.tsx`) is not rendered in minimal mode, so
- * every entry the customer needs has to exist here too. Keeping this list in
- * its own component makes that contract testable: the shell's whole product
- * surface is these six rows.
- */
+const navStyle: CSSProperties = {
+  width: 200,
+  flexShrink: 0,
+  padding: 16,
+  display: "flex",
+  flexDirection: "column",
+  gap: 16,
+  overflowY: "auto",
+};
+
+const groupStyle: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
+};
+
+const groupHeadingStyle: CSSProperties = {
+  margin: "0 8px 4px",
+  color: "var(--fn-text-secondary)",
+  fontSize: 12,
+  fontWeight: 600,
+};
+
+const entryStyle: CSSProperties = {
+  width: "100%",
+  height: 40,
+  textAlign: "left",
+  justifyContent: "flex-start",
+};
+
+const activeEntryStyle: CSSProperties = {
+  ...entryStyle,
+  color: "var(--ant-color-primary, var(--fn-color-primary))",
+  background: "var(--fn-bg-secondary)",
+  fontWeight: 600,
+};
+
+/** Compact navigation for the customer-facing desktop shell. */
 export default function DesktopMinimalNav({
   currentPath,
   onNavigate,
@@ -16,77 +55,57 @@ export default function DesktopMinimalNav({
   onBreakdown,
   onExternalApps,
 }: {
-  /** The route currently shown, used to mark the active row. */
   currentPath: string;
-  /** Navigate to one of the route entries. */
   onNavigate: (path: string) => void;
-  /** Open the re-render dialog. */
   onReRender: () => void;
-  /** Open the video-breakdown dialog. */
   onBreakdown: () => void;
-  /** Open the external-application drawer. */
   onExternalApps: () => void;
 }) {
   const { t } = useTranslation();
+  const startRoutes = [
+    { path: "/local-video-wizard", label: "nav.videoProduction", icon: <VideoCameraOutlined /> },
+    { path: "/local-library", label: "nav.localLibrary", icon: <PictureOutlined /> },
+  ];
+  const toolRoutes = [
+    { path: "/video-environment", label: "nav.videoEnvironment", icon: <SettingOutlined /> },
+  ];
+
+  const renderRoute = ({ path, label, icon }: (typeof startRoutes)[number]) => {
+    const active = currentPath === path;
+    return (
+      <Button
+        key={path}
+        type="text"
+        icon={icon}
+        aria-current={active ? "page" : undefined}
+        onClick={() => onNavigate(path)}
+        style={active ? activeEntryStyle : entryStyle}
+      >
+        {t(label)}
+      </Button>
+    );
+  };
 
   return (
-    <nav
-      aria-label={t("nav.video")}
-      style={{
-        width: 200,
-        flexShrink: 0,
-        padding: 16,
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-      }}
-    >
-      {[
-        ["/local-video-wizard", "nav.videoProduction"],
-        ["/local-library", "nav.localLibrary"],
-        ["/video-environment", "nav.videoEnvironment"],
-      ].map(([path, label]) => (
-        <Button
-          key={path}
-          type={currentPath === path ? "primary" : "text"}
-          aria-current={currentPath === path ? "page" : undefined}
-          onClick={() => onNavigate(path)}
-          style={{ textAlign: "left", justifyContent: "flex-start" }}
-        >
-          {t(label)}
+    <nav aria-label={t("nav.video")} style={navStyle}>
+      <section aria-labelledby="desktop-minimal-start" style={groupStyle}>
+        <h2 id="desktop-minimal-start" style={groupHeadingStyle}>{t("nav.minimalStart")}</h2>
+        {startRoutes.map(renderRoute)}
+      </section>
+
+      <section aria-labelledby="desktop-minimal-tools" style={groupStyle}>
+        <h2 id="desktop-minimal-tools" style={groupHeadingStyle}>{t("nav.minimalTools")}</h2>
+        {toolRoutes.map(renderRoute)}
+        <Button type="text" icon={<ReloadOutlined />} onClick={onReRender} style={entryStyle}>
+          {t("nav.videoReRender")}
         </Button>
-      ))}
-      {/* Action row: re-renders through the Capsule Cinema MCP server
-          instead of opening a route. The full sidebar (sidebarNav.tsx)
-          carries the same entry, but the customer shell renders this
-          compact nav, so the entry has to exist here too. */}
-      <Button
-        type="text"
-        onClick={onReRender}
-        style={{ textAlign: "left", justifyContent: "flex-start" }}
-      >
-        {t("nav.videoReRender")}
-      </Button>
-      {/* Action row: breaks a video down shot by shot through the
-          rea-video MCP server instead of opening a route. */}
-      <Button
-        type="text"
-        onClick={onBreakdown}
-        style={{ textAlign: "left", justifyContent: "flex-start" }}
-      >
-        {t("nav.videoBreakdown")}
-      </Button>
-      {/* The external-application group (and the drawer that edits
-          it) lives in Sidebar.tsx, which the customer shell does not
-          render. Without this entry the user cannot configure the
-          apps the two rows above depend on. */}
-      <Button
-        type="text"
-        onClick={onExternalApps}
-        style={{ textAlign: "left", justifyContent: "flex-start" }}
-      >
-        {t("externalApps.groupLabel", "外部应用")}
-      </Button>
+        <Button type="text" icon={<VideoCameraAddOutlined />} onClick={onBreakdown} style={entryStyle}>
+          {t("nav.videoBreakdown")}
+        </Button>
+        <Button type="text" icon={<AppstoreOutlined />} onClick={onExternalApps} style={entryStyle}>
+          {t("externalApps.groupLabel", "外部应用")}
+        </Button>
+      </section>
     </nav>
   );
 }

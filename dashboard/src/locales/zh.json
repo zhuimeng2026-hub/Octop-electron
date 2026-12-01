@@ -377,6 +377,8 @@
     "videoAnalysis": "分析目标视频",
     "videoAnalysisLockedHint": "付费功能 · 当前账号类型不可用，升级后解锁",
     "video": "视频",
+    "minimalStart": "开始制作",
+    "minimalTools": "工具",
     "videoProduction": "视频制作",
     "videoReRender": "重新渲染视频",
     "videoBreakdown": "视频拆解",
