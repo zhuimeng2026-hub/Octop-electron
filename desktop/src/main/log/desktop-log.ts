@@ -19,6 +19,11 @@ const DEFAULT_MAX_BYTES = 100 * 1024 * 1024;
 const DEFAULT_RETENTION_DAYS = 14;
 
 export function desktopLogPath(octopHome: string): string {
+  // OCTOP_LOG_DIR overrides the log location entirely, so a diagnostic run
+  // can pin the log to a known directory instead of the portable app's
+  // self-extraction temp folder (which vanishes when the app exits).
+  const override = (process.env.OCTOP_LOG_DIR ?? "").trim();
+  if (override) return join(override, "desktop.log");
   return join(octopHome, "logs", "desktop", "desktop.log");
 }
 

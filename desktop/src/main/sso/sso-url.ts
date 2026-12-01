@@ -28,20 +28,80 @@ export class SsoError extends Error {
  * The grant is scoped to the WeChat authorization origins only. It is applied
  * on a dedicated in-memory SSO session, never on the app's main session.
  */
-const WECHAT_SSO_HOSTS = new Set(["open.weixin.qq.com", "res.wx.qq.com", "wx.qq.com"]);
-
 export function isWeChatSsoOrigin(value: string): boolean {
   try {
     const parsed = new URL(value);
-    return parsed.protocol === "https:" && WECHAT_SSO_HOSTS.has(parsed.hostname);
+    return parsed.origin === "https://open.weixin.qq.com";
   } catch {
     return false;
   }
 }
 
+/**
+ * Chromium split the original `local-network-access` permission into
+ * `local-network` and `loopback-network`. Electron 45 ships Chromium 156 and
+ * emits the new names; granting only the legacy name silently denies the
+ * Quick Login probe (no permission-request callback, just a failed fetch).
+ * Keep all three: older Electron still emits `local-network-access`.
+ */
+const LNA_PERMISSIONS = new Set(["local-network-access", "local-network", "loopback-network"]);
+
+export function isLnaPermission(permission: string): boolean {
+  return LNA_PERMISSIONS.has(permission);
+}
+
+/** All Chromium LNA permission names, for the iframe `allow` attribute. */
+export const LNA_IFRAME_ALLOW = "local-network-access; local-network; loopback-network";
+
+/**
+ * Let the backend login document delegate LNA to the WeChat frame. The
+ * frame also needs its own allow attribute. The Electron permission handlers
+ * decide which requesting origin may use the delegated capability.
+ */
+export const LNA_RESPONSE_POLICY =
+  'local-network-access=(self "https://open.weixin.qq.com"), local-network=(self "https://open.weixin.qq.com"), loopback-network=(self "https://open.weixin.qq.com")';
+
+/** Only documents that participate in the SSO flow may receive LNA policy. */
+export function isSsoPolicyDocument(resourceType: string, url: string, backendBase: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const backend = new URL(backendBase);
+    if (parsed.protocol !== "https:" || backend.protocol !== "https:") return false;
+    if (resourceType !== "mainFrame" || parsed.origin !== backend.origin) return false;
+    const basePath = backend.pathname.replace(/\/+$/, "");
+    return parsed.pathname === `${basePath}/login`;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Add the LNA Permissions-Policy to a response, preserving unrelated
+ * directives. Electron/Chromium parses this on navigation commit — injecting
+ * it by mutating the DOM afterwards is too late.
+ */
+export function withLnaResponsePolicy(headers: Record<string, string[]>): Record<string, string[]> {
+  const result: Record<string, string[]> = {};
+  let existing: string | undefined;
+  for (const [name, value] of Object.entries(headers)) {
+    if (name.toLowerCase() === "permissions-policy") {
+      existing = Array.isArray(value) ? value.join(", ") : value;
+      continue;
+    }
+    result[name] = value;
+  }
+  const kept = (existing ?? "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part && !/^(local-network-access|local-network|loopback-network)\s*=/.test(part));
+  kept.push(LNA_RESPONSE_POLICY);
+  result["Permissions-Policy"] = [kept.join(", ")];
+  return result;
+}
+
 /** Minimal permission policy for the isolated SSO authorization session. */
 export function shouldGrantSsoPermission(permission: string, requestingUrl: string): boolean {
-  return permission === "local-network-access" && isWeChatSsoOrigin(requestingUrl);
+  return isLnaPermission(permission) && isWeChatSsoOrigin(requestingUrl);
 }
 
 /**
@@ -60,9 +120,11 @@ export function resolveSsoRequestingPage(
 
 /**
  * Quick Login probes the signed-in desktop WeChat client over HTTPS on
- * ``localhost.weixin.qq.com:13014`` (``/api/check-login``). Chromium treats
- * that as a local-network request, so both the permission grant and the
- * certificate of this one host matter. Nothing else gets a certificate bypass.
+ * ``localhost.weixin.qq.com:<port>/api/check-login``. The probing itself is
+ * done by WeChat's own wxLogin.js, which walks a port list; we only observe
+ * it for logging. The port changed across WeChat releases (3.x used 13014,
+ * 4.x uses 14013/14016/...), so detection is HOSTNAME-based, not port-based —
+ * pinning a port would silently drop other WeChat versions.
  */
 export function isWeChatLocalProbe(url: string): boolean {
   try {
@@ -71,6 +133,27 @@ export function isWeChatLocalProbe(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Label the probe port for diagnostics only. Never gates behavior: the probe
+ * is issued by wxLogin.js and we must not assume one WeChat version.
+ * Known: 13014 (WeChat 3.x), 14013/14016/... (WeChat 4.x).
+ */
+export function weChatProbeVersion(url: string): "3.x" | "4.x" | "unknown" {
+  try {
+    const port = new URL(url).port;
+    if (port === "13014") return "3.x";
+    if (/^14\d{3}$/.test(port)) return "4.x";
+    return "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Keep only Electron's stable network error enum for diagnostics. */
+export function webRequestErrorCategory(error: string): string {
+  return /^net::ERR_[A-Z0-9_]+$/.test(error) ? error : "network-error";
 }
 
 /** WeChat Quick Login rejects Electron's default UA; keep a plain Chrome one. */
