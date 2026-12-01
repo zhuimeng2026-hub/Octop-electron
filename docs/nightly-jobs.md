@@ -125,8 +125,11 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 
 ```bash
 # 1. 启动器：仓库里的源装到仓库外
-install -m 755 /opt/Octop-electron/utils/nightly/run-from-develop.sh \
-              /opt/octop-nightly/run-from-develop.sh
+#    ⚠ 主工作区当前分支未必含 utils/nightly/（本机常年停在 hotfix 分支），
+#    所以直接从 cnb/develop 取，别依赖主工作区的工作树。
+git -C /opt/Octop-electron show cnb/develop:utils/nightly/run-from-develop.sh \
+    > /opt/octop-nightly/run-from-develop.sh
+chmod 755 /opt/octop-nightly/run-from-develop.sh
 
 # 2. crontab 三行（先备份：cp /var/spool/cron/crontabs/root /root/crontab.bak.$(date +%Y%m%d-%H%M%S)）
 #    见 §2 的三行原文
@@ -140,7 +143,7 @@ install -m 755 /opt/Octop-electron/utils/nightly/run-from-develop.sh \
 
 只改仓库里的 `utils/nightly/<作业>/`（那一份就是唯一出处），**不需要**重装任何东西——
 下一轮 crond 触发时，启动器会把新代码铺进工作树。只有改了
-`utils/nightly/run-from-develop.sh` 才要按 §5.1 重装启动器。
+`utils/nightly/run-from-develop.sh` 才要按 §5.1 重装启动器（同样从 `cnb/develop` 取源）。
 
 ### 5.3 手动跑一轮
 
