@@ -176,9 +176,7 @@ describe("rea-video api", () => {
     expect(job).toBeNull();
   });
 
-  it("derives a moving progress bar from the artifacts a job wrote", () => {
-    // rea-video has no percentage; it only says which files exist. Each step
-    // below is a real snapshot of the output directory as a job advances.
+  it("derives a stage from artifacts without presenting a guessed percentage", () => {
     const stage = (artifacts: Record<string, unknown>, logTail = "") =>
       deriveReaVideoStage({ status: "running", artifacts, logTail });
 
@@ -191,11 +189,6 @@ describe("rea-video api", () => {
       stage({ shots: "…", stems: "…", packaging: "…", "report.html": "…" }),
     ];
 
-    // Every snapshot is further along than the one before it: a bar that goes
-    // backwards is worse than one that does not move.
-    for (let i = 1; i < steps.length; i += 1) {
-      expect(steps[i].progress).toBeGreaterThan(steps[i - 1].progress);
-    }
     expect(steps[0].stage).toBe("probing");
     expect(steps[1].stage).toBe("scanning");
     expect(steps[2].stage).toBe("shots");
@@ -240,6 +233,32 @@ describe("rea-video api", () => {
     expect(job?.startedAt).toBe(1_796_135_096_100);
   });
 
+  it("keeps the stage for older jobs without inventing a percentage", async () => {
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue({
+        ok: true,
+        code: "",
+        message: "ok",
+        data: {
+          ok: true,
+          op: "get_job",
+          data: {
+            status: "running",
+            out: "C:\\videos\\out\\clip",
+            started: 1_796_135_096.1,
+            artifacts: { shots: "…" },
+          },
+        },
+      }),
+    });
+    const job = await getReaVideoJob(
+      { id: "app-1", name: "rea-video", path: "C:\\rea-video" },
+      "abc123",
+    );
+    expect(job?.stage).toBe("shots");
+    expect(job?.progress).toBeUndefined();
+  });
+
   it("reports the stage of a job started from start_breakdown", async () => {
     window.octopDesktop = fakeBridge({
       invoke: vi.fn().mockResolvedValue({
@@ -259,7 +278,7 @@ describe("rea-video api", () => {
       "C:\\clips\\a.mp4",
     );
     expect(job?.stage).toBe("probing");
-    expect(job?.progress).toBeGreaterThan(0);
+    expect(job?.progress).toBeUndefined();
     expect(job?.startedAt).toBe(1_796_135_096_100);
   });
 });

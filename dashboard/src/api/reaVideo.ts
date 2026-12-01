@@ -282,8 +282,8 @@ export interface ReaVideoJob {
   status: ReaVideoJobStatus;
   /** Stage the job has reached, derived from its output. */
   stage: ReaVideoStage;
-  /** Completion percentage, derived from {@link stage}. */
-  progress: number;
+  /** Percentage reported by the tool, when it provides one. */
+  progress?: number;
   /** When the job started, in epoch milliseconds, when the tool knows. */
   startedAt?: number;
   /** Summary of the finished breakdown, when there is one. */
@@ -327,7 +327,6 @@ export async function startReaVideoBreakdown(
     outDir: typeof data.out_dir === "string" ? data.out_dir : "",
     status: "running",
     stage: "probing",
-    progress: STAGE_PERCENT.probing,
     startedAt:
       typeof data.started === "number" ? Math.round(data.started * 1000) : undefined,
   };
@@ -371,9 +370,14 @@ export async function getReaVideoJob(
   const derived = deriveReaVideoStage({ status, artifacts, logTail });
   // The tool counts only the artifacts this job wrote, so its number beats our
   // guess from the directory listing (which also holds the previous run's).
-  const reported = typeof data.progress === "number" ? data.progress : undefined;
-  const progress =
-    status === "completed" ? 100 : status === "failed" ? 0 : (reported ?? derived.progress);
+  const reported =
+    typeof data.progress === "number" &&
+    Number.isFinite(data.progress) &&
+    data.progress >= 0 &&
+    data.progress <= 100
+      ? data.progress
+      : undefined;
+  const progress = status === "completed" ? 100 : reported;
   const stage =
     status === "completed"
       ? "done"
@@ -381,7 +385,7 @@ export async function getReaVideoJob(
         ? "failed"
         : reported === undefined
           ? derived.stage
-          : stageForProgress(progress);
+          : stageForProgress(reported);
   return {
     id: jobId,
     outDir,
