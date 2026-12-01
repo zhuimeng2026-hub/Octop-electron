@@ -320,13 +320,12 @@ GOOS=windows CGO_ENABLED=0 GOARCH=amd64 go build -tags production,thin -trimpath
     -X main.defaultServerURL=https://ocbot.aixifs.com/videogen \
     -X main.defaultVideoComponentsURL=https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json" \
   -o bin/Octop.exe .
-
-# 2) 组装绿色包
-cd ../..
-python scripts/pack_green_client.py \
-  --exe desktop/src/bin/Octop.exe --out-dir desktop/src/bin --version 1.4.1
-# 产物：Octop-green-windows-amd64-1.4.1.zip (5.3 MB) 与 .7z (4.1 MB)
 ```
+
+> 原第 2 步「组装绿色包」用的 `scripts/pack_green_client.py` **已于 2026-12-01 删除**
+> （打裸 exe 的 Python 脚本，职责被 `pack-green-desktop.ps1` 取代；当时的产物是
+> `Octop-green-windows-amd64-1.4.1.zip` 5.3 MB 与 `.7z` 4.1 MB）。
+> 这里保留 Wails 时代的完整形态供对照，但**没有任何一步可以照抄执行**。
 
 #### 当前 Electron 壳的烘焙方式（2026-11-30 起适用）
 
