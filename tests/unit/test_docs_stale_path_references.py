@@ -175,6 +175,13 @@ def _files_by_name() -> dict[str, list[Path]]:
     for path in REPO_ROOT.rglob("*"):
         if not path.is_file() or skip & set(path.parts):
             continue
+        # 隐藏目录整体排除：pytest 的 basetemp（pyproject 的 addopts 里
+        # `--basetemp=./.pytest-tmp`）在运行期间会把渲染模板复制进树里，
+        # 冒出多个同名 launch.mjs，让下面「同名文件唯一 = 省略前缀的写法」
+        # 这条兜底判据失效——文档引用 `renderer/launch.mjs`（实为
+        # `remotion/launch.mjs`）会被误判成「仓库里没有这个脚本」。
+        if any(part.startswith(".") for part in path.parts):
+            continue
         index.setdefault(path.name, []).append(path)
     return index
 
