@@ -28,12 +28,10 @@ export class SsoError extends Error {
  * The grant is scoped to the WeChat authorization origins only. It is applied
  * on a dedicated in-memory SSO session, never on the app's main session.
  */
-const WECHAT_SSO_HOSTS = new Set(["open.weixin.qq.com", "res.wx.qq.com", "wx.qq.com"]);
-
 export function isWeChatSsoOrigin(value: string): boolean {
   try {
     const parsed = new URL(value);
-    return parsed.protocol === "https:" && WECHAT_SSO_HOSTS.has(parsed.hostname);
+    return parsed.origin === "https://open.weixin.qq.com";
   } catch {
     return false;
   }
@@ -56,14 +54,26 @@ export function isLnaPermission(permission: string): boolean {
 export const LNA_IFRAME_ALLOW = "local-network-access; local-network; loopback-network";
 
 /**
- * Permissions-Policy response header value that delegates every LNA token to
- * any origin. iframe `allow` can only DELEGATE a capability the parent
- * document already has; when the top-level backend page is served without a
- * `local-network-access` policy, adding `allow` to the child iframe is a
- * no-op. This value must be injected on the top-level document AND the
- * wxLogin.js iframe document at response time (before navigation commits).
+ * Let the backend login document delegate LNA to the WeChat frame. The
+ * frame also needs its own allow attribute. The Electron permission handlers
+ * decide which requesting origin may use the delegated capability.
  */
-export const LNA_RESPONSE_POLICY = "local-network-access=*, local-network=*, loopback-network=*";
+export const LNA_RESPONSE_POLICY =
+  'local-network-access=(self "https://open.weixin.qq.com"), local-network=(self "https://open.weixin.qq.com"), loopback-network=(self "https://open.weixin.qq.com")';
+
+/** Only documents that participate in the SSO flow may receive LNA policy. */
+export function isSsoPolicyDocument(resourceType: string, url: string, backendBase: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const backend = new URL(backendBase);
+    if (parsed.protocol !== "https:" || backend.protocol !== "https:") return false;
+    if (resourceType !== "mainFrame" || parsed.origin !== backend.origin) return false;
+    const basePath = backend.pathname.replace(/\/+$/, "");
+    return parsed.pathname === `${basePath}/login`;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Add the LNA Permissions-Policy to a response, preserving unrelated

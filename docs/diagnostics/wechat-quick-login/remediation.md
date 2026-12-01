@@ -32,9 +32,9 @@ Run 2 的 `allow` 日志来自延时 DOM 快照。权限回调只有 `background
 | 阶段 | 进度 |
 | --- | --- |
 | 0 | 已推送 `f0b7305`，记录两轮日志和当前代码分析。 |
-| 1 | 已修复请求拦截回调，移除后台页主动探测。SSO 定向测试 22 项通过，`tsc --noEmit` 通过。用 Electron API 模拟运行验证后台首个请求及微信探测均恰好放行一次。 |
-| 2 | 待实施。 |
-| 3 | 待 Windows 真机验收。 |
+| 1 | 已推送 `cadf6ea`。已修复请求拦截回调，移除后台页主动探测。SSO 定向测试 22 项通过，`tsc --noEmit` 通过。用 Electron API 模拟运行验证后台首个请求及微信探测均恰好放行一次。 |
+| 2 | 本提交收紧权限与启动顺序。定向测试 23 项通过，`tsc --noEmit` 与 `git diff --check` 通过。模拟验证了配置代理成功或失败时的启动顺序、头部策略隔离，以及微信组件追加 iframe 前设置 allow 并恢复原方法。 |
+| 3 | 待 Windows 真机验收。当前验证使用 Linux 上的 Node 与模拟 Electron API，实际微信确认、扫码回退和代理网络可达性需按下列步骤复测。 |
 
 桌面定向测试从 `desktop/src` 运行：
 
@@ -42,3 +42,25 @@ Run 2 的 `allow` 日志来自延时 DOM 快照。权限回调只有 `background
 node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/sso/desktop-sso.test.ts
 pnpm run typecheck
 ```
+
+本轮执行定向测试命令，并通过 `./node_modules/.bin/tsc --noEmit` 运行相同的 TypeScript 检查。
+
+## Windows 真机复测步骤
+
+1. 从目标分支检出阶段 2 的提交，用 `git rev-parse HEAD` 记录构建来源。在 Windows 仓库根目录运行以下命令，生成固定目录里的本次测试客户端。
+
+   ```powershell
+   Push-Location dashboard
+   npm ci
+   npm run build
+   Pop-Location
+   Push-Location desktop/src
+   pnpm install --frozen-lockfile
+   pnpm run build
+   Pop-Location
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -DirOnly
+   ```
+
+2. 给本轮进程指定新的 `OCTOP_LOG_DIR`，用 `OCTOP_DESKTOP_BACKEND_URL` 选定已配置微信开放平台的 HTTPS 后台，从 `desktop/src/release/win-unpacked/` 启动本次构建。记录 Electron、Chromium 和桌面微信版本、登录状态、代理配置及时间。完成测试后只归档脱敏日志。
+3. 已登录桌面微信时，从 Octop 点击微信登录，观察微信确认入口，点击确认并检查 Octop 已进入登录后的页面。记录微信组件探测的 HTTP 状态或网络错误、回调和最终登录结果。
+4. 完全退出桌面微信后重复，确认二维码可见，手机扫码后能登录。另在日常代理设置下验证授权窗口可加载远程后台和微信授权站点。仅看到探测返回 200 或收到 OAuth 回调时，仍须记录实际是确认还是扫码。

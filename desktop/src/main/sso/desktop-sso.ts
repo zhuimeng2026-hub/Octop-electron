@@ -14,6 +14,7 @@ import {
   wechatEmbedArgs,
   LNA_IFRAME_ALLOW,
   withLnaResponsePolicy,
+  isSsoPolicyDocument,
   SsoError,
 } from "./sso-url";
 
@@ -70,7 +71,10 @@ export type SsoResult = {
  * the auth page can reach the signed-in desktop WeChat client via loopback
  * instead of falling back to a QR code. Every other permission stays denied.
  */
-function ssoSession(): ReturnType<typeof session.fromPartition> {
+function ssoSession(backendBase: string): {
+  ses: ReturnType<typeof session.fromPartition>;
+  proxyReady: Promise<void>;
+} {
   const ses = session.fromPartition(SSO_SESSION_PARTITION);
   ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
     const granted = shouldGrantSsoPermission(String(permission), requestingOrigin);
@@ -102,24 +106,26 @@ function ssoSession(): ReturnType<typeof session.fromPartition> {
   // swallow the loopback probe (ERR_CONNECTION_ABORTED/CLOSED) even though the
   // WeChat client answers curl on 127.0.0.1. The session is dedicated to this
   // one authorization window, so forcing direct has no effect on the app.
-  void ses.setProxy({ mode: "direct" }).then(
+  const proxyReady = ses.setProxy({ mode: "direct" }).then(
     () => desktopLog().info("[sso] session proxy = direct (local probes bypass any env proxy)"),
-    () => desktopLog().warn("[sso] setProxy(direct) failed: error=proxy-config"),
+    () => {
+      desktopLog().warn("[sso] setProxy(direct) failed: error=proxy-config");
+    },
   );
 
   // Permissions-Policy is parsed when a document's navigation commits — not
   // when JS later mutates the DOM. The top-level backend page must own the LNA
   // capability before the wxLogin.js iframe can delegate it via `allow`.
-  // Inject the policy on every document response in this dedicated session.
+  // Only amend the configured backend login document in this session.
   ses.webRequest.onHeadersReceived((details, callback) => {
-    if (details.resourceType !== "mainFrame" && details.resourceType !== "subFrame") {
+    if (!isSsoPolicyDocument(details.resourceType, details.url, backendBase)) {
       callback({});
       return;
     }
     const responseHeaders = withLnaResponsePolicy(
       (details.responseHeaders ?? {}) as Record<string, string[]>,
     );
-    desktopLog().info(`[sso] LNA permissions-policy injected resource=${details.resourceType} url=${details.url.slice(0, 80)}`);
+    desktopLog().info(`[sso] LNA permissions-policy injected resource=${details.resourceType} source=${safeOrigin(details.url)}`);
     callback({ responseHeaders });
   });
 
@@ -138,7 +144,7 @@ function ssoSession(): ReturnType<typeof session.fromPartition> {
     if (!isWeChatLocalProbe(details.url)) return;
     const url = new URL(details.url);
     desktopLog().info(
-      `[sso] wechat local probe OK source=${url.origin}${url.pathname} wx=${weChatProbeVersion(details.url)} method=${details.method} status=${details.statusCode}`,
+      `[sso] wechat local probe COMPLETED source=${url.origin}${url.pathname} wx=${weChatProbeVersion(details.url)} method=${details.method} status=${details.statusCode}`,
     );
   });
   ses.webRequest.onErrorOccurred((details) => {
@@ -148,7 +154,7 @@ function ssoSession(): ReturnType<typeof session.fromPartition> {
       `[sso] wechat local probe FAILED source=${url.origin}${url.pathname} wx=${weChatProbeVersion(details.url)} method=${details.method} error=${webRequestErrorCategory(details.error)}`,
     );
   });
-  return ses;
+  return { ses, proxyReady };
 }
 
 /**
@@ -178,6 +184,7 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
       fn();
     };
 
+    const sso = ssoSession(backendBase);
     const win = new BrowserWindow({
       title: SSO_WINDOW_TITLE,
       width: 480,
@@ -189,7 +196,7 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
         contextIsolation: true,
         sandbox: true,
         webSecurity: true,
-        session: ssoSession(),
+        session: sso.ses,
         // No preload: the OAuth window never receives any octopDesktop bridge.
       },
     });
@@ -264,15 +271,18 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
     // first, then start the flow from inside that page (credentials:
     // same-origin) — a Node-side fetch would drop the Set-Cookie.
     const base = backendBase.replace(/\/+$/, "");
-    const failStart = (reason: unknown = "unknown") =>
+    const failStart = () =>
       finish(() => {
-        desktopLog().warn(`[sso] start failed at ${String(reason)}`);
+        desktopLog().warn("[sso] start failed: error=start");
         if (!win.isDestroyed()) win.destroy();
         reject(new SsoError("start"));
       });
 
-    desktopLog().info(`[sso] loading backend same-origin page ${base}/login`);
-    void win.loadURL(`${base}/login`).then(
+    void sso.proxyReady.then(() => {
+      if (settled || win.isDestroyed()) return;
+      logUrl("loading backend same-origin page", `${base}/login`);
+      return win.loadURL(`${base}/login`);
+    }).then(
       () => {
         if (settled || win.isDestroyed()) return;
         desktopLog().info("[sso] backend page loaded; starting oauth in-page");
@@ -303,7 +313,7 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
           (authorizationUrl: unknown) => {
             if (settled || win.isDestroyed()) return;
             if (typeof authorizationUrl !== "string" || !/^https:\/\//.test(authorizationUrl)) {
-              failStart(`bad authorization_url: ${String(authorizationUrl).slice(0, 120)}`);
+              failStart();
               return;
             }
             desktopLog().info("[sso] oauth/start returned authorization_url");
@@ -320,11 +330,6 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
             // qrconnect navigation always falls back to a QR code in Electron.
             // Keep the widget on the backend origin so Referer matches the
             // domain registered with the Open Platform.
-            //
-            // The diagnostic probe runs from the same origin as the widget and
-            // reports which local WeChat ports answer. That separates "the
-            // LNA permission was denied" from "the WeChat client is not
-            // listening" without guessing from the outside.
             const embedScript = `
               (function () {
                 // Permissions-Policy is frozen when the iframe's navigation
@@ -332,24 +337,29 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
                 // wxLogin.js has already created and navigated the iframe, so the
                 // loopback probe is evaluated against the original policy and
                 // rejected before setPermissionCheckHandler is ever called.
-                // Patch createElement BEFORE wxLogin.js runs so every iframe it
-                // creates is born with the full LNA delegation.
-                var nativeCreateElement = document.createElement.bind(document);
-                document.createElement = function (tag) {
-                  var el = nativeCreateElement(tag);
-                  if (String(tag).toLowerCase() === "iframe") {
-                    el.setAttribute("allow", ${JSON.stringify(LNA_IFRAME_ALLOW)});
-                  }
-                  return el;
-                };
-                var box = nativeCreateElement("div");
+                // Hook only the widget container. This sets allow before an
+                // iframe is appended, without changing unrelated page DOM.
+                var box = document.createElement("div");
                 box.id = "octop-wx-login";
                 box.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:#fff;display:flex;align-items:center;justify-content:center";
                 (document.body || document.documentElement).appendChild(box);
                 return new Promise(function (resolve) {
-                  var s = nativeCreateElement("script");
+                  var s = document.createElement("script");
                   s.src = "https://res.wx.qq.com/connect/zh_CN/htmledition/js/wxLogin.js";
                   s.onload = function () {
+                    var hadOwnAppendChild = Object.prototype.hasOwnProperty.call(box, "appendChild");
+                    var originalAppendChild = box.appendChild;
+                    box.appendChild = function (child) {
+                      if (child && String(child.tagName).toLowerCase() === "iframe") {
+                        child.setAttribute("allow", ${JSON.stringify(LNA_IFRAME_ALLOW)});
+                      }
+                      if (child && child.querySelectorAll) {
+                        child.querySelectorAll("iframe").forEach(function (iframe) {
+                          iframe.setAttribute("allow", ${JSON.stringify(LNA_IFRAME_ALLOW)});
+                        });
+                      }
+                      return originalAppendChild.call(box, child);
+                    };
                     try {
                       new window.WxLogin({
                         self_redirect: false,
@@ -360,12 +370,12 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
                         state: ${JSON.stringify(embed.state)},
                         fast_login: 1
                       });
-                      // Belt-and-braces: also re-assert after creation in case
-                      // wxLogin.js clones the element or overwrites the allow attribute.
-                      var ifr = document.querySelector("#octop-wx-login iframe");
-                      if (ifr) ifr.setAttribute("allow", ${JSON.stringify(LNA_IFRAME_ALLOW)});
                       resolve("ok");
-                    } catch (e) { resolve("error:" + String(e)); }
+                    } catch (e) { resolve("error"); }
+                    finally {
+                      if (hadOwnAppendChild) box.appendChild = originalAppendChild;
+                      else delete box.appendChild;
+                    }
                   };
                   s.onerror = function () { resolve("blocked"); };
                   setTimeout(function () { resolve("timeout"); }, 8000);
