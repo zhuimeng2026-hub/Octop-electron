@@ -2,7 +2,7 @@
 标题: Octop 产品需求文档（PRD）
 类型: 需求
 状态: 活文档
-最新核实: 2026-12-01
+最新核实: 2026-12-02
 代码基线: /opt/Octop @ develop
 代码核对日期: 2026-11-30
 飞书文档: https://my.feishu.cn/docx/UEaUdKWvhogGGKxDdp6cjRYinoh
@@ -11,7 +11,7 @@
 # Octop 产品需求文档（PRD）
 
 > 文档类型：产品需求文档（Product Requirements Document）
-> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-12-01
+> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-12-02
 > 代码基线：分支 `develop`（版本口径见 [交付矩阵 §4](./RELEASE-MATRIX.md)）
 >
 > 本文回答「产品是什么、为谁服务、要做什么、做到什么程度算完成」。
@@ -21,8 +21,9 @@
 > 专题规格与步骤模型见 [视频生产工作台 PRD](./design/video-production-workbench/PRD.md)，
 > 桌面桥接动作与错误码见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)。
 
-**最近一次修订（2026-12-01）**：新增 **§3.8 用户额度与用量体系（积分体系复核结论）**——记录「当前无积分体系、
-已有 Token 配额 + 用量账本且与 LLM 调用关联」的复核结论、代码落点与接积分所需补齐项。
+**最近一次修订（2026-12-01，2026-12-02 补充）**：新增 **§3.8 用户额度与用量体系（积分体系复核结论）**——记录「当前无积分体系、
+已有 Token 配额 + 用量账本且与 LLM 调用关联」的复核结论、代码落点与接积分所需补齐项；
+补充账号归属口径：额度绑在后台 `users.id`，微信扫码只是取得该 ID 的方式之一，并补入身份贯穿到 LLM 链路的代码落点。
 
 **上次修订（2026-11-30）**：新增 **§4.1.1.2 登录身份来源与设备会话边界**（绿色执行版复用外部后台
 微信 SSO；设备会话在外部后台下自动禁用）；新增 **§4.1 S7「一律使用外部后台、禁用本机后台」**（红线级，
@@ -48,6 +49,7 @@
 | 2026-11-30 | 补回 §4.3 微信登录调试开关（D7）——上游有完整原文但二开线迁移时未随迁，导致文档与 DSK-003~006 引用断链 | §4.3 |
 | 2026-11-30 | 新增 §4.1.1.2 登录身份来源与设备会话边界：绿色执行版复用外部后台微信 SSO，`DeviceSessionClient` 在非回环后端（S7 外部后台）下自动禁用，不产生 `/api/auth/device/*` 请求 | §4.1.1.2 |
 | 2026-12-01 | 复核用户积分体系：确认无积分/余额体系，已有 Token 配额与用量账本并已关联 LLM 调用；记录补齐积分所需的账户、流水、预扣与旁路覆盖 | §3.8 |
+| 2026-12-02 | 补充 §3.8 账号归属口径：额度绑后台 `users.id`，微信扫码建号/绑定与 JWT→configurable.user 链路，明确跨设备共享、换 openid 独立、非微信专属 | §3.8 |
 
 ---
 
@@ -354,7 +356,7 @@
 
 ### 3.8 用户额度与用量体系（积分体系复核结论，2026-12-01）
 
-> 状态：**已核实的产品现状**（代码核对日期 2026-12-01，工作区 `C:/Octop-electron`）。
+> 状态：**已核实的产品现状**（代码核对日期 2026-12-01，账号归属部分 2026-12-02 补充核对，工作区 `C:/Octop-electron`）。
 > 本节只回答「有没有积分、现在靠什么限制 LLM 用量、要接积分还缺什么」；
 > 技术实现细节以本节列出的代码落点为准，不在其他文档另立第二套判定。
 
@@ -367,6 +369,17 @@
 | Token 配额 | ✅ 已有：按用户设置 `token_quota`，可选窗口 `all`（默认）/`today`/`last_7d`/`last_30d`/`month`/`day` | 达到上限后该账号的 agent 回合被拒绝，提示「已达到 token 配额上限」；窗口滚动后自动恢复 |
 | 用量账本 | ✅ 已有：按回合记录 user / agent / thread / model / input+output tokens / source，并区分缓存命中与推理 token | 管理员可查汇总、按天/专家/模型/用户分组、导出 Excel；普通用户查本人用量 |
 | 积分计价与扣减 | ❌ 不存在：没有 token→积分换算、按模型/缓存差异定价、预扣与结算 | 无法做「不同模型扣不同积分」或余额消费 |
+
+**账号归属（额度绑在谁身上）**：**绑在后台 `users.id` 上**，不是绑在微信 openid、设备或会话上。
+微信扫码登录只是取得这个 ID 的方式之一：`wechat_open` 扫码回调拿到 openid 作为 `subject`，
+`resolve_or_create_sso_user()` 按 `(provider_id, subject)` 查不到就新建一条本地 `users` 记录并写
+`user_sso_identities` 映射；同一 openid 再登录复用同一 `user.id`，「绑定已有账号」流程则直接沿用原 `user.id`。
+登录后 JWT 的 `sub = user.id`，API 侧 `current_user` 解析回用户；LLM 回合把 `user=str(user_id)` 交给 harness，
+由 `ChatRequest.to_runnable_config()` 注入 `configurable.user`，配额校验和 `usage_log.user_id` 都取这个值。
+由此产生三条产品口径：**同一用户跨设备、跨会话共享额度**；**换一个微信 openid 登录就是另一个后台用户、额度独立**；
+**本地建号 / 邀请 / LDAP / 其他 OIDC 用户同样受配额约束**（不是微信专属）。
+首次 SSO 建号会按种子角色策略写入初始 `user_policies`（可能含 `token_quota`），没有配就是不限额。
+取不到 `user_id` 的匿名或系统调用会跳过中间件检查，不属于闭环。
 
 **与真正积分体系的关键差距（要做积分必须补齐）**：
 
@@ -390,6 +403,8 @@
 | 用量采集 | `src/octop/infra/gateway/process/usage_record.py` 的 `UsageTracker` / `record_turn_usage()`；调用方为 gateway `processor.py` 与 `infra/cron/delivery.py` |
 | 管理接口与界面 | `src/octop/api/routers/users.py`、`user_roles.py`、`usage.py`；`dashboard/src/pages/Admin/Users/UsersListPanel.tsx` |
 | 错误文案 | `src/octop/i18n/{zh,en}.json` 的 `TOKEN_QUOTA_EXCEEDED` |
+| 微信扫码建号/绑定 | `src/octop/infra/auth/sso/providers/wechat_open.py`；`src/octop/infra/auth/sso/service.py` 的 `resolve_or_create_sso_user()` / `bind_sso_identity()`；`src/octop/infra/users/manager.py` 的 `resolve_or_create_sso_user()`（建 `users` + `user_sso_identities`） |
+| 身份贯穿到 LLM 链路 | `src/octop/api/deps.py` 的 `resolve_user_from_token()`（`sub=user.id`）；`src/octop/infra/gateway/process/harness_request.py` 的 `build_harness_request()`；octop-harness `request.py` 的 `ChatRequest.to_runnable_config()` |
 
 **若要接入积分，建议挂点**：前置预扣放在 `TokenQuotaMiddleware` 旁的新中间件（复用 `configurable.user`），
 结算放在 `record_turn_usage()` 之后按 usage 折算积分写流水；账户与流水独立建表，旁路模型调用统一补 usage 上报。
