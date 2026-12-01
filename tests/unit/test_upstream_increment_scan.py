@@ -55,7 +55,13 @@ def _load_gate_context():
 
 def _git(repo: Path, *args: str) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=False
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        # Windows 的默认编码是 cp1252，解不出中文提交信息；统一按 UTF-8 解码。
+        encoding="utf-8",
+        errors="replace",
     )
     assert proc.returncode == 0, f"git {' '.join(args)} 失败：{proc.stderr}"
     return proc.stdout.strip()
