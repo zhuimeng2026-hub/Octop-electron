@@ -9386,7 +9386,8 @@
   },
   "videoReRender": {
     "title": "Re-render video",
-    "start": "Start render",
+    "start": "Start re-render",
+    "again": "Re-render again",
     "cancel": "Cancel",
     "workspaceLabel": "Workspace directory",
     "workspacePlaceholder": "e.g. run_20250101_120000 or an absolute path",
@@ -9399,7 +9400,16 @@
     "desktopOnly": "External app calls are not available here. Please use the desktop client.",
     "notSupported": "External apps are not available in this environment.",
     "failed": "Re-render failed.",
-    "succeeded": "Re-render finished."
+    "succeeded": "Re-render finished.",
+    "completed": "Re-render complete",
+    "previousResult": "Previous video",
+    "previousUnavailable": "The previous video is missing or has changed.",
+    "previewUnavailable": "Re-render complete. Update the desktop app to preview the video here.",
+    "outputMissing": "The re-render returned success, but no valid video from this run was found.",
+    "running": "Re-rendering. Please wait…",
+    "play": "Play video",
+    "showInFolder": "Show in folder",
+    "fileActionFailed": "Could not open or locate the video file."
   },
   "videoBreakdown": {
     "title": "Video breakdown",

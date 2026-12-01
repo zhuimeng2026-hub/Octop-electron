@@ -267,4 +267,6 @@ export const IPC_CHANNELS = {
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
   externalAppsTools: "octop:external-apps:tools",
+  rerenderResultResolve: "octop:rerender-result:resolve",
+  rerenderResultOpen: "octop:rerender-result:open",
 } as const;

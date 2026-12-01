@@ -16,7 +16,8 @@ import {
 import { execFileSync, spawn } from "node:child_process";
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
+import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -78,6 +79,7 @@ import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
+import { resolveRerenderResult } from "./video/rerender-result";
 import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
@@ -145,6 +147,7 @@ const UPDATE_ENDPOINT = "https://octop.cloud/api/downloads";
 // the relay starts, and the relay accepts upgrades only from that origin (§5.2).
 const WINDOW_ORIGIN = "octop://app";
 const PRELOAD_PATH = join(__dirname, "../preload/index.js");
+const rerenderVideoCapabilities = new Map<string, { path: string; fileName: string; size: number; modifiedAt: number; expiresAt: number }>();
 // Remote thin-shell pages need the video bridge but must not receive the local
 // shell bridge, so they get a dedicated preload with only that surface.
 const VIDEO_PRELOAD_PATH = join(__dirname, "../preload/video.js");
@@ -391,12 +394,29 @@ async function resolveLocalVideoStream(
 }
 
 async function serveVideoStream(pathname: string, request: Request): Promise<Response> {
-  const parts = pathname.replace(/^\/+/, "").split("/").filter(Boolean);
-  if (parts.length !== 3 && parts.length !== 4) return new Response("not found", { status: 404 });
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("method not allowed", { status: 405 });
   }
-  const [jobId, capability, targetId] = parts;
+  const parts = pathname.replace(/^\/+/, "").split("/").filter(Boolean);
+  if (parts[0] !== "video") return new Response("not found", { status: 404 });
+  const route = parts.slice(1);
+  if (route[0] === "rerender" && route.length === 2) {
+    const capability = route[1]!;
+    const item = rerenderVideoCapabilities.get(capability);
+    if (!item || item.expiresAt < Date.now()) {
+      rerenderVideoCapabilities.delete(capability);
+      return new Response("not found", { status: 404 });
+    }
+    const actual = await fs.realpath(item.path).catch(() => "");
+    const stat = actual ? await fs.stat(actual).catch(() => null) : null;
+    if (actual !== item.path || !stat?.isFile() || stat.size !== item.size || stat.mtimeMs !== item.modifiedAt) {
+      rerenderVideoCapabilities.delete(capability);
+      return new Response("not found", { status: 404 });
+    }
+    return streamVideoFile(item.path, item.fileName, request, rangeFromRequest(request));
+  }
+  if (route.length !== 2 && route.length !== 3) return new Response("not found", { status: 404 });
+  const [jobId, capability, targetId] = route;
   if (!jobId || !capability) return new Response("not found", { status: 404 });
   // Two job tables live behind this route: the G1 server-side renders and the
   // local-library renders, which keep their own registry. Both guard the file
@@ -419,6 +439,14 @@ async function serveVideoStream(pathname: string, request: Request): Promise<Res
     }
   }
   return streamVideoFile(resolved.path, resolved.fileName, request, null);
+}
+
+function rangeFromRequest(request: Request): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get("range") ?? "").trim());
+  if (!match) return null;
+  const start = match[1] ? Number(match[1]) : 0;
+  const end = match[2] ? Number(match[2]) : Number.MAX_SAFE_INTEGER;
+  return Number.isFinite(start) && Number.isFinite(end) && start <= end ? { start, end } : null;
 }
 
 function registerProtocol(staticRootDir: string): void {
@@ -673,6 +701,53 @@ function registerExternalAppsIpc(): void {
       return externalApps.listTools(id);
     },
   );
+
+  ipcMain.handle(IPC_CHANNELS.rerenderResultResolve, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const outputPath = typeof input.outputPath === "string" ? input.outputPath.trim() : "";
+    const startedAt = typeof input.startedAt === "number" && Number.isFinite(input.startedAt) ? input.startedAt : 0;
+    const baselineFingerprint = typeof input.baselineFingerprint === "string" ? input.baselineFingerprint : "";
+    const expectedFingerprint = typeof input.expectedFingerprint === "string" ? input.expectedFingerprint : "";
+    const baselineOnly = input.baselineOnly === true;
+    if (!appId || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+    const outputRoot = await capsuleOutputRoot(appId);
+    if (!outputRoot) throw new Error("INVALID_CONFIG");
+    const result = await resolveRerenderResult(outputRoot, workspace, outputPath, {
+      startedAt, baselineFingerprint, expectedFingerprint,
+    });
+    if (!result) return null;
+    if (baselineOnly) return { ...result, playbackUrl: "" };
+    const capability = randomBytes(32).toString("hex");
+    rerenderVideoCapabilities.set(capability, {
+      path: result.path, fileName: result.filename, size: result.size,
+      modifiedAt: result.modifiedAt, expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+    });
+    return { ...result, playbackUrl: `octop://app/video/rerender/${capability}` };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.rerenderResultOpen, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const target = typeof input.path === "string" ? input.path.trim() : "";
+    const action = input.action === "reveal" ? "reveal" : "play";
+    if (!appId || !workspace || !target || !isAbsolute(workspace) || !isAbsolute(target)) throw new Error("INVALID_CONFIG");
+    const outputRoot = await capsuleOutputRoot(appId);
+    if (!outputRoot) throw new Error("INVALID_CONFIG");
+    const result = await resolveRerenderResult(outputRoot, workspace, target);
+    if (!result) throw new Error("NOT_FOUND");
+    if (action === "reveal") shell.showItemInFolder(result.path);
+    else if (await shell.openPath(result.path)) throw new Error("OPEN_FAILED");
+    return true;
+  });
+}
+
+async function capsuleOutputRoot(appId: string): Promise<string | null> {
+  const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
+  if (!entry || !(entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊"))) return null;
+  return fs.realpath(join(entry.path, "output")).catch(() => null);
 }
 
 /**

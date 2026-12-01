@@ -45,6 +45,14 @@ const bridge = {
   openFilePicker(): Promise<string | null> {
     return ipcRenderer.invoke(IPC_CHANNELS.openFilePicker);
   },
+  rerenderResult: {
+    resolve(appId: string, workspaceDir: string, outputPath: string | undefined, startedAt: number, checks?: { baselineFingerprint?: string; expectedFingerprint?: string; baselineOnly?: boolean }): Promise<{ path: string; filename: string; size: number; modifiedAt: number; fingerprint: string; playbackUrl: string } | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultResolve, { appId, workspaceDir, outputPath, startedAt, ...checks });
+    },
+    open(appId: string, workspaceDir: string, path: string, action: "play" | "reveal"): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultOpen, { appId, workspaceDir, path, action });
+    },
+  },
   onBackendReady(callback: (ready: { ok: boolean }) => void): () => void {
     return subscribe(IPC_CHANNELS.onBackendReady, callback);
   },
