@@ -233,10 +233,10 @@ fail-closed 把推送整个拦掉。于是：
   带 local 后缀的文件；写成两条时，那个 local 后缀会被扫描器的 internal.hostname 规则
   当成内网主机名，每次推送多报一条 MEDIUM。
 
-### 7.3 待人工判断：CNB 端 develop 有 3 个 GitHub 没有的提交（2026-12-01）
+### 7.3 CNB 端 develop 与 GitHub 分叉：2026-12-01 已解决（留档）
 
-镜像是**单向**的（GitHub → CNB），CNB 端被直接改动不会自动回灌 GitHub。当前 CNB 的 `develop`
-比 GitHub 多 3 个提交（都只在 CNB 上，来源是别处直推 CNB）：
+镜像是**单向**的（GitHub → CNB），CNB 端被直接改动不会自动回灌 GitHub。当天 CNB 的 `develop`
+一度比 GitHub 多 3 个提交（都只在 CNB 上，来源是别处直推 CNB）：
 
 ```
 2665d455 fix(desktop): 恢复桌面壳左下角的账号昵称与头像
@@ -244,22 +244,25 @@ fail-closed 把推送整个拦掉。于是：
 ac2e952e fix(desktop): 修复微信快速登录桥被旧实现覆盖
 ```
 
-三者的父提交都是 `bf0ae3c8`（GitHub develop 当时的 tip），所以是干净的分叉点。
-镜像脚本只做快进推送、不带 force，因此 `develop` 每轮都会报 `non-fast-forward` 并记进
-`.git-sync/anomalies/`，**这是设计行为，不是故障**。两条出路，都要人工决定：
+三者的父提交都是 `bf0ae3c8`（GitHub develop 当时的 tip），是干净的分叉点。镜像脚本只做快进推送、
+不带 force，因此 `develop` 每轮都报 `non-fast-forward` 并记进 `.git-sync/anomalies/`——
+**这是设计行为，不是故障**，其余分支照常同步。
 
-| 方案 | 动作 | 代价 |
-|---|---|---|
-| 把 CNB 端的改动带回 GitHub | 把这 3 个提交 merge 进 `develop` 再推 GitHub，镜像随后自动快进 CNB | 产生一个 merge commit；GitHub 侧多出这 3 个提交的内容 |
-| 丢弃 CNB 端的改动 | `git push --force-with-lease cnb <github 的 sha>:refs/heads/develop` | 这 3 个提交从 CNB develop 上消失（先备份到分支才不会丢） |
+**已采取的解法**（选"把 CNB 端的改动带回 GitHub"这条路）：merge `cnb/develop` 进 `develop`
+（merge commit `6aad74da`），推到 GitHub 后镜像随即自动快进 CNB，两端重新对齐。
+另一条路是 `git push --force-with-lease cnb <github 的 sha>:refs/heads/develop` 丢弃 CNB 端改动
+（先备份到分支才不会丢），本次没用。
 
-判断命令（**跑 git 前先隔离凭据**，理由见 `scripts/sync_github_to_cnb.sh` 第 0 节的说明）：
+**下次再遇到同样的现象**，先按下面确认是不是同一类分叉，再决定走哪条路：
 
 ```bash
 git -C /opt/Octop-electron -c credential.helper= -c 'credential.helper=store --file=/tmp/iso-cred' \
         -c credential.useHttpPath=true ls-remote cnb   # CNB 端现有引用
 git -C /opt/Octop-electron log --oneline origin/develop..refs/remotes/cnb/develop   # 只在 CNB 的提交
 ```
+
+跑 git 前先隔离凭据，理由见 `scripts/sync_github_to_cnb.sh` 第 0 节的说明（不隔离会让
+credential store 把共享的 path 级条目折叠掉）。
 
 ## 8. 排障速查
 
