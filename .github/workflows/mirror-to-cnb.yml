@@ -70,13 +70,39 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add cnb "$url"
 
+          # 镜像前先把 origin 的**全部分支 tip** 取到本地。
+          # actions/checkout 只 checkout 触发事件那一个 ref，别的分支的提交对象
+          # 本地并不存在；而 `git push <remote> <sha>:<ref>` 是按 SHA 推送，
+          # 对象缺失时报 "fatal: bad object <sha>"，推送直接失败。
+          # 2026-12-01 实测：b009 分支的推送比 develop 的推送晚 1 秒，
+          # develop 那轮镜像的 runner 手上没有这个对象 → 该分支推不上 CNB →
+          # verifying 段判「CNB 缺少 refs/heads/feature/docs-backlog-b009」→
+          # 整条 run 变红。先全量 fetch 就把这个竞态消掉。
+          echo "::group::fetching all origin branches"
+          git fetch --no-tags --force origin '+refs/heads/*:refs/remotes/origin/*' \
+            || echo "::warning::全量 fetch 失败，退回逐分支补取"
+          echo "::endgroup::"
+
           # 用 ls-remote 按 SHA 枚举，避免浅克隆/HEAD 带来的引用缺失。
           # 逐 ref 推送，**单个 ref 被拒绝不中断整条镜像**：记一条 error 后继续推剩下的，
           # 最终由下面的 verifying 段统一判定红绿（那里比对的是全量引用）。
           # 被拒绝通常是 CNB 端被直接改动导致分叉——不自动覆盖 CNB 上的改动。
+          #
+          # 本轮推不上去的 ref 记进 /tmp/unmirrored-refs.txt：分支刚创建、runner
+          # 落后时对象就是拿不到。这类 ref 交给本机 scripts/sync_github_to_cnb.sh
+          # （每小时）补齐，**不参与下面的红绿判定**——否则一次竞态就把整条镜像判红。
+          : > /tmp/unmirrored-refs.txt
           echo "::group::pushing branches"
           git ls-remote --heads origin | while read -r sha ref; do
             branch="${ref#refs/heads/}"
+            if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "+${ref}:refs/remotes/origin/${branch}" >/dev/null 2>&1 || true
+            fi
+            if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+              echo "::warning::分支 ${branch}（${sha}）的对象本地不可得，本轮跳过，由每小时同步脚本补齐"
+              echo "${ref}" >> /tmp/unmirrored-refs.txt
+              continue
+            fi
             echo "push branch ${branch} ${sha}"
             if ! git push cnb "${sha}:refs/heads/${branch}"; then
               echo "::error::分支 ${branch} 推送失败（CNB 端可能已分叉），已跳过，继续推送其余分支"
@@ -137,6 +163,12 @@ jobs:
               refs/tags/*'^{}') continue ;;   # 解引用项已并入标签本体一起比
             esac
             [ -z "${sha:-}" ] && continue
+            # 本轮因本地缺对象而跳过的 ref：CNB 上暂时没有是预期内的，
+            # 由每小时同步脚本补齐——报出来，但不参与红绿判定。
+            if grep -qxF "$ref" /tmp/unmirrored-refs.txt; then
+              echo "::warning::${ref} 本轮未能镜像（本地缺对象），由每小时同步脚本补齐，不参与红绿判定"
+              continue
+            fi
             origin_sha="$(effective_commit /tmp/origin-refs-all.txt "$ref")"
             cnb_sha="$(effective_commit /tmp/cnb-refs-all.txt "$ref")"
             if [ -z "$cnb_sha" ]; then
