@@ -199,6 +199,72 @@ git push cnb 606362301c06c735fb48fca687d4a33c88a124b7:refs/heads/main
 - **`Secrets` / `Variables` 是独立于 `Actions` 的仓库权限**。只勾 `Actions` 读写，写 Secret 的接口依然 403
   （`actions/permissions`、`environments` 能读，`actions/secrets`、`actions/variables` 403 就是这个症状）。
 
+### 7.2 本仓本机 remote 配置（2026-12-01 起：GitHub 为唯一可写源）
+
+⚠️ **§5 的双写配置是上游 `Octop` 仓的历史状态，不要照抄到本仓。**
+本仓（Octop-electron）已明确改为**单向**：本机只推 GitHub，CNB 由
+`.github/workflows/mirror-to-cnb.yml` + 本机每小时 cron 同步过来。
+
+本机 `C:\Octop-electron` 现在的配置：
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| `origin` (fetch/push) | `git@github.com:zhuimeng2026-hub/Octop-electron.git` | **唯一可写目标** |
+| `cnb` (fetch) | `https://cnb.cool/mengxa.com/Octop-electron` | 只读镜像，仅用于排障比对 |
+| `cnb` (push) | `DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead` | 人为设置的哨兵 URL，直推必失败 |
+| `push.default` | `simple` | 显式固定，避免被改成 `matching` 后误推 |
+| 本地分支 upstream | 全部指向 `refs/remotes/origin/*` | 关键：`git remote rename` 会把 upstream 一起改名，必须逐个改回来 |
+
+改完后的 `git remote -v`：
+
+```
+cnb     https://cnb.cool/mengxa.com/Octop-electron (fetch)
+cnb     DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead (push)
+origin  git@github.com:zhuimeng2026-hub/Octop-electron.git (fetch)
+origin  git@github.com:zhuimeng2026-hub/Octop-electron.git (push)
+```
+
+复现配置（若换机器或误改回来）：
+
+```bash
+git remote rename origin cnb
+git remote add origin git@github.com:zhuimeng2026-hub/Octop-electron.git
+git config push.default simple
+git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead"
+git fetch origin --prune && git fetch cnb --prune
+# upstream 必须逐分支改到 origin，否则 git push 仍会推 cnb
+git branch --set-upstream-to=origin/main main
+git branch --set-upstream-to=origin/develop develop
+git branch --set-upstream-to=origin/feature/develop-quality-review-2026-12-01 feature/develop-quality-review-2026-12-01
+# GitHub 上不存在的分支直接去掉 upstream，别留 cnb 的
+git branch --unset-upstream feature/login-video-chain-alignment
+git branch --unset-upstream g2/render
+```
+
+**为什么不做双向流水线**：双向会让"直推 CNB"被自动回灌掩盖，冲突需要人工仲裁，
+且可能静默丢代码。现在的"分叉即红"是熔断器：CNB 一旦被直推产生分叉，镜像推送被拒、工作流变红，
+逼迫人工处理。恢复规则见 §8 —— 必须把 CNB 独有提交 **merge 回 GitHub**（保留祖先关系），
+再由流水线快进同步到 CNB；**不要 cherry-pick**（SHA 会变，两端判定仍分叉）。
+
+例外：确需从本机写 CNB 时（极少，通常不该发生），临时解除保护：
+
+```bash
+git config remote.cnb.pushurl https://cnb.cool/mengxa.com/Octop-electron.git
+# ... 操作完立即恢复 ...
+git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead"
+```
+
+验证证据（2026-12-01）：
+
+| 检查 | 结果 |
+|---|---|
+| `git push --dry-run`（当前分支） | `To github.com:zhuimeng2026-hub/Octop-electron.git`；因本地落后 2 个提交被拒（non-fast-forward），方向正确 |
+| `git push cnb --dry-run main` | `Could not resolve hostname disallowed` —— 保护生效 |
+| 切换前后两端引用 | 完全一致：`main` `42bb0aa7`、`develop` `bd28772c`，8 个分支逐一相同 |
+
+> 本地 `main` / `develop` 显示 behind 90 / 62 是历史快照（长期未 fetch GitHub），
+> 不是远端异常。推送前先 `git fetch && git rebase origin/<branch>`。
+
 ## 8. 排障速查
 
 ```bash
