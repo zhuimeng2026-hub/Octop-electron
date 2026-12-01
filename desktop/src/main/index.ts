@@ -190,6 +190,7 @@ let backendBase: string | null = null;
 // The render jobs. Created during boot; the protocol handler reads it per
 // request, so the file is only ever touched after the job manager exists.
 let videoJobs: VideoJobManager | null = null;
+let videoRuntimeDir = "";
 
 /**
  * The per-owner local libraries the shell has seen this session.
@@ -382,12 +383,7 @@ async function resolveLocalVideoStream(
   if (localLibraryStores.size === 0) return null;
   return resolveLibraryStream(
     [...localLibraryStores.values()],
-    resolveVideoRuntimeDir({
-      env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
-      executableDir: dirname(process.execPath),
-      appDataDir,
-      userDataDir: app.getPath("userData"),
-    }),
+    videoRuntimeDir,
     jobId,
     capability,
     targetId,
@@ -874,6 +870,15 @@ function registerIpcHandlers(): void {
     }
     if (!selected) {
       await showShellMessage(win, "已是最新版本", `当前版本 ${appVersion}。`);
+      return;
+    }
+
+    if (strictWindowsGreen) {
+      await showShellMessage(
+        win,
+        "绿色版请手动更新",
+        "请下载新的 ZIP 并解压到新目录。退出旧版后，将原有 data 目录复制到新目录。",
+      );
       return;
     }
 
@@ -1424,13 +1429,16 @@ async function boot(): Promise<void> {
     executableDir: dirname(process.execPath),
     appDataDir,
     userDataDir: app.getPath("userData"),
+    strictGreen: strictWindowsGreen,
   });
+  videoRuntimeDir = runtimeDir;
   // The render jobs live next to the component cache, so both survive a
   // restart of the shell.
   const jobManager = new VideoJobManager({
     baseURL: () => backendBase,
     octopHome,
     runtimeDir,
+    greenTemp: strictGreen?.temp,
     serverScope: backendBase ?? "unconfigured",
     logger: (line) => desktopLog().info(line),
     exporter: { save: saveVideoToDisk },
@@ -1441,6 +1449,7 @@ async function boot(): Promise<void> {
     manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
     octopHome,
     runtimeDir,
+    greenTemp: strictGreen?.temp,
     authBaseURL: () => backendBase,
     requireHttps: app.isPackaged,
     minimalMode: app.isPackaged || process.env.OCTOP_DESKTOP_MINIMAL !== "0",
@@ -1512,6 +1521,7 @@ async function boot(): Promise<void> {
             store,
             jobs: jobManager,
             runtimeDir,
+            greenTemp: strictGreen?.temp,
             logger: (line) => desktopLog().info(line),
             exporter: { save: saveVideoToDisk },
           },

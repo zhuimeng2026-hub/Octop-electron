@@ -22,6 +22,7 @@ import { Readable } from "node:stream";
 import AdmZip from "adm-zip";
 
 import { signalTree } from "../supervisor/process-tree";
+import { videoWorkerEnv } from "./worker-env";
 import { extractVideoPackage } from "./package-reader";
 import {
   acquireRenderSlot,
@@ -81,6 +82,7 @@ export interface VideoJobManagerOptions {
   octopHome: string;
   /** The installed render runtime (exe-sibling `video-runtime/`). */
   runtimeDir: string;
+  greenTemp?: string;
   /** Identifies the server; jobs of two servers never share a namespace. */
   serverScope: string;
   logger: (line: string) => void;
@@ -556,7 +558,7 @@ export class VideoJobManager {
 
     const child = spawn(nodePath, args, {
       cwd: outDir,
-      env: { ...process.env, OCTOP_DESKTOP_VIDEO_CACHE: outDir },
+      env: videoWorkerEnv(runtimeDir, outDir, this.options.greenTemp),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
