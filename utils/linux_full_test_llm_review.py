@@ -58,7 +58,7 @@ from typing import Any
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 # 报告与日志落在仓库内被 git 忽略的目录里，CI 与本地都能直接取。
-REPORT_DIR = REPO_DIR / "utils" / ".test-reports"
+REPORT_DIR = Path(os.environ.get("OCTOP_TEST_REPORT_DIR", REPO_DIR / "utils" / ".test-reports"))
 # 沙箱工作目录：测试的 cwd / HOME，跟真实数据目录完全隔离。
 SANDBOX_DIR = REPORT_DIR / "sandbox"
 
@@ -714,13 +714,12 @@ def main(argv: list[str] | None = None) -> int:
         "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
-    try:
-        endpoint = resolve_default_model()
-    except RuntimeError as exc:
-        log(f"默认模型不可用：{exc}")
-        if args.test_only:
-            endpoint = None
-        else:
+    endpoint = None
+    if not args.test_only:
+        try:
+            endpoint = resolve_default_model()
+        except RuntimeError as exc:
+            log(f"默认模型不可用：{exc}")
             return 2
     if endpoint is not None:
         meta["model_ref"] = endpoint.ref

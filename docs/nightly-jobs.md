@@ -11,7 +11,7 @@
 | 时间 | 作业 | 脚本（仓库内） | 做什么 | 产物 |
 |---|---|---|---|---|
 | **01:15** | 上游增量巡检 | `utils/nightly/upstream-scan/run-scan.sh` | 上游相对二开**还差什么、接进来撞什么**——只查不改 | `/opt/octop-scan-reports/<run_id>/` |
-| **02:00** | 后端全量测试 + LLM 复核 | `utils/nightly/full-test/run-full-test.sh` | 二开 tip 的后端门禁（ruff / mypy / 全量 pytest）+ 复核模型判读 | `/opt/octop-nightly/reports/` |
+| **02:00** | Octop-electron 三组件检查 | `utils/nightly/full-test/run-full-test.sh` | 在同一 `develop` 提交上检查 Python 后端、Dashboard 和 Electron 桌面壳，按需附加模型诊断 | `/opt/octop-nightly/reports/` |
 | **02:30** | PyPI 镜像预热 | `utils/nightly/pypi-mirror-sync/sync-daily.sh` | 把 lock 里锁定的构件 GET 一遍，落进本机镜像缓存并校验 sha256 | nginx `proxy_cache`（`/var/cache/nginx/pypi`） |
 
 三条**互不重叠**：01:15 面向**上游**（差多少），02:00 面向**二开自己**（绿不绿），
@@ -21,7 +21,7 @@
 
 - 01:15 在 02:00 之前，让「上游有缺口」这件事当天早上就能看到，而不是等测试跑完；
 - 02:00 放在凌晨，此时机器空闲，全量 pytest + 前端 + 桌面壳没有并发干扰；
-- 02:30 在 02:00 之后——全量测试会 `uv sync` 装依赖，镜像先预热好，那一轮装得快。
+- 02:30 独立预热 PyPI 缓存，供后续依赖同步使用。
 
 ## 2. 为什么是系统 crond
 
@@ -67,8 +67,7 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 于是：
 
 - crond 调的路径固定存在，不受主工作区分支影响；
-- 跑的是哪一版代码由 `cnb/develop` 决定——**每晚测的都是最新的 develop**，
-  不是钉住的旧版本；
+- 启动器获取 `cnb/develop` 并将完整 SHA 交给 02:00 测试入口。本轮脚本和测试代码使用同一提交；
 - 作业逻辑只有一份（在仓库里），改一处就够，没有影子副本。
 
 启动器的**源**也在仓库里（`utils/nightly/run-from-develop.sh`）；
@@ -142,10 +141,15 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 ### 5.2 改动作业脚本之后
 
 只改仓库里的 `utils/nightly/<作业>/`（那一份就是唯一出处），**不需要**重装任何东西——
-下一轮 crond 触发时，启动器会把新代码铺进工作树。只有改了
-`utils/nightly/run-from-develop.sh` 才要按 §5.1 重装启动器（同样从 `cnb/develop` 取源）。
+下一轮 crond 触发时，启动器会把新代码铺进工作树。
+本次 SHA 交接调整也更新了 `utils/nightly/run-from-develop.sh`。待 CNB 镜像包含该提交后，
+按 §5.1 重装启动器。
 
 ### 5.3 手动跑一轮
+
+02:00 作业默认检查三组。`--backend-only` 只检查后端，`--js-only` 检查 Dashboard 和 Electron。
+`--dry-run` 用于预检。原 `run-full-test-parallel.sh` 路径继续可用，转到同一个入口按三组顺序执行。
+单独从仓库运行测试入口时可以用 `PINNED_SHA` 指定已有提交。
 
 ```bash
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan \
@@ -169,22 +173,25 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 | 作业 | 日志 | 报告 |
 |---|---|---|
 | 01:15 | `/opt/octop-scan/logs/nightly.log` | `/opt/octop-scan-reports/<run_id>/upstream-scan.md`（另有 `.json`） |
-| 02:00 | `/opt/octop-nightly/logs/cron.log` | `/opt/octop-nightly/reports/report-<日期>.md`、工作树内 `utils/.test-reports/` |
+| 02:00 | `/opt/octop-nightly/logs/cron.log` 和按 `run_id` 命名的阶段日志 | `/opt/octop-nightly/reports/summary-<run_id>.md`，以及本轮生成的后端 Markdown/JSON 报告 |
 | 02:30 | `/opt/scripts/pypi-mirror-sync/logs/cron.log` | 月度归档 `logs/sync-YYYYMM.log` |
 
-### 5.5 退出码约定（三条一致）
+全量报告只汇总本轮所选检查。按完整 SHA 和 `run_id` 查找日志与报告。
+LLM 复核提供归因建议，模型凭据缺失或服务不可用时仍能执行测试。
+
+### 5.5 退出码约定
 
 | 码 | 含义 |
 |---|---|
-| `0` | 本轮正常结束（**01:15 有没有待接提交都不算失败**，待接是正常产出） |
-| `1` | 有失败 / 复核判定有真回归（02:00） |
-| `2` | 跑不起来（环境、ref、依赖、模型不可用） |
+| `0` | 本轮正常完成。02:00 所选检查均通过，01:15 正常产出巡检报告 |
+| `1` | 02:00 有实际检查失败 |
+| `2` | 运行阻塞，例如环境、ref、工具链、依赖或所选检查结果缺失 |
 | `3` | 跳过（拿不到锁，说明上一轮还在跑） |
 
 ## 6. 坑
 
-- **`git worktree add` 会因残留注册失败**：目录被删但注册还在时直接报错。
-  启动器与作业脚本在铺工作树前都先 `git worktree prune`。
+- **`git worktree add` 会因残留注册失败**：目录被删但注册还在时会报错。
+  启动器会先清理残留工作树注册。
 - **`git push` / `ls-remote` 会改写 `~/.git-credentials`**：path 级条目会被折叠。
   动凭据前先备份、动完 `diff` 比对。
 - **`uv run` 会改写 `uv.lock`**：索引源一换，lock 里几千行跟着变。
@@ -200,7 +207,8 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 | 文档 | 讲什么 |
 |---|---|
 | [upstream-scan.md](./upstream-scan.md) | 01:15 巡检的判定口径（三道证据）、产物怎么读、与 `git cherry` 的坑 |
-| [backend-nightly-repair.md](./backend-nightly-repair.md) | 02:00 那条的隔离、失败归因、候选修复与报告交接（规范性） |
+| [nightly-full-test-review.md](./nightly-full-test-review.md) | 02:00 三组件测试为何分组、历史误报和验收口径 |
+| [backend-nightly-repair.md](./backend-nightly-repair.md) | 旧 Octop 仓库的 02:10 后端候选修复流程及接入记录 |
 | [upstream-sync.md](./upstream-sync.md) | **人**去接上游的固定流程（接的动作在这里定义） |
 | [archive/port-upstream-1.0.3b8.md](./archive/port-upstream-1.0.3b8.md) | 已退役的老批次手册（历史证据，不是实现依据） |
 | `utils/nightly/` | 三条作业的脚本（唯一出处） |
