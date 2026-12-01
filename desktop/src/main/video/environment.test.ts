@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { VideoEnvironmentManager, resolveVideoRuntimeDir } from "./environment";
+import { VideoEnvironmentManager, resolveVideoRuntimeDir, sanitizeStatus } from "./environment";
 
 test("resolveVideoRuntimeDir honours override, then exe dir, then user data", () => {
   assert.equal(
@@ -29,6 +29,21 @@ test("resolveVideoRuntimeDir honours override, then exe dir, then user data", ()
       exists: () => false,
     }),
     join("D:/home", "video-runtime"),
+  );
+});
+
+test("sanitizeStatus keeps terminal worker messages with null stage", () => {
+  assert.deepEqual(sanitizeStatus({ type: "environment", state: "ready", stage: null, progress: null, checkedAt: 1796108068 }), {
+    state: "ready",
+    stage: null,
+    progress: null,
+    errorCode: undefined,
+    checkedAt: 1796108068,
+    requiresInstall: false,
+  });
+  assert.equal(
+    sanitizeStatus({ type: "environment", state: "failed", stage: null, errorCode: "ENV_CHECK_FAILED" })?.errorCode,
+    "ENV_CHECK_FAILED",
   );
 });
 
