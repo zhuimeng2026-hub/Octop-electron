@@ -92,7 +92,11 @@ function defaultKeyOrder(state: SidebarNavEditorState): string[] {
  * their default group when the layout predates it). A key the user explicitly
  * hid stays hidden, and entries the layout already places are left alone.
  */
-export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender"] as const;
+export const NEWLY_ADDED_NAV_KEYS = [
+  "video-wizard",
+  "video-rerender",
+  "video-breakdown",
+] as const;
 
 const NEWLY_ADDED_NAV_KEY_SET = new Set<string>(NEWLY_ADDED_NAV_KEYS);
 

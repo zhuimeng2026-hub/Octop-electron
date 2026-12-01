@@ -11,6 +11,7 @@ import {
 } from "../api/capsuleCinema";
 import { message } from "../utils/antdMessage";
 import { getDesktopBridge } from "../utils/desktopBridge";
+import ExternalAppPresets from "./ExternalAppPresets";
 
 /**
  * The "re-render video" dialog.
@@ -62,6 +63,13 @@ export default function VideoReRenderModal({
   const autoStarted = useRef(false);
 
   const shellAvailable = Boolean(getDesktopBridge()?.externalApps);
+
+  /** Look the studio up in the shell. */
+  const reloadEntry = useCallback(async () => {
+    const found = await loadCapsuleCinemaEntry();
+    setEntry(found);
+    return found;
+  }, []);
 
   // Resolve the studio when the dialog opens. The entry lives in the shell,
   // so it is only known once the bridge answered.
@@ -162,6 +170,10 @@ export default function VideoReRenderModal({
             message={t("videoReRender.appMissing")}
             description={t("videoReRender.appMissingHint")}
           />
+        ) : null}
+
+        {shellAvailable && !entry && !resolving ? (
+          <ExternalAppPresets onConfigured={reloadEntry} />
         ) : null}
 
         <div>

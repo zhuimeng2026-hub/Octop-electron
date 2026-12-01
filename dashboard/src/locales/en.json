@@ -379,6 +379,7 @@
     "video": "Video",
     "videoProduction": "Make video",
     "videoReRender": "Re-render video",
+    "videoBreakdown": "Video breakdown",
     "tokens": "Terminal access",
     "moreSettings": "More settings",
     "adminMemory": "Memory Settings"
@@ -391,6 +392,10 @@
     "empty": "No external app configured yet",
     "notSupported": "External apps are not available in this environment",
     "hint": "External apps are stored in this machine's configuration. You pick the paths; nothing is uploaded to the server.",
+    "checkingApps": "Checking external apps…",
+    "presetTitle": "Apps that can be configured automatically",
+    "presetConfigure": "Configure",
+    "presetSaved": "Configured “{{name}}”",
     "fieldName": "Name",
     "fieldKind": "How to call",
     "fieldPath": "App directory",
@@ -9387,5 +9392,20 @@
     "notSupported": "External apps are not available in this environment.",
     "failed": "Re-render failed.",
     "succeeded": "Re-render finished."
+  },
+  "videoBreakdown": {
+    "title": "Video breakdown",
+    "start": "Start breakdown",
+    "cancel": "Cancel",
+    "videoLabel": "Video file",
+    "videoPlaceholder": "Pick a video to break down",
+    "pickFile": "Pick video file",
+    "running": "Breaking down (job {{id}})…",
+    "completed": "Breakdown finished, output: {{dir}}",
+    "hint": "Uses the rea-video MCP server to judge every shot (live action / AI / code render) and produce a remake plan.",
+    "appMissing": "rea-video external app not found",
+    "appMissingHint": "Add the rea-video MCP server under External Apps first (point it at the rea-video folder).",
+    "desktopOnly": "External app calls are not available here. Please use the desktop client.",
+    "failed": "Video breakdown failed."
   }
 }

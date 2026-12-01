@@ -697,6 +697,44 @@ function registerIpcHandlers(): void {
     },
   );
 
+  // File chooser. The contract and the preload already expose this channel;
+  // the handler was missing, so every call used to hang. Video files are the
+  // common case (the rea-video breakdown picks a clip), so the filter starts
+  // there but still allows any file.
+  ipcMain.handle(
+    IPC_CHANNELS.openFilePicker,
+    async (event): Promise<string | null> => {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const options = {
+        title: "选择文件",
+        properties: ["openFile"] as ("openFile")[],
+        filters: [
+          {
+            name: "视频文件",
+            extensions: [
+              "mp4",
+              "mov",
+              "mkv",
+              "avi",
+              "webm",
+              "flv",
+              "wmv",
+              "m4v",
+              "mpg",
+              "mpeg",
+            ],
+          },
+          { name: "所有文件", extensions: ["*"] },
+        ],
+      };
+      const result = win
+        ? await dialog.showOpenDialog(win, { ...options })
+        : await dialog.showOpenDialog({ ...options });
+      const picked = result.filePaths[0];
+      return result.canceled || !picked ? null : picked;
+    },
+  );
+
   ipcMain.handle(IPC_CHANNELS.windowsMenuModel, () => {
     if (!usesCaptionOverlay()) return null;
     return windowsMenuModel(app.getLocale());

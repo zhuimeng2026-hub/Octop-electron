@@ -82,6 +82,7 @@ describe("sidebarNavLayout", () => {
     expect(applied[3]?.items.map((item) => item.key)).toEqual([
       "video-wizard",
       "video-rerender",
+      "video-breakdown",
     ]);
   });
 
@@ -191,7 +192,11 @@ describe("newly added nav entries", () => {
     };
     const editor = editorFromCatalog(sections, legacy);
     expect(editor.hidden).not.toContain("video-wizard");
-    expect(editor.itemsByGroup.video).toEqual(["video-wizard", "video-rerender"]);
+    expect(editor.itemsByGroup.video).toEqual([
+      "video-wizard",
+      "video-rerender",
+      "video-breakdown",
+    ]);
     // The entry the user had placed keeps its placement.
     expect(editor.itemsByGroup.control).toEqual(["video-environment"]);
 
@@ -200,6 +205,7 @@ describe("newly added nav entries", () => {
     expect(video?.items.map((item) => item.key)).toEqual([
       "video-wizard",
       "video-rerender",
+      "video-breakdown",
     ]);
   });
 

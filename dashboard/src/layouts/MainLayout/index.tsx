@@ -37,6 +37,9 @@ import { DesktopVideoJobsProvider } from "../../context/DesktopVideoJobsContext"
 import DesktopVideoGlobalStatus from "../../components/DesktopVideoGlobalStatus";
 import { useRailShortcuts } from "../../hooks/useRailShortcuts";
 import { useDesktopMinimalLanding } from "../../hooks/useDesktopMinimalMode";
+import VideoReRenderModal from "../../components/VideoReRenderModal";
+import VideoBreakdownModal from "../../components/VideoBreakdownModal";
+import ExternalAppsDrawer from "../../components/ExternalAppsDrawer";
 
 const Chat = lazy(() => import("../../pages/Chat"));
 const WorkbenchPage = lazy(() => import("../../pages/Control/Workbench"));
@@ -77,6 +80,9 @@ export default function MainLayout() {
   const [collapsed, setCollapsed] = useState(() => getSavedCollapsed());
   const [chatSidebarOpen, setChatSidebarOpen] = useChatSidebarOpen();
   const [workbenchMounted, setWorkbenchMounted] = useState(() => onWorkbench);
+  const [reRenderOpen, setReRenderOpen] = useState(false);
+  const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [externalAppsOpen, setExternalAppsOpen] = useState(false);
 
   useEffect(() => {
     if (onWorkbench) {
@@ -292,6 +298,37 @@ export default function MainLayout() {
                     {t(label)}
                   </Button>
                 ))}
+                {/* Action row: re-renders through the Capsule Cinema MCP server
+                    instead of opening a route. The full sidebar (sidebarNav.tsx)
+                    carries the same entry, but the customer shell renders this
+                    compact nav, so the entry has to exist here too. */}
+                <Button
+                  type="text"
+                  onClick={() => setReRenderOpen(true)}
+                  style={{ textAlign: "left", justifyContent: "flex-start" }}
+                >
+                  {t("nav.videoReRender")}
+                </Button>
+                {/* Action row: breaks a video down shot by shot through the
+                    rea-video MCP server instead of opening a route. */}
+                <Button
+                  type="text"
+                  onClick={() => setBreakdownOpen(true)}
+                  style={{ textAlign: "left", justifyContent: "flex-start" }}
+                >
+                  {t("nav.videoBreakdown")}
+                </Button>
+                {/* The external-application group (and the drawer that edits
+                    it) lives in Sidebar.tsx, which the customer shell does not
+                    render. Without this entry the user cannot configure the
+                    apps the two rows above depend on. */}
+                <Button
+                  type="text"
+                  onClick={() => setExternalAppsOpen(true)}
+                  style={{ textAlign: "left", justifyContent: "flex-start" }}
+                >
+                  {t("externalApps.groupLabel", "外部应用")}
+                </Button>
               </nav>
             )}
             {!desktopMinimal && (
@@ -404,6 +441,18 @@ export default function MainLayout() {
                   <DesktopVideoGlobalStatus />
                   <PwaUpdatePrompt />
                   <PwaAutoPrompt />
+                  <VideoReRenderModal
+                    open={reRenderOpen}
+                    onClose={() => setReRenderOpen(false)}
+                  />
+                  <VideoBreakdownModal
+                    open={breakdownOpen}
+                    onClose={() => setBreakdownOpen(false)}
+                  />
+                  <ExternalAppsDrawer
+                    open={externalAppsOpen}
+                    onClose={() => setExternalAppsOpen(false)}
+                  />
 
                   {workbenchMounted && (
                     <div
