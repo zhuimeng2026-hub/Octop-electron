@@ -264,6 +264,29 @@ git -C /opt/Octop-electron log --oneline origin/develop..refs/remotes/cnb/develo
 跑 git 前先隔离凭据，理由见 `scripts/sync_github_to_cnb.sh` 第 0 节的说明（不隔离会让
 credential store 把共享的 path 级条目折叠掉）。
 
+### 7.4 推送顺序约定：直推可以，但别只推一边
+
+**直推 CNB 本身没问题**（`git push cnb develop` 照旧可用），也不必所有提交都绕道镜像脚本。
+约定只有一条：**同一批提交，要么两边都推，要么只推 GitHub 让镜像搬——不要只推 CNB。**
+
+| 做法 | 结果 |
+|---|---|
+| 只推 GitHub，交给脚本/工作流搬到 CNB | 单向镜像的本义；脚本每小时补漏 + 校验 |
+| 直推 CNB，**同一批也推 GitHub** | 两端一致；脚本每小时只是确认一致，没有噪音 |
+| 直推 CNB，**没推 GitHub** | CNB 单边前进 → 脚本每小时报一次 `non-fast-forward`（见 §7.3），且在 CNB 的 tip 不在本地时凭据钩子会先 fail-closed 拦掉推送、报成 ENOBUFS，把真正的原因掩盖（见 §7.2） |
+
+推 CNB 那一侧有两种做法，按你顺手来：脚本 `scripts/sync_github_to_cnb.sh`（每小时 cron，
+或手动跑）推的是 **GitHub 上的权威 SHA**，所以必须先有 GitHub 那一侧；GitHub Actions 工作流
+则在每次推送 GitHub 后自动搬。
+
+**什么时候会不一致**：同一批提交里，CNB 侧推成功、GitHub 侧被拒（常见于并发会话各自提交、
+GitHub 那边非快进），就会只留下 CNB 单边前进。2026-12-01 那 3 个提交就是这么来的——
+它们是在**另一台机器**上提交并只推到 CNB 的（作者身份 `zhuimeng2025@gmail.com` /
+`webheat@gmail.com` 在本机 git 配置里根本不存在），不是本机推的。
+
+**已经不一致时的处置**：优先"把 CNB 端 merge 回 GitHub"（保留内容），其次才是
+`--force-with-lease` 覆盖（丢弃内容，先备份到分支）。步骤见 §7.3。
+
 ## 8. 排障速查
 
 ```bash
