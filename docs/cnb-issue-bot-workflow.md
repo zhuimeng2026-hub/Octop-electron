@@ -147,6 +147,35 @@ base 守卫的判据方向被推翻过一次），这些结论直接决定新需
 
 行号会漂，但**给出文件与函数名仍然有效**，行号只是定位加速器。
 
+### ★ 回帖也必须 @ Bot —— 这是最容易踩的坑
+
+**首行 `@npc/CodeBuddy(deepseek-v4.1-flash)` 不只是建 Issue 时要写，**
+**回帖（复核结论、追问、确认）时同样必须写**。
+
+2026-12-02 实测踩中：Issue #21 里每条评论首行都写了 `@npc/CodeBuddy(...)`，
+Bot 每次都回。轮到 Issue #23 的复核帖，我把首行写成了
+`@cnb.dQ1kL4C0gHA(爱美食)`（**@ 人类自己**），结果 **48 分钟 Bot 一动不动**。
+
+排查方法是看活动流：
+
+```bash
+curl -s -H "accept: application/json" -H "Authorization: Bearer $TOK" \
+  "https://api.cnb.cool/{repo}/-/issues/{number}/activities?page=1&page_size=20"
+```
+
+```jsonc
+// 正确 @ 了 Bot —— 有 mentioned 活动，Bot 会被触发
+{"created_at": "...", "type": "mentioned"}
+// 只 @ 了人类 —— 只有 commented，没有 mentioned，Bot 压根没收到
+{"created_at": "...", "type": "commented"}
+```
+
+**判据：发完帖看 activities 里有没有 `mentioned`。没有就是没 @ 对。**
+补发一条正确 @ 的帖子后，Bot 38 秒内就回了。
+
+> Bot 回复时首行写的是 `@cnb.dQ1kL4C0gHA(爱美食)`（@ 回你）—— 那是 Bot 在跟你说话，
+> 不是你在 @ Bot。**两个方向别搞混**：你 → Bot 用 `@npc/CodeBuddy(...)`。
+
 ---
 
 ## 3. 正文生成与提交
@@ -310,6 +339,9 @@ cmd //c mklink /J "D:\Octop-electron\desktop\src\node_modules" "D:\Octop-electro
 9. **Actions 里的 `CNB_TOKEN` 可能过期，镜像会静默落后**：分支在 cnb 上停在旧 SHA，
    而 GitHub 上已推的提交**不会**自动到 cnb.cool。核查方法见
    [cnb-mirror.md](./cnb-mirror.md)。
+10. **回帖忘了 @ Bot → Bot 不响应，且没有任何报错**。首行写 `@npc/CodeBuddy(...)`
+    才会触发；写 `@人类` 只会发一条普通评论。查 activities 有没有 `mentioned` 可自证。
+    详见 §2「回帖也必须 @ Bot」。
 
 ---
 
