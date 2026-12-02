@@ -18,6 +18,12 @@ import { detectSingleRoot, isSafeEntryPath } from "../supervisor/runtime-extract
 export const DASHBOARD_ALLOWED_EXTENSIONS: readonly string[] = [
   ".html", ".htm", ".js", ".mjs", ".css", ".json", ".map", ".svg",
   ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".txt",
+  // `.webm` — the mascot animations under `assets/` are real build output, so a
+  // bundle without them in the allow-list can never be shipped.
+  ".webm",
+  // `.ts` — monaco ships its nls catalogues as `*.d.ts` (empty ES modules). They
+  // are inert static assets; the browser never executes them.
+  ".ts",
 ];
 
 /** Extensions that must reject the whole archive when present (§9). */

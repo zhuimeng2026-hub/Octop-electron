@@ -50,6 +50,11 @@ _JWT_EXEMPT_PREFIXES = (
     "/api/shares/",
     # External IM platform webhooks (verified by channel signature / verify_token).
     "/api/channels/webhook/",
+    # Desktop Dashboard hot-update: the shell checks for a new front-end 30 s
+    # after launch, before the user has signed in, so it carries no token.
+    # The bundle is public build output, not user data.
+    "/api/desktop/dashboard-manifest",
+    "/api/desktop/dashboard-bundle/",
 )
 _JWT_EXEMPT_EXACT = (
     "/api/health",
