@@ -122,6 +122,11 @@ export class ExternalAppManager {
     return this.store.load().find((entry) => entry.id === id) ?? null;
   }
 
+  /** Resolve a user entry first, then a manifest-backed managed component. */
+  private resolveEntry(id: string): ExternalAppConfig | null {
+    return this.find(id) ?? this.managedComponentRegistry?.resolve(id).entry ?? null;
+  }
+
   /**
    * Resolve manifest-backed components without mutating user configuration or
    * reusing legacy filesystem presets.
@@ -167,7 +172,7 @@ export class ExternalAppManager {
       timeoutMs?: number;
     },
   ): Promise<ExternalAppInvokeResult> {
-    const entry = this.find(id);
+    const entry = this.resolveEntry(id);
     if (!entry) {
       return {
         ok: false,
@@ -199,7 +204,7 @@ export class ExternalAppManager {
 
   /** List the tools of an MCP-backed entry. */
   async listTools(id: string): Promise<ExternalAppTool[]> {
-    const entry = this.find(id);
+    const entry = this.resolveEntry(id);
     if (!entry) {
       throw new McpSessionError("UNKNOWN_APP", "找不到该外部应用配置");
     }
