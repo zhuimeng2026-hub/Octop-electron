@@ -22,7 +22,9 @@ import { pathToFileURL } from "node:url";
 
 import {
   IPC_CHANNELS,
+  SHELL_CONTRACT_VERSION,
   type ClientSettings,
+  type DashboardUpdateResult,
   type ExternalAppConfig,
   type ExternalAppEntry,
   type IssuedSession,
@@ -57,6 +59,7 @@ import { RuntimeInstallError, type RuntimeErrorCode } from "./runtime/types";
 import { runtimeReady } from "./runtime/download";
 import { bundledActive, resolveActiveDashboard } from "./dashboard-update/resolver";
 import { DashboardUpdateManager, INITIAL_CHECK_DELAY_MS } from "./dashboard-update/manager";
+import { readState } from "./dashboard-update/state";
 import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager } from "./runtime/manager";
 import { sha256File } from "./supervisor/sha256";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
@@ -174,6 +177,19 @@ let appDataDir = "";
 let deviceSession: DeviceSessionClient | null = null;
 // Resolved after `whenReady` — `app.getVersion()` must not run at module load.
 let appVersion = "";
+// `<OCTOP_HOME>/dashboard`: where hot-updated front-ends live (§4). Set during
+// boot so the settings-page check can answer `current` without re-deriving it.
+let dashboardUpdateRoot = "";
+// Constructed during boot; null when the manager itself could not be created.
+let dashboardUpdater: DashboardUpdateManager | null = null;
+function dashboardActiveVersion(): string | null {
+  if (!dashboardUpdateRoot) return null;
+  try {
+    return readState(dashboardUpdateRoot)?.active?.version ?? null;
+  } catch {
+    return null;
+  }
+}
 // §6.3 step 1: once an install is under way the proxy answers 503 so no new API
 // request is admitted while Python shuts down.
 let apiAdmissionClosed = false;
@@ -954,6 +970,32 @@ function registerIpcHandlers(): void {
   // no relay is listening.
   ipcMain.on(IPC_CHANNELS.wsEndpoint, (event) => {
     event.returnValue = wsRelay?.endpoint ?? null;
+  });
+
+  // Dashboard bundle update (§13 M4). Takes no arguments: `checkNow` re-reads
+  // the manifest itself, so the renderer can never name a URL (§9).
+  ipcMain.handle(IPC_CHANNELS.dashboardUpdateCheck, async (): Promise<DashboardUpdateResult> => {
+    const current = dashboardActiveVersion();
+    if (!dashboardUpdater) {
+      return { status: "failed", version: null, current, detail: "hot update unavailable" };
+    }
+    try {
+      const outcome = await dashboardUpdater.checkNow();
+      // `disabled`/`not-due`/`error` are shell-side states the page does not
+      // need to distinguish; they all read as "nothing to install".
+      const status =
+        outcome.status === "disabled" || outcome.status === "not-due" || outcome.status === "error"
+          ? "up-to-date"
+          : outcome.status;
+      return {
+        status,
+        version: outcome.status === "updated" ? outcome.version : null,
+        current,
+        detail: "detail" in outcome ? outcome.detail : "",
+      };
+    } catch (err) {
+      return { status: "failed", version: null, current, detail: errorMessageOf(err) };
+    }
   });
 
   ipcMain.handle(IPC_CHANNELS.checkForUpdates, async (): Promise<UpdateCheckResult> => {
@@ -1745,7 +1787,7 @@ async function boot(): Promise<void> {
     activeDashboard = resolveActiveDashboard({
       bundled: bundledDashboardDir,
       root: join(octopHome, "dashboard"),
-      contractVersion: 1,
+      contractVersion: SHELL_CONTRACT_VERSION,
     });
   } catch (err) {
     desktopLog().warn(`dashboard resolver failed, using bundled copy: ${String(err)}`);
@@ -1758,12 +1800,12 @@ async function boot(): Promise<void> {
 
   // Hot-update manager (§6.2). Constructing it does no I/O; the check is armed
   // later, after the window is up, so it can never delay the first paint.
-  let dashboardUpdater: DashboardUpdateManager | null = null;
+  dashboardUpdateRoot = join(octopHome, "dashboard");
   try {
     dashboardUpdater = new DashboardUpdateManager({
       root: join(octopHome, "dashboard"),
       backendBase: backendBase ?? "",
-      contractVersion: 1,
+      contractVersion: SHELL_CONTRACT_VERSION,
       fetchImpl: (url, init) =>
         net.fetch(url, {
           cache: init?.cache,
@@ -1771,6 +1813,7 @@ async function boot(): Promise<void> {
           signal: init?.signal,
         }),
       log: (line) => desktopLog().info(line),
+      autoUpdate: settingsStore.load().dashboardAutoUpdate !== false,
     });
   } catch (err) {
     desktopLog().warn(`dashboard update manager unavailable: ${String(err)}`);

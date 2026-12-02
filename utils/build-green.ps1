@@ -59,7 +59,8 @@ param(
     [string]$NodePath,    # 显式指定 node.exe（探测失败时用）
     [switch]$NoKill,      # 跳过构建前的残留 Octop 进程清理（默认强杀）
     [switch]$Check,       # 只做前置检查，不构建
-    [switch]$Verify       # 跳过构建，只对现有产物跑六项验收（只读，不启动）
+    [switch]$Verify,      # 跳过构建，只对现有产物跑六项验收（只读，不启动）
+    [switch]$NoDashboard  # 跳过 dashboard 前端重建，直接用现有 src\octop\dashboard 产物
 )
 
 # 默认开启 Run + Mirror；-NoRun / -NoMirror 用于显式关闭。
@@ -78,6 +79,7 @@ $dirExe    = Join-Path $release "win-unpacked\Octop.exe"
 $mainBundle    = Join-Path $shellDir "out\main\index.js"
 $preloadBundle = Join-Path $shellDir "out\preload\index.js"
 $dashboardEntry = Join-Path $release "win-unpacked\resources\portable\packages\octop\dashboard\index.html"
+$dashboardBuildInfo = Join-Path $release "win-unpacked\resources\portable\packages\octop\dashboard\build-info.json"
 $portableTree   = Join-Path $release "win-unpacked\resources\portable"
 
 function Info([string]$m) { Write-Host "[green] $m" -ForegroundColor Cyan }
@@ -123,6 +125,7 @@ if ($Verify) {
     if ($doMirror)  { $buildArgs += "-Mirror" }
     if ($NoKill)    { $buildArgs += "-NoKill" }    # 透传：跳过构建前强杀
     if ($NodePath)  { $buildArgs += @("-NodePath", $NodePath) }
+    if ($NoDashboard) { $buildArgs += "-NoDashboard" }   # 透传：跳过前端重建，复用现有产物
     Info "调用 build-exe.ps1（这可能几分钟）..."
     & powershell @buildArgs
     if ($LASTEXITCODE -ne 0) { Fail "build-exe.ps1 失败（exit $LASTEXITCODE）" }
@@ -158,6 +161,33 @@ if (-not (Test-Path -LiteralPath $dashboardEntry)) {
     Fail "Dashboard 首屏缺失：$dashboardEntry（运行时会 404）"
 }
 Good "② Dashboard 首屏进包：$dashboardEntry"
+
+# 3.2b 前端与壳同批：build-info.json 的 contractVersion 必须等于壳里的
+# SHELL_CONTRACT_VERSION。不一致说明 dashboard 产物和 main bundle 不是同一批
+# 构建的 —— 热更新会因此拒绝激活，更糟的是前端可能调用壳里没有的 IPC。
+if (-not (Test-Path -LiteralPath $dashboardBuildInfo)) {
+    Fail "Dashboard build-info.json 缺失：$dashboardBuildInfo（前端不是新批次构建产物，先跑 npm run build）"
+}
+$buildInfo = Get-Content -LiteralPath $dashboardBuildInfo -Raw | ConvertFrom-Json
+if (-not ($buildInfo.PSObject.Properties.Name -contains "contractVersion")) {
+    Fail "Dashboard build-info.json 缺 contractVersion：$dashboardBuildInfo"
+}
+if (-not ($buildInfo.PSObject.Properties.Name -contains "version") -or -not $buildInfo.version) {
+    Fail "Dashboard build-info.json 缺 version：$dashboardBuildInfo"
+}
+$contractMarker = [regex]::Match($mainText, 'SHELL_CONTRACT_VERSION\s*=\s*(\d+)')
+if (-not $contractMarker.Success -and $mainText -match 'SHELL_CONTRACT_VERSION') {
+    # 打包后常量名可能被保留但字面量被内联，退一步用 build-info 与主干标记比对。
+    Warn "无法从 main bundle 直接读出 SHELL_CONTRACT_VERSION 字面量，跳过逐值比对"
+} elseif ($contractMarker.Success) {
+    $shellContract = [int]$contractMarker.Groups[1].Value
+    if ([int]$buildInfo.contractVersion -ne $shellContract) {
+        Fail "壳与前端不同批：build-info.contractVersion=$($buildInfo.contractVersion)，壳 SHELL_CONTRACT_VERSION=$shellContract"
+    }
+    Good "②b 壳与前端同批：contractVersion=$shellContract（version=$($buildInfo.version)）"
+} else {
+    Good "②b build-info.json 存在：version=$($buildInfo.version) contractVersion=$($buildInfo.contractVersion)"
+}
 
 # 3.3~3.5 能力字符串进包（bundle 是构建产物，直接读文本判定）
 if (-not (Test-Path -LiteralPath $mainBundle))    { Fail "main bundle 缺失：$mainBundle" }
