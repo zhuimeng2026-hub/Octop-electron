@@ -302,6 +302,18 @@ export const IPC_CHANNELS = {
   checkForUpdates: "octop:check-for-updates",
   /** Dashboard bundle (front-end only) update check; no arguments. */
   dashboardUpdateCheck: "octop:dashboard-update:check",
+  /**
+   * Renderer → shell log line.
+   *
+   * The renderer cannot write to the shell's log file itself, and its own
+   * console output dies with the window. This channel lets the login chain
+   * report its steps into the same `desktop.log` the shell writes, so one
+   * file tells the whole story of a sign-in.
+   *
+   * The shell sanitises the message: it is a log line, not a command, and a
+   * compromised page must not be able to forge log levels or smuggle newlines.
+   */
+  logWrite: "octop:log:write",
   /** Page already confirmed. No arguments: the shell re-selects the release. */
   installUpdate: "octop:install-update",
   windowsMenuModel: "octop:windows-menu:model",

@@ -298,6 +298,13 @@ export interface OctopDesktopBridge {
     get(): Promise<DesktopClientSettings>;
     set(patch: Partial<DesktopClientSettings>): Promise<DesktopClientSettings>;
   };
+  /**
+   * Write a line into the shell's `desktop.log`.
+   *
+   * Absent on a shell from before this channel existed. Fire-and-forget: the
+   * page must not wait on the write, and a failure must not disturb it.
+   */
+  log?(level: "info" | "error", message: string): void;
   checkForUpdates(): Promise<DesktopUpdateCheckResult>;
   /**
    * Check for a new Dashboard bundle. Takes no arguments — the shell re-reads

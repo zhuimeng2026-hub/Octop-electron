@@ -998,6 +998,25 @@ function registerIpcHandlers(): void {
     }
   });
 
+  // Renderer log lines (the login chain mostly). The renderer cannot write to
+  // the shell's log file, and its console output dies with the window, so the
+  // chain reports here and lands in the same `desktop.log`.
+  //
+  // The message is sanitised: it is a log line, not a command. A page that
+  // manages to call this must not be able to forge the level, smuggle newlines
+  // that split one entry into several, or grow the file without bound.
+  ipcMain.handle(
+    IPC_CHANNELS.logWrite,
+    (_event, level: unknown, message: unknown): void => {
+      const safeLevel = typeof level === "string" && level === "error" ? "error" : "info";
+      const text = typeof message === "string" ? message : String(message ?? "");
+      if (!text) return;
+      const collapsed = text.replace(/[\r\n]+/g, " ").trim().slice(0, 2000);
+      if (!collapsed) return;
+      desktopLog()[safeLevel](`[renderer] ${collapsed}`);
+    },
+  );
+
   ipcMain.handle(IPC_CHANNELS.checkForUpdates, async (): Promise<UpdateCheckResult> => {
     try {
       const { manifest, stableOnly } = await fetchUpdateManifest();
