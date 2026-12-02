@@ -27,12 +27,6 @@ export interface PresetApp {
 }
 
 /**
- * The applications this build knows how to configure.
- *
- * The interpreter is relative to the application directory, so the entry works
- * wherever the project was cloned to.
- */
-/**
  * Only rea-video has a legacy manual-install MCP preset.
  *
  * Capsule Cinema has no `scripts/mcp_server.py` MCP server. Add a Capsule
@@ -46,14 +40,14 @@ export const PRESET_APPS: readonly PresetApp[] = [
     id: "preset-rea-video",
     name: "rea-video（legacy 手工安装）",
     candidates: [
-      "D:\\\\rea-video",
-      "C:\\\\rea-video",
+      "D:\\rea-video",
+      "C:\\rea-video",
     ],
     script: "scripts/rea_video_mcp.py",
-    interpreters: [".venv\\\\Scripts\\\\python.exe"],
+    interpreters: [".venv\\Scripts\\python.exe"],
     description: "逐镜头视频拆解（legacy 手工安装回退；非绿色版受管组件）",
   },
-];;
+];
 
 /** The resolved location of a preset on this machine. */
 export interface ResolvedPreset {
