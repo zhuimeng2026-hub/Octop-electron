@@ -43,6 +43,7 @@ import {
   windowsGreenPaths,
 } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
+import { ReaVideoClient } from "./external-apps/rea-video-client";
 import { ManagedComponentRegistry, REA_VIDEO_COMPONENT_MANIFEST } from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
@@ -164,6 +165,7 @@ let settingsStore: ClientSettingsStore;
 // Configured external applications (CLI / MCP). Built during boot, once the
 // user-data directory is known.
 let externalApps: ExternalAppManager;
+let reaVideoClient: ReaVideoClient;
 // The directory the shell writes its own data to. Resolved during boot: it is
 // next to the executable, so a green copy of the application keeps its
 // configuration when it is moved to another machine.
@@ -793,6 +795,20 @@ function registerExternalAppsIpc(): void {
     return { path: reportPath, filename: reportPath.slice(reportPath.lastIndexOf(sep) + 1) };
   });
   ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
+  ipcMain.handle(IPC_CHANNELS.externalAppsManaged, () => externalApps.listManagedComponents());
+
+  ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
+    if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");
+    return reaVideoClient.start(input as Parameters<ReaVideoClient["start"]>[0]);
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoStatus, async (_event, taskId: unknown) => {
+    if (typeof taskId !== "string" || !taskId) throw new Error("INVALID_CONFIG");
+    return reaVideoClient.status(taskId);
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoCancel, async (_event, taskId: unknown) => {
+    if (typeof taskId !== "string" || !taskId) throw new Error("INVALID_CONFIG");
+    return reaVideoClient.cancel(taskId);
+  });
 
 }
 
@@ -1553,6 +1569,7 @@ async function boot(): Promise<void> {
       REA_VIDEO_COMPONENT_MANIFEST,
     ]),
   });
+  reaVideoClient = new ReaVideoClient(externalApps);
 
   // Restore the video-environment bridge. The old Go shell injected it into
   // the page; the Electron shell must expose the same contract through IPC.
