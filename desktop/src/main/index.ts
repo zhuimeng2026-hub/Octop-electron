@@ -795,7 +795,7 @@ function registerExternalAppsIpc(): void {
     return { path: reportPath, filename: reportPath.slice(reportPath.lastIndexOf(sep) + 1) };
   });
   ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
-  ipcMain.handle(IPC_CHANNELS.externalAppsManaged, () => externalApps.listManagedComponents());
+  ipcMain.handle(IPC_CHANNELS.externalAppsManaged, () => externalApps.listManagedComponentInfo());
 
   ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
     if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");
