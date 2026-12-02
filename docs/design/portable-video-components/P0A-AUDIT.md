@@ -40,6 +40,13 @@ Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 - 适配层必须明确工具名、参数、工作区、产物清单、进度、取消和错误映射。
 - 在确认入口前，不应把 Capsule 配置成 `python scripts/mcp_server.py`，也不应把它包装成 DLL。
 
+### 内置 external-apps 预设边界
+
+- 内置预设仅保留 rea-video 的旧版手工安装回退：探测历史上的 `D:\\rea-video`、`C:\\rea-video` 克隆目录。它不是绿色版受管组件路径，也不代表首次安装或便携部署方案。
+- 受管组件路径只从注入的版本清单经 `managed-components.ts` 解析，统一以 Octop 应用数据目录为根；不得把受管路径追加到旧盘符候选列表。
+- Capsule Cinema 暂不注册为内置 MCP 预设。当前仓库没有 `scripts/mcp_server.py`；Octop 侧适配层及真实调用契约确认后，才可新增对应预设。
+- 已保存的用户手工 external-apps 配置仍由现有配置存储、验证和调用流程处理；本次只收紧内置预设，不迁移或删除用户配置。
+
 ## 3. Octop 可复用基础设施
 
 当前 develop 已有：
