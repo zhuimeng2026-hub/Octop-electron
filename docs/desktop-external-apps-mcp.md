@@ -122,6 +122,11 @@ export const TEMP_HIDDEN_NAV_KEYS: readonly string[] = [
 
 ## 3. 外部应用配置（最常见的「入口在但用不了」）
 
+> **口径说明（feat/portable-video-components）**：本节的 JSON 示例和 `external-apps.json`
+> 是旧的手工外部应用配置路径。当前绿色版受管组件另有开发期源码覆盖入口，配置变量、
+> 解析顺序和验证方式见[视频组件本地源码调试](./design/portable-video-components/PRD.md#11-开发期本地源码调试)。
+> 该覆盖只影响受管 `managed-rea-video` MCP 与 `managed-capsule-cinema` CLI，不会改写本节的手工条目。
+
 ### 3.1 配置文件在哪
 
 **不在仓库里，不在 `~/.octop/`**。位置是 Electron 的 userData 目录：

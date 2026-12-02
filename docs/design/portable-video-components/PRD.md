@@ -144,3 +144,69 @@ Octop/
 - P2：完成四类测试和 Windows 真机验收。
 
 每阶段单独提交，文档记录代码版本、测试结果、遗留问题、下一步和回滚方法。未经 P2 验收不得合并正式发布分支。
+
+## 11. 开发期本地源码调试
+
+本节是本次 managed component 功能的开发者排障说明；它不增加 Capsule Cinema 的 renderer 工作流或 IPC。
+
+### 11.1 配置与解析
+
+开发版可为两个受管组件分别指定本机源码目录和 Python：
+
+| 组件 | 源码目录 | 可选 Python 解释器 | 固定入口 |
+|---|---|---|---|
+| rea-video | `OCTOP_DEV_REA_VIDEO_DIR` | `OCTOP_DEV_REA_VIDEO_PYTHON` | `scripts/rea_video_mcp.py`（MCP stdio） |
+| Capsule Cinema | `OCTOP_DEV_CAPSULE_CINEMA_DIR` | `OCTOP_DEV_CAPSULE_CINEMA_PYTHON` | `scripts/run_concat.py`（CLI） |
+
+- Without a source directory, Octop MUST resolve `<app data>/components/<id>/<manifest version>`, use the portable Python runtime, and preserve existing data/cache paths.
+- With a source directory, Octop MUST use that checkout's `.venv` interpreter by default: `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on macOS/Linux. The matching `_PYTHON` variable MAY select another interpreter.
+- Setting `_PYTHON` without `_DIR` MUST be a configuration error. Directories and interpreters MUST be fully qualified absolute paths; on Windows, a drive root or UNC share is required, so drive-less `\foo` and `/foo` paths MUST be rejected. Missing roots, fixed entries, or interpreters MUST produce component-specific status and call diagnostics, with no fallback to the manifest installation or PATH Python.
+- The main process MUST derive each fixed script, working directory, and command from the component ID. The renderer MUST NOT supply a developer path or arbitrary command. The installer MUST NOT write into an override checkout. Component jobs MAY keep their existing writes to Octop data/output directories.
+- Packaged applications MUST ignore the developer variables. Status MUST label an override `local checkout`, not with the manifest's pinned SHA.
+- Manual `external-apps.json` settings MUST keep their existing behavior; a saved manual entry with the same ID MUST take precedence over the managed fallback.
+
+### 11.2 Windows PowerShell 调试
+
+在启动开发版 Octop 的同一个 PowerShell 会话中设置路径，然后完整退出并重启桌面应用，让主进程重新读取变量：
+
+```powershell
+$env:OCTOP_DEV_REA_VIDEO_DIR = 'D:\work\rea-video 源码'
+$env:OCTOP_DEV_CAPSULE_CINEMA_DIR = 'D:\work\capsule-cinema 源码'
+# 可选：若项目默认 .venv 不存在或要使用其它解释器，填写绝对路径
+$env:OCTOP_DEV_REA_VIDEO_PYTHON = 'D:\work\rea-video 源码\.venv\Scripts\python.exe'
+$env:OCTOP_DEV_CAPSULE_CINEMA_PYTHON = 'D:\work\capsule-cinema 源码\.venv\Scripts\python.exe'
+
+# 在同一会话启动源码版桌面端；此 pnpm script 调用 scripts/run-dev.sh
+Set-Location 'D:\work\Octop-electron\desktop\src'
+pnpm run dev
+```
+
+`pnpm run dev` 是当前桌面开发启动命令；Windows 需安装 pnpm 12、桌面依赖，并确保 Git Bash 提供的 `bash` 在 `PATH` 中，因为 package script 会调用 `bash scripts/run-dev.sh`。
+
+关闭覆盖并恢复 manifest 解析：
+
+```powershell
+Remove-Item Env:OCTOP_DEV_REA_VIDEO_DIR, Env:OCTOP_DEV_REA_VIDEO_PYTHON -ErrorAction SilentlyContinue
+Remove-Item Env:OCTOP_DEV_CAPSULE_CINEMA_DIR, Env:OCTOP_DEV_CAPSULE_CINEMA_PYTHON -ErrorAction SilentlyContinue
+```
+
+确认开发版主进程收到变量后，可在 renderer DevTools 检查 preload 实际暴露的 `window.octopDesktop.externalApps.managed()`：目标组件应为 `ready`，版本字段为 `local checkout`，消息标明本地版本不报告。rea-video 可再调用 `window.octopDesktop.externalApps.tools("managed-rea-video")` 检查 MCP 握手与工具列表。Capsule Cinema 通过现有 `runCapsuleCinema` 适配器调用 manager 的 `managed-capsule-cinema` CLI；本次没有增加面向 renderer 的 Capsule 操作入口。
+
+### 11.3 按入口定位故障
+
+1. `missing`/`invalid` 状态首先检查源码根目录是否绝对且存在、固定入口是否存在、解释器是否存在并可执行。变量改动后必须重启应用。不要把 `_PYTHON` 写成 `python`、相对路径或仅配置解释器而漏掉源码目录。
+2. rea-video 是 MCP stdio：检查 Python 环境依赖、MCP 启动/握手错误和标准输出是否被普通日志污染（协议只走 stdout，日志应走 stderr）。可在独立终端从项目根目录用同一解释器运行 `scripts/rea_video_mcp.py` 观察 stderr；MCP 客户端协议交互仍应通过 Octop 的 `tools()`/`invoke()` 验证。
+3. Capsule Cinema 是 CLI：检查 `scripts/run_concat.py` 参数错误、stdout/stderr 与退出码。Octop 适配器传入 `--workspace_dir <taskDirectory>` 和 `--video_files <JSON array>`；它和 rea-video 的 MCP 握手排障不是同一路径。
+4. 入口已启动但合成失败时，分别检查源码项目依赖、所需 FFmpeg 可执行文件/版本和任务素材路径。Python 源码覆盖不会自动配置 FFmpeg，也不会改变组件的正常输出目录。
+5. 如状态为 ready 但调用异常，保留受管状态、错误消息及 stderr；用当前固定入口和同一绝对解释器复现。不要用 manifest pinned SHA 描述本地 checkout 的版本。
+
+### 11.4 实现状态与可判定检查
+
+| 要求 | 实现状态 | 可判定检查 |
+|---|---|---|
+| 两个组件独立选择本地源码、固定入口和对应 Python；打包版忽略开发变量 | 已实现·已验证 | 注册器单测分别断言路径、入口、解释器、Win32 drive/UNC 校验及 packaged guard：通过 |
+| 默认 manifest/便携 Python、data/cache、手工配置语义保持原样 | 已实现·已验证 | 原 manifest 路径测试通过；手工配置实现未改动 |
+| 错误路径可诊断且 manager 不启动无效覆盖；本地版本不伪报 pinned SHA | 已实现·已验证 | manager invoke/tools 单测断言错误与不启动；managed 状态版本值为 `local checkout`：通过 |
+| 文档说明入口差异、Windows 设置/清除、重启及定位步骤 | 已实现·已验证 | PowerShell 操作步骤、preload bridge 名称和固定入口已与实现核对 |
+
+本地验证记录：`node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/managed-registry.test.ts` — 10/10 通过；`./node_modules/.bin/tsc --noEmit`（TypeScript 5.8.3）— 通过；`git diff --check` — 通过。`pnpm run typecheck` 包装命令因环境 pnpm 11.25.0 与项目要求 pnpm 12.x 不匹配而未启动；等效 TypeScript 编译器命令已直接通过。本地结果不代表 Windows 真机、真实 MCP/FFmpeg 或完整视频链路验收。
