@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
   type ClientSettings,
+  type DashboardUpdateResult,
   type ExternalAppConfig,
   type ExternalAppEntry,
   type ExternalAppInvokeOptions,
@@ -133,6 +134,15 @@ const bridge = {
   },
   checkForUpdates(): Promise<UpdateCheckResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates);
+  },
+  /**
+   * Check for a new Dashboard bundle (front-end only, §13 M4).
+   *
+   * Takes no arguments on purpose: the shell re-reads the manifest itself, so
+   * the page cannot point the download at another host.
+   */
+  checkDashboardUpdate(): Promise<DashboardUpdateResult> {
+    return ipcRenderer.invoke(IPC_CHANNELS.dashboardUpdateCheck);
   },
   installUpdate(): Promise<void> {
     return ipcRenderer.invoke(IPC_CHANNELS.installUpdate);

@@ -19,6 +19,7 @@ beforeEach(() => {
         closeBehavior: "quit",
         themeBackground: "system",
         stableOnly: true,
+        dashboardAutoUpdate: true,
       }),
       set: vi.fn(),
     },
@@ -32,6 +33,12 @@ beforeEach(() => {
       currentVersion: "1.0.3b1",
       latestVersion: "v1.0.4",
       error: null,
+    }),
+    checkDashboardUpdate: vi.fn().mockResolvedValue({
+      status: "up-to-date",
+      version: null,
+      current: null,
+      detail: "",
     }),
     installUpdate,
   };
@@ -89,5 +96,48 @@ describe("<DesktopUpdatePanel />", () => {
     );
     expect(installUpdate).toHaveBeenCalledOnce();
     expect(installUpdate).toHaveBeenCalledWith();
+  });
+
+  it("checks for a front-end-only update without touching the shell install", async () => {
+    const user = userEvent.setup();
+    window.octopDesktop!.checkDashboardUpdate = vi.fn().mockResolvedValue({
+      status: "updated",
+      version: "0.4.3",
+      current: "0.4.2",
+      detail: "",
+    });
+    render(<DesktopUpdatePanel />);
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "advancedSettings.update.dashboardCheckButton",
+      }),
+    );
+
+    expect(await screen.findByText("0.4.3")).toBeInTheDocument();
+    expect(installUpdate).not.toHaveBeenCalled();
+  });
+
+  it("tells the user to upgrade the client when the bundle needs a newer shell", async () => {
+    const user = userEvent.setup();
+    window.octopDesktop!.checkDashboardUpdate = vi.fn().mockResolvedValue({
+      status: "contract-mismatch",
+      version: null,
+      current: null,
+      detail: "contract mismatch: need 4..4, shell 3",
+    });
+    render(<DesktopUpdatePanel />);
+
+    await user.click(
+      screen.getByRole("button", {
+        name: "advancedSettings.update.dashboardCheckButton",
+      }),
+    );
+
+    expect(
+      await screen.findByText(
+        "advancedSettings.update.dashboardContractMismatch",
+      ),
+    ).toBeInTheDocument();
   });
 });

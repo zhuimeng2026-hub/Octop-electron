@@ -85,6 +85,63 @@ function rewriteManifestForBase(outDir: string, basePath: string): Plugin {
   };
 }
 
+/**
+ * Write `build-info.json` next to `index.html` (§11 of
+ * `docs/desktop-dashboard-hot-update.md`).
+ *
+ * The desktop shell refuses to serve a downloaded bundle whose
+ * `contractVersion` does not match its own `SHELL_CONTRACT_VERSION`, and uses
+ * `version` to confirm the directory matches `state.json`. There is no
+ * versioning plugin in this repo (the Python package is authoritative), so the
+ * version is taken from, in order: `OCTOP_BUILD_VERSION`, the desktop package,
+ * this package. The contract is read from the shell's TypeScript constant so
+ * the two can never drift — a build that cannot read it fails loudly instead of
+ * shipping a bundle the shell will reject at runtime.
+ *
+ * Named `build-info.json`, not `manifest.json`: the latter belongs to the PWA
+ * plugin (`public/manifest.json`).
+ */
+function writeDashboardBuildInfo(outDir: string): Plugin {
+  return {
+    name: "octop-dashboard-build-info",
+    apply: "build",
+    closeBundle() {
+      const contractPath = path.resolve(
+        __dirname,
+        "../desktop/src/shared/ipc-contract.ts",
+      );
+      const contractSource = fs.readFileSync(contractPath, "utf8");
+      const match = /SHELL_CONTRACT_VERSION\s*=\s*(\d+)/.exec(contractSource);
+      if (!match) {
+        throw new Error(
+          `cannot read SHELL_CONTRACT_VERSION from ${contractPath}; the hot-update contract marker moved`,
+        );
+      }
+      let version = (process.env.OCTOP_BUILD_VERSION ?? "").trim();
+      if (!version) {
+        for (const candidate of ["../desktop/src/package.json", "./package.json"]) {
+          const file = path.resolve(__dirname, candidate);
+          if (!fs.existsSync(file)) continue;
+          version = String(JSON.parse(fs.readFileSync(file, "utf8")).version ?? "").trim();
+          if (version) break;
+        }
+      }
+      if (!version) throw new Error("cannot resolve a dashboard build version");
+      const info = {
+        version,
+        contractVersion: Number(match[1]),
+        builtAt: new Date().toISOString(),
+      };
+      // Absolute on purpose: `closeBundle` runs with the process cwd, which is
+      // not `dashboard/` when the build is driven from a script.
+      fs.writeFileSync(
+        path.join(outDir, "build-info.json"),
+        `${JSON.stringify(info, null, 2)}\n`,
+      );
+    },
+  };
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 }
@@ -378,6 +435,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
       suppressViteDisconnectReload(),
       react(),
       rewriteManifestForBase(outDir, normalizedBasePath),
+      writeDashboardBuildInfo(outDir),
       ...(debugLogin
         ? [
             octopDevLogin(

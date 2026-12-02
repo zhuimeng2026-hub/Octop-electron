@@ -22,7 +22,9 @@ import { pathToFileURL } from "node:url";
 
 import {
   IPC_CHANNELS,
+  SHELL_CONTRACT_VERSION,
   type ClientSettings,
+  type DashboardUpdateResult,
   type ExternalAppConfig,
   type ExternalAppEntry,
   type IssuedSession,
@@ -55,6 +57,9 @@ import {
 } from "./supervisor/runtime-extractor";
 import { RuntimeInstallError, type RuntimeErrorCode } from "./runtime/types";
 import { runtimeReady } from "./runtime/download";
+import { bundledActive, resolveActiveDashboard } from "./dashboard-update/resolver";
+import { DashboardUpdateManager, INITIAL_CHECK_DELAY_MS } from "./dashboard-update/manager";
+import { readState } from "./dashboard-update/state";
 import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager } from "./runtime/manager";
 import { sha256File } from "./supervisor/sha256";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
@@ -172,6 +177,19 @@ let appDataDir = "";
 let deviceSession: DeviceSessionClient | null = null;
 // Resolved after `whenReady` — `app.getVersion()` must not run at module load.
 let appVersion = "";
+// `<OCTOP_HOME>/dashboard`: where hot-updated front-ends live (§4). Set during
+// boot so the settings-page check can answer `current` without re-deriving it.
+let dashboardUpdateRoot = "";
+// Constructed during boot; null when the manager itself could not be created.
+let dashboardUpdater: DashboardUpdateManager | null = null;
+function dashboardActiveVersion(): string | null {
+  if (!dashboardUpdateRoot) return null;
+  try {
+    return readState(dashboardUpdateRoot)?.active?.version ?? null;
+  } catch {
+    return null;
+  }
+}
 // §6.3 step 1: once an install is under way the proxy answers 503 so no new API
 // request is admitted while Python shuts down.
 let apiAdmissionClosed = false;
@@ -954,6 +972,32 @@ function registerIpcHandlers(): void {
     event.returnValue = wsRelay?.endpoint ?? null;
   });
 
+  // Dashboard bundle update (§13 M4). Takes no arguments: `checkNow` re-reads
+  // the manifest itself, so the renderer can never name a URL (§9).
+  ipcMain.handle(IPC_CHANNELS.dashboardUpdateCheck, async (): Promise<DashboardUpdateResult> => {
+    const current = dashboardActiveVersion();
+    if (!dashboardUpdater) {
+      return { status: "failed", version: null, current, detail: "hot update unavailable" };
+    }
+    try {
+      const outcome = await dashboardUpdater.checkNow();
+      // `disabled`/`not-due`/`error` are shell-side states the page does not
+      // need to distinguish; they all read as "nothing to install".
+      const status =
+        outcome.status === "disabled" || outcome.status === "not-due" || outcome.status === "error"
+          ? "up-to-date"
+          : outcome.status;
+      return {
+        status,
+        version: outcome.status === "updated" ? outcome.version : null,
+        current,
+        detail: "detail" in outcome ? outcome.detail : "",
+      };
+    } catch (err) {
+      return { status: "failed", version: null, current, detail: errorMessageOf(err) };
+    }
+  });
+
   ipcMain.handle(IPC_CHANNELS.checkForUpdates, async (): Promise<UpdateCheckResult> => {
     try {
       const { manifest, stableOnly } = await fetchUpdateManifest();
@@ -1731,10 +1775,49 @@ async function boot(): Promise<void> {
   // (<resources>/portable/packages/octop/dashboard). The helper adds that
   // level from the resources root; passing resourcesRoot() to
   // bundledDashboardDir directly would look one level too high and 404.
-  const dashboardDir = resolveBundledDashboardDir(
+  const bundledDashboardDir = resolveBundledDashboardDir(
     resourcesRoot(),
     strictWindowsGreen ? undefined : process.env.OCTOP_DASHBOARD_DIR,
   );
+  // Hot-updated front-ends live under <OCTOP_HOME>/dashboard; the resolver
+  // picks the activated one and silently falls back to the bundled copy.
+  // It is deliberately synchronous and network-free: it gates the first paint.
+  let activeDashboard = bundledActive(bundledDashboardDir);
+  try {
+    activeDashboard = resolveActiveDashboard({
+      bundled: bundledDashboardDir,
+      root: join(octopHome, "dashboard"),
+      contractVersion: SHELL_CONTRACT_VERSION,
+    });
+  } catch (err) {
+    desktopLog().warn(`dashboard resolver failed, using bundled copy: ${String(err)}`);
+  }
+  const dashboardDir = activeDashboard.dir;
+  desktopLog().info(
+    `dashboard: ${activeDashboard.source}${activeDashboard.version ? ` ${activeDashboard.version}` : ""} ` +
+      `dir=${dashboardDir}${activeDashboard.reason ? ` (fallback: ${activeDashboard.reason})` : ""}`,
+  );
+
+  // Hot-update manager (§6.2). Constructing it does no I/O; the check is armed
+  // later, after the window is up, so it can never delay the first paint.
+  dashboardUpdateRoot = join(octopHome, "dashboard");
+  try {
+    dashboardUpdater = new DashboardUpdateManager({
+      root: join(octopHome, "dashboard"),
+      backendBase: backendBase ?? "",
+      contractVersion: SHELL_CONTRACT_VERSION,
+      fetchImpl: (url, init) =>
+        net.fetch(url, {
+          cache: init?.cache,
+          headers: init?.headers,
+          signal: init?.signal,
+        }),
+      log: (line) => desktopLog().info(line),
+      autoUpdate: settingsStore.load().dashboardAutoUpdate !== false,
+    });
+  } catch (err) {
+    desktopLog().warn(`dashboard update manager unavailable: ${String(err)}`);
+  }
 
   // §7 accounts: the device credential lives in the data root, next to the
   // database it unlocks, and only the main process ever sees it.
@@ -1803,6 +1886,38 @@ async function boot(): Promise<void> {
   // flash the user sees when "正在准备本地服务" finishes.
   const appOrigin = dashboardDev ? windowOrigin : PACKAGED_APP_ORIGIN;
   continueInEarlyWindow(early, appOrigin);
+
+  // Dashboard hot update (§10): 30 s after boot, fully async, never awaited.
+  // Nothing above can abort a launch — the manager swallows its own errors and
+  // the timer is unref'd so a quit is not delayed by a pending check.
+  scheduleDashboardUpdate(dashboardUpdater, dashboardDev !== null);
+}
+
+/**
+ * Arm the automatic Dashboard update check (§10).
+ *
+ * `OCTOP_DASHBOARD_UPDATE=0` turns the whole thing off, including the timer —
+ * an offline or diagnostic run must not send a single request (A12). A dev
+ * server already serves the front-end, so the check is pointless there.
+ */
+function scheduleDashboardUpdate(updater: DashboardUpdateManager | null, devServer: boolean): void {
+  if (!updater) return;
+  const flag = (process.env.OCTOP_DASHBOARD_UPDATE ?? "").trim();
+  if (flag === "0" || flag === "false") {
+    desktopLog().info("dashboard update: disabled by OCTOP_DASHBOARD_UPDATE");
+    return;
+  }
+  if (devServer) return;
+  try {
+    const timer = setTimeout(() => {
+      void updater.autoCheck().then((outcome) => {
+        desktopLog().info(`dashboard update: ${outcome.status}`);
+      });
+    }, INITIAL_CHECK_DELAY_MS);
+    timer.unref?.();
+  } catch (err) {
+    desktopLog().warn(`dashboard update: could not arm the check: ${String(err)}`);
+  }
 }
 
 app.whenReady().then(boot).catch((err) => {
