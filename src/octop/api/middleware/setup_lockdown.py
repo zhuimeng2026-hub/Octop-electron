@@ -18,6 +18,11 @@ from octop.infra.extensions import extension_public_paths
 _OPEN_PREFIXES = (
     "/api/setup/",
     "/api/health/",
+    # The desktop shell checks for a Dashboard bundle before sign-in, including
+    # on a brand-new install. Answering 503 there counts as a failed check and
+    # two of those suspend the automatic check for good.
+    "/api/desktop/dashboard-manifest",
+    "/api/desktop/dashboard-bundle/",
 )
 
 

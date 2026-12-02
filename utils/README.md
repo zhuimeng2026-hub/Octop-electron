@@ -35,6 +35,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 
 ④ 复用根目录 `setup-local-deps.ps1` 完成安装，最后用 `build-green.ps1 -Check` 验证。
 只准备依赖，不打包不启动。
 
+## dev-hot.ps1 / dev-hot.cmd —— 热加载调试启动器
+
+启动**未打包**的 Electron 直跑 `desktop/src` 源码，Dashboard 走本地 Vite HMR：
+改 dashboard 源码浏览器即时更新，无需 build / 重新打包。日志落在 `<repo>\logs\desktop.log`。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -Check  # 只查前置，不启动
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1         # 启动
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -SyncBackend -RebuildShell
+# 或直接双击 utils\dev-hot.cmd
+```
+
+可选参数：`-SyncBackend`（改了 `src/octop` 后同步到绿色 runtime）、`-RebuildShell`
+（改了 `desktop/src/main` 后先 `electron-vite build`）、`-Port 5174`（换 Vite 端口，默认 5173）。
+
+> **必须是未打包模式**：壳里写死了 `app.isPackaged ? null : readDashboardDev(...)`，
+> Vite HMR 只在未打包的 Electron 里生效。
+> **后台仍是远程**：壳不自托 Python 后台，`https://ocbot.aixifs.com/videogen` 在构建时
+> 烘焙进 `BACKEND_URL`，Vite dev server 的 `VITE_API_TARGET` 也指向同一地址。
+> 脚本路径按自身位置推导（`$repo` = 脚本目录的上一级），不依赖当前工作目录。
+> 日志说明见 [docs/desktop-login-logging.md](../docs/desktop-login-logging.md) §7。
+
 ## build-green.ps1 —— 打绿色版的唯一入口
 
 S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；本仓库所有

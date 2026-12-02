@@ -24,6 +24,7 @@ import {
 } from "../../api/modules/auth";
 import { apiErrorMessage } from "../../utils/apiError";
 import { applyGuestLocale } from "../../utils/locale";
+import { logLoginError, logLoginEvent } from "../../utils/loginLog";
 import { useTheme } from "../../context/ThemeContext";
 import {
   isSsoPopup,
@@ -191,15 +192,19 @@ export default function LoginPage() {
     setSsoLoadingKind(kind);
     setRememberLoginPreference(remember);
     const desktop = desktopSsoBridge();
+    logLoginEvent({ step: "sso.start", data: { kind, desktop: Boolean(desktop) } });
     if (desktop) {
       try {
         const code = await desktop.request(kind);
+        logLoginEvent({ step: "sso.desktop.code" });
         const exchanged = await authApi.exchangeOidcCode(code);
         setAuthToken(exchanged.access_token, remember);
+        logLoginEvent({ step: "sso.token.set", data: { kind, remember } });
         window.location.replace(withBase("/chat"));
         return;
       } catch (err) {
         const raw = err instanceof Error ? err.message : String(err ?? "");
+        logLoginError("sso.desktop.failed", err, { kind, raw });
         // Electron wraps IPC rejections as
         // "Error invoking remote method 'octop:sso:request': SsoError: cancelled".
         // Match the wrapped code too, otherwise a normal window close is shown
@@ -228,6 +233,7 @@ export default function LoginPage() {
     }
     try {
       const { authorization_url } = await authApi.startOauth(kind, "/chat");
+      logLoginEvent({ step: "sso.authorization_url" });
       if (kind === "oidc") {
         window.location.href = authorization_url;
         return;
@@ -242,11 +248,13 @@ export default function LoginPage() {
         }, 400);
       } else {
         popup?.close();
+        logLoginError("sso.popup.blocked", new Error("popup blocked or closed"), { kind });
         message.error(t("account.ssoPopupBlocked"));
         setSsoLoadingKind(null);
       }
     } catch (err) {
       popup?.close();
+      logLoginError("sso.start.failed", err, { kind });
       message.error(apiErrorMessage(err, t("login.oidcStartFailed"), t));
       setSsoLoadingKind(null);
     }

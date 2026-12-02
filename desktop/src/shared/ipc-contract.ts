@@ -15,7 +15,25 @@ export interface ClientSettings {
   themeBackground: "system" | "light" | "dark";
   /** Whether the shell update check should follow the stable channel only. */
   stableOnly: boolean;
+  /**
+   * Check for a new Dashboard bundle in the background (§10 of the hot-update
+   * doc). Off means the shell never asks the backend, not "ask and ignore".
+   */
+  dashboardAutoUpdate: boolean;
 }
+
+/**
+ * IPC contract version the Dashboard bundle may rely on (§7 of
+ * `docs/desktop-dashboard-hot-update.md`).
+ *
+ * A hot-updated front-end can call a channel this shell does not have yet; the
+ * call then never resolves and nothing is logged anywhere. Every bundle carries
+ * `build-info.json` with the contract it was built against, the update manifest
+ * declares the `minContract`/`maxContract` it accepts, and both sides refuse to
+ * meet in the middle. Bump this only when an IPC channel is added or its
+ * semantics change — a pure internal refactor must not move it.
+ */
+export const SHELL_CONTRACT_VERSION = 3;
 
 export interface PlatformInfo {
   platform: "darwin" | "win32" | "linux";
@@ -28,6 +46,23 @@ export interface UpdateCheckResult {
   currentVersion: string;
   latestVersion: string | null;
   error: string | null;
+}
+
+/** Outcome of one Dashboard bundle check (§8). */
+export interface DashboardUpdateResult {
+  /**
+   * `updated` — a new bundle was verified and activated (takes effect on the
+   * next start); `up-to-date` — nothing newer; `contract-mismatch` — the
+   * published bundle needs a newer client; `suspended` — too many failures in a
+   * row, the user has to ask again; `failed` — this attempt did not land.
+   */
+  status: "updated" | "up-to-date" | "contract-mismatch" | "suspended" | "failed";
+  /** Version that is now activated, when `status` is `updated`. */
+  version: string | null;
+  /** Version the previous start used. */
+  current: string | null;
+  /** Detail line for the settings page; empty when there is nothing to say. */
+  detail: string;
 }
 
 /** A JWT minted by the shell from the stored device credential. */
@@ -313,6 +348,20 @@ export const IPC_CHANNELS = {
   clientSettingsSet: "octop:client-settings:set",
   wsEndpoint: "octop:ws-endpoint",
   checkForUpdates: "octop:check-for-updates",
+  /** Dashboard bundle (front-end only) update check; no arguments. */
+  dashboardUpdateCheck: "octop:dashboard-update:check",
+  /**
+   * Renderer → shell log line.
+   *
+   * The renderer cannot write to the shell's log file itself, and its own
+   * console output dies with the window. This channel lets the login chain
+   * report its steps into the same `desktop.log` the shell writes, so one
+   * file tells the whole story of a sign-in.
+   *
+   * The shell sanitises the message: it is a log line, not a command, and a
+   * compromised page must not be able to forge log levels or smuggle newlines.
+   */
+  logWrite: "octop:log:write",
   /** Page already confirmed. No arguments: the shell re-selects the release. */
   installUpdate: "octop:install-update",
   windowsMenuModel: "octop:windows-menu:model",

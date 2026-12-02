@@ -40,6 +40,7 @@
 param(
     [string]$NodePath,
     [switch]$SkipDashboardSync,
+    [switch]$NoDashboard,  # 跳过前端重建（npm run build），复用现有 src\octop\dashboard 产物
     [switch]$DirOnly,
     [switch]$Mirror,
     [switch]$Check,
@@ -303,34 +304,43 @@ if (-not $SkipDashboardSync) {
     foreach ($key in @("NODE_ENV", "NODE_OPTIONS", "BASE_URL")) {
         $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key)
     }
-    Info "重建 Dashboard 前端（npm run build）..."
-    try {
-        $env:NODE_ENV = "production"
-        $env:NODE_OPTIONS = "--max-old-space-size=4096"
-        $env:BASE_URL = ""
-        if (Test-Path -LiteralPath $npmCmd) {
-            $buildRc = Invoke-Native $npmCmd $npmArgs
+    if ($NoDashboard) {
+        Info "-NoDashboard：跳过前端重建，复用现有 src\octop\dashboard 产物"
+        if (-not (Test-Path -LiteralPath (Join-Path $dashboardSrc "index.html"))) {
+            Fail "-NoDashboard 需要已有 Dashboard 产物，但找不到：$dashboardSrc"
         }
-        else {
-            $npmCli = Join-Path $shellDir ".dev-runtime\node\npm\bin\npm-cli.js"
-            if (-not (Test-Path -LiteralPath $npmCli)) {
-                Fail "找不到 npm（node 同目录与 dev-runtime 均缺失）：$npmCmd"
+    }
+    else {
+        Info "重建 Dashboard 前端（npm run build）..."
+        try {
+            $env:NODE_ENV = "production"
+            $env:NODE_OPTIONS = "--max-old-space-size=4096"
+            $env:BASE_URL = ""
+            if (Test-Path -LiteralPath $npmCmd) {
+                $buildRc = Invoke-Native $npmCmd $npmArgs
             }
-            $buildRc = Invoke-Native $node (@($npmCli) + $npmArgs)
+            else {
+                $npmCli = Join-Path $shellDir ".dev-runtime\node\npm\bin\npm-cli.js"
+                if (-not (Test-Path -LiteralPath $npmCli)) {
+                    Fail "找不到 npm（node 同目录与 dev-runtime 均缺失）：$npmCmd"
+                }
+                $buildRc = Invoke-Native $node (@($npmCli) + $npmArgs)
+            }
         }
-    }
-    finally {
-        foreach ($key in $savedEnv.Keys) {
-            # .NET API instead of Remove-Item env:*: the shell's safe-delete
-            # guard throws on a missing env var even with ErrorAction SilentlyContinue.
-            [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])
+        finally {
+            foreach ($key in $savedEnv.Keys) {
+                # .NET API instead of Remove-Item env:*: the shell's safe-delete
+                # guard throws on a missing env var even with ErrorAction SilentlyContinue.
+                [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])
+            }
         }
+        if ($buildRc -ne 0) { Fail "Dashboard 前端构建失败（npm run build exit $buildRc）" }
+        if (-not (Test-Path -LiteralPath (Join-Path $dashboardSrc "index.html"))) {
+            Fail "npm run build 未产出 Dashboard index.html：$dashboardSrc"
+        }
+        Good "Dashboard 前端已重建"
     }
-    if ($buildRc -ne 0) { Fail "Dashboard 前端构建失败（npm run build exit $buildRc）" }
-    if (-not (Test-Path -LiteralPath (Join-Path $dashboardSrc "index.html"))) {
-        Fail "npm run build 未产出 Dashboard index.html：$dashboardSrc"
-    }
-    Good "Dashboard 前端已重建"
+
     Info "同步 Dashboard -> $dashboardDest"
     # 先清空目标，避免上次构建的文件残留（robocopy /MIR 会处理，但目标目录
     # 若被手工塞入 python 文件，/MIR 也会删除——这正是我们要的收敛效果）。

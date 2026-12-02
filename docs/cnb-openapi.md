@@ -64,6 +64,54 @@ curl -s -X POST \
 
 完整端点列表见 swagger.json 中的 `/{repo}/-/issues*` 系列（评论、标签、处理人、附件上传等）。
 
+### 评论（读取与写入）
+
+```bash
+# 发评论
+curl -s -X POST \
+  -H "accept: application/json" -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <token>" \
+  --data-binary "@comment.json" \
+  "https://api.cnb.cool/{repo}/-/issues/{number}/comments"
+
+# 读评论（用于获取结果 / 轮询）
+curl -s -H "accept: application/json" -H "Authorization: Bearer <token>" \
+  "https://api.cnb.cool/{repo}/-/issues/{number}/comments?page=1&page_size=50"
+```
+
+请求体：`{"body": "...", "work_mode": false}`，`body` 必填。
+
+### 活动流（判断 @ 是否生效）
+
+```bash
+curl -s -H "accept: application/json" -H "Authorization: Bearer <token>" \
+  "https://api.cnb.cool/{repo}/-/issues/{number}/activities?page=1&page_size=50"
+```
+
+返回的每条活动带 `type` 字段。**`mentioned` 是判断「@ 是否真的生效」的唯一信号**：
+
+| `type` | 含义 |
+|---|---|
+| `opened` | Issue 被创建 |
+| `commented` | 有人发了评论（**不代表 @ 生效**） |
+| `mentioned` | 有人被 @ 了 —— Bot 被触发时会出现 |
+
+> 实测：给 Bot 发的帖子若首行写成 `@人类`，只会产生 `commented`、**没有 `mentioned`**，
+> Bot 完全收不到，且没有任何报错。这是最隐蔽的坑。
+
+### 判定「Bot 是否已交付」
+
+光有评论不算交付。三个信号要对上：
+
+1. `comment_count` 变大（Bot 说话了）
+2. Bot 回帖里给出**分支名 + 提交号**（`sha`）
+3. 远端分支真的到了那个 `sha`（`git ls-remote`）
+
+只有 2 + 3 对上才算有结果。光有 1，Bot 可能只回了一句「收到」。
+
+`scripts/cnb-issue.sh status <number>` 把这三项一次判完，见
+[cnb-issue-bot-workflow.md](./cnb-issue-bot-workflow.md) §5 / §8。
+
 ### Web 页面路径（不是常规形状）
 
 API 路径与网页路径**不一样**，写文档链接时别用 `cnb.cool/{org}/{repo}/...`：

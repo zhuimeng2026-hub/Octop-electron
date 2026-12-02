@@ -9,6 +9,8 @@ export interface DesktopClientSettings {
   closeBehavior: "quit" | "tray";
   themeBackground: "system" | "light" | "dark";
   stableOnly: boolean;
+  /** Background check for a new Dashboard bundle (front-end only). */
+  dashboardAutoUpdate: boolean;
 }
 
 export interface DesktopUpdateCheckResult {
@@ -16,6 +18,20 @@ export interface DesktopUpdateCheckResult {
   currentVersion: string;
   latestVersion: string | null;
   error: string | null;
+}
+
+/**
+ * Outcome of one Dashboard-bundle (front-end only) update check.
+ *
+ * `contract-mismatch` is not a failure: the published bundle is fine, this
+ * client is too old to run it. The page has to say so, otherwise the feature
+ * just looks broken.
+ */
+export interface DesktopDashboardUpdateResult {
+  status: "updated" | "up-to-date" | "contract-mismatch" | "suspended" | "failed";
+  version: string | null;
+  current: string | null;
+  detail: string;
 }
 
 export interface DesktopPlatformInfo {
@@ -282,7 +298,19 @@ export interface OctopDesktopBridge {
     get(): Promise<DesktopClientSettings>;
     set(patch: Partial<DesktopClientSettings>): Promise<DesktopClientSettings>;
   };
+  /**
+   * Write a line into the shell's `desktop.log`.
+   *
+   * Absent on a shell from before this channel existed. Fire-and-forget: the
+   * page must not wait on the write, and a failure must not disturb it.
+   */
+  log?(level: "info" | "error", message: string): void;
   checkForUpdates(): Promise<DesktopUpdateCheckResult>;
+  /**
+   * Check for a new Dashboard bundle. Takes no arguments — the shell re-reads
+   * the manifest, so the page cannot point the download at another host.
+   */
+  checkDashboardUpdate(): Promise<DesktopDashboardUpdateResult>;
   /** Start the shell install. Takes no arguments; the page confirms first. */
   installUpdate(): Promise<void>;
 }

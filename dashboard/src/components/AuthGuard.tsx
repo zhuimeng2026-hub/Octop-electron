@@ -5,6 +5,7 @@ import { clearAuthToken, getAuthToken, setAuthToken } from "../api/request";
 import { authApi, type OctopUser } from "../api/modules/auth";
 import { applyUserLocale } from "../utils/locale";
 import { isNetworkFetchError } from "../utils/networkError";
+import { logLoginError, logLoginEvent } from "../utils/loginLog";
 import { CurrentUserProvider } from "../hooks/useCurrentUser";
 import { useTheme } from "../context/ThemeContext";
 import BootOfflinePanel from "./BootOfflinePanel";
@@ -64,13 +65,23 @@ export default function AuthGuard({ children }: AuthGuardProps) {
 
     const check = async () => {
       setOffline(false);
+      logLoginEvent({ step: "guard.check.start" });
       try {
         const status = await authApi.getAuthStatus();
+        logLoginEvent({
+          step: "guard.status",
+          data: {
+            setup_required: status.setup_required,
+            setup_done: status.setup_done,
+            database_bound: status.database_bound,
+          },
+        });
 
         // No admin yet → push to setup wizard; drop any leftover JWT from a
         // previous install so background prefetch cannot stampede lockdown.
         if (status.setup_required) {
           clearAuthToken();
+          logLoginEvent({ step: "guard.setup_required" });
           if (!cancelled) {
             if (devLoginEnabled) {
               setDebugLoginFailed(true);
@@ -87,7 +98,9 @@ export default function AuthGuard({ children }: AuthGuardProps) {
             const token = await devLogin();
             if (cancelled) return;
             setAuthToken(token, false);
-          } catch {
+            logLoginEvent({ step: "guard.devLogin.ok" });
+          } catch (err) {
+            logLoginError("guard.devLogin.failed", err);
             if (!cancelled) setDebugLoginFailed(true);
             return;
           }
@@ -95,6 +108,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
 
         // Setup done. Need a token.
         if (!getAuthToken()) {
+          logLoginEvent({ step: "guard.noToken" });
           if (!cancelled) {
             setAuthed(false);
             // Stay on the spinner until navigation away completes.
@@ -109,6 +123,10 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         try {
           const me = await authApi.me();
           await applyUserLocale(me.locale);
+          logLoginEvent({
+            step: "guard.me.ok",
+            data: { user: me.username, role: me.role },
+          });
           if (!cancelled) {
             setUser(me);
             setAuthed(true);
@@ -116,6 +134,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
           }
         } catch (err) {
           if (cancelled) return;
+          logLoginError("guard.me.failed", err);
           if (isNetworkFetchError(err)) {
             setOffline(true);
             setChecking(false);
@@ -130,7 +149,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         // Backend unreachable (or setup/status otherwise failed) — do not
         // mount MainLayout with a null user (that produced a blank white
         // shell with no recovery action).
-        void err;
+        logLoginError("guard.status.failed", err);
         setOffline(true);
         setChecking(false);
         setAuthed(false);

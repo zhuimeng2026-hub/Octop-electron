@@ -6,6 +6,7 @@ import { modal } from "../../../utils/antdModal";
 import {
   getDesktopBridge,
   type DesktopClientSettings,
+  type DesktopDashboardUpdateResult,
   type DesktopUpdateCheckResult,
 } from "../../../utils/desktopBridge";
 import { useUpdateStatus } from "../../../hooks/useUpdateStatus";
@@ -24,6 +25,8 @@ export default function DesktopUpdatePanel() {
   const { status, refreshStatus } = useUpdateStatus();
   const [settings, setSettings] = useState<DesktopClientSettings | null>(null);
   const [checking, setChecking] = useState(false);
+  const [bundle, setBundle] = useState<DesktopDashboardUpdateResult | null>(null);
+  const [bundleChecking, setBundleChecking] = useState(false);
   const result: DesktopUpdateCheckResult | null = status
     ? {
         status: status.error
@@ -87,7 +90,71 @@ export default function DesktopUpdatePanel() {
     });
   }, [result, t]);
 
+  const handleDashboardAutoUpdate = useCallback(
+    async (checked: boolean) => {
+      const next = await getDesktopBridge()?.clientSettings.set({
+        dashboardAutoUpdate: checked,
+      });
+      if (next) setSettings(next);
+    },
+    [],
+  );
+
+  const handleCheckBundle = useCallback(async () => {
+    const bridge = getDesktopBridge();
+    if (!bridge?.checkDashboardUpdate) return;
+    setBundleChecking(true);
+    try {
+      setBundle(await bridge.checkDashboardUpdate());
+    } catch (err) {
+      setBundle({
+        status: "failed",
+        version: null,
+        current: null,
+        detail: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setBundleChecking(false);
+    }
+  }, []);
+
   const hasUpdate = result?.status === "update-available";
+
+  /** One line of feedback under the interface-update row. */
+  const bundleMessage = (() => {
+    if (!bundle) return null;
+    switch (bundle.status) {
+      case "updated":
+        return {
+          tone: styles.alertSuccess,
+          text: t("advancedSettings.update.dashboardUpdated", {
+            version: bundle.version ?? "—",
+          }),
+        };
+      case "contract-mismatch":
+        return {
+          tone: styles.alertError,
+          text: t("advancedSettings.update.dashboardContractMismatch"),
+        };
+      case "suspended":
+        return {
+          tone: styles.alert,
+          text: t("advancedSettings.update.dashboardSuspended"),
+        };
+      case "failed":
+        return {
+          tone: styles.alertError,
+          text: `${t("advancedSettings.update.dashboardFailed")}${
+            bundle.detail ? ` ${bundle.detail}` : ""
+          }`,
+        };
+      default:
+        return {
+          tone: styles.alert,
+          text: t("advancedSettings.update.dashboardUpToDate"),
+        };
+    }
+  })();
 
   return (
     <div className={styles.container}>
@@ -189,6 +256,83 @@ export default function DesktopUpdatePanel() {
           )}
         </div>
       </section>
+
+      {/*
+        Front-end only updates (§13 M4). Separate from the shell panel above:
+        this one never restarts and never touches the shell, so it is where a
+        "只需换界面" change lands.
+      */}
+      {getDesktopBridge()?.checkDashboardUpdate && (
+        <section
+          className={`${styles.panel} ${styles.panelConstrained}`}
+          aria-label={t("advancedSettings.update.dashboardBundleTitle")}
+        >
+          <div className={styles.panelTitleRow}>
+            <span className={styles.panelTitleIcon}>
+              <Sparkles size={16} />
+            </span>
+            <h3 className={styles.panelTitle}>
+              {t("advancedSettings.update.dashboardBundleTitle")}
+            </h3>
+          </div>
+
+          <p className={styles.stableOnlyHint}>
+            {t("advancedSettings.update.dashboardBundleHint")}
+          </p>
+
+          <div className={styles.stableOnlyRow}>
+            <Switch
+              checked={settings?.dashboardAutoUpdate !== false}
+              onChange={(checked) => void handleDashboardAutoUpdate(checked)}
+              disabled={bundleChecking}
+            />
+            <div className={styles.stableOnlyCopy}>
+              <p className={styles.stableOnlyLabel}>
+                {t("advancedSettings.update.dashboardAutoUpdateLabel")}
+              </p>
+              <p className={styles.stableOnlyHint}>
+                {t("advancedSettings.update.dashboardAutoUpdateHint")}
+              </p>
+            </div>
+          </div>
+
+          <div className={styles.versionGrid}>
+            <div className={styles.versionCard}>
+              <span className={styles.versionLabel}>
+                {t("advancedSettings.update.dashboardVersionLabel")}
+              </span>
+              <span className={styles.versionValue}>
+                {bundle?.version ??
+                  bundle?.current ??
+                  t("advancedSettings.update.dashboardBuiltIn")}
+              </span>
+            </div>
+          </div>
+
+          {bundleMessage && (
+            <div className={`${styles.alert} ${bundleMessage.tone}`}>
+              <span>{bundleMessage.text}</span>
+            </div>
+          )}
+
+          <div className={styles.actions}>
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              onClick={() => void handleCheckBundle()}
+              disabled={bundleChecking}
+            >
+              <RefreshCw
+                size={14}
+                className={bundleChecking ? styles.spinning : undefined}
+              />
+              {bundleChecking
+                ? t("advancedSettings.update.dashboardChecking")
+                : t("advancedSettings.update.dashboardCheckButton")}
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

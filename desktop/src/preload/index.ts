@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
   type ClientSettings,
+  type DashboardUpdateResult,
   type ExternalAppConfig,
   type ExternalAppEntry,
   type ExternalAppInvokeOptions,
@@ -123,6 +124,17 @@ const bridge = {
     },
   },
   /**
+   * Write a line into the shell's `desktop.log`.
+   *
+   * The renderer cannot write that file itself, and its console output dies
+   * with the window — so the login chain reports its steps here and one file
+   * then holds the whole sign-in. Fire-and-forget: a failed write must never
+   * disturb the page.
+   */
+  log(level: "info" | "error", message: string): void {
+    void ipcRenderer.invoke(IPC_CHANNELS.logWrite, level, message);
+  },
+  /**
    * Where to dial WebSockets (§5.2). ``null`` when the shell has no relay, in
    * which case the Dashboard keeps deriving the address from the page origin.
    */
@@ -134,6 +146,15 @@ const bridge = {
   },
   checkForUpdates(): Promise<UpdateCheckResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates);
+  },
+  /**
+   * Check for a new Dashboard bundle (front-end only, §13 M4).
+   *
+   * Takes no arguments on purpose: the shell re-reads the manifest itself, so
+   * the page cannot point the download at another host.
+   */
+  checkDashboardUpdate(): Promise<DashboardUpdateResult> {
+    return ipcRenderer.invoke(IPC_CHANNELS.dashboardUpdateCheck);
   },
   installUpdate(): Promise<void> {
     return ipcRenderer.invoke(IPC_CHANNELS.installUpdate);

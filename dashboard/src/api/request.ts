@@ -14,6 +14,7 @@ import i18n from "../i18n";
 import { installRuntimePart, missingRuntimePart } from "./runtimeDeps";
 import { markNavigatingAway } from "../utils/reloadOnStaleChunk";
 import { stripBase, withBase } from "../utils/basePath";
+import { logLoginEvent } from "../utils/loginLog";
 
 const AUTH_TOKEN_KEY = "auth_token";
 /** sessionStorage handoff for SSO redirects / popups (default = remember). */
@@ -209,6 +210,11 @@ async function check503ForSetupRequired(
   ) {
     markSetupRequired();
     clearAuthToken();
+    logLoginEvent({
+      step: "session.setup_locked",
+      level: "error",
+      detail: `path=${path}`,
+    });
     if (!isSetupApiPath(path)) {
       handleSetupRequired();
     }
@@ -402,6 +408,11 @@ async function throwIfUnauthorized(
   }
   clearAuthToken();
   handleUnauthorized();
+  logLoginEvent({
+    step: "session.expired",
+    level: "error",
+    detail: `path=${path}${code ? ` code=${code}` : ""}`,
+  });
   let message = "Unauthorized";
   if (path.startsWith("/setup/")) {
     try {
