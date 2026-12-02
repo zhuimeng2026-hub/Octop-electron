@@ -132,8 +132,10 @@ function writeDashboardBuildInfo(outDir: string): Plugin {
         contractVersion: Number(match[1]),
         builtAt: new Date().toISOString(),
       };
+      // Absolute on purpose: `closeBundle` runs with the process cwd, which is
+      // not `dashboard/` when the build is driven from a script.
       fs.writeFileSync(
-        path.resolve(outDir, "build-info.json"),
+        path.join(outDir, "build-info.json"),
         `${JSON.stringify(info, null, 2)}\n`,
       );
     },

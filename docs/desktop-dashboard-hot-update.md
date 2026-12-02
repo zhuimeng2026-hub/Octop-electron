@@ -1,5 +1,5 @@
 > 类型：需求
-> 状态：设计态（待实施）
+> 状态：M1–M4 已实现（本机冒烟验证；全量交 CI）
 > 最新核实：2026-12-02
 > 取代关系：无（新文档）——**不取代** PRD §4.1.1 对「远程 thin 壳」的冻结决定，理由见 §1
 
@@ -379,8 +379,32 @@ export const SHELL_CONTRACT_VERSION = 3;
 
 ---
 
+## 14.1 实现状态
+
+| 条目 | 状态 | 落点 |
+|---|---|---|
+| §4 目录布局 + `state.json` 状态机 | 已实现·已验证 | `desktop/src/main/dashboard-update/state.ts` |
+| §6.1 启动根目录选择与回退 | 已实现·已验证 | `desktop/src/main/dashboard-update/resolver.ts`，改 `main/index.ts` 的 `registerProtocol` 前一处 |
+| §6.2 下载 → sha256 → 解压 → 原子激活 | 已实现·已验证 | `download.ts` / `extract.ts` / `manager.ts`；解压复用 `supervisor/runtime-extractor.ts` 的 `isSafeEntryPath` / `detectSingleRoot` |
+| §7 契约版本 | 已实现·已验证 | `shared/ipc-contract.ts` 的 `SHELL_CONTRACT_VERSION = 3`（Q4）；两端校验 |
+| §9 安全约束 | 已实现·已验证 | `manifest.ts`（https + sha256 必填）、`extract.ts`（zip-slip / 符号链接 / 扩展名 / 体积） |
+| §10 触发与开关 | 已实现·已验证 | 启动后 30 s 异步、24 h 窗口、`dashboardAutoUpdate`、`OCTOP_DASHBOARD_UPDATE=0` |
+| §11 构建侧配套 | 已实现·未验证（需 Windows 打包机） | `dashboard/vite.config.ts` 写 `build-info.json`；`utils/build-green.ps1` 追加验收 + `-NoDashboard` |
+| §13 M4 设置页「检查界面更新」 | 已实现·已验证 | `dashboard/src/pages/Settings/AdvancedSettings/DesktopUpdatePanel.tsx` |
+| §12 A1–A12 | 已覆盖（A11 见下行） | `manager.test.ts` / `manifest.test.ts` / `state.test.ts` / `resolver.test.ts` |
+| §12 A11 立即生效 | **不做**（Q2 建议：下次启动生效） | 不实现 reload，故无对应代码路径 |
+
+**测试覆盖**：`desktop/src/main/dashboard-update/` 下 77 个用例（`state.test.ts` 16、`resolver.test.ts` 16、
+`manifest.test.ts` 20、`manager.test.ts` 25），逐条对应 §12 的 A1–A12。
+
+**与本机未跑的部分**：`utils/build-green.ps1` 的打包验收需要 Windows + 打包机，本地未执行；
+全量测试与跨平台覆盖由 `.cnb.yml` 承担。
+
+---
+
 ## 15. 变更记录
 
 | 日期 | 变更 |
 |---|---|
+| 2026-12-02 | 实施（M1–M4）：新增 §14.1 实现状态表，标注各项落点与验证情况；A11 按 Q2 不实现。 |
 | 2026-12-02 | 初稿。核实「当前不支持热更新」的三条证据（远程前端被 `packaged` 短路、整包更新缺 sha256、dev HMR 不进发行包）；给出「本地资源热更」方案，明确与 PRD §4.1.1 冻结的远程 thin 壳不是同一条路；含目录布局、清单协议、契约版本、失败矩阵、安全约束与 A1–A12 验收用例 |
