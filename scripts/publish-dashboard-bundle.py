@@ -74,10 +74,18 @@ def _asset_base(tree: Path) -> str:
     up blank — after the bundle was downloaded, verified and *activated*. That
     failure is silent, so it is caught here instead.
 
-    The base is read off the *first file reference that exists in the tree*:
-    the shell resolves a reference against the dashboard root, so a reference
-    that resolves inside the tree proves the base is ``/`` and one that does
-    not proves the base carries a prefix.
+    The base is read off the reference the way the shell will read it: the
+    shell resolves ``octop://app/<pathname>`` against the dashboard **root**,
+    so a bundle is loadable exactly when its references resolve there.
+
+    * ``/assets/app.js`` → ``<tree>/assets/app.js`` exists → base ``/``
+    * ``/videogen/assets/app.js`` → ``<tree>/videogen/assets/app.js`` missing
+      → base ``/videogen`` (and the shell would find nothing)
+
+    Vite does not move the files when it adds a base, so a prefixed build has
+    prefixed references over root-level files — the shape above. A tree whose
+    files *were* moved under the prefix resolves at the root as well, and is
+    loadable, so it is not this check's business to reject it.
     """
     html = (tree / "index.html").read_text(encoding="utf-8", errors="replace")
     for ref in re.findall(r'(?:src|href)="([^"]+)"', html):
@@ -87,13 +95,15 @@ def _asset_base(tree: Path) -> str:
         if not path.startswith("/"):
             # A relative reference resolves against the directory itself.
             return "./"
-        if (tree / path.lstrip("/")).is_file():
-            # Resolves inside the tree — the shell will find it too.
-            return "/"
-        # The reference points outside the tree: the base is the leading
-        # segment the build prefixed (``/videogen/assets/app.js``).
         segments = [s for s in path.split("/") if s]
+        if not segments:
+            continue
+        if (tree / path.lstrip("/")).exists():
+            # Resolves against the dashboard root — the shell will find it too.
+            return "/"
         if len(segments) >= 2:
+            # The reference points at a prefix the tree does not have: the
+            # shell would look for the same missing path (``/videogen/assets/…``).
             return "/" + str(segments[0])
     return "/"
 

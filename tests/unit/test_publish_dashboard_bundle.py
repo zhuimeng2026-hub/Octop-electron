@@ -75,6 +75,27 @@ def test_a_sub_path_build_is_detected(dashboard_tree: Path) -> None:
     assert _asset_base(dashboard_tree) == "/videogen"
 
 
+def test_a_real_vite_prefixed_build_is_detected(tmp_path: Path) -> None:
+    """The shape vite actually emits: prefixed references, files at the root.
+
+    Built with ``BASE_URL=/videogen/``, the tree keeps ``assets/…`` at its
+    root and only ``index.html`` grows the prefix. The shell would look for
+    ``<dashboardDir>/videogen/assets/…`` and find nothing.
+    """
+    tree = tmp_path / "dashboard"
+    (tree / "assets").mkdir(parents=True)
+    (tree / "index.html").write_text(
+        "<!doctype html><html><head>"
+        '<script type="module" crossorigin src="/videogen/assets/index.abc123.js"></script>'
+        '<link rel="icon" href="/videogen/favico.svg">'
+        "</head><body></body></html>",
+        encoding="utf-8",
+    )
+    (tree / "assets" / "index.abc123.js").write_text("console.log(1)", encoding="utf-8")
+    (tree / "favico.svg").write_text("<svg/>", encoding="utf-8")
+    assert _asset_base(tree) == "/videogen"
+
+
 def test_publishing_a_sub_path_build_fails_loudly(dashboard_tree: Path, tmp_path: Path) -> None:
     """The shell would activate it and then render a blank window."""
     _prefix_the_references(dashboard_tree)
