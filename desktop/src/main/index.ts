@@ -759,7 +759,10 @@ function registerExternalAppsIpc(): void {
     const statusData = status.data as Record<string, unknown>;
     if (statusData.ok === false) throw new Error("NOT_FOUND");
     const reported = statusData.data && typeof statusData.data === "object" ? statusData.data as Record<string, unknown> : statusData;
-    if (reported.status !== "completed") throw new Error("NOT_FOUND");
+    // Opening the artifacts of a stopped job is legitimate: cancelling keeps
+    // whatever already finished. A still-running job is refused — its report
+    // is not written yet and the paths would be guesses.
+    if (reported.status !== "completed" && reported.status !== "cancelled") throw new Error("NOT_FOUND");
     const confirmedOutput = typeof reported.out_dir === "string" ? reported.out_dir : typeof reported.out === "string" ? reported.out : "";
     if (!isAbsolute(confirmedOutput)) throw new Error("NOT_FOUND");
     const outDir = await fs.realpath(output).catch(() => null);

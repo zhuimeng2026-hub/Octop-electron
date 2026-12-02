@@ -93,6 +93,8 @@
 | [product-image-batch-import.md](./product-image-batch-import.md) | 目录图片批量识别与归档（M1 已实现、M3 桌面端目录对话框已实现，M2 任务持久化未实现）+ 大图体积处理（§11 已实现） |
 | [product-video-multi-category-materials.md](./product-video-multi-category-materials.md) | 跨产品分类选素材：使用说明（第一部分，面向创作者）+ 工程侧需求与验收（第二部分，**该主题需求与验收的唯一权威**） |
 | [rea-video-step-cache.md](./rea-video-step-cache.md) | rea-video 拆解分步缓存需求（stems / ASR / OCR 各自落盘、按指纹跳过；含 `.cache/` 布局、失效矩阵、`state.json` 进度改造与验收用例） |
+| [rea-video-integration-parameters.md](./rea-video-integration-parameters.md) | **rea-video 调用参数完整手册**（17 个 MCP 操作全参数面、`decompose` 完整参数与影响范围、Octop 已接/未接清单、已知坑位速查） |
+| [rea-video-feature-tasks.md](./rea-video-feature-tasks.md) | **rea-video 功能实施规格**（F1–F8：分步缓存 + 进度适配 + Octop 侧调用补齐；含实测基线、验收用例、里程碑、工作量估计；交 CNB 侧实施） |
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |

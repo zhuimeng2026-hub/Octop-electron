@@ -29,6 +29,24 @@ export const GET_JOB_TOOL = "get_job";
 /** The tool that reports what this machine can do (ffmpeg, OCR, ASR, VLM). */
 export const CAPABILITIES_TOOL = "capabilities";
 
+/** The tool that checks a video file can be read, before a job is started. */
+export const PROBE_VIDEO_TOOL = "probe_video";
+
+/** The tool that lists background breakdowns. */
+export const LIST_JOBS_TOOL = "list_jobs";
+
+/** The tool that stops a background breakdown. */
+export const CANCEL_JOB_TOOL = "cancel_job";
+
+/** The tool that returns the verdict and per-shot table of a finished job. */
+export const GET_BREAKDOWN_TOOL = "get_breakdown";
+
+/** The tool that lists the files of a breakdown pack (with rough token counts). */
+export const LIST_PACK_TOOL = "list_pack";
+
+/** The tool that reads one file of a breakdown pack. */
+export const GET_PACK_TOOL = "get_pack";
+
 /**
  * How long a single MCP call may run.
  *
@@ -138,8 +156,18 @@ export function unwrapReaVideoResult(
   };
 }
 
-/** The status of a background breakdown. */
-export type ReaVideoJobStatus = "running" | "completed" | "failed" | "unknown";
+/**
+ * The status of a background breakdown.
+ *
+ * `cancelled` is what the tool reports after {@link cancelReaVideoJob}; it used
+ * to be folded into `unknown` and lose its meaning.
+ */
+export type ReaVideoJobStatus =
+  | "running"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "unknown";
 
 /**
  * The stage a running breakdown has reached.
@@ -240,7 +268,8 @@ export function deriveReaVideoStage(input: {
   logTail: string;
 }): { stage: ReaVideoStage; progress: number } {
   if (input.status === "completed") return { stage: "done", progress: 100 };
-  if (input.status === "failed") return { stage: "failed", progress: 0 };
+  if (input.status === "failed" || input.status === "cancelled")
+    return { stage: "failed", progress: 0 };
 
   const fromArtifacts = stageFromArtifacts(input.artifacts);
   // The artifacts are ground truth; the log only fills the gap before the
@@ -299,7 +328,13 @@ export interface ReaVideoJob {
 export async function startReaVideoBreakdown(
   entry: ReaVideoEntry,
   videoPath: string,
-  options?: { outDir?: string; lang?: string; vlm?: boolean },
+  options?: {
+    outDir?: string;
+    lang?: string;
+    vlm?: boolean;
+    /** Extra `decompose` flags, forwarded verbatim as `extra_args`. */
+    extraArgs?: string[];
+  },
 ): Promise<ReaVideoJob | null> {
   const payload: Record<string, unknown> = {
     video_path: videoPath,
@@ -307,6 +342,12 @@ export async function startReaVideoBreakdown(
     vlm: options?.vlm ?? false,
   };
   if (options?.outDir) payload.out_dir = options.outDir;
+  // Blank entries would reach `decompose` as an empty argv slot and abort the
+  // job on an "unrecognised argument" before any work starts.
+  const extraArgs = (options?.extraArgs ?? []).filter(
+    (arg) => typeof arg === "string" && arg.trim() !== "",
+  );
+  if (extraArgs.length) payload.extra_args = extraArgs;
 
   const result = unwrapReaVideoResult(
     await invokeExternalApp(entry.id, {
@@ -348,10 +389,13 @@ export async function getReaVideoJob(
 
   const data = result.data;
   const rawStatus = typeof data.status === "string" ? data.status : "";
+  // `cancelled` is a real state the tool reports after cancel_job; folding it
+  // into `unknown` made a stopped job look like a broken one.
   const status: ReaVideoJobStatus =
     rawStatus === "running" ||
     rawStatus === "completed" ||
-    rawStatus === "failed"
+    rawStatus === "failed" ||
+    rawStatus === "cancelled"
       ? rawStatus
       : "unknown";
   // The tool reports the output directory as `out`; `out_dir` is what
@@ -381,7 +425,7 @@ export async function getReaVideoJob(
   const stage =
     status === "completed"
       ? "done"
-      : status === "failed"
+      : status === "failed" || status === "cancelled"
       ? "failed"
       : reported === undefined
       ? derived.stage
@@ -406,10 +450,434 @@ export async function getReaVideoJob(
   };
 }
 
-/** What this machine can do: ffmpeg, OCR, ASR, VLM. */
+/** What `probe_video` reports about a file, without running a breakdown. */
+export interface ReaVideoProbe {
+  /** Frame width in pixels, when the tool could read it. */
+  width?: number;
+  /** Frame height in pixels, when the tool could read it. */
+  height?: number;
+  /** Frames per second. */
+  fps?: number;
+  /** Duration in seconds. */
+  duration?: number;
+  /** Video codec name (e.g. `h264`). */
+  vcodec?: string;
+  /** `9:16`, `16:9`, … derived from the dimensions. */
+  aspectRatio?: string;
+}
+
+/**
+ * Check that a video can be read before starting an 80-second job.
+ *
+ * `rea-video` resolves relative paths against its own repository root, so the
+ * caller must pass an absolute path. A rejected file comes back as
+ * `code: "not_found"`, not as a thrown error.
+ */
+export async function probeReaVideo(
+  entry: ReaVideoEntry,
+  videoPath: string,
+): Promise<ReaVideoResult<ReaVideoProbe> | null> {
+  const result = unwrapReaVideoResult(
+    await invokeExternalApp(entry.id, {
+      tool: PROBE_VIDEO_TOOL,
+      payload: { video_path: videoPath },
+      timeoutMs: REA_VIDEO_TIMEOUT_MS,
+    }),
+  );
+  if (!result || !result.ok || !result.data) return asFailure(result);
+  const data = result.data;
+  const number = (value: unknown): number | undefined =>
+    typeof value === "number" && Number.isFinite(value) ? value : undefined;
+  const text = (value: unknown): string | undefined =>
+    typeof value === "string" && value ? value : undefined;
+  return {
+    ...result,
+    data: {
+      width: number(data.width),
+      height: number(data.height),
+      fps: number(data.fps),
+      duration: number(data.duration),
+      vcodec: text(data.vcodec),
+      aspectRatio: text(data.aspect_ratio),
+    },
+  };
+}
+
+/** One row of the breakdown verdict table. */
+export interface ReaVideoBreakdownShot {
+  /** Stable shot id, e.g. `shot_004`. */
+  id: string;
+  /** 1-based position in the video. */
+  index: number;
+  /** Start offset in seconds. */
+  start: number;
+  /** End offset in seconds. */
+  end: number;
+  /** Shot length in seconds. */
+  duration?: number;
+  /** Production category enum, e.g. `ai_video`. */
+  label: string;
+  /** Localized category name; empty when the tool has no translation. */
+  labelZh?: string;
+  /** Confidence the label is right, 0–1. */
+  confidence?: number;
+  /** The label that almost won. */
+  runnerUp?: string;
+  /** How the label was decided (pixels / VLM / review …). */
+  decidedBy?: string;
+  /** The tool itself flagged this shot as uncertain. */
+  uncertain: boolean;
+  /** Whether the shot uses the user's own footage. */
+  materialOrigin?: string;
+  /** Overlays detected inside the shot, e.g. `subtitle`, `huazi`. */
+  overlays: string[];
+}
+
+/** One file of the breakdown pack. */
+export interface ReaVideoPackFile {
+  /** Topic accepted by {@link getReaVideoPackFile}, e.g. `video/timeline.md`. */
+  topic: string;
+  /** Rough token count, so a caller can pick the cheap file first. */
+  tokens?: number;
+}
+
+/** The verdict of a finished breakdown, as returned by `get_breakdown`. */
+export interface ReaVideoBreakdown {
+  /** Output directory the verdict was read from. */
+  outDir: string;
+  /** One-line human verdict, e.g. "混合制作：…". */
+  verdict: string;
+  /** Overall confidence, 0–1. */
+  confidence?: number;
+  /** Number of shots the tool reports in the summary. */
+  shotCount?: number;
+  /** Clip duration in seconds. */
+  duration?: number;
+  /** Why the verdict is (not) trustworthy — mentions a missing VLM. */
+  vlmNote?: string;
+  /** Per-shot table, already compact enough to render. */
+  shots: ReaVideoBreakdownShot[];
+  /** Ids of shots whose confidence is below ~0.6. */
+  lowConfidence: string[];
+  /** `report.html` / `VIDEO.md` / `video` … as absolute paths. */
+  artifacts: Record<string, string>;
+}
+
+/** Confidence below which a shot is worth highlighting. */
+export const LOW_CONFIDENCE_THRESHOLD = 0.6;
+
+/**
+ * Re-type a failed envelope.
+ *
+ * A failed call carries no payload, so the typed `data` is absent either way;
+ * this only tells the compiler that.
+ */
+function asFailure(
+  result: ReaVideoResult | null,
+): ReaVideoResult<never> | null {
+  if (!result) return null;
+  return {
+    ok: false,
+    op: result.op,
+    code: result.code,
+    error: result.error,
+  };
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value
+    : undefined;
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function parseShot(raw: unknown, position: number): ReaVideoBreakdownShot {
+  const shot = asRecord(raw);
+  const overlays = Array.isArray(shot.overlays)
+    ? shot.overlays.filter((item): item is string => typeof item === "string")
+    : [];
+  return {
+    id: asString(shot.id) ?? `shot_${String(position).padStart(3, "0")}`,
+    index: asNumber(shot.index) ?? position,
+    start: asNumber(shot.start) ?? 0,
+    end: asNumber(shot.end) ?? 0,
+    duration: asNumber(shot.duration),
+    label: asString(shot.label) ?? "unknown",
+    labelZh: asString(shot.label_zh),
+    confidence: asNumber(shot.confidence),
+    runnerUp: asString(shot.runner_up),
+    decidedBy: asString(shot.decided_by),
+    uncertain: shot.uncertain === true,
+    materialOrigin: asString(shot.material_origin),
+    overlays,
+  };
+}
+
+/**
+ * Read the verdict of a finished breakdown.
+ *
+ * This is the payoff of the whole feature: `summary.verdict` plus `shots[]`
+ * is what the user actually wants to see. The shot list is already compact
+ * (no full text), so it can be rendered directly.
+ *
+ * A directory without `breakdown.json` comes back as `ok: false` with
+ * `code: "not_found"` — the caller degrades to "finished, but the verdict was
+ * not readable" instead of failing the whole flow.
+ */
+export async function getReaVideoBreakdown(
+  entry: ReaVideoEntry,
+  outDir: string,
+): Promise<ReaVideoResult<ReaVideoBreakdown> | null> {
+  const result = unwrapReaVideoResult(
+    await invokeExternalApp(entry.id, {
+      tool: GET_BREAKDOWN_TOOL,
+      payload: { out_dir: outDir },
+      timeoutMs: REA_VIDEO_TIMEOUT_MS,
+    }),
+  );
+  if (!result || !result.ok || !result.data) return asFailure(result);
+
+  const data = result.data;
+  const summary = asRecord(data.summary);
+  const artifacts: Record<string, string> = {};
+  for (const [key, value] of Object.entries(asRecord(data.artifacts))) {
+    if (typeof value === "string" && value) artifacts[key] = value;
+  }
+  const shots = Array.isArray(data.shots)
+    ? data.shots.map((shot, index) => parseShot(shot, index + 1))
+    : [];
+  const lowConfidence = Array.isArray(data.low_confidence_shots)
+    ? data.low_confidence_shots.filter(
+        (id): id is string => typeof id === "string" && id !== "",
+      )
+    : [];
+  return {
+    ...result,
+    data: {
+      outDir: asString(data.out_dir) ?? outDir,
+      verdict: asString(summary.verdict) ?? "",
+      confidence: asNumber(summary.confidence),
+      shotCount: asNumber(summary.shots),
+      duration: asNumber(summary.duration),
+      vlmNote: asString(summary.vlm),
+      shots,
+      lowConfidence,
+      artifacts,
+    },
+  };
+}
+
+/** Whether a shot is worth highlighting in the table. */
+export function isLowConfidenceShot(
+  shot: ReaVideoBreakdownShot,
+  lowConfidence: readonly string[],
+): boolean {
+  if (lowConfidence.includes(shot.id)) return true;
+  return (
+    shot.confidence !== undefined && shot.confidence < LOW_CONFIDENCE_THRESHOLD
+  );
+}
+
+/** A job as listed by `list_jobs`. */
+export interface ReaVideoJobListEntry {
+  /** Job id, usable with `getReaVideoJob` and `cancelReaVideoJob`. */
+  id: string;
+  /** Output directory of the job. */
+  outDir: string;
+  /** Video the job broke down, when the tool knows it. */
+  video?: string;
+  /** Current state. */
+  status: ReaVideoJobStatus;
+}
+
+/** List the background breakdowns the tool remembers. */
+export async function listReaVideoJobs(
+  entry: ReaVideoEntry,
+): Promise<ReaVideoJobListEntry[]> {
+  const result = unwrapReaVideoResult(
+    await invokeExternalApp(entry.id, {
+      tool: LIST_JOBS_TOOL,
+      payload: {},
+      timeoutMs: REA_VIDEO_TIMEOUT_MS,
+    }),
+  );
+  if (!result?.ok || !result.data) return [];
+  const raw = result.data.jobs;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((item): ReaVideoJobListEntry[] => {
+    const job = asRecord(item);
+    const id = asString(job.job_id) ?? asString(job.id);
+    if (!id) return [];
+    const status = asString(job.status);
+    return [
+      {
+        id,
+        outDir: asString(job.out_dir) ?? asString(job.out) ?? "",
+        video: asString(job.video),
+        status:
+          status === "running" ||
+          status === "completed" ||
+          status === "failed" ||
+          status === "cancelled"
+            ? status
+            : "unknown",
+      },
+    ];
+  });
+}
+
+/**
+ * Stop a running breakdown.
+ *
+ * The tool kills the child process, so the files already written stay as they
+ * are — a later run may reuse the partial output. The UI says so explicitly
+ * instead of promising a clean cancellation.
+ */
+export async function cancelReaVideoJob(
+  entry: ReaVideoEntry,
+  jobId: string,
+): Promise<ReaVideoResult<{
+  jobId: string;
+  status: ReaVideoJobStatus;
+}> | null> {
+  const result = unwrapReaVideoResult(
+    await invokeExternalApp(entry.id, {
+      tool: CANCEL_JOB_TOOL,
+      payload: { job_id: jobId },
+      timeoutMs: REA_VIDEO_TIMEOUT_MS,
+    }),
+  );
+  if (!result || !result.ok || !result.data) return asFailure(result);
+  const status = asString(result.data.status);
+  return {
+    ...result,
+    data: {
+      jobId: asString(result.data.job_id) ?? jobId,
+      status:
+        status === "cancelled" ||
+        status === "running" ||
+        status === "completed" ||
+        status === "failed"
+          ? status
+          : "unknown",
+    },
+  };
+}
+
+/**
+ * List the files of a breakdown pack.
+ *
+ * `breakdown.json` holds hundreds of thousands of characters and must not be
+ * read whole; this gives the cheap index (file + rough token count) so the
+ * caller can pick one topic.
+ */
+export async function listReaVideoPack(
+  entry: ReaVideoEntry,
+  outDir: string,
+): Promise<ReaVideoResult<ReaVideoPackFile[]> | null> {
+  const result = unwrapReaVideoResult(
+    await invokeExternalApp(entry.id, {
+      tool: LIST_PACK_TOOL,
+      payload: { out_dir: outDir },
+      timeoutMs: REA_VIDEO_TIMEOUT_MS,
+    }),
+  );
+  if (!result || !result.ok || !result.data) return asFailure(result);
+  const raw = result.data.files;
+  const files = Array.isArray(raw)
+    ? raw.flatMap((item): ReaVideoPackFile[] => {
+        // The tool may report a bare path or a {topic, tokens} pair.
+        const file =
+          typeof item === "string" ? { topic: item } : asRecord(item);
+        const topic = asString(file.topic) ?? asString(file.path);
+        if (!topic) return [];
+        const tokens =
+          asNumber(file.tokens) ??
+          asNumber(file.approx_tokens) ??
+          asNumber(file.token);
+        return [{ topic, tokens }];
+      })
+    : [];
+  return { ...result, data: files };
+}
+
+/** One file read out of a breakdown pack. */
+export interface ReaVideoPackContent {
+  /** Absolute path of the file on disk. */
+  path: string;
+  /** Markdown content of the file. */
+  content: string;
+  /** Character count, as reported by the tool. */
+  chars: number;
+}
+
+/** Read one topic of a breakdown pack (`VIDEO.md`, `video/timeline.md`, …). */
+export async function getReaVideoPackFile(
+  entry: ReaVideoEntry,
+  outDir: string,
+  topic = "VIDEO.md",
+): Promise<ReaVideoResult<ReaVideoPackContent> | null> {
+  const result = unwrapReaVideoResult(
+    await invokeExternalApp(entry.id, {
+      tool: GET_PACK_TOOL,
+      payload: { out_dir: outDir, topic },
+      timeoutMs: REA_VIDEO_TIMEOUT_MS,
+    }),
+  );
+  if (!result || !result.ok || !result.data) return asFailure(result);
+  const data = result.data;
+  const content = typeof data.content === "string" ? data.content : "";
+  return {
+    ...result,
+    data: {
+      path: asString(data.path) ?? "",
+      content,
+      chars: asNumber(data.chars) ?? content.length,
+    },
+  };
+}
+
+/** The machine's readiness, as reported by `capabilities`. */
+export interface ReaVideoCapabilities {
+  /** `ffmpeg` is on PATH. */
+  ffmpeg: boolean;
+  /** `ffprobe` is on PATH. */
+  ffprobe: boolean;
+  /** The stricter `require_tools()` check passed. */
+  mediaTools: boolean;
+  /** OCR backend importable. */
+  ocr: boolean;
+  /** Speech recognition importable (the `.[asr]` extra). */
+  asr: boolean;
+  /** A VLM is configured. */
+  vlm: boolean;
+  /** Name of the configured VLM, when any. */
+  vlmModel?: string;
+  /** Why the VLM is unusable, when the tool knows. */
+  vlmError?: string;
+  /** Python version the MCP server runs on. */
+  python?: string;
+}
+
+/**
+ * Read what this machine can do.
+ *
+ * An uninstalled `.[asr]` extra is the common case: the tool then reports
+ * `asr: false` and a breakdown silently produces no speech timeline. Surfacing
+ * it stops users from reading that as a bug.
+ */
 export async function getReaVideoCapabilities(
   entry: ReaVideoEntry,
-): Promise<Record<string, unknown> | null> {
+): Promise<ReaVideoCapabilities | null> {
   const result = unwrapReaVideoResult(
     await invokeExternalApp(entry.id, {
       tool: CAPABILITIES_TOOL,
@@ -417,5 +885,18 @@ export async function getReaVideoCapabilities(
       timeoutMs: REA_VIDEO_TIMEOUT_MS,
     }),
   );
-  return result?.ok ? result.data ?? {} : null;
+  if (!result?.ok || !result.data) return null;
+  const data = result.data;
+  const flag = (value: unknown): boolean => value === true;
+  return {
+    ffmpeg: flag(data.ffmpeg),
+    ffprobe: flag(data.ffprobe),
+    mediaTools: flag(data.media_tools),
+    ocr: flag(data.ocr),
+    asr: flag(data.asr),
+    vlm: flag(data.vlm),
+    vlmModel: asString(data.vlm_model),
+    vlmError: asString(data.vlm_error),
+    python: asString(data.python),
+  };
 }
