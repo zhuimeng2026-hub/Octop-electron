@@ -1,5 +1,5 @@
 > 类型：需求
-> 状态：设计态
+> 状态：部分落地（F3–F8 已合并；F1/F2 实施中）—— 见 §0.1
 > 最新核实：2026-12-02
 > 取代关系：无（新文档）
 
@@ -39,6 +39,32 @@
 | **F8** | **Octop 环境体检**：接 `capabilities` 并提示「本机未装 ASR」 | Octop | **P2** | 小（~80 行） |
 
 **建议顺序**：F1+F2（rea-video，一次拿 70% 收益）→ F3（Octop，让功能有可见价值）→ F4/F5/F6 → F7/F8。
+
+### 0.1 落地状态（2026-12-02 核实）
+
+| 项 | 状态 | 落点 |
+|---|---|---|
+| F1 / F2 | **未开始** | 交 `mengxa.com/rea-video` issue #2，NPC 实施中 |
+| F3 | **已合并** | `dashboard/src/components/VideoBreakdownResult.tsx`（+420 行），`buildBreakdownView` 在 `dashboard/src/api/reaVideo.ts` |
+| F4 | **已合并** | `probeReaVideo()`，选片即探测，`not_found` / `unsupported` 直接报错 |
+| F5 | **部分完成** | `cancel_job` + 运行中「取消拆解」按钮已合并；**`list_jobs` 只有 API，没有历史列表 UI**（见下） |
+| F6 | **已合并** | 结论面板内「按主题读拆片包」折叠区（`list_pack` / `get_pack`） |
+| F7 | **已合并** | 高级选项：`--no-ocr` / `--no-stems` / `--no-asr` / `--no-packaging` / `--ocr-lang` / `--vlm` |
+| F8 | **已合并** | 对话框底部环境状态行 + 「未装 asr、没配 VLM 不是故障」说明 |
+
+合并形态：PR #18 → squash `e0b2a416` → `origin/develop`。
+
+**与本文档的偏差（已确认可接受）**：
+
+1. **主进程放行了 `cancelled`**：`desktop/src/main/index.ts` 的 `reaVideoResult.open` 原来只放行
+   `status === "completed"`，取消后就再也打不开已产出的报告。改为 `completed || cancelled`；
+   运行中的任务仍然拒绝，路径归属校验（MCP 确认 `out_dir` → `realpath` → 目录一致 → 报告必须等于
+   `<out>/report.html`）未动。
+2. **F5 的 `list_jobs` 只落到 API 层**：§3.4 的必需项是「运行中可取消」，历史列表属界面新增，
+   未扩大范围。如需「历史拆解列表」页，另开一条任务。
+3. **验证口径**：`tsc -b`、`desktop tsc --noEmit`、`vite build` 通过；
+   `vitest run src/api/reaVideo.test.ts` **31 passed**（原 14 + 新增 17）；ESLint 0 error。
+   本地未跑全量，按 §5.3 交 `.cnb.yml`。
 
 **统一约束**：
 - 本地**只做冒烟验证**（导入不报错、跑单个相关用例、起服务打一两个接口）；
