@@ -9,7 +9,12 @@ import {
   windowChrome,
   type WindowChromeTheme,
 } from "./chrome";
-import { watchForCrashes, hasRendererCrashed } from "./crash-watch";
+import {
+  watchForCrashes,
+  hasRendererCrashed,
+  isQuitRequestedByUser,
+  requestQuitByUser,
+} from "./crash-watch";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./size";
 
 /**
@@ -38,6 +43,15 @@ export interface EarlyWindowOptions {
 export interface EarlyWindow {
   /** Replace the splash with the failure Result — same window, no blank frame. */
   showError(failure: ShellFailure): void;
+  /**
+   * Replace the page with the failure Result after a renderer crash.
+   *
+   * Unlike {@link showError} this does **not** end the launch on close: the
+   * crash page's "重试启动" relaunches the app, and closing it leaves the
+   * shell in the tray rather than killing it — the crash reason is in the
+   * log, and the user may want to look at it before deciding.
+   */
+  showCrash(failure: ShellFailure): void;
   /** The window the user already has open. Later steps load into it. */
   readonly browserWindow: BrowserWindow;
   close(): void;
@@ -81,9 +95,33 @@ export function createEarlyWindow(options: EarlyWindowOptions): EarlyWindow {
   // window closes, the app quits — and the reason is never written anywhere.
   // The crash flag lives in crash-watch so `window-all-closed` (main) sees the
   // same value; a local copy here would leave the app quitting as before.
+  // True once the crash page is on screen. The close guard below exists to
+  // stop the *crash* from taking the window (and the app) down; once the
+  // user is looking at a page with a "退出应用" button, closing must work.
+  let crashPageShown = false;
+
+  const showCrash = (failure: ShellFailure): void => {
+    if (win.isDestroyed()) return;
+    const payload = encodeShellError({ ...failure, version: options.version });
+    desktopLog().error(`[crash] showing the crash page: ${failure.message}`);
+    // Deliberately no `win.once("closed", …)`: the crash page's "重试启动"
+    // relaunches the app, and closing it must not quit the shell — the
+    // crash reason is in the log and the user may want to read it.
+    crashPageShown = true;
+    void win.loadFile(options.errorFile, {
+      query: { [SHELL_ERROR_PARAM]: payload, theme: mode },
+    });
+  };
+
   watchForCrashes(win, {
-    windowGone: (reason, detail) =>
-      desktopLog().error(`[crash] renderer gone: ${reason} (${detail})`),
+    windowGone: (reason, detail) => {
+      desktopLog().error(`[crash] renderer gone: ${reason} (${detail})`);
+      showCrash({
+        title: "Octop 界面崩溃",
+        message: "界面进程意外退出，应用已保留在后台。点击「重试启动」可以重新打开。",
+        detail: `${reason}\n${detail}`,
+      });
+    },
     unresponsive: (detail) => desktopLog().warn(`[crash] renderer unresponsive: ${detail}`),
     responsive: (detail) => desktopLog().info(`[crash] renderer ${detail}`),
     preloadError: (detail) => desktopLog().error(`[crash] ${detail}`),
@@ -94,7 +132,12 @@ export function createEarlyWindow(options: EarlyWindowOptions): EarlyWindow {
   // what loses the evidence. The flag is set by the listener above, so this
   // does not depend on `isCrashed()`, which is not reliable at close time.
   win.on("close", (event) => {
-    if (hasRendererCrashed() && !win.isDestroyed()) {
+    if (
+      hasRendererCrashed() &&
+      !crashPageShown &&
+      !isQuitRequestedByUser() &&
+      !win.isDestroyed()
+    ) {
       event.preventDefault();
       desktopLog().warn("[crash] refusing to close a window whose renderer crashed");
     }
@@ -131,6 +174,9 @@ export function createEarlyWindow(options: EarlyWindowOptions): EarlyWindow {
         query: { [SHELL_ERROR_PARAM]: payload, theme: mode },
       });
     },
+    showCrash(failure: ShellFailure): void {
+      showCrash(failure);
+    },
     browserWindow: win,
     close(): void {
       if (!win.isDestroyed()) win.close();
@@ -153,5 +199,12 @@ function registerRelaunchHandler(): void {
   ipcMain.on(EARLY_IPC.restart, () => {
     app.relaunch();
     app.exit(0);
+  });
+  // The crash page's "退出应用": after a renderer crash the shell stays
+  // alive on purpose, so the page has to ask for the exit explicitly. The
+  // flag tells the crash guard that this close is wanted, not a casualty.
+  ipcMain.on(EARLY_IPC.quit, () => {
+    requestQuitByUser();
+    app.quit();
   });
 }

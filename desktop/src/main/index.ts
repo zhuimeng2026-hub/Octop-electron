@@ -120,7 +120,7 @@ import {
   type WindowsMenuCommandId,
 } from "./windows/app-menu";
 import { createEarlyWindow } from "./windows/early-window";
-import { hasRendererCrashed } from "./windows/crash-watch";
+import { hasRendererCrashed, isQuitRequestedByUser } from "./windows/crash-watch";
 import { runDesktopSso, SsoError } from "./sso/desktop-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
@@ -2049,8 +2049,9 @@ app.on("window-all-closed", () => {
   // A crashed renderer closes its window, which lands here — and quitting now
   // would destroy the evidence of *why* it crashed before anyone can read it.
   // The shell stays up so the crash line is in the log, and the user can
-  // restart the window from the tray.
-  if (hasRendererCrashed()) {
+  // restart the window from the tray. A deliberate exit is a different
+  // matter: the user asked for it, so it is honoured.
+  if (hasRendererCrashed() && !isQuitRequestedByUser()) {
     desktopLog().error("[crash] the last window closed after a renderer crash — staying alive");
     return;
   }

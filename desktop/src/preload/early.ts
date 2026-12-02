@@ -13,6 +13,14 @@ export interface EarlyShellBridge {
   /** Quit and relaunch the app, i.e. run boot again from the top. */
   restart(): void;
   /**
+   * A real, orderly exit.
+   *
+   * The crash page needs it: after a renderer crash the shell deliberately
+   * stays alive, so closing the window alone would leave the process running
+   * with nothing on screen.
+   */
+  quit(): void;
+  /**
    * Report the absolute paths of a drop on this window. Called by the shell's
    * own dom-ready script (``DROP_REPORT_SCRIPT``): the Dashboard window keeps
    * this preload after the splash, and a sandboxed page cannot read a path out
@@ -24,6 +32,9 @@ export interface EarlyShellBridge {
 const bridge: EarlyShellBridge = {
   restart(): void {
     ipcRenderer.send(EARLY_IPC.restart);
+  },
+  quit(): void {
+    ipcRenderer.send(EARLY_IPC.quit);
   },
   reportDroppedPaths(paths: string[]): void {
     ipcRenderer.send(DROP_REPORT_CHANNEL, { paths, origin: window.location.origin });

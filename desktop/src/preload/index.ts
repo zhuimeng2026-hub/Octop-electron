@@ -288,5 +288,13 @@ contextBridge.exposeInMainWorld("octopShell", {
   restart(): void {
     ipcRenderer.send("octop:early-restart");
   },
+  /**
+   * A real, orderly exit. The crash page needs it because the shell stays
+   * alive after a renderer crash — otherwise "退出应用" would only close the
+   * window and leave the process running with nothing on screen.
+   */
+  quit(): void {
+    ipcRenderer.send("octop:early-quit");
+  },
 });
 

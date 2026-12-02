@@ -75,6 +75,24 @@ export function resetRendererCrashFlag(): void {
 }
 
 /**
+ * Whether the user asked for the app to exit.
+ *
+ * The crash guard below keeps a crashed window (and therefore the app) alive
+ * so the crash reason survives in the log. That guard must not stand in the
+ * way of a deliberate exit: the crash page's "退出应用" button is exactly
+ * that, and without this flag the button would appear to do nothing.
+ */
+let userRequestedQuit = false;
+
+export function requestQuitByUser(): void {
+  userRequestedQuit = true;
+}
+
+export function isQuitRequestedByUser(): boolean {
+  return userRequestedQuit;
+}
+
+/**
  * Attach the listeners to a Dashboard window.
  *
  * `reporter` is injected so this module stays testable without booting
