@@ -23,6 +23,22 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   cacheDirectory: "cache/rea-video",
 };
 
+
+export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
+  id: "capsule-cinema",
+  version: "5cae00e854a6b7940a6f0a172c7e5232dc9285ae",
+  repository: "zhuimeng2026-hub/capsule-cinema",
+  source: "https://github.com/JuneYaooo/capsule-cinema/commit/5cae00e854a6b7940a6f0a172c7e5232dc9285ae",
+  entry: "scripts/run_concat.py",
+  runtime: {
+    kind: "python",
+    executable: "runtime/python/python.exe",
+  },
+  workingDirectory: ".",
+  dataDirectory: "components-data/capsule-cinema",
+  cacheDirectory: "cache/capsule-cinema",
+};
+
 export type ManagedComponentState =
   | "ready"
   | "missing"
@@ -82,15 +98,19 @@ export class ManagedComponentRegistry {
       };
     }
 
-    if (
-      manifest.id !== "rea-video" ||
-      manifest.entry !== "scripts/rea_video_mcp.py" ||
-      manifest.runtime?.kind !== "python"
-    ) {
+    const isReaVideo =
+      manifest.id === "rea-video" &&
+      manifest.entry === "scripts/rea_video_mcp.py" &&
+      manifest.runtime?.kind === "python";
+    const isCapsuleCinema =
+      manifest.id === "capsule-cinema" &&
+      manifest.entry === "scripts/run_concat.py" &&
+      manifest.runtime?.kind === "python";
+    if (!isReaVideo && !isCapsuleCinema) {
       return {
         id,
         state: "invalid",
-        message: "当前受管 MCP 注册器仅支持 rea-video 的 Python MCP 入口",
+        message: "当前受管注册器仅支持已核验的 rea-video MCP 和 capsule-cinema CLI 入口",
         entry: null,
         paths: null,
         validation: null,
@@ -126,14 +146,16 @@ export class ManagedComponentRegistry {
     }
 
     const entry: ExternalAppConfig = {
-      id: "managed-rea-video",
-      name: "rea-video（受管组件）",
-      kind: "mcp",
+      id: isReaVideo ? "managed-rea-video" : "managed-capsule-cinema",
+      name: isReaVideo ? "rea-video（受管组件）" : "capsule-cinema（受管组件）",
+      kind: isReaVideo ? "mcp" : "cli",
       path: paths.componentDirectory,
       command: paths.runtimePath,
       args: [paths.entryPath],
       cwd: paths.workingDirectoryPath,
-      description: `受管 rea-video MCP（${manifest.version}）`,
+      description: isReaVideo
+        ? `受管 rea-video MCP（${manifest.version}）`
+        : `受管 capsule-cinema CLI（${manifest.version}）`,
       enabled: true,
     };
 
@@ -172,7 +194,9 @@ export class ManagedComponentRegistry {
     return {
       id,
       state: "ready",
-      message: "受管 rea-video MCP 已就绪",
+      message: isReaVideo
+        ? "受管 rea-video MCP 已就绪"
+        : "受管 capsule-cinema CLI 已就绪",
       entry,
       paths,
       validation,
