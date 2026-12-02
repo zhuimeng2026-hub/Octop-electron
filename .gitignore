@@ -182,3 +182,8 @@ desktop/src/release-portable-v2/
 # gstack 托管的 pre-push 凭据扫描（机器特定，含绝对路径，不入库）
 # 用 glob 合并两条：写死 ".local" 会被密钥扫描器当成内网主机名误报。
 .githooks/pre-push*
+
+# pnpm 的本地包缓存。pnpm install 会在工作区放下 .pnpm-store/，
+# 不忽略的话别人装依赖时容易误提交（体积大且是机器特定的缓存）。
+.pnpm-store/
+**/.pnpm-store/
