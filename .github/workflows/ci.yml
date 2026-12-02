@@ -88,6 +88,11 @@ jobs:
   # 上游 #3221 把桌面壳检查放在它自己的 dashboard job 里；CNB 的 dashboard
   # job 是二开的完整构建版（见上方注释），同名会造成 YAML 重复键并让整个
   # 工作流失效。这里用独立 job 承接上游新增的桌面壳检查。
+  #
+  # 这是桌面壳源码的**跨平台共享单元测试门禁**（TS 用例本身与 OS 无关），
+  # 跑在 Linux runner 上；Win10 目标平台的编译 + 打包验证在
+  # `octop-desktop.yml`（windows-amd64）与 `m1-desktop-smoke.yml`
+  # （windows-latest）里。平台冻结口径见 docs/RELEASE-MATRIX.md §7。
   desktop-shell:
     name: Desktop shell checks
     runs-on: ubuntu-latest
@@ -123,6 +128,10 @@ jobs:
   # `pip install octop` when dependency ranges resolve differently in a clean
   # environment. Build the wheel, install it with pip, and verify the
   # published console command from an empty environment.
+  #
+  # 后台只跑 Linux/Ubuntu（桌面壳不携带本机后台，见 RELEASE-MATRIX §1 S7），
+  # 所以矩阵里只有 Ubuntu 一项；Windows 上的后台安装不再分配测试资源。
+  # 平台冻结口径见 docs/RELEASE-MATRIX.md §7。
   command-install:
     name: Command install (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
@@ -133,8 +142,6 @@ jobs:
         include:
           - os: ubuntu-latest
             platform: Ubuntu
-          - os: windows-latest
-            platform: Windows
     steps:
       - uses: actions/checkout@v7
 
@@ -158,27 +165,9 @@ jobs:
           /tmp/octop-install/bin/python -m pip install --upgrade pip
           /tmp/octop-install/bin/python -m pip install "${wheels[0]}"
 
-      - name: Install the wheel with pip (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          uv venv --no-project --python 3.12 --seed .octop-install
-          $wheels = @(Get-ChildItem -Path dist -Filter "octop-*.whl")
-          if ($wheels.Count -ne 1) {
-            throw "expected one wheel, found: $($wheels.Name -join ', ')"
-          }
-          .\.octop-install\Scripts\python.exe -m pip install --upgrade pip
-          .\.octop-install\Scripts\python.exe -m pip install $wheels[0].FullName
-
       - name: Verify the installed command (Linux)
         if: runner.os == 'Linux'
         run: /tmp/octop-install/bin/octop --help
-
-      - name: Verify the installed command (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: .\.octop-install\Scripts\octop.exe --help
 
   helm:
     name: Helm chart
@@ -206,30 +195,6 @@ jobs:
             echo "expected a missing database.host to fail"
             exit 1
           fi
-
-  test-windows:
-    name: Backend checks (Windows)
-    runs-on: windows-latest
-    if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          python-version: "3.12"
-
-      - name: Install dependencies
-        run: make install
-
-      - name: Lint
-        run: make lint
-
-      - name: Type check
-        run: make typecheck
-
-      - name: Test
-        run: make test PYTEST_JOBS=logical
 
   live-tests:
     name: "Live tests (real credentials)"
