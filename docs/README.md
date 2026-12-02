@@ -14,7 +14,7 @@
 | 文档 | 回答什么 |
 |---|---|
 | [PRD.md](./PRD.md) | 产品是什么、为谁服务、要做什么、做到什么程度算完成 |
-| [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 客户端形态（full/slim/thin）、构建方式、分发渠道、版本口径 |
+| [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 客户端形态（full/slim/thin）、构建方式、分发渠道、版本口径、**支持平台与冻结口径（§7）** |
 | [architecture.md](./architecture.md) | 技术分层、进程模型、存储、i18n |
 | [api.md](./api.md) | HTTP/WebSocket 接口契约 |
 | [configuration.md](./configuration.md) | 环境变量、`config.json`、SSO、存储配置 |
@@ -27,7 +27,7 @@
 | 文档 | 说明 |
 |---|---|
 | [PRD.md](./PRD.md) | 产品需求文档（活文档，含桌面壳七条产品硬约束 §4.1） |
-| [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 交付形态与渠道矩阵（活文档） |
+| [RELEASE-MATRIX.md](./RELEASE-MATRIX.md) | 交付形态与渠道矩阵（活文档，含 §7 支持平台与冻结口径） |
 | [electron-only-desktop.md](./electron-only-desktop.md) | Electron 桌面端迁移、发布和验收方案 |
 | [personas.md](./personas.md) | 用户画像与人格模板 |
 | [expert-teams.md](./expert-teams.md) | 专家团队模式（AgentTeams）的设计与决策 |
@@ -59,7 +59,7 @@
 | [api.md](./api.md) | API 参考（活文档） |
 | [cli.md](./cli.md) | CLI 参考 |
 | [configuration.md](./configuration.md) | 配置参考（活文档） |
-| [wechat-open-login.md](./wechat-open-login.md) | 微信开放平台扫码登录 |
+| [wechat-open-login.md](./wechat-open-login.md) | 微信开放平台登录、Windows 快捷确认可行性与 OAuth 评估 |
 | [ldap.md](./ldap.md) | LDAP 目录登录 |
 | [magpie.md](./magpie.md) | Magpie（OpenAI 兼容 provider）接入 |
 
@@ -92,10 +92,13 @@
 | [product-library-import-architecture.md](./product-library-import-architecture.md) | 素材导入与 AI 识别架构：**推理职责边界的唯一权威**（服务端调远程多模态模型，客户端不跑模型）；素材字节落点见 [PRD.md §3.7](./PRD.md) |
 | [product-image-batch-import.md](./product-image-batch-import.md) | 目录图片批量识别与归档（M1 已实现、M3 桌面端目录对话框已实现，M2 任务持久化未实现）+ 大图体积处理（§11 已实现） |
 | [product-video-multi-category-materials.md](./product-video-multi-category-materials.md) | 跨产品分类选素材：使用说明（第一部分，面向创作者）+ 工程侧需求与验收（第二部分，**该主题需求与验收的唯一权威**） |
+| [rea-video-step-cache.md](./rea-video-step-cache.md) | rea-video 拆解分步缓存需求（stems / ASR / OCR 各自落盘、按指纹跳过；含 `.cache/` 布局、失效矩阵、`state.json` 进度改造与验收用例） |
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
+| [design/video-production-workbench/rerender-result-preview.md](./design/video-production-workbench/rerender-result-preview.md) | 胶囊影棚重新渲染的成片预览、文件定位与验收 |
 | [design/desktop-video-bridge-contract.md](./design/desktop-video-bridge-contract.md) | 桌面视频桥接现行契约：全部桥接动作、状态机、错误码与 ZIP 安全不变量 |
+| [design/beginner-ui-refresh.md](./design/beginner-ui-refresh.md) | 新手界面优化设计，含功能保留清单、实施步骤与验收 |
 | [design/beginner-ui-audit/README.md](./design/beginner-ui-audit/README.md) | 新手界面审计（桌面首启、视频向导、本机素材库的空态与引导问题；A/B/C 已实施，D/E 未实施） |
 | [remotion-video-pipeline.md](./remotion-video-pipeline.md) | 服务端产出脚本 → 本机 Remotion 渲染流水线（**agent 对话式**路径；产品向导式路径见上表两篇向导文档） |
 | [local-studio-package.md](./local-studio-package.md) | 本机 Remotion 制作包结构合同 |
@@ -105,9 +108,11 @@
 
 | 文档 | 说明 |
 |---|---|
+| [windows-green-directory.md](./windows-green-directory.md) | Windows 正式绿色版的数据、日志和渲染环境目录契约与验收 |
 | [desktop-go-removal-checklist.md](./desktop-go-removal-checklist.md) | 桌面壳 Go（Wails）残留收口清单与进度表（**本次收口的续做入口**） |
 | [electron-only-desktop.md](./electron-only-desktop.md) | Electron-only 桌面端收口实施方案（Go/Wails 清理批次与验收口径） |
 | [desktop-windows-build.md](./desktop-windows-build.md) | Windows 构建流程与本机坑（活文档） |
+| [windows-minimal-download-plan.md](./windows-minimal-download-plan.md) | Windows 最小绿色包、Gitee 分发与本机渲染按需下载实施方案 |
 | [desktop-bootstrap-installer.md](./desktop-bootstrap-installer.md) | Windows 瘦安装器与分层下载（**Go/Wails 时代方案存档**，实现已迁到 Electron，当前分发形态见 [desktop-windows-build.md](./desktop-windows-build.md)） |
 | [desktop-runtime-layered-download-task.md](./desktop-runtime-layered-download-task.md) | 分层下载任务书（PR-0/PR-1 已实施） |
 | [desktop-runtime-layered-download-pr3-pr5.md](./desktop-runtime-layered-download-pr3-pr5.md) | PR-3/PR-5 下载进度面板与可选组件设计 |
@@ -134,8 +139,10 @@
 | [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
 | [upstream-sync.md](./upstream-sync.md) | 与上游 TencentCloud/Octop 同步的基线、冲突面与固定流程 |
-| [nightly-jobs.md](./nightly-jobs.md) | 三条夜间定时作业的设计原理（01:15 巡检 / 02:00 全量测试 / 02:30 镜像预热）：时间安排、入口分层、老路为什么退役 |
+| [nightly-jobs.md](./nightly-jobs.md) | 三条夜间定时作业的设计原理（00:30 全量测试 / 01:15 巡检 / 02:30 镜像预热）：时间安排、入口分层、老路为什么退役 |
+| [develop-quality-review-2026-12-01.md](./develop-quality-review-2026-12-01.md) | develop 代码质量抽查、聚焦验证与分阶段续做入口 |
 | [nightly-full-test-review.md](./nightly-full-test-review.md) | develop 夜间全量测试评估、历史误报与改造验收口径 |
+| [develop-integration-and-nightly-test-workflow.md](./develop-integration-and-nightly-test-workflow.md) | 日常 PR 合入、风险分层测试、00:30 全量回归与失败交接流程 |
 | [release-readiness.md](./release-readiness.md) | PRD §6 配套发布流程、候选 SHA 和全量证据检查 |
 | [upstream-scan.md](./upstream-scan.md) | 上游增量巡检 nightly（每天 01:15）：算上游还差什么、冲突面多大，只查不改 |
 | [memory-slim.md](./memory-slim.md) | 手动在线整理 `memory.sqlite` |
@@ -143,13 +150,14 @@
 | [backend-nightly-repair.md](./backend-nightly-repair.md) | 后端 02:10 全量测试的隔离、失败归因、候选修复与报告交接（规范性；唯一运行手册） |
 | [release-1.5.2-verification.md](./release-1.5.2-verification.md) | v1.5.2 发布前的后端全量测试结果与判定依据（一次性验收记录；证据，非需求） |
 | [release-1.5.3-verification.md](./release-1.5.3-verification.md) | v1.5.3 发布前的验证结果与判定依据（一次性验收记录；证据，非需求） |
+| [release-1.5.4-verification.md](./release-1.5.4-verification.md) | v1.5.4 发布前的两轮全量测试、发布前检查与合并一致性记录（一次性验收记录；证据，非需求） |
 
 ## 9. 研发规范与评测
 
 | 文档 | 说明 |
 |---|---|
 | [eval/README.md](./eval/README.md) | 评测规范（**规范性**）：L0–L4 分层、任务集格式、判定规则、集合划分与 CI 接入；样板见 [eval/examples/](./eval/examples/product-video-multi-category.yaml) |
-| [backlog.md](./backlog.md) | 工程待办登记（**规范性**）：条目格式、优先级语义、可无人值守执行的规格要求；当前条目 B-001…B-008 |
+| [backlog.md](./backlog.md) | 工程待办登记（**规范性**）：条目格式、优先级语义、可无人值守执行的规格要求；当前条目 B-001…B-009 |
 | [todo.md](./todo.md) | 需要人 / 特定环境的待办（扫码、真机、真实账号）；与 backlog 的分流见 §文档维护规范第 7 条 |
 | [wip-branch-workflow.md](./wip-branch-workflow.md) | WIP 分支工作流（**规范性**）：未提交工作树的快照、重放规则、保留与清理判据、与镜像链路的关系 |
 | [feishu-rewrite-rules.md](./feishu-rewrite-rules.md) | 飞书通俗版改写规则（**发布口径，非产品需求**）：把 PRD.md 改写成人话版的范围、术语与事实边界 |

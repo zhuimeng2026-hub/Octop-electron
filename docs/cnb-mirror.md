@@ -9,6 +9,21 @@
 > 凭据部分（`~/.git-credentials` 的 path 级条目、`credential.useHttpPath` 匹配规则、
 > 体检自愈脚本）另见 [git-credentials.md](git-credentials.md)。
 
+## Octop-electron 当前镜像规则
+
+GitHub 是 `develop` 和 `main` 的合并入口。GitHub Actions 与本机的
+`scripts/sync_github_to_cnb.sh` 只向 CNB 快进推送这两条分支，并逐条校验提交 SHA。
+功能分支、修复分支和标签由各平台自行管理，镜像任务跳过这些引用及分支清理。
+
+在 CNB 开发的改动可按任务从 CNB 导入 GitHub 的一个独立分支，再提 PR 合入
+`develop`。通过发布验证的代码再进入 `main`。如果 CNB 的 `main` 或
+`develop` 已存在独有提交，先通过 GitHub PR 合入这些提交并保留其祖先关系，
+再重跑镜像。快进推送会拒绝覆盖任何一侧的历史。
+
+下文早期的全分支、标签、双写和自动清理记录用于历史排障。部署时需让默认分支上的
+Actions 定义和生产机定时任务使用本节对应的新版本。GitHub Actions 无法取得
+`CNB_TOKEN` 时会报告失败，本机任务可使用已有的 CNB 凭据补同步。
+
 ## 1. 链路总览
 
 ```
@@ -198,6 +213,252 @@ git push cnb 606362301c06c735fb48fca687d4a33c88a124b7:refs/heads/main
   别一改完就判定没生效就去重建 token；先隔几分钟再探。
 - **`Secrets` / `Variables` 是独立于 `Actions` 的仓库权限**。只勾 `Actions` 读写，写 Secret 的接口依然 403
   （`actions/permissions`、`environments` 能读，`actions/secrets`、`actions/variables` 403 就是这个症状）。
+
+### 7.2 本地凭据扫描钩子会拦镜像推送（2026-12-01 事故与修法）
+
+本机装了 gstack 的 `redact_prepush_hook`（`~/.claude/skills/gstack/bin/gstack-redact install-prepush-hook`
+装的 `.githooks/pre-push`，仓库 `core.hooksPath=.githooks`）。它**会对镜像脚本的每一次 `git push cnb` 生效**。
+
+**事故**：装上钩子后的 13:13 / 14:13 / 15:13 三轮 cron，`develop` 分支推送连续失败，
+报告里写的是：
+
+```
+分支 develop 推送失败：...printed more than 64 MiB, more than the guard reads in one pass
+(ENOBUFS, SPAWN_OUTPUT_INCOMPLETE) ...
+```
+
+**根因**：钩子靠本地 `refs/remotes/cnb/*` 计算"这次推送新增了哪些提交"。镜像脚本原先在推送前
+**从不知道 CNB 端的 tip**，钩子拿不到远端 tip 就退化成"扫全历史"，diff 一旦超过 64 MiB 就
+fail-closed 把推送整个拦掉。于是：
+
+- 报告里是 ENOBUFS，**和真正的失败原因毫无关系**——真正的失败（CNB 端分叉）被掩盖了；
+- 而且是 fail-closed：**扫不动就拦**，不会退让成放行。
+
+**修法**（`scripts/sync_github_to_cnb.sh`）：在推送循环**之前**先拉一次 CNB 的分支现状
+（`git_cnb fetch --no-tags "$CNB_REMOTE" "+refs/heads/*:refs/remotes/$CNB_REMOTE/*"`），
+只更新本地追踪引用、不动 CNB 端任何东西。钩子因此能算出正确范围，报告里也会显示真正的失败原因。
+
+**两个配套前提**：
+
+- **cron 的 PATH 里必须有 `bun`**：钩子体是 `bun .../gstack-redact-prepush`，而 bun 原本只在
+  nvm 目录里，cron 的干净 PATH（`/usr/local/bin:/usr/bin:/bin`）取不到 → 每次 push 都会因找不到
+  bun 而失败。已建软链 `/usr/local/bin/bun`。
+- **`.githooks/pre-push` 必须进 `.gitignore`**：它是机器特定的（写死了 `/root/.claude/...` 绝对路径），
+  不能入库。用一条 glob `.githooks/pre-push*`，同时覆盖主钩子文件和 gstack 链式保留的那个
+  带 local 后缀的文件；写成两条时，那个 local 后缀会被扫描器的 internal.hostname 规则
+  当成内网主机名，每次推送多报一条 MEDIUM。
+
+### 7.3 CNB 端 develop 与 GitHub 分叉：2026-12-01 已解决（留档）
+
+镜像是**单向**的（GitHub → CNB），CNB 端被直接改动不会自动回灌 GitHub。当天 CNB 的 `develop`
+一度比 GitHub 多 3 个提交（都只在 CNB 上，来源是别处直推 CNB）：
+
+```
+2665d455 fix(desktop): 恢复桌面壳左下角的账号昵称与头像
+118252ed fix(build): 构建前强杀残留 Octop 进程，避免文件占用导致打包失败
+ac2e952e fix(desktop): 修复微信快速登录桥被旧实现覆盖
+```
+
+三者的父提交都是 `bf0ae3c8`（GitHub develop 当时的 tip），是干净的分叉点。镜像脚本只做快进推送、
+不带 force，因此 `develop` 每轮都报 `non-fast-forward` 并记进 `.git-sync/anomalies/`——
+**这是设计行为，不是故障**，其余分支照常同步。
+
+**已采取的解法**（选"把 CNB 端的改动带回 GitHub"这条路）：merge `cnb/develop` 进 `develop`
+（merge commit `6aad74da`），推到 GitHub 后镜像随即自动快进 CNB，两端重新对齐。
+另一条路是 `git push --force-with-lease cnb <github 的 sha>:refs/heads/develop` 丢弃 CNB 端改动
+（先备份到分支才不会丢），本次没用。
+
+**下次再遇到同样的现象**，先按下面确认是不是同一类分叉，再决定走哪条路：
+
+```bash
+git -C /opt/Octop-electron -c credential.helper= -c 'credential.helper=store --file=/tmp/iso-cred' \
+        -c credential.useHttpPath=true ls-remote cnb   # CNB 端现有引用
+git -C /opt/Octop-electron log --oneline origin/develop..refs/remotes/cnb/develop   # 只在 CNB 的提交
+```
+
+跑 git 前先隔离凭据，理由见 `scripts/sync_github_to_cnb.sh` 第 0 节的说明（不隔离会让
+credential store 把共享的 path 级条目折叠掉）。
+
+### 7.4 推送顺序约定：只推 GitHub，CNB 由流水线同步
+
+**本机不再直推 CNB**（2026-12-01 起）。`cnb` remote 的 pushurl 已设为哨兵，
+`git push cnb` 会直接失败；所有推送走 GitHub 的 `origin`。约定只有一条：
+**同一批提交只推 GitHub，让镜像单向搬过去；不要只推 CNB。**
+
+| 做法 | 结果 |
+|---|---|
+| 只推 GitHub，交给脚本/工作流搬到 CNB | ✅ 唯一推荐路径；脚本每小时补漏 + 校验 |
+| 直推 CNB，同一批也推 GitHub | 两端能一致，但本机哨兵已拦，属于绕过约定 |
+| 直推 CNB，没推 GitHub | ❌ CNB 单边前进 → 分叉熔断（见 §7.3），凭据钩子还会把原因掩盖成 ENOBUFS（见 §7.2） |
+
+同步由两条自动链路完成：GitHub Actions（push 后即时）与本机每小时 cron（补漏）。
+两条都推 GitHub 上的权威 SHA，不需要人工在两端各推一次。
+
+**什么时候会不一致**：同一批提交里，CNB 侧推成功、GitHub 侧被拒（常见于并发会话各自提交、
+GitHub 那边非快进），就会只留下 CNB 单边前进。2026-12-01 那 3 个提交就是这么来的——
+它们是在**另一台机器**上提交并只推到 CNB 的（作者身份 `zhuimeng2025@gmail.com` /
+`webheat@gmail.com` 在本机 git 配置里根本不存在），不是本机推的。
+
+**已经不一致时的处置**：优先"把 CNB 端 merge 回 GitHub"（保留内容），其次才是
+`--force-with-lease` 覆盖（丢弃内容，先备份到分支）。步骤见 §7.3。
+
+### 7.5 同名标签：两边对象不同、提交相同（2026-12-01）
+
+CNB 的发布流水线会**用自己的机器身份再打一遍同名 tag**：
+
+```
+GitHub 侧 v1.5.4 → tagger webheat <webheat@gitee.com>，消息「发布 1.5.4」
+CNB   侧 v1.5.4 → tagger cnb.dQ1kL4C0gHA <...@noreply.api.cnb.cool>，消息「create tag v1.5.4 for release」
+```
+
+两边指向的是**同一个提交**（`42bb0aa7`），但标签对象 SHA 不同。后果：
+
+- 按对象 SHA 比对 → 两端永远"不一致"，每轮报一次假异常；
+- 硬推 → git 以 `already exists` 拒掉（tag 不会被快进更新）；
+- 而"远端标签对象没拉到本地"时，凭据扫描钩子会退化成扫整棵树，超 64 MiB 上限就
+  fail-closed 拦掉推送，报成 ENOBUFS，把真正的原因掩盖（§7.2）。
+
+**处理口径**：标签按**解引用后的提交**比对，不按标签对象 SHA。脚本现在推送前和校验时
+都比 `^{commit}`——一致就跳过推送并记一行执行记录（"标签对象元数据不同"），不一致才算
+真异常。`v1.5.2` / `v1.5.3` / `v1.5.4` 三个都属于这一类。
+
+**2026-12-01 补记**：脚本早就按这个口径处理了，但 **Actions 工作流没跟上**——
+`.github/workflows/mirror-to-cnb.yml` 原来直接推标签**对象** SHA，于是每次推送都被
+git 以 `! [rejected] ... -> v1.5.4 (already exists)` 拒掉，工作流整轮变红；标签又
+没法快进，所以这个拒绝无法靠重试消除。工作流的推送与校验两段现已改成按解引用后的
+提交比对，提交相同就跳过推送（同样只记一行"标签对象元数据不同"）。
+
+## 7.6 工作流里单个 ref 失败会中断整条镜像（2026-12-01 修复）
+
+`mirror-to-cnb.yml` 的推送循环原来跑在 `set -euo pipefail` 下，**任何一个 ref 被拒绝
+就整个 job 中止**——循环是 `git ls-remote … | while read …` 的管道子 shell，失败退出
+会让后面还没推的分支**根本没机会推**。
+
+实测（2026-12-01）：CNB 端 `feature/develop-quality-review-2026-12-01` 被直推了 5 个
+提交，与 GitHub 分叉，镜像推该分支必然被拒。工作流在它上面就中止了，
+`feature/wechat-quick-login-lna-fix`、`main` 等后面的分支一次都没推过——只有本机的
+cron 脚本还在把它们补上（脚本一直是**逐分支容错**的：单个失败记进
+`.git-sync/anomalies/`，其余分支照推）。
+
+现已改成：推送循环里每个 ref 用 `if ! git push …; then echo "::error::…"; fi`，
+失败只记一条 error 就继续推剩下的分支；**红绿由后面的 verifying 段统一判定**
+（它比对全量引用，不一致就 `exit 1`）。这样单个分叉的分支不会再连累其他分支，
+而真正的分叉依然会让工作流变红、等着人工介入。
+
+实测（本地两个裸仓构造分叉 + 缺分支）：分叉分支被拒后，缺失的分支照推成功，
+verifying 段仍如实报 `不一致` 并以退出码 1 结束。
+
+**这条故障的另一半是数据问题**：CNB 端多出来的提交要带回 GitHub。
+GitHub 端是 CNB 端祖先时（`merge-base --is-ancestor` 成立），直接把 CNB 的 tip
+推到 GitHub 即可，是纯快进、不丢内容、不需要 force：
+
+```bash
+git push origin cnb/<分支>:<分支>
+```
+
+**两端都有独有提交时**（真分叉，比如 CNB 直推了 A、GitHub 推了 B），快进不成立，
+按 §7.3 的口径 merge CNB 端回 GitHub：把 `cnb/<分支>` 合进本地同名分支再推，
+GitHub 上多一个 merge commit，镜像随即快进 CNB，两端重新对齐。
+
+2026-12-01 19:54 实测过一次：`develop` 在 CNB 上有 8 个提交（含
+`merge(feature/wechat-quick-login-lna-fix)` 27f2e523），GitHub 上只有 1 个
+（镜像修复提交），两边互不含对方。`git merge --no-ff cnb/develop` 后推 GitHub，
+再跑一次 `scripts/sync_github_to_cnb.sh`，两端即对齐，工作流转绿。
+
+### 7.7 本机 remote 配置：GitHub 为唯一可写源（2026-12-01）
+
+⚠️ **§5 的双写配置是上游 `Octop` 仓的历史状态，不要照抄到本仓。**
+本仓（Octop-electron）本机 `C:\Octop-electron` 现在的配置：
+
+| 项 | 值 | 说明 |
+|---|---|---|
+| `origin` (fetch/push) | `git@github.com:zhuimeng2026-hub/Octop-electron.git` | **唯一可写目标** |
+| `cnb` (fetch) | `https://cnb.cool/mengxa.com/Octop-electron` | 只读镜像，仅用于排障比对 |
+| `cnb` (push) | `DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead` | 人为设置的哨兵 URL，直推必失败 |
+| `push.default` | `simple` | 显式固定，避免被改成 `matching` 后误推 |
+| 本地分支 upstream | 全部指向 `refs/remotes/origin/*` | 关键：`git remote rename` 会把 upstream 一起改名，必须逐个改回来 |
+
+**关键坑**：`git remote rename origin cnb` 会把所有本地分支的 upstream 一起改成
+`refs/remotes/cnb/*` —— 不改回来的话 `git push` 仍会推到 CNB。哨兵只拦显式 `git push cnb`，
+挡不住 upstream 指向 cnb 的默认推送。
+
+复现配置（换机器或误改回来时）：
+
+```bash
+git remote rename origin cnb
+git remote add origin git@github.com:zhuimeng2026-hub/Octop-electron.git
+git config push.default simple
+git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead"
+git fetch origin --prune && git fetch cnb --prune
+# upstream 必须逐分支改到 origin，否则 git push 仍会推 cnb
+git branch --set-upstream-to=origin/main main
+git branch --set-upstream-to=origin/develop develop
+git branch --set-upstream-to=origin/feature/develop-quality-review-2026-12-01 feature/develop-quality-review-2026-12-01
+# GitHub 上不存在的分支直接去掉 upstream
+git branch --unset-upstream feature/login-video-chain-alignment
+git branch --unset-upstream g2/render
+```
+
+**为什么不做双向流水线**：双向会让"直推 CNB"被自动回灌掩盖，冲突需要人工仲裁，
+且可能静默丢代码。现在的"分叉即红"是熔断器：CNB 一旦被直推产生分叉，镜像推送被拒、
+工作流变红，逼迫人工处理。恢复规则见 §7.3 —— 必须把 CNB 独有提交 **merge 回 GitHub**
+（保留祖先关系），再由流水线快进同步到 CNB；**不要 cherry-pick**（SHA 会变，两端判定仍分叉）。
+
+例外：确需从本机写 CNB 时（极少，通常不该发生），临时解除保护：
+
+```bash
+git config remote.cnb.pushurl https://cnb.cool/mengxa.com/Octop-electron.git
+# ... 操作完立即恢复 ...
+git config remote.cnb.pushurl "DISALLOWED:CNB is a read-only mirror; push to GitHub origin instead"
+```
+
+验证证据（2026-12-01）：
+
+| 检查 | 结果 |
+|---|---|
+| `git push --dry-run` | `To github.com:zhuimeng2026-hub/Octop-electron.git`，方向正确 |
+| `git push cnb --dry-run main` | `Could not resolve hostname disallowed` —— 哨兵生效 |
+| 切换前后两端引用 | 完全一致：`main` `42bb0aa7`、`develop` `bd28772c` |
+| 合入 develop 后 | run `46670676596` / `46670879897` 全绿（分支同步） |
+
+> 本地 `main` / `develop` 曾显示 behind 90 / 62 是长期未 fetch GitHub 的历史快照，
+> 不是远端异常。推送前先 `git fetch && git rebase origin/<branch>`。
+
+## 7.8 分支刚创建时的镜像竞态（2026-12-02 修复）
+
+**现象**：2026-12-02 07:07 把 `feature/docs-backlog-b009` 推到 GitHub，**1 秒后**
+又把 `develop` 推上去。`develop` 那轮镜像（run `46766634114`）变红，报的是：
+
+```
+push branch feature/docs-backlog-b009 8a07687b
+fatal: bad object 8a07687bdf65c78d98f4f0d6d214525163853807
+fatal: the remote end hung up unexpectedly
+error: failed to push some refs to 'https://cnb.cool/…git'
+::error::CNB 缺少 refs/heads/feature/docs-backlog-b009（origin 8a07687b…）
+::error::CNB 与 origin 的引用仍不一致，请人工介入
+```
+
+**根因**：`actions/checkout` 只 checkout **触发事件那一个 ref**，别的分支的提交对象
+本地并不存在；而工作流按 SHA 推送（`git push cnb <sha>:refs/heads/<branch>`），
+对象缺失就报 `fatal: bad object`。b009 是在 runner 取完 develop 之后才推上 GitHub 的，
+runner 手上没有这个对象 → 推不上 CNB → verifying 段判「CNB 缺少这个 ref」→ 整条 run 变红。
+
+**这不是数据问题**：CNB 端当时也确实没有这个分支；b009 自己的那轮镜像（run
+`46766655222`，checkout 就是 b009）随后把它推了过去，两端随即对齐。
+
+**修法**（工作流与本机脚本两处同治）：
+
+1. **先全量 fetch 再镜像**：工作流推送前跑
+   `git fetch --no-tags --force origin '+refs/heads/*:refs/remotes/origin/*'`，
+   把所有分支 tip 的对象取到本地——竞态窗口就此消失。
+2. **对象仍拿不到就跳过，不判红**：分支在 fetch 之后、推送之前才创建时，
+   逐分支补一次定向 fetch；仍拿不到就记一条 warning 跳过，
+   留给本机 `scripts/sync_github_to_cnb.sh`（每小时）补齐。
+   工作流把这类 ref 记进 `/tmp/unmirrored-refs.txt`，**verifying 段不再把它们算作不一致**；
+   本机脚本同理（`SKIPPED_REFS`），原先那条"本地不存在"记成**真异常**、
+   还会连带触发"校验仍不一致"——竞态被误判成故障。
+
+**判红口径不变**：CNB 端被直接改动导致的分叉（推送被拒）依然让工作流变红、等人介入。
 
 ## 8. 排障速查
 

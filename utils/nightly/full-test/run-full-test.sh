@@ -2,13 +2,13 @@
 #
 # run-full-test.sh —— Octop 全量测试 + LLM 复核 nightly（crond 入口层）
 #
-# 调度：系统 crond，每天 02:00。
+# 调度：系统 crond，每天 00:30。
 #   为什么不用 Claude 自己的定时器：那些是会话内存态，Claude 退出即消失，
 #   系统 crond 独立于交互会话。
 #
 # 真正干活的是被测仓库里的 utils/linux_full_test_llm_review.py：环境预检 → ruff /
 # ruff format --check / mypy / 全量 pytest -m "not live" → 出报告。
-# LLM 只在测试失败后做可选分析，不影响测试退出码。
+# LLM 只在测试失败后做可选诊断，不影响测试退出码。失败结果可交给受信任的修复处理器，处理器结论也不改写测试状态。
 # 本脚本只做 crond 环境适配、版本钉死、前置守卫与产物归档，不重复实现测试逻辑。
 #
 # ── 覆盖范围 ───────────────────────────────────────────────────────────────
@@ -22,9 +22,9 @@
 # 那批 .go 文件是旧壳遗留、正在清理，测它没有信号价值。
 #
 # ── 为什么要固定被测版本 ───────────────────────────────────────────────────
-# 每一晚在**独立工作树**里 checkout 到 cnb/develop 的最新 SHA 再跑，主工作树
+# 每一晚在**独立工作树**里 checkout 到 origin/develop 的最新 SHA 再跑，主工作树
 # （/opt/Octop-electron，有并发会话在改代码）不参与，nightly 不会被拖下水。
-# 上游出新版会**自动**跟随 cnb/develop；想钉死某个版本就在 PINNED_SHA 写死 SHA。
+# GitHub 是 develop 的合并入口；CNB 仅镜像 main/develop。想钉死某个版本就在 PINNED_SHA 写 SHA。
 #
 # 用法：run-full-test.sh [--dry-run] [--backend-only|--js-only]
 # 退出码：0 = 所选检查通过或预检完成；1 = 检查失败；2 = 运行阻塞；3 = 已有一轮在跑。
@@ -37,8 +37,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FULLTEST_HOME="${OCTOP_FULLTEST_HOME:-/opt/octop-nightly}"
 REPO="${OCTOP_REPO:-/opt/Octop-electron}"                 # 只用来 fetch / 取对象，不在这里跑测试
 WORKTREE="$FULLTEST_HOME/fulltest-worktree"   # 真正跑测试的 checkout
-UPSTREAM_REMOTE="cnb"
-UPSTREAM_REF="cnb/develop"
+UPSTREAM_REMOTE="${OCTOP_JOB_REMOTE:-origin}"
+UPSTREAM_REF="${OCTOP_JOB_REF:-origin/develop}"
 PINNED_SHA="${OCTOP_JOB_SHA:-${PINNED_SHA:-}}" # 启动器传入；独立运行可用 PINNED_SHA
 STATE_DIR="$FULLTEST_HOME/state"
 LOG_DIR="$FULLTEST_HOME/logs"
@@ -60,6 +60,9 @@ MODEL_BASE_URL="${TEST_MODEL_BASE_URL:-https://api.minimaxi.com/v1}"
 TEST_JOBS="${TEST_JOBS:-6}"
 TEST_TIMEOUT="${TEST_TIMEOUT:-7200}"        # pytest 超时（秒）
 TEST_LLM_TIMEOUT="${TEST_LLM_TIMEOUT:-600}" # 复核调用超时（秒）
+REMEDIATION_TIMEOUT="${OCTOP_NIGHTLY_REMEDIATION_TIMEOUT:-1800}" # 受信任的修复处理器最长运行时间
+JS_TIMEOUT="${JS_TIMEOUT:-3600}"             # JS 类型检查 / 测试阶段超时（秒）
+DEPS_TIMEOUT="${DEPS_TIMEOUT:-3600}"         # 前端依赖安装超时（秒）
 
 # crond 的环境比交互 shell 干净得多：git / curl / timeout / flock 都在这里。
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -73,12 +76,52 @@ if [ -z "$UV" ]; then
     done
 fi
 
-log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] full-test: $*"; }
-die() { log "前置检查失败：$*"; exit 2; }
-
-DRY_RUN=0
+log() { echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')] full-test: $*"; }
+RUN_ID="$(TZ=Asia/Shanghai date '+%Y%m%dT%H%M%S%z')-$RANDOM"
+RUN_DATE="$(TZ=Asia/Shanghai date '+%F')"
+TARGET_SHA="${OCTOP_JOB_SHA:-${PINNED_SHA:-}}"
+RUN_REPORT_DIR="$FULLTEST_HOME/run-reports/$RUN_ID"
+RUN_STATE="$RUN_REPORT_DIR/run-state.json"
+write_run_state() {
+    local status="$1" sha="${2:-${TARGET_SHA:-}}" reason="${3:-}" tmp="$RUN_STATE.tmp" scope="Python backend, Dashboard, Electron desktop"
+    [ "$BACKEND_ONLY" = 1 ] && scope="Python backend"
+    [ "$JS_ONLY" = 1 ] && scope="Dashboard, Electron desktop"
+    reason="${reason//\\/\\\\}"
+    reason="${reason//\"/\\\"}"
+    mkdir -p "$RUN_REPORT_DIR" 2>/dev/null || return 0
+    printf '{"run_id":"%s","scheduled_date":"%s","timezone":"Asia/Shanghai","commit":"%s","scope":"%s","status":"%s","reason":"%s"}\n' \
+        "$RUN_ID" "$RUN_DATE" "$sha" "$scope" "$status" "$reason" > "$tmp" && mv -f "$tmp" "$RUN_STATE"
+}
+RUN_COMPLETE=0
+trap '[ "$RUN_COMPLETE" = 1 ] || [ ! -f "$RUN_STATE" ] || write_run_state blocked "${TARGET_SHA:-}" "脚本异常退出，结果证据不完整"' EXIT
 BACKEND_ONLY=0
 JS_ONLY=0
+die() {
+    local reason="$*" notice="$FULLTEST_HOME/run-reports/$RUN_ID/preflight-notification.txt"
+    log "前置检查失败：$reason"
+    write_run_state blocked "${TARGET_SHA:-}" "$reason"
+    if [ "${DRY_RUN:-0}" != 1 ] && [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ]; then
+        mkdir -p "$(dirname "$notice")" 2>/dev/null || true
+        {
+            echo "Octop nightly test blocked"
+            echo "run_id: $RUN_ID"
+            echo "tested_commit: ${TARGET_SHA:-unknown}"
+            echo "reason: $reason"
+            echo "report: $RUN_STATE"
+        } > "$notice"
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
+                --data-binary "@$notice" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
+                || log "阻塞通知发送失败；正文保存在 $notice"
+        else
+            log "找不到 curl，阻塞通知正文保存在 $notice"
+        fi
+    fi
+    RUN_COMPLETE=1
+    exit 2
+}
+
+DRY_RUN=0
 for arg in "$@"; do
     case "$arg" in
         --dry-run) DRY_RUN=1 ;;
@@ -88,7 +131,6 @@ for arg in "$@"; do
     esac
 done
 [ "$BACKEND_ONLY" = 0 ] || [ "$JS_ONLY" = 0 ] || { echo "不能同时指定 --backend-only 与 --js-only" >&2; exit 2; }
-
 # ── 凭据：共享层是唯一真源，脚本自己 source ─────────────────────────────────
 # 共享层里是 MINIMAX_API_KEY；本脚本要的是 TEST_MODEL_API_KEY。
 # 轮换时只改 /opt/envctl/shared.d/minimax.conf，这里自动跟上。
@@ -121,11 +163,34 @@ export OCTOP_HOME="$MODEL_HOME"
 
 mkdir -p "$STATE_DIR" "$LOG_DIR" "$REPORT_DIR" "$MODEL_HOME" 2>/dev/null || die "建目录失败"
 
-# ── 守卫 1：防重叠 ───────────────────────────────────────────────────────────
-exec 9>"$LOCK_FILE" || die "拿不到锁文件 $LOCK_FILE"
-if ! flock -n 9; then
-    log "上一轮 nightly 还在跑，本轮跳过（不排队）"
-    exit 3
+# ── 守卫 1：防重叠；launcher 持锁时沿用继承的 fd 9 ──────────────────────────
+if [ "${OCTOP_JOB_LOCK_HELD:-0}" != 1 ]; then
+    exec 9>"${OCTOP_JOB_LOCK_FILE:-$LOCK_FILE}" || die "拿不到锁文件 $LOCK_FILE"
+    if ! flock -n 9; then
+        log "上一轮 nightly 还在跑，本轮跳过（不排队）"
+        exit 3
+    fi
+fi
+mkdir -p "$RUN_REPORT_DIR" || die "无法创建本轮状态目录"
+[ "$DRY_RUN" = 1 ] || write_run_state running
+command -v timeout >/dev/null 2>&1 || die "找不到 timeout 命令（JS 阶段和依赖安装需要它）"
+
+# ── 守卫 2：发布验证时段 ─────────────────────────────────────────────────────
+# 全量测试单轮峰值约 11 GB（pytest -n 6 六个 worker），发布前的双轮验证
+# （BASELINE + CANDIDATE）会连跑两轮。这类批量验证必须压在 00:00–05:00 的
+# 非工作时段；白天跑会和常驻服务抢内存，2026-12-01 就这样把机器推到了
+# 零余量、swap 打满。
+# 默认只告警不拦截（临时排查确实可能需要白天跑），要强制拦截设
+# OCTOP_NIGHTLY_STRICT_WINDOW=1。
+# 时段外想跑，最好用 crond 排到夜里，而不是在交互会话里直接起。
+HOUR="$(TZ=Asia/Shanghai date +%-H)"
+if [ "$HOUR" -ge 5 ]; then
+    if [ "${OCTOP_NIGHTLY_STRICT_WINDOW:-0}" = "1" ]; then
+        die "发布验证时段守卫：当前 $(TZ=Asia/Shanghai date '+%H:%M') 不在 00:00–05:00 内，已拦截（OCTOP_NIGHTLY_STRICT_WINDOW=1）"
+    fi
+    log "⚠ 时段告警：当前 $(TZ=Asia/Shanghai date '+%H:%M') 不在 00:00–05:00 的夜间窗口内。"
+    log "⚠ 全量测试单轮峰值约 11 GB，白天跑会与常驻服务抢内存（见 docs/nightly-jobs.md §3.4）。"
+    log "⚠ 批量验证请用 crond 排到夜里；确需白天跑，本次放行。"
 fi
 
 if [ "$JS_ONLY" != "1" ]; then
@@ -142,13 +207,14 @@ if [ -n "$PINNED_SHA" ]; then
     TARGET_SHA="$(git rev-parse --verify "$PINNED_SHA^{commit}" 2>/dev/null)" || die "PINNED_SHA 不是有效 commit：$PINNED_SHA"
     log "按 PINNED_SHA 钉死被测版本：$TARGET_SHA"
 else
-    # 远端 ref 名不带 remote 前缀：cnb/develop 在远端叫 develop。
+    # 远端 ref 名不带 remote 前缀：origin/develop 在远端叫 develop。
     UPSTREAM_BRANCH="${UPSTREAM_REF#*/}"
     log "拉取 $UPSTREAM_REMOTE $UPSTREAM_BRANCH ……"
     git fetch "$UPSTREAM_REMOTE" "$UPSTREAM_BRANCH" --quiet || die "fetch $UPSTREAM_REMOTE $UPSTREAM_BRANCH 失败"
     TARGET_SHA="$(git rev-parse --verify "$UPSTREAM_REF^{commit}" 2>/dev/null)" \
         || die "解析不了 $UPSTREAM_REF"
 fi
+write_run_state running "$TARGET_SHA"
 git cat-file -e "${TARGET_SHA}^{commit}" 2>/dev/null || die "SHA 不在本地对象库：$TARGET_SHA"
 log "被测版本=$TARGET_SHA（$(git log -1 --format='%h %ad %s' --date=short "$TARGET_SHA")）"
 
@@ -224,9 +290,6 @@ if [ "$DRY_RUN" = 1 ]; then
 fi
 
 mkdir -p "$FULLTEST_HOME/run-reports" || die "无法创建报告根目录"
-RUN_REPORT_DIR="$(mktemp -d "$FULLTEST_HOME/run-reports/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")" \
-    || die "无法创建本轮报告目录"
-RUN_ID="${RUN_REPORT_DIR##*/}"
 
 RUN_LOG="$LOG_DIR/full-test-$RUN_ID.log"
 
@@ -250,10 +313,11 @@ run_stage() {
     local logf="$LOG_DIR/$RUN_ID-$id.log"
     local t0=$SECONDS started_at; started_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     log "▶ $id ($name)"
-    ( cd "$dir" && "$@" ) >"$logf" 2>&1
+    ( cd "$dir" && timeout --signal=TERM --kill-after=30 "$JS_TIMEOUT" "$@" ) >"$logf" 2>&1
     local rc=$?
     local dur=$((SECONDS - t0))
     local summary; summary="$(stage_summary "$id" "$logf")"
+    if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then summary="超过 ${JS_TIMEOUT}s 被终止${summary:+；$summary}"; fi
     printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$id" "$rc" "$dur" "$started_at" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$logf" "$summary" >> "$STAGE_TSV" || die "阶段结果写入失败：$STAGE_TSV"
     if [ "$rc" -eq 0 ]; then
@@ -270,10 +334,15 @@ BACKEND_CONCLUSION="skipped"
 if [ "$JS_ONLY" != "1" ]; then
     log "开始：后端全量门禁（pytest 并行 $TEST_JOBS 进程，超时 ${TEST_TIMEOUT}s）"
     log "日志：$RUN_LOG"
-    ( cd "$WORKTREE" && env -u TEST_MODEL_API_KEY -u MINIMAX_API_KEY -u TEST_MODEL_REF -u TEST_MODEL_BASE_URL -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u GEMINI_API_KEY OCTOP_TEST_REPORT_DIR="$RUN_REPORT_DIR" "$PYTHON" "$RUNNER" --test-only --no-sync \
+    ( cd "$WORKTREE" && env -u TEST_MODEL_API_KEY -u MINIMAX_API_KEY -u TEST_MODEL_REF -u TEST_MODEL_BASE_URL -u OPENAI_API_KEY -u ANTHROPIC_API_KEY -u GEMINI_API_KEY -u PYTEST_ADDOPTS -u TEST_PYTEST_ARGS OCTOP_TEST_REPORT_DIR="$RUN_REPORT_DIR" "$PYTHON" "$RUNNER" --test-only --scheduled --no-sync \
         --timeout "$TEST_TIMEOUT" --llm-timeout "$TEST_LLM_TIMEOUT" --jobs "$TEST_JOBS" ) \
         2>&1 | tee -a "$RUN_LOG"
-    BACKEND_RC="${PIPESTATUS[0]}"
+    PIPE_RESULTS=("${PIPESTATUS[@]}")
+    BACKEND_RC="${PIPE_RESULTS[0]}"
+    if [ "${PIPE_RESULTS[1]:-0}" != 0 ]; then
+        log "后端输出 tee 写入失败 rc=${PIPE_RESULTS[1]}，结果证据不完整"
+        BACKEND_RC=2
+    fi
     case "$BACKEND_RC" in
         0) BACKEND_CONCLUSION="pass" ;;
         1) BACKEND_CONCLUSION="fail" ;;
@@ -311,8 +380,8 @@ if [ "$BACKEND_ONLY" != "1" ]; then
                 return 0
             fi
             log "依赖有变化，执行 $* ……"
-            ( cd "$dir" && "$@" ) >>"$LOG_DIR/$RUN_ID-deps.log" 2>&1 \
-                || { log "✘ 依赖安装失败：$dir"; return 1; }
+            ( cd "$dir" && timeout --signal=TERM --kill-after=30 "$DEPS_TIMEOUT" "$@" ) >>"$LOG_DIR/$RUN_ID-deps.log" 2>&1 \
+                || { log "✘ 依赖安装失败或超时（${DEPS_TIMEOUT}s）：$dir"; return 1; }
             echo "$hash" > "$marker"
             return 0
         }
@@ -349,31 +418,7 @@ if [ "$BACKEND_ONLY" != "1" ]; then
     fi
 fi
 
-if [ "$BACKEND_CONCLUSION" = "fail" ] && [ -n "$TEST_MODEL_API_KEY" ]; then
-    ANALYSIS_DIR="$RUN_REPORT_DIR/backend-analysis"
-    mkdir -p "$ANALYSIS_DIR"
-    for logf in "$RUN_REPORT_DIR"/*pytest.log; do
-        [ -f "$logf" ] && ln -sf "$logf" "$ANALYSIS_DIR/$(basename "$logf")"
-    done
-    env OCTOP_TEST_REPORT_DIR="$ANALYSIS_DIR" "$PYTHON" "$RUNNER" --review-only \
-        --llm-timeout "$TEST_LLM_TIMEOUT" > "$LOG_DIR/$RUN_ID-backend-review.log" 2>&1 || true
-fi
-
-# ── 前端 / 桌面壳阶段的 LLM 复核 ─────────────────────────────────────────────
-# 复用上游脚本自己的模型解析与提示词（review_js_stages.py 动态加载它）。
 JS_REVIEW_FILE="$LOG_DIR/$RUN_ID-js-review.md"
-STAGE_FAILURE=0
-while IFS=$'\t' read -r id rc _; do
-    [ -n "$id" ] && [ "$rc" != "0" ] && STAGE_FAILURE=1
-done < "$STAGE_TSV"
-if [ -n "$TEST_MODEL_API_KEY" ] && [ -x "${PYTHON:-/nonexistent}" ] && [ "$BACKEND_ONLY" != "1" ] && [ "$STAGE_FAILURE" = "1" ] && [ -s "$STAGE_TSV" ]; then
-    export NIGHTLY_BRANCH="$(git -C "$WORKTREE" rev-parse --abbrev-ref HEAD 2>/dev/null || echo detached)"
-    export NIGHTLY_COMMIT="$TARGET_SHA"
-    "$PYTHON" "$WORKTREE/utils/nightly/full-test/review_js_stages.py" \
-        --worktree "$WORKTREE" --tsv "$STAGE_TSV" --out "$JS_REVIEW_FILE" \
-        --llm-timeout "$TEST_LLM_TIMEOUT" 2>&1 | sed 's/^/[full-test] /'
-fi
-
 # ── 归档产物 ─────────────────────────────────────────────────────────────────
 # 只从本轮目录归档后端报告。
 for f in "$RUN_REPORT_DIR"/report-*.md; do
@@ -382,7 +427,12 @@ done
 for f in "$RUN_REPORT_DIR"/report-*.json; do
     [ -e "$f" ] && cp -f "$f" "$REPORT_DIR/report-$RUN_ID.json" && break
 done
-if [ "$BACKEND_CONCLUSION" = "pass" ] || [ "$BACKEND_CONCLUSION" = "fail" ]; then
+if [ "$BACKEND_CONCLUSION" != "skipped" ]; then
+    case "$BACKEND_CONCLUSION" in
+        pass) BACKEND_REPORT_FINAL=pass ;;
+        fail) BACKEND_REPORT_FINAL=fail ;;
+        *) BACKEND_REPORT_FINAL=blocked ;;
+    esac
     if ! [ -s "$REPORT_DIR/report-$RUN_ID.md" ] || ! "$PYTHON" -c '
 import json
 import sys
@@ -390,7 +440,7 @@ import sys
 with open(sys.argv[1], encoding="utf-8") as report:
     result = json.load(report)
 sys.exit(0 if (result.get("commit"), result.get("final")) == tuple(sys.argv[2:]) else 1)
-' "$REPORT_DIR/report-$RUN_ID.json" "$TARGET_SHA" "$BACKEND_CONCLUSION"; then
+' "$REPORT_DIR/report-$RUN_ID.json" "$TARGET_SHA" "$BACKEND_REPORT_FINAL"; then
         log "后端报告缺失，或 SHA、结论与本轮不符"
         BACKEND_CONCLUSION=error
     fi
@@ -409,7 +459,9 @@ esac
 # 前端/桌面壳阶段里只要有红点就算失败（跳过的不算）
 while IFS=$'\t' read -r id rc dur started ended logf summary; do
     [ -z "$id" ] && continue
-    if [ "$rc" != "0" ] && [ "$FINAL_RC" != 2 ]; then
+    if [ "$rc" = "124" ] || [ "$rc" = "137" ]; then
+        FINAL_RC=2
+    elif [ "$rc" != "0" ] && [ "$FINAL_RC" != 2 ]; then
         FINAL_RC=1
     fi
 done < "$STAGE_TSV"
@@ -426,7 +478,6 @@ case "$FINAL_RC" in
     1) FINAL_STATUS=fail ;;
     2) FINAL_STATUS=blocked ;;
 esac
-
 # ── 合并报告：后端结论 + 前端/桌面壳阶段表 + 复核 ───────────────────────────
 SUMMARY_MD="$REPORT_DIR/summary-$RUN_ID.md"
 {
@@ -458,15 +509,211 @@ SUMMARY_MD="$REPORT_DIR/summary-$RUN_ID.md"
             [ -z "$id" ] && continue
             printf '| %s | %s | %s | %s | %ss | %s | %s |\n' "$id" "$rc" "$started" "$ended" "$dur" "$logf" "${summary:-（无摘要）}"
         done < "$STAGE_TSV"
-        if [ -s "$JS_REVIEW_FILE" ]; then
-            echo
-            echo "## LLM 复核（前端 / 桌面壳）"
-            echo
-            cat "$JS_REVIEW_FILE"
-        fi
+        echo
+        echo "可选 LLM 复核日志（独立文件，运行状态已先发布）：$JS_REVIEW_FILE"
     fi
 } > "$SUMMARY_MD" || die "汇总报告写入失败：$SUMMARY_MD"
 log "汇总报告：$SUMMARY_MD"
+case "$FINAL_STATUS" in
+    pass) RUN_REASON="所选阶段通过" ;;
+    fail) RUN_REASON="一个或多个实际检查失败" ;;
+    blocked) RUN_REASON="运行环境或结果证据不完整" ;;
+esac
+write_run_state "$FINAL_STATUS" "$TARGET_SHA" "$RUN_REASON"
+RUN_COMPLETE=1
+
+# Optional LLM calls run only after atomic terminal status and deterministic
+# summary publication. Their failure cannot change the test result.
+if [ "$BACKEND_CONCLUSION" = "fail" ] && [ -n "$TEST_MODEL_API_KEY" ]; then
+    ANALYSIS_DIR="$RUN_REPORT_DIR/backend-analysis"
+    mkdir -p "$ANALYSIS_DIR"
+    for logf in "$RUN_REPORT_DIR"/*pytest.log; do
+        [ -f "$logf" ] && ln -sf "$logf" "$ANALYSIS_DIR/$(basename "$logf")"
+    done
+    timeout --signal=TERM --kill-after=30 "$TEST_LLM_TIMEOUT" \
+        env OCTOP_TEST_REPORT_DIR="$ANALYSIS_DIR" "$PYTHON" "$RUNNER" --review-only \
+        --llm-timeout "$TEST_LLM_TIMEOUT" > "$LOG_DIR/$RUN_ID-backend-review.log" 2>&1 || true
+fi
+
+# Frontend / desktop review output is a separate diagnostic file.
+STAGE_FAILURE=0
+while IFS=$'\t' read -r id rc _; do
+    [ -n "$id" ] && [ "$rc" != "0" ] && STAGE_FAILURE=1
+done < "$STAGE_TSV"
+if [ -n "$TEST_MODEL_API_KEY" ] && [ -x "${PYTHON:-/nonexistent}" ] && [ "$BACKEND_ONLY" != "1" ] && [ "$STAGE_FAILURE" = "1" ] && [ -s "$STAGE_TSV" ]; then
+    export NIGHTLY_BRANCH="$(git -C "$WORKTREE" rev-parse --abbrev-ref HEAD 2>/dev/null || echo detached)"
+    export NIGHTLY_COMMIT="$TARGET_SHA"
+    timeout --signal=TERM --kill-after=30 "$TEST_LLM_TIMEOUT" \
+        "$PYTHON" "$WORKTREE/utils/nightly/full-test/review_js_stages.py" \
+        --worktree "$WORKTREE" --tsv "$STAGE_TSV" --out "$JS_REVIEW_FILE" \
+        --llm-timeout "$TEST_LLM_TIMEOUT" 2>&1 | sed 's/^/[full-test] /' || true
+fi
+
+# A trusted operator handler may take the immutable failure report and perform
+# bounded remediation on its own branch. Its free-form output is never executed.
+REMEDIATION_STATUS="not_needed"
+if [ "$FINAL_RC" != 0 ]; then
+    REMEDIATION_STATUS="needs_human"
+    REMEDIATION_REASON="未配置受信任的夜间修复处理器"
+    HANDLER="${OCTOP_NIGHTLY_REMEDIATION_HANDLER:-}"
+    HANDLER_RESULT="$RUN_REPORT_DIR/remediation-handler-result.json"
+    DISPATCH_RESULT="$RUN_REPORT_DIR/remediation-result.json"
+    HANDLER_LOG="$LOG_DIR/$RUN_ID-remediation.log"
+    REMEDIATION_HOME="$FULLTEST_HOME/remediation-home"
+
+    if [ -z "$HANDLER" ]; then
+        :
+    elif [[ "$HANDLER" != /* ]] || [ ! -x "$HANDLER" ]; then
+        REMEDIATION_REASON="修复处理器必须是可执行的绝对路径"
+    else
+        rm -f "$HANDLER_RESULT"
+        mkdir -p "$REMEDIATION_HOME" "$FULLTEST_HOME/remediation-runs/$RUN_ID" \
+            || die "无法创建隔离的修复工作目录"
+        log "把失败报告交给受信任处理器：$HANDLER"
+        if 9>&- timeout --signal=TERM --kill-after=30 "$REMEDIATION_TIMEOUT" \
+            env -i PATH="$PATH" HOME="$REMEDIATION_HOME" \
+                OCTOP_NIGHTLY_RUN_ID="$RUN_ID" \
+                OCTOP_NIGHTLY_TARGET_SHA="$TARGET_SHA" \
+                OCTOP_NIGHTLY_REPORT_DIR="$RUN_REPORT_DIR" \
+                OCTOP_NIGHTLY_SUMMARY="$SUMMARY_MD" \
+                OCTOP_NIGHTLY_HANDLER_RESULT="$HANDLER_RESULT" \
+                OCTOP_NIGHTLY_REMEDIATION_FULLTEST_HOME="$FULLTEST_HOME/remediation-runs/$RUN_ID" \
+                "$HANDLER" --repo "$REPO" --target-sha "$TARGET_SHA" \
+                --report-dir "$RUN_REPORT_DIR" --result-file "$HANDLER_RESULT" \
+            > "$HANDLER_LOG" 2>&1; then
+            if [ -s "$HANDLER_RESULT" ] && command -v python3 >/dev/null 2>&1; then
+                REMEDIATION_STATUS="$(python3 - "$HANDLER_RESULT" "$FULLTEST_HOME/remediation-runs/$RUN_ID" <<'PY'
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+with open(sys.argv[1], encoding="utf-8") as result_file:
+    result = json.load(result_file)
+status = result.get("status")
+if status == "repair_candidate_ready":
+    test_home = Path(sys.argv[2]).resolve(strict=True)
+    report_path = Path(result.get("full_test_report", "")).resolve(strict=True)
+    with report_path.open(encoding="utf-8") as report_file:
+        test_state = json.load(report_file)
+    valid = (
+        isinstance(result.get("branch"), str)
+        and re.fullmatch(r"codex/nightly-[A-Za-z0-9._/-]+", result["branch"]) is not None
+        and type(result.get("pr_number")) is int
+        and result["pr_number"] > 0
+        and isinstance(result.get("commit"), str)
+        and re.fullmatch(r"[0-9a-f]{40}", result["commit"]) is not None
+        and isinstance(result.get("base_sha"), str)
+        and re.fullmatch(r"[0-9a-f]{40}", result["base_sha"]) is not None
+        and isinstance(result.get("pr_head_sha"), str)
+        and re.fullmatch(r"[0-9a-f]{40}", result["pr_head_sha"]) is not None
+        and result.get("full_test_status") == "pass"
+        and report_path.is_file()
+        and os.path.commonpath((str(test_home), str(report_path))) == str(test_home)
+        and report_path.name == "run-state.json"
+        and test_state.get("commit") == result.get("commit")
+        and test_state.get("scope") == "Python backend, Dashboard, Electron desktop"
+        and test_state.get("status") == "pass"
+    )
+    if not valid:
+        raise SystemExit(1)
+elif status not in {"needs_human", "blocked"}:
+    raise SystemExit(1)
+print(status)
+PY
+                )" || REMEDIATION_STATUS="needs_human"
+                case "$REMEDIATION_STATUS" in
+                    repair_candidate_ready) REMEDIATION_REASON="处理器已生成通过全量验证的修复候选" ;;
+                    needs_human) REMEDIATION_REASON="处理器结果缺失、无效或要求人工判断" ;;
+                    blocked) REMEDIATION_REASON="处理器报告阻塞，需人工检查" ;;
+                esac
+                if [ "$REMEDIATION_STATUS" = "repair_candidate_ready" ]; then
+                    IFS=$'\t' read -r HANDLER_PR HANDLER_COMMIT HANDLER_BASE HANDLER_HEAD HANDLER_BRANCH \
+                        <<< "$(python3 - "$HANDLER_RESULT" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as result_file:
+    result = json.load(result_file)
+print(
+    result["pr_number"],
+    result["commit"],
+    result["base_sha"],
+    result["pr_head_sha"],
+    result["branch"],
+    sep="\t",
+)
+PY
+                        )"
+                    CANDIDATE_REF="refs/octop-nightly/$RUN_ID"
+                    if git -C "$REPO" fetch --quiet origin \
+                        "+refs/heads/develop:$CANDIDATE_REF/develop" \
+                        "+refs/pull/$HANDLER_PR/head:$CANDIDATE_REF/pr-head" \
+                        "+refs/pull/$HANDLER_PR/merge:$CANDIDATE_REF/pr-merge" \
+                        && [ "$(git -C "$REPO" rev-parse "$CANDIDATE_REF/develop^{commit}" 2>/dev/null)" = "$HANDLER_BASE" ] \
+                        && [ "$(git -C "$REPO" rev-parse "$CANDIDATE_REF/pr-head^{commit}" 2>/dev/null)" = "$HANDLER_HEAD" ] \
+                        && [ "$(git -C "$REPO" rev-parse "$CANDIDATE_REF/pr-merge^{commit}" 2>/dev/null)" = "$HANDLER_COMMIT" ] \
+                        && [ "$(git -C "$REPO" rev-parse "$HANDLER_COMMIT^1" 2>/dev/null)" = "$HANDLER_BASE" ] \
+                        && [ "$(git -C "$REPO" rev-parse "$HANDLER_COMMIT^2" 2>/dev/null)" = "$HANDLER_HEAD" ]; then
+                        REMEDIATION_REASON="处理器已生成并全量验证修复 PR #$HANDLER_PR（$HANDLER_BRANCH）"
+                    else
+                        REMEDIATION_STATUS="needs_human"
+                        REMEDIATION_REASON="修复候选的 PR、develop 基线或合并提交已变化，或无法验证其证据"
+                    fi
+                fi
+            else
+                REMEDIATION_REASON="处理器未产生可验证的机器结果"
+            fi
+        else
+            REMEDIATION_REASON="修复处理器失败或超时"
+        fi
+    fi
+
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$DISPATCH_RESULT" "$RUN_ID" "$TARGET_SHA" "$REMEDIATION_STATUS" "$REMEDIATION_REASON" <<'PY'
+import json
+import sys
+
+path, run_id, target_sha, status, reason = sys.argv[1:]
+with open(path, "w", encoding="utf-8") as result_file:
+    json.dump(
+        {
+            "run_id": run_id,
+            "tested_commit": target_sha,
+            "status": status,
+            "reason": reason,
+        },
+        result_file,
+        ensure_ascii=False,
+        indent=2,
+    )
+    result_file.write("\n")
+PY
+        printf '\n## 修复交接\n\n- 状态：`%s`\n- 说明：%s\n- 机器结果：`%s`\n' \
+            "$REMEDIATION_STATUS" "$REMEDIATION_REASON" "$DISPATCH_RESULT" >> "$SUMMARY_MD"
+    else
+        REMEDIATION_REASON="找不到 python3，无法写入修复交接状态"
+    fi
+
+    NOTIFY_FILE="$RUN_REPORT_DIR/remediation-notification.txt"
+    {
+        echo "Octop nightly test $FINAL_STATUS"
+        echo "run_id: $RUN_ID"
+        echo "tested_commit: $TARGET_SHA"
+        echo "remediation_status: $REMEDIATION_STATUS"
+        echo "reason: ${REMEDIATION_REASON:-由处理器生成修复候选并通过全量验证}"
+        echo "report: $SUMMARY_MD"
+    } > "$NOTIFY_FILE"
+    if [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ] && [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ]; then
+        curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
+            --data-binary "@$NOTIFY_FILE" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
+            || log "失败通知发送失败；通知正文保存在 $NOTIFY_FILE"
+    elif [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ]; then
+        log "未配置 OCTOP_NIGHTLY_WEBHOOK；需人工处理时请查看 $DISPATCH_RESULT"
+    fi
+fi
+
 if [ "$FINAL_RC" != 2 ]; then
     echo "$TARGET_SHA" > "$STATE_DIR/last-tested-rev"
 fi
@@ -474,9 +721,9 @@ fi
 # ── 日志留存 ─────────────────────────────────────────────────────────────────
 # 每晚的 pytest 日志可能有几十 MB，留 14 天，够回看就行。
 find "$FULLTEST_HOME/run-reports" -mindepth 1 -maxdepth 1 -type d \
-    -name '[0-9]*T[0-9]*Z-??????' -mtime +14 -exec rm -rf -- {} + 2>/dev/null || true
+    -name '????????T??????+0800-*' -mtime +14 -exec rm -rf -- {} + 2>/dev/null || true
 find "$LOG_DIR" -maxdepth 1 -type f \
-    \( -name 'full-test-*.log' -o -name '[0-9]*T[0-9]*Z-*' -o -name 'stages-[0-9]*T[0-9]*Z-*' \) \
+    \( -name 'full-test-*.log' -o -name '????????T??????+0800-*' -o -name 'stages-????????T??????+0800-*' \) \
     -mtime +14 -delete 2>/dev/null || true
 
 case "$FINAL_RC" in
@@ -487,6 +734,7 @@ esac
 log "结束 $(date '+%Y-%m-%d %H:%M:%S')"
 exit "$FINAL_RC"
 
-# 本脚本由启动器 utils/nightly/run-from-develop.sh 从 cnb/develop 的工作树里调起：
-#   0 2 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
+# 本脚本的默认目标为 GitHub origin/develop。全量测试 cron 应显式将启动器指向该 ref：
+#   30 0 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop \
+#     /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
 #     utils/nightly/full-test/run-full-test.sh >> /opt/octop-nightly/logs/cron.log 2>&1

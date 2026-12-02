@@ -1,35 +1,14 @@
 name: Mirror to CNB
 
-# GitHub (origin) → CNB (cnb) 镜像。
-#
-# 与仓库内的 scripts/sync_github_to_cnb.sh + crontab 互补：
-#   - 本工作流：推送到 GitHub 后即时同步（分钟级）；
-#   - 脚本 + crontab：本机每小时一次，是本仓同步的实际主路径，
-#     报告在 .git-sync/latest-report.md。
-#
-# 需要在仓库 Secrets 里配置（缺 CNB_TOKEN 时推送步骤会被跳过，run 仍显示 success）：
-#   CNB_TOKEN     必填。CNB 平台的访问令牌（Personal Access Token）。
-#   CNB_USERNAME  选填，默认 cnb-api（本仓的 CNB 仓库只认 cnb-api token）。
-#   CNB_REPO      选填，默认 mengxa.com/Octop-electron。
-#
-# 同步范围：全部分支 + 全部标签。只做快进推送，不带 --force；
-# 若 CNB 端被直接改动导致分叉，推送会被拒绝、工作流变红，交由人工判断。
-
 on:
   push:
-    branches:
-      - '**'
-    tags:
-      - 'v*'
-  # 本仓库是上游仓库的 fork。GitHub 默认不为 fork 触发 push / schedule 事件：
-  # 仓库历史上全部 run 都是 pull_request 事件，连 main 上配了 `on: push: tags`
-  # 的 release.yml 都从未因推送而运行过（v1.1.0 标签推过，也没有对应 run）。
-  # 因此把 pull_request 也列为触发器 —— 这是本 fork 里实际能触发工作流的事件，
-  # 顺带让「PR 一开，CNB 镜像就跟着更新」。
+    branches: [main, develop]
   pull_request:
+    branches: [main, develop]
+    types: [closed]
   workflow_dispatch:
   schedule:
-    # 02:30 UTC+8（每天兜底一次；注意 fork 下 schedule 通常不会触发）
+    # 每天北京时间 02:30，作为推送事件的补充。
     - cron: '30 18 * * *'
 
 permissions:
@@ -41,95 +20,51 @@ concurrency:
 
 jobs:
   mirror:
-    name: Mirror all branches and tags to CNB
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged
+    name: Mirror main and develop to CNB
     runs-on: ubuntu-latest
     env:
       CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
       CNB_USERNAME: ${{ secrets.CNB_USERNAME }}
       CNB_REPO: ${{ secrets.CNB_REPO }}
-      # 凭据缺失时直接失败，不要卡住等输入（无头 runner 上表现为超时）。
       GIT_TERMINAL_PROMPT: '0'
     steps:
-      - name: Checkout (full history, all refs)
+      - name: Checkout trusted base
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-tags: false
 
-      - name: Mirror to CNB
-        if: ${{ env.CNB_TOKEN != '' }}
+      - name: Mirror main and develop
         run: |
           set -euo pipefail
 
-          repo="${CNB_REPO:-mengxa.com/Octop-electron}"
-          user="${CNB_USERNAME:-cnb-api}"
-          url="https://${user}:${CNB_TOKEN}@cnb.cool/${repo}.git"
-
-          echo "目标仓库：${repo}（用户 ${user}）"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote add cnb "$url"
-
-          # 用 ls-remote 按 SHA 枚举，避免浅克隆/HEAD 带来的引用缺失。
-          # 逐 ref 推送：任何一个被拒绝就整体失败（红），不自动覆盖 CNB 上的改动。
-          echo "::group::pushing branches"
-          git ls-remote --heads origin | while read -r sha ref; do
-            branch="${ref#refs/heads/}"
-            echo "push branch ${branch} ${sha}"
-            git push cnb "${sha}:refs/heads/${branch}"
-          done
-          echo "::endgroup::"
-
-          echo "::group::pushing tags"
-          git ls-remote --tags origin | while read -r sha ref; do
-            case "$ref" in
-              refs/tags/*'^{}') continue ;;   # 附注标签的解引用项，随标签本体一起推
-            esac
-            tag="${ref#refs/tags/}"
-            echo "push tag ${tag} ${sha}"
-            git push cnb "${sha}:refs/tags/${tag}"
-          done
-          echo "::endgroup::"
-
-          echo "::group::verifying"
-          # 口径与 scripts/sync_github_to_cnb.sh 一致：**只要求「origin 有的 ref，
-          # CNB 必须有且 SHA 相同」**。CNB 独有的 ref 只报告、不判失败——
-          # 镜像的语义是把 GitHub 上的内容搬过去，不是替 CNB 删东西：
-          #   - ci/reports 是 CNB 自己推的 CI 产物分支，GitHub 侧永远没有；
-          #   - CNB 侧打的标签（如 v1.5.3-wechat-fastlogin）同样只在 CNB 上存在。
-          # 早先这里做的是两边引用的全集合 diff，多一个 CNB 独有 ref 就恒红。
-          git ls-remote --heads --tags origin | grep -v '\^{}$' | sort > /tmp/origin-refs.txt
-          git ls-remote --heads --tags cnb    | grep -v '\^{}$' | sort > /tmp/cnb-refs.txt
-
-          failed=0
-          while read -r sha ref; do
-            [ -z "${sha:-}" ] && continue
-            cnb_sha="$(awk -v r="$ref" '$2 == r {print $1}' /tmp/cnb-refs.txt)"
-            if [ -z "$cnb_sha" ]; then
-              echo "::error::CNB 缺少 ${ref}（origin ${sha}）"
-              failed=1
-            elif [ "$cnb_sha" != "$sha" ]; then
-              echo "::error::${ref} 不一致：origin ${sha} / CNB ${cnb_sha}"
-              failed=1
-            fi
-          done < /tmp/origin-refs.txt
-
-          echo "CNB 独有的 ref（保留，不判失败）："
-          comm -13 \
-            <(awk '{print $2}' /tmp/origin-refs.txt | sort) \
-            <(awk '{print $2}' /tmp/cnb-refs.txt | sort) \
-            | sed 's/^/  - /'
-
-          if [ "$failed" = "1" ]; then
-            echo "::error::CNB 与 origin 的引用仍不一致，请人工介入"
+          if [ -z "$CNB_TOKEN" ]; then
+            echo "::error::缺少 CNB_TOKEN，未同步到 CNB"
             exit 1
           fi
-          echo "::endgroup::"
-          echo "CNB 镜像完成：origin 的全部分支与标签已对齐。"
 
-      - name: Warn — 未配置 CNB_TOKEN，本次未同步
-        if: ${{ env.CNB_TOKEN == '' }}
-        run: |
-          echo "::warning::仓库未配置 CNB_TOKEN Secret，本次**没有**向 CNB 推送任何东西。"
-          echo "::warning::run 仍然显示 success 是空跑，不代表 CNB 已同步。"
-          echo "::warning::本仓的实际同步路径是 scripts/sync_github_to_cnb.sh + crontab（每小时）。"
+          repo="${CNB_REPO:-mengxa.com/Octop-electron}"
+          user="${CNB_USERNAME:-cnb-api}"
+          git remote add cnb "https://${user}:${CNB_TOKEN}@cnb.cool/${repo}.git"
+
+          git fetch --no-tags origin \
+            '+refs/heads/main:refs/remotes/origin/main' \
+            '+refs/heads/develop:refs/remotes/origin/develop'
+
+          failed=0
+          for branch in main develop; do
+            sha="$(git rev-parse "refs/remotes/origin/${branch}")"
+            echo "同步 ${branch} @ ${sha}"
+            if ! git push cnb "${sha}:refs/heads/${branch}"; then
+              echo "::error::${branch} 推送失败，请检查权限或两端分叉"
+              failed=1
+              continue
+            fi
+            if ! remote_ref="$(git ls-remote --exit-code --heads cnb "refs/heads/${branch}")" \
+                || [ "${remote_ref%%$'\t'*}" != "$sha" ]; then
+              echo "::error::CNB 的 ${branch} 未通过提交 SHA 校验"
+              failed=1
+            fi
+          done
+          exit "$failed"
