@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -111,4 +111,27 @@ test("registry returns an invalid state for an unsafe manifest path", () => {
   assert.match(result.message, /escapes its managed root/);
   assert.equal(result.entry, null);
   assert.equal(result.paths, null);
+});
+
+test("reports MCP startup failure for an installed but dead managed server", async () => {
+  const appDataDirectory = await mkdtemp(join(tmpdir(), "octop-managed-rea-dead-"));
+  const manager = await makeManager(appDataDirectory, "dead-version");
+  try {
+    const componentDirectory = join(appDataDirectory, "components", "rea-video", "dead-version");
+    const entryPath = join(componentDirectory, "scripts", "rea_video_mcp.py");
+    const runtimePath = join(appDataDirectory, "runtime", "python", "python.exe");
+    await mkdir(join(componentDirectory, "scripts"), { recursive: true });
+    await mkdir(join(appDataDirectory, "runtime", "python"), { recursive: true });
+    await writeFile(entryPath, "process.exit(1);\\n", "utf8");
+    await copyFile(process.execPath, runtimePath);
+    if (process.platform !== "win32") await chmod(runtimePath, 0o755);
+
+    await assert.rejects(
+      () => manager.listTools("rea-video"),
+      (error: unknown) => error instanceof Error && error.message.includes("MCP 服务启动失败"),
+    );
+  } finally {
+    manager.dispose();
+    await rm(appDataDirectory, { recursive: true, force: true });
+  }
 });
