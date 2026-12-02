@@ -180,6 +180,7 @@
 | [archive/product-library-agent-scope-fix.md](./archive/product-library-agent-scope-fix.md) | 产品库页 agent 下拉 403 的一次性修复说明（已修复） |
 | [archive/design-qa-2026-10.md](./archive/design-qa-2026-10.md) | Web 五步向导 2026-10 的一次性设计验收记录（该主题验收见 [跨产品分类选材](./product-video-multi-category-materials.md)） |
 | [archive/desktop-auto-video-2026-10/](./archive/desktop-auto-video-2026-10/) | 2026-10 桌面端自动制作视频方案（分发方式与桥接动作均已被代码推翻；现行契约见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)） |
+| [archive/desktop-dashboard-hot-update-review.md](./archive/desktop-dashboard-hot-update-review.md) | 桌面端 Dashboard 热更新的复核报告与实测数据（端到端闭环、产物扩展名分布、子路径验证）；缺陷已全部修复，规格以 [热更新需求](./desktop-dashboard-hot-update.md) 为准 |
 
 ---
 

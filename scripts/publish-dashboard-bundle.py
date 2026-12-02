@@ -12,35 +12,33 @@ discarded. Here the digest is computed from the archive that was just written.
 
 Usage::
 
+    python3 scripts/publish-dashboard-bundle.py
     python3 scripts/publish-dashboard-bundle.py --version 1.5.5
-    python3 scripts/publish-dashboard-bundle.py --version 1.5.5 --dry-run
-    python3 scripts/publish-dashboard-bundle.py --version 1.5.5 --root /srv/octop
+    python3 scripts/publish-dashboard-bundle.py --dry-run
+    python3 scripts/publish-dashboard-bundle.py --root /srv/octop
 
 The version must be **higher** than what the shells already run: the shell
 compares versions and does nothing at all when the manifest is not newer (§5).
-``--version`` defaults to the project version in ``pyproject.toml``, which is
-the value the desktop package ships with.
+
+The version comes from ``build-info.json`` — the file the build writes and the
+shell re-checks after extraction. ``--version`` is only an assertion: pass it to
+confirm the tree you are about to publish is the one you meant to, and the
+script fails when the two disagree. Do not let ``pyproject.toml`` be a second
+source of truth here: the Python package version and the dashboard build version
+are separate series (``1.5.4`` vs ``0.1.0``), so a default read from it would
+fail on a perfectly valid tree.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import zipfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DASHBOARD = REPO_ROOT / "src" / "octop" / "dashboard"
-
-
-def _project_version() -> str:
-    text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', text)
-    if not match:
-        raise SystemExit("cannot read the project version from pyproject.toml")
-    return match.group(1)
 
 
 def _build_info(tree: Path) -> dict[str, object]:
@@ -79,7 +77,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--version", default=None, help="bundle version (default: project version)")
+    parser.add_argument(
+        "--version",
+        default=None,
+        help="assert the built version matches (default: use build-info.json as-is)",
+    )
     parser.add_argument("--channel", default="stable", help="release channel (default: stable)")
     parser.add_argument("--tree", type=Path, default=DEFAULT_DASHBOARD, help="built dashboard tree")
     parser.add_argument(
@@ -99,15 +101,17 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(contract, int) or isinstance(contract, bool):
         raise SystemExit(f"build-info.json carries no integer contractVersion: {build_info!r}")
 
-    # The version the *bundle* claims and the version inside the build must not
-    # drift: the shell cross-checks build-info.json after extraction.
+    # build-info.json is the only source of truth: the shell re-checks it after
+    # extraction, so a bundle that claims a different version gets discarded.
     built_version = str(build_info.get("version") or "").strip()
-    version = (args.version or built_version or _project_version()).strip()
-    if args.version and built_version and args.version != built_version:
+    if not built_version:
+        raise SystemExit(f"{args.tree}/build-info.json carries no version: {build_info!r}")
+    if args.version and args.version.strip() != built_version:
         raise SystemExit(
             f"--version {args.version} disagrees with build-info.json ({built_version}). "
             "Rebuild with OCTOP_BUILD_VERSION set, or drop --version."
         )
+    version = built_version
 
     if args.root is not None:
         root = args.root

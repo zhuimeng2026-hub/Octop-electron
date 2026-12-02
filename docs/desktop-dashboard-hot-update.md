@@ -152,21 +152,69 @@ PRD §4.1.1 冻结的是**「远程 thin 壳」**：壳不内嵌前端，启动�
 **发布流程**（`sha256` 必须与 zip 同时产生，不能手写）：
 
 ```bash
-cd dashboard && npm run build                       # 产出 build-info.json（§11）
-python3 scripts/publish-dashboard-bundle.py --version 1.5.5 --notes "拆解结论面板支持取消任务"
+# 1. 前端产物必须来自桌面端口径（BASE_URL 留空，base=/）
+powershell -File build-exe.ps1 -NoDashboard        # 或让它完整重建
+# 2. 发布
+python3 scripts/publish-dashboard-bundle.py --notes "拆解结论面板支持取消任务"
 #   → 打包 src/octop/dashboard → 算 sha256 → 写 release.json → 落到发布目录
 ```
 
-- `--version` 必须**高于**壳上已有的版本：清单版本不高于当前时壳什么都不做（§5）。
-- `--version` 默认取 `pyproject.toml` 的项目版本；若显式传入且与 `build-info.json` 的 `version`
-  不一致，脚本直接报错 —— 壳在解压后会交叉校验这两个值，对不上就整包丢弃。
+- **版本以 `build-info.json` 为准**（脚本不另设真相来源）。发布出来的版本必须**高于**壳上已有的
+  版本，否则壳什么都不做（§5）。
+- `--version` 是**断言**，不是默认值：传了就要求与 `build-info.json` 的 `version` 一致，不一致直接
+  报错。不传就原样用 `build-info.json` 的值。
+  > 不要退回「默认取 `pyproject.toml`」：Python 包版本（`1.5.4`）与 dashboard 构建版本（`0.1.0`）
+  > 是两套体系，默认路径会在一个完全合法的产物上直接失败 —— 而壳真正交叉校验的是
+  > `build-info.json`，它才是唯一真相。
 - `--tree` / `--root` / `--channel` 可覆盖，`--dry-run` 只打包不发布。
 
-**子路径部署（`/videogen`）下的额外约束**：清单里的 `zip.url` 由 `request.base_url` 推导，
-因此带部署前缀；但**下载下来的 HTML 已经写死了构建时的 `base`**（`dashboard/vite.config.ts` 的
-`base`）。所以热更包必须由**面向该部署前缀**的构建产出（`BASE_URL=/videogen/ npm run build`），
-与整体部署口径一致（`docs/deployment-boundary.md`）。根路径部署的包发到子路径后台，
-`index.html` 会去 `/assets/...` 取资源而 404 —— 这是构建期约束，运行期无法补救。
+**发布前置检查（脚本无法替你做）**：确认 `src/octop/dashboard/index.html` 里是 `/assets/...`
+而不是 `/videogen/assets/...`。前者才是桌面端能加载的产物（§4.1）。CI 的 wheel 构建产出的是后者。
+
+**产物内部的 `base` 必须是 `/`（不是部署前缀）**：桌面端从 `octop://app/` 加载**本地文件**，
+壳把 `octop://app/<pathname>` 直接映射到 dashboard 目录（`desktop/src/main/index.ts` 的
+`registerProtocol` → `protocol/static-handler.ts` 的 `resolveDashboardFile`），**不感知任何部署前缀**：
+
+```
+octop://app/assets/index.XXX.js   → pathname "/assets/index.XXX.js"
+                                  → <dashboardDir>/assets/index.XXX.js
+octop://app/videogen/assets/x.js  → <dashboardDir>/videogen/assets/x.js   ← 不存在，白屏
+```
+
+因此热更包必须与桌面端内置基线一样，用 **`base=/`** 构建（`BASE_URL` 留空，见 `build-exe.ps1:318`），
+否则壳会去 `<dashboardDir>/videogen/assets/...` 找资源，落空即白屏 —— 症状是「下载成功、启动白屏」。
+
+这与 `zip.url` 带不带 `/videogen` 前缀**无关**：`zip.url` 由 `request.base_url` 推导，决定的是
+**从哪里下载**（子路径部署下必须带前缀，否则 404）；`base` 决定的是**产物内部**的资源路径。
+两件独立的事。
+
+**两套产物，两个 base，不要混用：**
+
+| 产物 | `base` | 加载方 | 构建出处 |
+|---|---|---|---|
+| 后台直访的 dashboard（浏览器打开 `https://ocbot.aixifs.com/videogen/`） | `/videogen/` | 浏览器 | CI `.cnb.yml` 的 `BASE_URL: /videogen` |
+| **桌面端用的（内置基线 + 热更包）** | **`/`** | `octop://app` | `build-exe.ps1:318` 的 `BASE_URL = ""` |
+
+热更包替换的就是桌面端内置的那一份，所以跟着 `build-exe.ps1` 的口径走。把 `base=/videogen/` 的产物
+当热更包发出去，壳会整包激活成功、启动却白屏 —— 上传和激活两端都不会报错，只有用户看到空白窗口。
+
+> 这条约束目前**只能人工保证**：`publish` 脚本无法从产物反推 `base`。发布前须确认那份
+> `src/octop/dashboard` 是 `build-exe.ps1` 产出的（`BASE_URL` 留空），不是 CI 的 wheel 产物。
+
+**实测（2026-12-02，`base=/` 构建的 523 文件产物）**：`src/octop/dashboard/index.html` 引用
+`src="/assets/index.h6PYFZN9.js"`，`index.html` 内**没有任何** `videogen` 前缀。把同一份产物按
+`BASE_URL=/videogen` 重建后引用变成 `/videogen/assets/...`。用 `static-handler.ts` 的
+`resolveStaticPath` 逐字复跑两种 pathname：
+
+```
+html src="/assets/index.CzfVNow5.js"
+  shell 解析: <dashboardDir>/assets/index.CzfVNow5.js        → 存在 ✅
+html src="/videogen/assets/index.QQviSum2.js"
+  shell 解析: <dashboardDir>/videogen/assets/index.QQviSum2.js → 不存在 ❌（白屏）
+```
+
+归档的复核报告（`docs/archive/desktop-dashboard-hot-update-review.md`）曾把这条写反，
+已在本轮修正；那篇只作历史证据，规格以本文为准。
 
 ---
 
@@ -363,6 +411,9 @@ export const SHELL_CONTRACT_VERSION = 3;
    `src/octop/dashboard` 产物。调试热更包时省一次前端构建（当前 `build-exe.ps1` 无条件重建，见其 :301）。
 4. **不在 `build-green.ps1` 里默认启用热更新**：发行包永远带完整内置前端（离线可用是底线）。
    热更新是运行期行为，不是一个打包开关。
+5. **`BASE_URL` 必须留空**：内置基线和热更包都从 `octop://app` 加载，`base` 只能是 `/`（§4.1）。
+   `build-exe.ps1:318` 显式 `$env:BASE_URL = ""` 并在 :304 清理该变量 —— 不要为了「顺手发个包」
+   改成 `/videogen`。热更包和内置基线是同一份东西的两个副本，`base` 必须一致。
 
 ---
 
@@ -452,6 +503,7 @@ export const SHELL_CONTRACT_VERSION = 3;
 
 | 日期 | 变更 |
 |---|---|
+| 2026-12-02 | **修正 §4.1 的 `base` 约束（会导致白屏）**：原文要求热更包按 `BASE_URL=/videogen/` 构建，对桌面端是错的 —— 壳从 `octop://app` 加载本地文件，`registerProtocol` → `resolveDashboardFile` 把 pathname 直接拼到 dashboard 目录，不感知部署前缀；带前缀的产物会让壳去找 `<dashboardDir>/videogen/assets/...`，落空即白屏。改为「两套产物两个 base」：后台直访 `/videogen/`（CI）、桌面端 `/`（`build-exe.ps1:318`），并补发布前置人工检查。发布脚本版本来源改为以 `build-info.json` 为准、`--version` 降级为断言（`pyproject.toml` 的 `1.5.4` 与构建版本 `0.1.0` 是两套体系，原默认路径在合法产物上会直接失败）。 |
 | 2026-12-02 | 补齐服务端与发布流程（§4.1）：发布产物存储、清单 + bundle 端点、JWT/setup 放行、`scripts/publish-dashboard-bundle.py`；白名单补 `.webm` / `.ts`（真实产物含 2 个 webm、13 个 `*.d.ts`，原白名单会让每次发布都被整包拒绝）；§9 白名单行同步；新增 §4.1 说明子路径部署下热更包必须面向该前缀构建。 |
 | 2026-12-02 | 实施（M1–M4）：新增 §14.1 实现状态表，标注各项落点与验证情况；A11 按 Q2 不实现。 |
 | 2026-12-02 | 初稿。核实「当前不支持热更新」的三条证据（远程前端被 `packaged` 短路、整包更新缺 sha256、dev HMR 不进发行包）；给出「本地资源热更」方案，明确与 PRD §4.1.1 冻结的远程 thin 壳不是同一条路；含目录布局、清单协议、契约版本、失败矩阵、安全约束与 A1–A12 验收用例 |
