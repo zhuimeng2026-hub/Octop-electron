@@ -37,9 +37,13 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 
 ```
 30 0 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest utils/nightly/full-test/run-full-test.sh  >> /opt/octop-nightly/logs/cron.log 2>&1
-15 1 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    utils/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
-30 2 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   utils/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
+15 1 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    utils/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
+30 2 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   utils/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
 ```
+
+三条**都显式指到 `origin/develop`**：GitHub 是 `develop`/`main` 的合并入口，
+CNB 只是它的镜像，读镜像等于读一份可能滞后的副本。启动器的默认值也已改成
+`origin/develop`（见 §3.1），crontab 里再写一遍是为了让这条依赖在 crontab 上看得见。
 
 每行都满足 CLAUDE.md 对 crontab 的硬要求：绝对路径、脚本自带凭据、
 输出重定向到日志文件、付费/限量动作有前置守卫。
@@ -61,7 +65,7 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 | 启动器 | `/opt/octop-nightly/run-from-develop.sh`（**仓库外**，约 40 行） | 只做 git 铺工作树 + `exec`；不含任何作业逻辑 |
 | 作业脚本 | 仓库内 `utils/nightly/<作业>/` | 全部业务逻辑，唯一出处 |
 
-启动器按每条作业配置的远端与 ref，把目标分支最新 SHA 铺到一个**专用工作树**，再从那里 `exec` 作业脚本。00:30 全量测试显式使用 `origin/develop`，01:15 上游巡检仍按其独立配置读取 CNB。
+启动器按每条作业配置的远端与 ref，把目标分支最新 SHA 铺到一个**专用工作树**，再从那里 `exec` 作业脚本。默认远端与 ref 是 `origin/develop`（GitHub 是合并入口，CNB 只是它的镜像），三条作业都显式指到 `origin/develop`；启动器还会把**解析后**的远端与 ref 导出给作业脚本（`OCTOP_JOB_REMOTE` / `OCTOP_JOB_REF`），作业脚本据此决定「被巡检的代码从哪来」。
 
 ```
 run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
@@ -98,7 +102,13 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 「已接 / 待接」这个结论建立在 patch-id、标题、文件内容三道证据上。
 如果判定逻辑是旧的、代码是新的，结论就没有意义。
 所以 01:15 的判定逻辑（`utils/nightly/upstream-scan/upstream_increment_scan.py`）
-与被巡检代码取自**同一个 SHA**（按巡检作业配置读取的 CNB 上游 ref）。
+与被巡检代码取自**同一个 SHA**——同一个远端、同一个 ref（`origin/develop`）。
+
+这一点是**硬耦合**，不只是版本洁癖：01:15 要用基线 SHA 去 `select_gate_state` 里查
+当天 00:30 的门禁状态，两边 SHA 对不上，巡检报告就只能写「SHA 不匹配」。
+所以 00:30 和 01:15 必须读同一个 ref——这也是 2026-12-02 把 01:15 从 `cnb/develop`
+一起切到 `origin/develop` 的原因（只切 00:30 会让两者读两个不同的源，
+反而更容易对不上）。
 
 ### 3.4 批量验证必须压在 00:00–05:00
 
@@ -183,8 +193,9 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 
 只改仓库里的 `utils/nightly/<作业>/`（那一份就是唯一出处），**不需要**重装任何东西——
 下一轮 crond 触发时，启动器会把新代码铺进工作树。
-本次 SHA 交接调整也更新了 `utils/nightly/run-from-develop.sh`。待 CNB 镜像包含该提交后，
-按 §5.1 重装启动器。
+只有改了 `utils/nightly/run-from-develop.sh` 本身（启动器）才要按 §5.1 重装：
+2026-12-02 把它的默认远端/ref 从 `cnb/develop` 改成 `origin/develop`，
+并新增导出 `OCTOP_JOB_REMOTE` / `OCTOP_JOB_REF`，**那次改了就得重装**。
 
 ### 5.3 手动跑一轮
 

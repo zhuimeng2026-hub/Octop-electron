@@ -6,10 +6,14 @@
 #   主工作区 /opt/Octop-electron 是并发会话的战场，分支随时被切、文件随时被删；
 #   而 crond 的入口必须是稳定的绝对路径。所以：
 #
-#     1. 把 cnb/develop 的最新 SHA 铺到一个**专用工作树**（每条作业一个）；
+#     1. 把 origin/develop 的最新 SHA 铺到一个**专用工作树**（每条作业一个）；
 #     2. 从那个工作树里 exec 本仓库 utils/nightly/ 下的作业脚本。
 #
-# 于是「今晚跑的是哪一版代码」＝ cnb/develop 的最新 SHA，与主工作区分支无关。
+# 于是「今晚跑的是哪一版代码」＝ origin/develop 的最新 SHA，与主工作区分支无关。
+#
+# 远端与 ref 可以用 OCTOP_JOB_REMOTE / OCTOP_JOB_REF 覆盖，默认是
+# origin/develop —— GitHub 是 develop/main 的合并入口，CNB 只是它的镜像，
+# 读镜像等于读一份可能滞后的副本（2026-12-02 起改）。
 #
 # 用法：
 #   run-from-develop.sh <工作树目录> <仓库内相对路径> [传给作业脚本的参数…]
@@ -26,8 +30,8 @@
 set -uo pipefail
 
 REPO="${OCTOP_REPO:-/opt/Octop-electron}"
-REF="${OCTOP_JOB_REF:-cnb/develop}"
-REMOTE="${OCTOP_JOB_REMOTE:-cnb}"
+REF="${OCTOP_JOB_REF:-origin/develop}"
+REMOTE="${OCTOP_JOB_REMOTE:-origin}"
 
 WT="${1:-}"
 REL="${2:-}"
@@ -77,6 +81,10 @@ TARGET="$WT/$REL"
 [ -f "$TARGET" ] || die "作业脚本不存在：$TARGET"
 log "工作树=$WT @ ${SHA:0:8}  作业=$REL"
 export OCTOP_JOB_SHA="$SHA"
+# 把**解析后**的远端与 ref 传给作业脚本：作业脚本据此决定「被巡检的代码从哪来」，
+# 保证判定逻辑与被巡检代码取自同一远端同一 ref（见 docs/nightly-jobs.md §3.3）。
+export OCTOP_JOB_REMOTE="$REMOTE"
+export OCTOP_JOB_REF="$REF"
 export OCTOP_JOB_LOCK_HELD=1 OCTOP_JOB_LOCK_FILE="$LOCK_FILE"
 
 exec "$TARGET" "$@"

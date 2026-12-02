@@ -7,9 +7,12 @@ on:
     branches: [main, develop]
     types: [closed]
   workflow_dispatch:
-  schedule:
-    # 每天北京时间 02:30，作为推送事件的补充。
-    - cron: '30 18 * * *'
+  # 2026-12-02 起不再挂 schedule：
+  #   原本是「每天 02:30 再同步一遍」的兜底，但 develop/main 每次变化都会触发
+  #   push 或 pull_request(closed)，已经覆盖了同样的内容；
+  #   而 schedule 自己历史上只触发过 2 次——2026-11-30 那次因为 CNB_TOKEN 还没配
+  #   而「绿灯但没同步」，2026-12-01 那次直接 failed，从未独立成功同步过一次。
+  #   需要手动补同步时用 workflow_dispatch。
 
 permissions:
   contents: read
