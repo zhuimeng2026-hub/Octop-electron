@@ -76,24 +76,48 @@ def test_a_sub_path_build_is_detected(dashboard_tree: Path) -> None:
 
 
 def test_a_real_vite_prefixed_build_is_detected(tmp_path: Path) -> None:
-    """The shape vite actually emits: prefixed references, files at the root.
+    """The shape vite emits for ``base: "/videogen/"``, taken from a real build.
 
-    Built with ``BASE_URL=/videogen/``, the tree keeps ``assets/…`` at its
-    root and only ``index.html`` grows the prefix. The shell would look for
-    ``<dashboardDir>/videogen/assets/…`` and find nothing.
+    Vite only prefixes the URLs it writes; ``vite build`` output layout does not
+    depend on ``base``. The HTML below is what vite 8 emitted for
+    ``BASE_URL=/videogen/`` (a module script plus two public-dir files), so the
+    tree keeps ``assets/…`` at its root and only ``index.html`` grows the
+    prefix. The shell would look for ``<dashboardDir>/videogen/assets/…`` and
+    find nothing.
     """
     tree = tmp_path / "dashboard"
     (tree / "assets").mkdir(parents=True)
     (tree / "index.html").write_text(
         "<!doctype html><html><head>"
-        '<script type="module" crossorigin src="/videogen/assets/index.abc123.js"></script>'
+        '<script type="module" crossorigin src="/videogen/assets/index-CWM5153G.js"></script>'
         '<link rel="icon" href="/videogen/favico.svg">'
+        '<link rel="manifest" href="/videogen/manifest.json">'
         "</head><body></body></html>",
         encoding="utf-8",
     )
-    (tree / "assets" / "index.abc123.js").write_text("console.log(1)", encoding="utf-8")
+    (tree / "assets" / "index-CWM5153G.js").write_text("console.log(1)", encoding="utf-8")
     (tree / "favico.svg").write_text("<svg/>", encoding="utf-8")
+    (tree / "manifest.json").write_text("{}", encoding="utf-8")
     assert _asset_base(tree) == "/videogen"
+
+
+def test_a_missing_favicon_does_not_make_a_root_build_look_prefixed(tmp_path: Path) -> None:
+    """A single-segment reference the build never emitted proves nothing.
+
+    ``public/manifest.json`` is emitted, but nothing checks that; a build with
+    a stale ``/favico.svg`` reference and no such file must still pass.
+    """
+    tree = tmp_path / "dashboard"
+    (tree / "assets").mkdir(parents=True)
+    (tree / "index.html").write_text(
+        "<!doctype html><html><head>"
+        '<link rel="icon" href="/favico.svg">'
+        '<script type="module" crossorigin src="/assets/index-CWM5153G.js"></script>'
+        "</head><body></body></html>",
+        encoding="utf-8",
+    )
+    (tree / "assets" / "index-CWM5153G.js").write_text("console.log(1)", encoding="utf-8")
+    assert _asset_base(tree) == "/"
 
 
 def test_publishing_a_sub_path_build_fails_loudly(dashboard_tree: Path, tmp_path: Path) -> None:

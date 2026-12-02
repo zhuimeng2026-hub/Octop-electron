@@ -169,8 +169,12 @@ python3 scripts/publish-dashboard-bundle.py --notes "拆解结论面板支持取
 - `--tree` / `--root` / `--channel` 可覆盖，`--dry-run` 只打包不发布。
 
 **发布前置检查（脚本已替你做）**：`publish-dashboard-bundle.py` 会校验 `src/octop/dashboard/index.html`
-里的资源引用能否在产物树内解析。解析不到（形如 `/videogen/assets/...`）说明产物带了部署前缀，
+里的资源引用能否在产物树根解析到。解析不到（形如 `/videogen/assets/...`）说明产物带了部署前缀，
 脚本**拒绝发布**并提示用 `BASE_URL` 留空重建（§4.1）。CI 的 wheel 构建产出的是带前缀的那份。
+
+判据只看**多段**引用（`/videogen/assets/x.js` 这种）：单段的 `/favico.svg` 即使缺失也不作为依据，
+因为构建本来就可能不产出它。而 `index.html` 只要全是单段引用（没有 `<script>` 走 rollup 的话），
+这个守卫就无从判断 —— 所以人工确认仍是最后一道保险。
 
 **产物内部的 `base` 必须是 `/`（不是部署前缀）**：桌面端从 `octop://app/` 加载**本地文件**，
 壳把 `octop://app/<pathname>` 直接映射到 dashboard 目录（`desktop/src/main/index.ts` 的
@@ -200,8 +204,13 @@ octop://app/videogen/assets/x.js  → <dashboardDir>/videogen/assets/x.js   ← 
 当热更包发出去，壳会整包激活成功、启动却白屏 —— 上传和激活两端都不会报错，只有用户看到空白窗口。
 
 > 这条约束**由发布脚本强制**：`publish-dashboard-bundle.py` 读 `index.html` 的资源引用，
-> 判断它能否在产物树内解析 —— 能解析说明 base 是 `/`，解析不到说明带了前缀。
+> 判断它能否在产物树根解析 —— 能解析说明 base 是 `/`，解析不到说明带了前缀。
 > 带前缀的产物会被**拒绝发布**并给出修复指引，不会流到壳上。
+
+前缀产物坏的不止一处，白屏只是最先暴露的那个：它的 `BASE_PATH` 还会让前端去请求
+`/videogen/api/...`，而壳只代理 `/api/...`（`protocol/stream-proxy.ts` 的 `isApiPath`
+是 `pathname === "/api" || startsWith("/api/")`），连反代都不会命中；service worker 与
+PWA manifest 的 scope 也跟着落在前缀下。所以「能加载」和「能用」是两个条件，守卫先拦第一个。
 
 **实测（2026-12-02，`base=/` 构建的 523 文件产物）**：`src/octop/dashboard/index.html` 引用
 `src="/assets/index.h6PYFZN9.js"`，`index.html` 内**没有任何** `videogen` 前缀。把同一份产物按
@@ -484,7 +493,7 @@ export const SHELL_CONTRACT_VERSION = 3;
 | §4.1 服务端：发布产物存储 | 已实现·已验证 | `src/octop/infra/control/desktop/dashboard_release.py`；`tests/unit/desktop/test_dashboard_release.py` 26 用例 |
 | §4.1 服务端：清单端点 + bundle 下载 | 已实现·已验证 | `src/octop/api/routers/desktop/dashboard_update.py`；`tests/unit/api/test_dashboard_update_exempt.py` 7 用例（含 `/videogen` 前缀） |
 | §4.1 服务端：免鉴权放行 | 已实现·已验证 | `api/deps.py` 的 `_JWT_EXEMPT_PREFIXES`、`api/middleware/setup_lockdown.py` 的 `_OPEN_PREFIXES` |
-| §4.1 发布流程 | 已实现·已验证 | `scripts/publish-dashboard-bundle.py`（本机对假产物跑通打包 + sha256 + descriptor） |
+| §4.1 发布流程 | 已实现·已验证 | `scripts/publish-dashboard-bundle.py`（打包 + sha256 + descriptor；`_asset_base` 守卫拒绝带部署前缀的产物，`tests/unit/test_publish_dashboard_bundle.py` 7 用例） |
 | §11 构建侧配套 | 已实现·未验证（需 Windows 打包机） | `dashboard/vite.config.ts` 写 `build-info.json`；`utils/build-green.ps1` 追加验收 + `-NoDashboard` |
 | §13 M4 设置页「检查界面更新」 | 已实现·已验证 | `dashboard/src/pages/Settings/AdvancedSettings/DesktopUpdatePanel.tsx` |
 | §12 A1–A12 | 已覆盖（A11 见下行） | `manager.test.ts` / `manifest.test.ts` / `state.test.ts` / `resolver.test.ts` |
@@ -508,4 +517,5 @@ export const SHELL_CONTRACT_VERSION = 3;
 | 2026-12-02 | **修正 §4.1 的 `base` 约束（会导致白屏）**：原文要求热更包按 `BASE_URL=/videogen/` 构建，对桌面端是错的 —— 壳从 `octop://app` 加载本地文件，`registerProtocol` → `resolveDashboardFile` 把 pathname 直接拼到 dashboard 目录，不感知部署前缀；带前缀的产物会让壳去找 `<dashboardDir>/videogen/assets/...`，落空即白屏。改为「两套产物两个 base」：后台直访 `/videogen/`（CI）、桌面端 `/`（`build-exe.ps1:318`），并补发布前置人工检查。发布脚本版本来源改为以 `build-info.json` 为准、`--version` 降级为断言（`pyproject.toml` 的 `1.5.4` 与构建版本 `0.1.0` 是两套体系，原默认路径在合法产物上会直接失败）。 |
 | 2026-12-02 | 补齐服务端与发布流程（§4.1）：发布产物存储、清单 + bundle 端点、JWT/setup 放行、`scripts/publish-dashboard-bundle.py`；白名单补 `.webm` / `.ts`（真实产物含 2 个 webm、13 个 `*.d.ts`，原白名单会让每次发布都被整包拒绝）；§9 白名单行同步；新增 §4.1 说明子路径部署下热更包必须面向该前缀构建。 |
 | 2026-12-02 | 实施（M1–M4）：新增 §14.1 实现状态表，标注各项落点与验证情况；A11 按 Q2 不实现。 |
+| 2026-12-02 | 发布脚本增加资源 base 守卫：`index.html` 的引用在产物树根解析不到即拒绝发布（§4.1）。判据用真实 `BASE_URL=/videogen/` 构建双向实测 —— vite 只给引用加前缀、不搬文件。 |
 | 2026-12-02 | 初稿。核实「当前不支持热更新」的三条证据（远程前端被 `packaged` 短路、整包更新缺 sha256、dev HMR 不进发行包）；给出「本地资源热更」方案，明确与 PRD §4.1.1 冻结的远程 thin 壳不是同一条路；含目录布局、清单协议、契约版本、失败矩阵、安全约束与 A1–A12 验收用例 |

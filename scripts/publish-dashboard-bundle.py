@@ -27,6 +27,11 @@ script fails when the two disagree. Do not let ``pyproject.toml`` be a second
 source of truth here: the Python package version and the dashboard build version
 are separate series (``1.5.4`` vs ``0.1.0``), so a default read from it would
 fail on a perfectly valid tree.
+
+The tree's ``index.html`` must reference its assets from the root (``/assets/…``).
+The shell resolves ``octop://app/<pathname>`` against the dashboard directory
+verbatim, so a tree built with a deployment prefix (``BASE_URL=/videogen/``)
+activates fine and then renders a blank window — see ``_asset_base``.
 """
 
 from __future__ import annotations
@@ -82,10 +87,18 @@ def _asset_base(tree: Path) -> str:
     * ``/videogen/assets/app.js`` → ``<tree>/videogen/assets/app.js`` missing
       → base ``/videogen`` (and the shell would find nothing)
 
-    Vite does not move the files when it adds a base, so a prefixed build has
-    prefixed references over root-level files — the shape above. A tree whose
-    files *were* moved under the prefix resolves at the root as well, and is
-    loadable, so it is not this check's business to reject it.
+    A prefixed build is broken in three ways: the asset never resolves, the
+    bundle's ``BASE_PATH`` makes it call ``/videogen/api/…`` — which the shell
+    does not proxy, it only proxies ``/api/…`` — and the service worker and
+    PWA manifest are scoped under the prefix as well. The first one is the
+    one that shows up as a blank window, and it is the one read here.
+
+    Vite adds the base to the references without moving any file, so a
+    prefixed build has ``/videogen/assets/…`` over a root-level ``assets/``.
+    A tree whose files *were* moved under the prefix would resolve at the root
+    and pass — it cannot come out of a vite build (``base`` never changes the
+    output layout, only the URLs written into the HTML), so the guard does not
+    weaken itself for that shape.
     """
     html = (tree / "index.html").read_text(encoding="utf-8", errors="replace")
     for ref in re.findall(r'(?:src|href)="([^"]+)"', html):
@@ -98,12 +111,14 @@ def _asset_base(tree: Path) -> str:
         segments = [s for s in path.split("/") if s]
         if not segments:
             continue
-        if (tree / path.lstrip("/")).exists():
+        if (tree / path.lstrip("/")).is_file():
             # Resolves against the dashboard root — the shell will find it too.
             return "/"
         if len(segments) >= 2:
-            # The reference points at a prefix the tree does not have: the
-            # shell would look for the same missing path (``/videogen/assets/…``).
+            # Points at a directory this tree does not have: the shell would
+            # look for the same missing file (``/videogen/assets/…``). A
+            # single-segment reference (a favicon, a manifest) is skipped —
+            # a build need not emit one, so it proves nothing either way.
             return "/" + str(segments[0])
     return "/"
 
@@ -153,8 +168,10 @@ def main(argv: list[str] | None = None) -> int:
             "The shell serves the Dashboard from octop://app/ and maps that path "
             "straight onto the dashboard directory, so a bundle built with a "
             "sub-path base would download, verify and activate successfully and "
-            "then render a blank window. Rebuild with BASE_URL unset (base '/'), "
-            "the same way the desktop package builds its bundled copy."
+            "then render a blank window (its /api calls would not be proxied "
+            "either). Rebuild with BASE_URL unset (base '/') — "
+            "`powershell -File build-exe.ps1 -NoDashboard` — the same way the "
+            "desktop package builds its bundled copy."
         )
 
     build_info = _build_info(args.tree)
