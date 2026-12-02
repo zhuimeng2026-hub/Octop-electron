@@ -1,0 +1,99 @@
+# Octop desktop log - 2026-12-01 20:53 run3 (portable exe, LNA fix branch develop@a07b3423)
+# 来源: %TEMP%\3Ms87ZjMDYsAucCZmCcDFEdggfH\data\logs\desktop\desktop.log
+# 已过滤 video environment state 噪声，仅保留 [sso] 与启动行
+
+2026-12-01T12:52:59.192Z INFO desktop 1.5.4 home=C:\Users\huawei\AppData\Local\Temp\3Ms87ZjMDYsAucCZmCcDFEdggfH\data
+2026-12-01T12:52:59.330Z INFO tray icon ready
+2026-12-01T12:52:59.331Z INFO desktop 1.5.4 -> external backend https://ocbot.aixifs.com/videogen
+2026-12-01T12:53:04.137Z INFO [sso] request kind=wechat_open backend=https://ocbot.aixifs.com
+2026-12-01T12:53:04.151Z INFO [sso] auth window created partition=octop-wechat-sso
+2026-12-01T12:53:04.152Z INFO [sso] user-agent Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.48 Safari/537.36
+2026-12-01T12:53:04.153Z INFO [sso] session proxy = direct (local probes bypass any env proxy)
+2026-12-01T12:53:04.154Z INFO [sso] loading backend same-origin page https://ocbot.aixifs.com/videogen/login
+2026-12-01T12:53:04.213Z INFO [sso] LNA permissions-policy injected resource=mainFrame source=https://ocbot.aixifs.com
+2026-12-01T12:53:06.449Z INFO [sso] backend page loaded; starting oauth in-page
+2026-12-01T12:53:06.450Z WARN [sso] ready-to-show missed; forcing window show
+2026-12-01T12:53:06.464Z INFO [sso] permission check background-sync origin=https://ocbot.aixifs.com granted=false
+2026-12-01T12:53:06.816Z INFO [sso] oauth/start returned authorization_url
+2026-12-01T12:53:06.817Z INFO [sso] IdP authorization url https://open.weixin.qq.com/connect/qrconnect
+2026-12-01T12:53:06.865Z INFO [sso] frame navigation https://open.weixin.qq.com/connect/qrconnect
+2026-12-01T12:53:06.867Z INFO [sso] wxLogin.js embedded: jssdk + fast_login=1 + LNA iframe
+2026-12-01T12:53:07.236Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T12:53:07.372Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:14013/api/check-login wx=4.x method=POST
+2026-12-01T12:53:07.372Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:14014/api/check-login wx=4.x method=POST
+2026-12-01T12:53:07.373Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:14015/api/check-login wx=4.x method=POST
+2026-12-01T12:53:07.374Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:14013/api/check-login wx=4.x method=OPTIONS
+2026-12-01T12:53:07.374Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:13013/api/check-login wx=unknown method=POST
+2026-12-01T12:53:07.375Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:13014/api/check-login wx=3.x method=POST
+2026-12-01T12:53:07.375Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:13015/api/check-login wx=unknown method=POST
+2026-12-01T12:53:07.376Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:14014/api/check-login wx=4.x method=OPTIONS
+2026-12-01T12:53:07.377Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:14015/api/check-login wx=4.x method=OPTIONS
+2026-12-01T12:53:07.378Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:13013/api/check-login wx=unknown method=OPTIONS
+2026-12-01T12:53:07.378Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:13014/api/check-login wx=3.x method=OPTIONS
+2026-12-01T12:53:07.380Z INFO [sso] wechat local probe SENT source=https://localhost.weixin.qq.com:13015/api/check-login wx=unknown method=OPTIONS
+2026-12-01T12:53:07.389Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:14014/api/check-login wx=4.x method=OPTIONS error=net::ERR_FAILED
+2026-12-01T12:53:07.389Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:14014/api/check-login wx=4.x method=POST error=net::ERR_CONNECTION_REFUSED
+2026-12-01T12:53:07.390Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:14015/api/check-login wx=4.x method=OPTIONS error=net::ERR_FAILED
+2026-12-01T12:53:07.391Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:13013/api/check-login wx=unknown method=OPTIONS error=net::ERR_FAILED
+2026-12-01T12:53:07.391Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:14015/api/check-login wx=4.x method=POST error=net::ERR_CONNECTION_REFUSED
+2026-12-01T12:53:07.392Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:13013/api/check-login wx=unknown method=POST error=net::ERR_CONNECTION_REFUSED
+2026-12-01T12:53:07.393Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:13014/api/check-login wx=3.x method=OPTIONS error=net::ERR_FAILED
+2026-12-01T12:53:07.393Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:13014/api/check-login wx=3.x method=POST error=net::ERR_CONNECTION_REFUSED
+2026-12-01T12:53:07.394Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:14013/api/check-login wx=4.x method=OPTIONS error=net::ERR_FAILED
+2026-12-01T12:53:07.395Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:14013/api/check-login wx=4.x method=POST error=net::ERR_CONNECTION_CLOSED
+2026-12-01T12:53:07.395Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:13015/api/check-login wx=unknown method=OPTIONS error=net::ERR_FAILED
+2026-12-01T12:53:07.396Z WARN [sso] wechat local probe FAILED source=https://localhost.weixin.qq.com:13015/api/check-login wx=unknown method=POST error=net::ERR_CONNECTION_REFUSED
+2026-12-01T12:54:00.277Z INFO [sso] frame navigation https://ocbot.aixifs.com/videogen/api/auth/oauth/callback
+2026-12-01T12:54:00.278Z INFO [sso] navigation https://ocbot.aixifs.com/videogen/api/auth/oauth/callback
+2026-12-01T12:54:00.832Z INFO [sso] navigation https://ocbot.aixifs.com/videogen/login/oidc/complete
+2026-12-01T12:54:00.833Z INFO [sso] oidc-complete code captured; resolving
+2026-12-01T12:54:07.249Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T12:55:07.255Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T12:56:07.261Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T12:57:07.265Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T12:58:07.266Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T12:59:07.269Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:00:07.269Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:01:07.274Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:02:07.281Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:03:07.285Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:04:07.288Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:05:07.292Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:06:07.308Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:07:07.317Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:08:07.322Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:09:07.328Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:10:07.331Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:11:07.342Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:12:07.350Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:13:07.354Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:14:07.369Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:15:07.375Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:16:07.386Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:17:07.395Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:18:07.400Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:19:07.401Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:20:07.403Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:21:07.404Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:22:07.418Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:23:07.428Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:24:07.436Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:25:07.450Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:26:07.464Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:27:07.478Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:28:07.487Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:29:07.500Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:30:07.503Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:31:07.518Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:32:07.529Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:33:07.540Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:34:07.541Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:35:07.541Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:36:07.547Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:37:07.561Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:38:07.562Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:39:07.578Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:40:07.593Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:41:07.598Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:42:07.603Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false
+2026-12-01T13:43:07.604Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com granted=false

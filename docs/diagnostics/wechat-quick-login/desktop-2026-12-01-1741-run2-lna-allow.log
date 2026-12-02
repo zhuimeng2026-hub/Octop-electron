@@ -1,0 +1,46 @@
+2026-12-01T09:41:23.934Z INFO desktop 1.5.3 home=D:\Octop-sso-test\data
+2026-12-01T09:41:23.950Z INFO desktop 1.5.3 migrated 3 external app(s)
+2026-12-01T09:41:24.051Z INFO tray icon ready
+2026-12-01T09:41:24.052Z INFO desktop 1.5.3 -> external backend https://ocbot.aixifs.com/videogen
+2026-12-01T09:41:28.834Z INFO [sso] request kind=wechat_open backend=https://ocbot.aixifs.com/videogen
+2026-12-01T09:41:28.848Z INFO [sso] auth window created partition=octop-wechat-sso
+2026-12-01T09:41:28.849Z INFO [sso] user-agent Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.48 Safari/537.36
+2026-12-01T09:41:28.849Z INFO [sso] loading backend same-origin page https://ocbot.aixifs.com/videogen/login
+2026-12-01T09:41:30.814Z INFO [sso] backend page loaded; starting oauth in-page
+2026-12-01T09:41:30.815Z WARN [sso] ready-to-show missed; forcing window show
+2026-12-01T09:41:30.830Z INFO [sso] permission check background-sync origin=https://ocbot.aixifs.com/ granted=false
+2026-12-01T09:41:31.122Z INFO [sso] oauth/start returned authorization_url
+2026-12-01T09:41:31.123Z INFO [sso] IdP authorization url https://open.weixin.qq.com/connect/qrconnect
+2026-12-01T09:41:31.150Z WARN [sso] wechat local probe FAILED wx=unknown net::ERR_CONNECTION_REFUSED 13013 /api/check-login
+2026-12-01T09:41:31.150Z WARN [sso] wechat local probe FAILED wx=3.x net::ERR_CONNECTION_REFUSED 13014 /api/check-login
+2026-12-01T09:41:31.151Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_REFUSED 14014 /api/check-login
+2026-12-01T09:41:31.152Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_ABORTED 14013 /api/check-login
+2026-12-01T09:41:31.152Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_ABORTED 14016 /api/check-login
+2026-12-01T09:41:31.153Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_REFUSED 14015 /api/check-login
+2026-12-01T09:41:31.154Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_REFUSED 14017 /api/check-login
+2026-12-01T09:41:31.154Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_REFUSED 14020 /api/check-login
+2026-12-01T09:41:31.155Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_ABORTED 14019 /api/check-login
+2026-12-01T09:41:31.156Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_REFUSED 14021 /api/check-login
+2026-12-01T09:41:31.157Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_CLOSED 14022 /api/check-login
+2026-12-01T09:41:31.158Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_CLOSED 14023 /api/check-login
+2026-12-01T09:41:31.159Z INFO [sso] wechat port probe port=13013 error=Failed to fetch | port=13014 error=Failed to fetch | port=14013 error=Failed to fetch | port=14014 error=Failed to fetch | port=14015 error=Failed to fetch | port=14016 error=Failed to fetch | port=14017 error=Failed to fetch | port=14019 error=Failed to fetch | port=14020 error=Failed to fetch | port=14021 error=Failed to fetch | port=14022 error=Failed to fetch | port=14023 error=Failed to fetch
+2026-12-01T09:41:31.175Z INFO [sso] frame navigation https://open.weixin.qq.com/connect/qrconnect
+2026-12-01T09:41:31.177Z INFO [sso] wxLogin.js embedded: jssdk + fast_login=1 + LNA iframe
+2026-12-01T09:41:31.560Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com/ granted=false
+2026-12-01T09:41:31.640Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_REFUSED 14014 /api/check-login
+2026-12-01T09:41:31.645Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_REFUSED 14015 /api/check-login
+2026-12-01T09:41:31.646Z WARN [sso] wechat local probe FAILED wx=unknown net::ERR_CONNECTION_REFUSED 13013 /api/check-login
+2026-12-01T09:41:31.646Z WARN [sso] wechat local probe FAILED wx=4.x net::ERR_CONNECTION_CLOSED 14013 /api/check-login
+2026-12-01T09:41:31.647Z WARN [sso] wechat local probe FAILED wx=3.x net::ERR_CONNECTION_REFUSED 13014 /api/check-login
+2026-12-01T09:41:31.651Z WARN [sso] wechat local probe FAILED wx=unknown net::ERR_CONNECTION_REFUSED 13015 /api/check-login
+2026-12-01T09:41:33.643Z INFO [sso] wx iframe state iframe src=https://open.weixin.qq.com/connect/qrconnect?appid=wx0ebd7da2e72e6be2&scope=snsapi_login&redirect_uri=https%3A%2F%2Focbot.aixifs.com%2Fvideogen%2Fapi%2Fauth%2Foauth%2Fcallback&state=UQbykowJ9Qp2L-v0wx allow=local-network-access; local-network; loopback-network size=300x400 body=
+2026-12-01T09:41:57.842Z INFO [sso] frame navigation https://ocbot.aixifs.com/videogen/api/auth/oauth/callback
+2026-12-01T09:41:57.842Z INFO [sso] navigation https://ocbot.aixifs.com/videogen/api/auth/oauth/callback
+2026-12-01T09:41:58.439Z INFO [sso] navigation https://ocbot.aixifs.com/videogen/login/oidc/complete
+2026-12-01T09:41:58.439Z INFO [sso] oidc-complete code captured; resolving
+2026-12-01T09:42:31.575Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com/ granted=false
+2026-12-01T09:43:31.586Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com/ granted=false
+2026-12-01T09:44:31.596Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com/ granted=false
+2026-12-01T09:45:31.597Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com/ granted=false
+2026-12-01T09:46:31.607Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com/ granted=false
+2026-12-01T09:47:31.614Z INFO [sso] permission check background-sync origin=https://open.weixin.qq.com/ granted=false

@@ -16,7 +16,8 @@ import {
 import { execFileSync, spawn } from "node:child_process";
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -35,7 +36,12 @@ import { DeviceSessionClient } from "./session/device-session";
 import { requestDesktopSso } from "./dev-sso";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
-import { resolveAppDataDir, resolveUserDataRedirect } from "./storage/app-data-dir";
+import {
+  prepareWindowsGreenPaths,
+  resolveAppDataDir,
+  resolveUserDataRedirect,
+  windowsGreenPaths,
+} from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
 import { newExternalAppId } from "./external-apps/ids";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
@@ -73,6 +79,7 @@ import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
+import { resolveRerenderResult } from "./video/rerender-result";
 import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
@@ -140,6 +147,7 @@ const UPDATE_ENDPOINT = "https://octop.cloud/api/downloads";
 // the relay starts, and the relay accepts upgrades only from that origin (§5.2).
 const WINDOW_ORIGIN = "octop://app";
 const PRELOAD_PATH = join(__dirname, "../preload/index.js");
+const rerenderVideoCapabilities = new Map<string, { path: string; fileName: string; size: number; modifiedAt: number; expiresAt: number }>();
 // Remote thin-shell pages need the video bridge but must not receive the local
 // shell bridge, so they get a dedicated preload with only that surface.
 const VIDEO_PRELOAD_PATH = join(__dirname, "../preload/video.js");
@@ -185,6 +193,7 @@ let backendBase: string | null = null;
 // The render jobs. Created during boot; the protocol handler reads it per
 // request, so the file is only ever touched after the job manager exists.
 let videoJobs: VideoJobManager | null = null;
+let videoRuntimeDir = "";
 
 /**
  * The per-owner local libraries the shell has seen this session.
@@ -217,6 +226,33 @@ protocol.registerSchemesAsPrivileged([
   },
 ]);
 
+const strictWindowsGreen = app.isPackaged && process.platform === "win32";
+const strictGreen = strictWindowsGreen ? windowsGreenPaths(dirname(process.execPath)) : null;
+let strictGreenStartupFailure: string | null = null;
+if (strictGreen) {
+  const portableDir = (process.env.PORTABLE_EXECUTABLE_DIR ?? "").trim();
+  const failure = portableDir
+    ? "检测到自解压便携启动目录。请解压 ZIP 后直接运行应用目录中的 Octop.exe。"
+    : prepareWindowsGreenPaths(strictGreen)
+      ? "应用目录不可写。请将 ZIP 解压到可写目录后重试。"
+      : null;
+  strictGreenStartupFailure = failure;
+  if (failure) {
+    dialog.showErrorBox("Octop 绿色版无法启动", failure);
+    app.quit();
+  } else {
+    app.setPath("userData", strictGreen.data);
+    app.setPath("sessionData", strictGreen.sessionData);
+    app.setPath("temp", strictGreen.temp);
+    app.setPath("logs", strictGreen.logs);
+    app.setPath("crashDumps", strictGreen.crashDumps);
+    process.env.TEMP = strictGreen.temp;
+    process.env.TMP = strictGreen.temp;
+    delete process.env.OCTOP_LOG_DIR;
+    installDesktopLog(strictGreen.data);
+  }
+}
+
 // The green layout: Chromium's own storage (cache, local storage, GPU cache)
 // follows the application folder, so a copied directory leaves nothing behind
 // on the machine it was used on. This has to happen before the app is ready —
@@ -225,7 +261,7 @@ protocol.registerSchemesAsPrivileged([
 // A read-only installation (Program Files) keeps the default location: the
 // folder cannot be written to there, and Chromium would fail to start.
 const legacyUserDataDir = app.getPath("userData");
-const userDataRedirect = resolveUserDataRedirect({
+const userDataRedirect = strictWindowsGreen ? null : resolveUserDataRedirect({
   override: process.env.OCTOP_DESKTOP_DATA_DIR,
   executableDir: dirname(process.execPath),
 });
@@ -291,6 +327,7 @@ async function resolveProductVersion(): Promise<string> {
   return resolveAppVersion({
     readBundled: async () => (await readBundledPortable()).version,
     readDevRuntime: async () => {
+      if (strictWindowsGreen) return null;
       const dir = (process.env.OCTOP_PORTABLE_DIR ?? "").trim();
       if (!dir) return null;
       const raw = JSON.parse(await fs.readFile(join(dir, "version.json"), "utf8")) as {
@@ -349,12 +386,7 @@ async function resolveLocalVideoStream(
   if (localLibraryStores.size === 0) return null;
   return resolveLibraryStream(
     [...localLibraryStores.values()],
-    resolveVideoRuntimeDir({
-      env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
-      executableDir: dirname(process.execPath),
-      appDataDir,
-      userDataDir: app.getPath("userData"),
-    }),
+    videoRuntimeDir,
     jobId,
     capability,
     targetId,
@@ -362,12 +394,29 @@ async function resolveLocalVideoStream(
 }
 
 async function serveVideoStream(pathname: string, request: Request): Promise<Response> {
-  const parts = pathname.replace(/^\/+/, "").split("/").filter(Boolean);
-  if (parts.length !== 3 && parts.length !== 4) return new Response("not found", { status: 404 });
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("method not allowed", { status: 405 });
   }
-  const [jobId, capability, targetId] = parts;
+  const parts = pathname.replace(/^\/+/, "").split("/").filter(Boolean);
+  if (parts[0] !== "video") return new Response("not found", { status: 404 });
+  const route = parts.slice(1);
+  if (route[0] === "rerender" && route.length === 2) {
+    const capability = route[1]!;
+    const item = rerenderVideoCapabilities.get(capability);
+    if (!item || item.expiresAt < Date.now()) {
+      rerenderVideoCapabilities.delete(capability);
+      return new Response("not found", { status: 404 });
+    }
+    const actual = await fs.realpath(item.path).catch(() => "");
+    const stat = actual ? await fs.stat(actual).catch(() => null) : null;
+    if (actual !== item.path || !stat?.isFile() || stat.size !== item.size || stat.mtimeMs !== item.modifiedAt) {
+      rerenderVideoCapabilities.delete(capability);
+      return new Response("not found", { status: 404 });
+    }
+    return streamVideoFile(item.path, item.fileName, request, rangeFromRequest(request));
+  }
+  if (route.length !== 2 && route.length !== 3) return new Response("not found", { status: 404 });
+  const [jobId, capability, targetId] = route;
   if (!jobId || !capability) return new Response("not found", { status: 404 });
   // Two job tables live behind this route: the G1 server-side renders and the
   // local-library renders, which keep their own registry. Both guard the file
@@ -390,6 +439,14 @@ async function serveVideoStream(pathname: string, request: Request): Promise<Res
     }
   }
   return streamVideoFile(resolved.path, resolved.fileName, request, null);
+}
+
+function rangeFromRequest(request: Request): { start: number; end: number } | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec((request.headers.get("range") ?? "").trim());
+  if (!match) return null;
+  const start = match[1] ? Number(match[1]) : 0;
+  const end = match[2] ? Number(match[2]) : Number.MAX_SAFE_INTEGER;
+  return Number.isFinite(start) && Number.isFinite(end) && start <= end ? { start, end } : null;
 }
 
 function registerProtocol(staticRootDir: string): void {
@@ -644,6 +701,104 @@ function registerExternalAppsIpc(): void {
       return externalApps.listTools(id);
     },
   );
+
+  ipcMain.handle(IPC_CHANNELS.rerenderResultResolve, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const outputPath = typeof input.outputPath === "string" ? input.outputPath.trim() : "";
+    const startedAt = typeof input.startedAt === "number" && Number.isFinite(input.startedAt) ? input.startedAt : 0;
+    const baselineFingerprint = typeof input.baselineFingerprint === "string" ? input.baselineFingerprint : "";
+    const expectedFingerprint = typeof input.expectedFingerprint === "string" ? input.expectedFingerprint : "";
+    const baselineOnly = input.baselineOnly === true;
+    if (!appId || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+    const outputRoot = await capsuleOutputRoot(appId);
+    if (!outputRoot) throw new Error("INVALID_CONFIG");
+    const result = await resolveRerenderResult(outputRoot, workspace, outputPath, {
+      startedAt, baselineFingerprint, expectedFingerprint,
+    });
+    if (!result) return null;
+    if (baselineOnly) return { ...result, playbackUrl: "" };
+    const capability = randomBytes(32).toString("hex");
+    rerenderVideoCapabilities.set(capability, {
+      path: result.path, fileName: result.filename, size: result.size,
+      modifiedAt: result.modifiedAt, expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+    });
+    return { ...result, playbackUrl: `octop://app/video/rerender/${capability}` };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.rerenderResultOpen, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const target = typeof input.path === "string" ? input.path.trim() : "";
+    const action = input.action === "reveal" ? "reveal" : "play";
+    if (!appId || !workspace || !target || !isAbsolute(workspace) || !isAbsolute(target)) throw new Error("INVALID_CONFIG");
+    const outputRoot = await capsuleOutputRoot(appId);
+    if (!outputRoot) throw new Error("INVALID_CONFIG");
+    const result = await resolveRerenderResult(outputRoot, workspace, target);
+    if (!result) throw new Error("NOT_FOUND");
+    if (action === "reveal") shell.showItemInFolder(result.path);
+    else if (await shell.openPath(result.path)) throw new Error("OPEN_FAILED");
+    return true;
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoResultOpen, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const jobId = typeof input.jobId === "string" ? input.jobId : "";
+    const output = typeof input.outDir === "string" ? input.outDir.trim() : "";
+    const requestedReport = typeof input.reportPath === "string" ? input.reportPath.trim() : "";
+    const action = input.action === "folder" ? "folder" : "report";
+    const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
+    if (!entry || !(entry.path.toLowerCase().includes("rea-video") || entry.name.toLowerCase().includes("rea-video") || entry.name.includes("视频拆解")) || !jobId || !isAbsolute(output)) throw new Error("INVALID_CONFIG");
+    // Trust the output path only after the configured MCP confirms it for this
+    // exact job id. This supports the tool's caller-selected output directories
+    // without allowing the renderer to ask the shell to open an arbitrary path.
+    const status = await externalApps.invoke(appId, { tool: "get_job", payload: { job_id: jobId }, timeoutMs: 120_000 });
+    if (!status.ok || !status.data || typeof status.data !== "object") throw new Error("NOT_FOUND");
+    const statusData = status.data as Record<string, unknown>;
+    if (statusData.ok === false) throw new Error("NOT_FOUND");
+    const reported = statusData.data && typeof statusData.data === "object" ? statusData.data as Record<string, unknown> : statusData;
+    // Opening the artifacts of a stopped job is legitimate: cancelling keeps
+    // whatever already finished. A still-running job is refused — its report
+    // is not written yet and the paths would be guesses.
+    if (reported.status !== "completed" && reported.status !== "cancelled") throw new Error("NOT_FOUND");
+    const confirmedOutput = typeof reported.out_dir === "string" ? reported.out_dir : typeof reported.out === "string" ? reported.out : "";
+    if (!isAbsolute(confirmedOutput)) throw new Error("NOT_FOUND");
+    const outDir = await fs.realpath(output).catch(() => null);
+    const confirmedDir = await fs.realpath(confirmedOutput).catch(() => null);
+    const isInside = (base: string, target: string) => {
+      const rel = relative(base, target);
+      return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
+    };
+    if (!outDir || !confirmedDir || outDir !== confirmedDir || !(await fs.stat(outDir)).isDirectory()) throw new Error("NOT_FOUND");
+    if (action === "folder") {
+      const failure = await shell.openPath(outDir);
+      if (failure) throw new Error("OPEN_FAILED");
+      return true;
+    }
+    let reportPath = "";
+    const reportCandidate = join(outDir, "report.html");
+    if (requestedReport && isAbsolute(requestedReport)) {
+      const real = await fs.realpath(requestedReport).catch(() => null);
+      if (real && real.toLowerCase().endsWith(".html") && isInside(outDir, real) && real === await fs.realpath(reportCandidate).catch(() => "") && (await fs.stat(real)).isFile()) reportPath = real;
+    } else {
+      const real = await fs.realpath(reportCandidate).catch(() => null);
+      if (real && real.toLowerCase().endsWith(".html") && isInside(outDir, real) && (await fs.stat(real)).isFile()) reportPath = real;
+    }
+    if (!reportPath) throw new Error("NOT_FOUND");
+    const failure = await shell.openPath(reportPath);
+    if (failure) throw new Error("OPEN_FAILED");
+    return { path: reportPath, filename: reportPath.slice(reportPath.lastIndexOf(sep) + 1) };
+  });
+  ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
+
+}
+
+async function capsuleOutputRoot(appId: string): Promise<string | null> {
+  const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
+  if (!entry || !(entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊"))) return null;
+  return fs.realpath(join(entry.path, "output")).catch(() => null);
 }
 
 /**
@@ -841,6 +996,15 @@ function registerIpcHandlers(): void {
     }
     if (!selected) {
       await showShellMessage(win, "已是最新版本", `当前版本 ${appVersion}。`);
+      return;
+    }
+
+    if (strictWindowsGreen) {
+      await showShellMessage(
+        win,
+        "绿色版请手动更新",
+        "请下载新的 ZIP 并解压到新目录。退出旧版后，将原有 data 目录复制到新目录。",
+      );
       return;
     }
 
@@ -1303,6 +1467,7 @@ function destroySystemTray(): void {
 }
 
 async function boot(): Promise<void> {
+  if (strictGreenStartupFailure) return;
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
     app.quit();
@@ -1319,16 +1484,18 @@ async function boot(): Promise<void> {
   // Everything the shell writes lives in the application data directory, so
   // the whole folder can be copied to another machine and keep working. The
   // per-user location is only the fallback for a read-only install.
-  appDataDir = resolveAppDataDir({
-    override: process.env.OCTOP_DESKTOP_DATA_DIR,
-    executableDir: dirname(process.execPath),
-    userDataDir: legacyUserDataDir,
-  });
+  appDataDir = strictGreen
+    ? strictGreen.data
+    : resolveAppDataDir({
+      override: process.env.OCTOP_DESKTOP_DATA_DIR,
+      executableDir: dirname(process.execPath),
+      userDataDir: legacyUserDataDir,
+    });
   desktopLog().info(`desktop ${appVersion} data=${appDataDir}`);
 
   settingsStore = new ClientSettingsStore(
     defaultClientSettingsPath(appDataDir),
-    [defaultClientSettingsPath(legacyUserDataDir)],
+    strictWindowsGreen ? [] : [defaultClientSettingsPath(legacyUserDataDir)],
   );
   // Adopt the settings from the old location once, so an existing install
   // keeps its theme and startup behaviour.
@@ -1350,8 +1517,10 @@ async function boot(): Promise<void> {
   // with the application.
   const loginShellEnv =
     process.platform === "win32" ? {} : await readLoginShellEnv(process.env.SHELL);
-  const octopHome = resolveOctopHome(process.env, loginShellEnv, undefined, appDataDir);
-  installDesktopLog(octopHome);
+  const octopHome = strictWindowsGreen
+    ? appDataDir
+    : resolveOctopHome(process.env, loginShellEnv, undefined, appDataDir);
+  if (!strictWindowsGreen) installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
   // S7: the shell hosts no backend. The green build talks to this external
@@ -1364,7 +1533,7 @@ async function boot(): Promise<void> {
   // only place that starts an external process.
   const externalAppStore = new ExternalAppStore(
     defaultExternalAppsPath(appDataDir),
-    [defaultExternalAppsPath(legacyUserDataDir)],
+    strictWindowsGreen ? [] : [defaultExternalAppsPath(legacyUserDataDir)],
   );
   // Adopt the list from the old location once, so an existing install keeps
   // the applications the user configured.
@@ -1382,17 +1551,20 @@ async function boot(): Promise<void> {
   // Restore the video-environment bridge. The old Go shell injected it into
   // the page; the Electron shell must expose the same contract through IPC.
   const runtimeDir = resolveVideoRuntimeDir({
-    env: process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
+    env: strictWindowsGreen ? undefined : process.env.OCTOP_DESKTOP_VIDEO_RUNTIME,
     executableDir: dirname(process.execPath),
     appDataDir,
     userDataDir: app.getPath("userData"),
+    strictGreen: strictWindowsGreen,
   });
+  videoRuntimeDir = runtimeDir;
   // The render jobs live next to the component cache, so both survive a
   // restart of the shell.
   const jobManager = new VideoJobManager({
     baseURL: () => backendBase,
     octopHome,
     runtimeDir,
+    greenTemp: strictGreen?.temp,
     serverScope: backendBase ?? "unconfigured",
     logger: (line) => desktopLog().info(line),
     exporter: { save: saveVideoToDisk },
@@ -1403,9 +1575,12 @@ async function boot(): Promise<void> {
     manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
     octopHome,
     runtimeDir,
+    greenTemp: strictGreen?.temp,
     authBaseURL: () => backendBase,
     requireHttps: app.isPackaged,
-    minimalMode: app.isPackaged || process.env.OCTOP_DESKTOP_MINIMAL !== "0",
+    // Show the full sidebar (including Chat) by default in packaged builds.
+    // Set OCTOP_DESKTOP_MINIMAL=1 to opt back into the compact video-only shell.
+    minimalMode: process.env.OCTOP_DESKTOP_MINIMAL === "1",
     logger: (line) => desktopLog().info(line),
     jobs: jobManager,
   });
@@ -1474,6 +1649,7 @@ async function boot(): Promise<void> {
             store,
             jobs: jobManager,
             runtimeDir,
+            greenTemp: strictGreen?.temp,
             logger: (line) => desktopLog().info(line),
             exporter: { save: saveVideoToDisk },
           },
@@ -1557,7 +1733,7 @@ async function boot(): Promise<void> {
   // bundledDashboardDir directly would look one level too high and 404.
   const dashboardDir = resolveBundledDashboardDir(
     resourcesRoot(),
-    process.env.OCTOP_DASHBOARD_DIR,
+    strictWindowsGreen ? undefined : process.env.OCTOP_DASHBOARD_DIR,
   );
 
   // §7 accounts: the device credential lives in the data root, next to the
@@ -1649,6 +1825,8 @@ app.on("before-quit", (event) => {
   destroySystemTray();
   const relay = wsRelay;
   videoEnvironment?.shutdown();
+  // Close the MCP sessions so no server process outlives the shell.
+  externalApps?.dispose();
   if (!relay) return;
   // The relay listens on a loopback socket, which would keep the process
   // alive. Give it the grace window, then really quit.

@@ -3,11 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import AvatarDropdown from "../components/AvatarDropdown";
 import CurrentVersionBadge from "../components/CurrentVersionBadge";
-import {
-  ChevronDown,
-  PanelLeftClose,
-  X,
-} from "lucide-react";
+import { ChevronDown, PanelLeftClose, X } from "lucide-react";
 import cx from "classnames";
 import { stripBase, withBase } from "../utils/basePath";
 import { useTheme } from "../context/ThemeContext";

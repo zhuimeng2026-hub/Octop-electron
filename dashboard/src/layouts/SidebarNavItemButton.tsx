@@ -3,7 +3,11 @@ import { ArrowLeftRight, Lock } from "lucide-react";
 import type { TFunction } from "i18next";
 
 import { prefetchRoute } from "../routes/prefetch";
-import { isMacPlatform, railShortcutAria, railShortcutLabel } from "../utils/railShortcuts";
+import {
+  isMacPlatform,
+  railShortcutAria,
+  railShortcutLabel,
+} from "../utils/railShortcuts";
 import { typeSize } from "../utils/mobileTypeScale";
 import type { NavAction, NavItem } from "./sidebarNav";
 import styles from "./Sidebar.module.less";
@@ -51,7 +55,10 @@ export default function NavItemButton({
   const railLabel = chatRailOpen
     ? t("chat.collapseHistorySidebar", "收起对话历史")
     : t("chat.expandHistorySidebar", "展开对话历史");
-  const railHint = `${railLabel} (${railShortcutLabel("toggle-history", isMacPlatform())})`;
+  const railHint = `${railLabel} (${railShortcutLabel(
+    "toggle-history",
+    isMacPlatform(),
+  )})`;
 
   /** Action rows run their job; every other row opens its route. */
   const activate = () => {

@@ -6,6 +6,7 @@ import {
   type ExternalAppEntry,
   type ExternalAppInvokeOptions,
   type ExternalAppInvokeResult,
+  type ExternalAppPresetInfo,
   type ExternalAppTool,
   type ExternalAppValidation,
   type IssuedSession,
@@ -44,6 +45,19 @@ const bridge = {
   },
   openFilePicker(): Promise<string | null> {
     return ipcRenderer.invoke(IPC_CHANNELS.openFilePicker);
+  },
+  rerenderResult: {
+    resolve(appId: string, workspaceDir: string, outputPath: string | undefined, startedAt: number, checks?: { baselineFingerprint?: string; expectedFingerprint?: string; baselineOnly?: boolean }): Promise<{ path: string; filename: string; size: number; modifiedAt: number; fingerprint: string; playbackUrl: string } | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultResolve, { appId, workspaceDir, outputPath, startedAt, ...checks });
+    },
+    open(appId: string, workspaceDir: string, path: string, action: "play" | "reveal"): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultOpen, { appId, workspaceDir, path, action });
+    },
+  },
+  reaVideoResult: {
+    open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoResultOpen, { appId, jobId, outDir, reportPath, action });
+    },
   },
   onBackendReady(callback: (ready: { ok: boolean }) => void): () => void {
     return subscribe(IPC_CHANNELS.onBackendReady, callback);
@@ -154,6 +168,10 @@ const bridge = {
     tools(id: string): Promise<ExternalAppTool[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
     },
+    /** Where the known applications live on this machine. */
+    presets(): Promise<ExternalAppPresetInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsPresets);
+    },
   },
   /**
    * Device session (§7 accounts). The renderer can ask for a JWT, but the
@@ -170,9 +188,12 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.sessionRevoke, accessToken);
     },
   },
+  // WeChat SSO (S7). This must be the ONLY exposeInMainWorld("octopDevSso")
+  // call: Electron throws on a duplicate key and keeps the FIRST API bound,
+  // so a later "fixed" bridge would never reach the renderer.
   octopDevSso: {
     request(kind: string): Promise<string> {
-      return ipcRenderer.invoke(IPC_CHANNELS.devSsoRequest, kind);
+      return ipcRenderer.invoke(IPC_CHANNELS.ssoRequest, kind);
     },
   },
 } as const;
@@ -233,12 +254,3 @@ contextBridge.exposeInMainWorld("octopShell", {
   },
 });
 
-// WeChat SSO bridge (S7). The Dashboard reads `window.octopDevSso.request(kind)`
-// and expects a one-time exchange code; keeping this shape means the renderer
-// needs no change. The shell owns the OAuth window so no cross-origin
-// postMessage is involved — see main/sso/desktop-sso.ts.
-contextBridge.exposeInMainWorld("octopDevSso", {
-  request(kind: string): Promise<string> {
-    return ipcRenderer.invoke(IPC_CHANNELS.ssoRequest, kind);
-  },
-});

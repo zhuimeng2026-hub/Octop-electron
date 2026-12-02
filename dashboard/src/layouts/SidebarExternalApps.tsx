@@ -87,7 +87,10 @@ export default function SidebarExternalApps({
     return (
       <>
         <div className={styles.collapsedNav}>
-          <Tooltip title={t("externalApps.groupLabel", "外部应用")} placement="right">
+          <Tooltip
+            title={t("externalApps.groupLabel", "外部应用")}
+            placement="right"
+          >
             <button
               type="button"
               className={styles.collapsedNavBtn}

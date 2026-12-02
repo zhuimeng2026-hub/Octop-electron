@@ -91,6 +91,8 @@ Layering and hard bans are defined in `AGENTS.md` §5; the short version — dep
 - **Slash commands** — routed in `infra/gateway/slash/dispatcher.py`, implemented in `slash/handlers/`, catalogued in `slash/catalog.py`; replies are localized through `octop.i18n.domains.slash`.
 - **Async** — no blocking I/O in async functions; use `run_in_executor`.
 - **Cross-platform** — CI runs Linux *and* Windows. Never hard-code POSIX paths in assertions; use `tmp_path` / `pathlib.Path` equality, `tests.support.fakes.fake_bin_path()`, and `pytest.mark.skipif(os.name != "posix")` for POSIX-only behavior.
+- **依赖锁文件** — 仓库里的 `uv.lock` 保持**公网 PyPI 形态**；索引源由 `UV_INDEX_URL` 决定，**不写进 `pyproject.toml`**（项目级 `[tool.uv] index-url` 会压过用户级 `~/.config/uv/uv.toml`，改了像没改）。`make` 门禁走的是 `uv run`（**不带 `--frozen`**——它在 lock 与 pyproject 失配时会静默跳过新依赖，测试拿旧环境跑，**假绿**），所以**每次跑门禁都会把 lock 改写成当前索引源**（几千行 diff 全是主机名），靠 pre-commit 里的 `make restore-lock` 兜底。**加依赖的正确姿势**：`UV_INDEX_URL=https://pypi.org/simple uv lock`；若暂存的 lock 带非公网索引源，`make restore-lock` 会**拦下提交**并给出这条命令。
+- **提交前** — 通用纪律见全局 `~/.claude/CLAUDE.md`「提交纪律」一节：逐行看 `git status --short`、只 add 明确改过的文件（**不要 `git add -A`**，门禁跑完留下的 lock 污染会被顺手带走）。
 
 ## Also in this repo (not covered by AGENTS.md)
 
@@ -109,7 +111,7 @@ Layering and hard bans are defined in `AGENTS.md` §5; the short version — dep
 | `bootstrap/` | Lightweight GUI download bootstrapper (`Octop-Bootstrap.cmd/.ps1`, `bootstrap.sh`) — no Python runtime bundled |
 | `skills/remotion-video/` | Bundled skill that turns assets into `script.json` for local Remotion rendering |
 | `.cursor/skills/publish/SKILL.md` | Agent-facing release/publish flow — read it before tagging or publishing |
-| `.githooks/pre-commit` | Local commit gate: `make format` + `lint` + `typecheck` + `test-smoke` + `restore-lock`; dashboard build only when `dashboard/` changed; docs-only commits skip (bypass: `SKIP_PRECOMMIT=1`) |
+| `.githooks/pre-commit` | Local commit gate: `make format` + `lint` + `typecheck` + `test-smoke` + `restore-lock`（**还原必须在刷新暂存区之前**，失败即中止提交）；dashboard build only when `dashboard/` changed; docs-only commits skip (bypass: `SKIP_PRECOMMIT=1`)。**刷新暂存区（re-stage）必须是最后一步**——排在 prettier 之前的话，prettier 的改写只落在工作区、进不了索引，HEAD 永远不是 prettier-clean 的 |
 | `src/octop/dashboard/` | **Build artifact** — edit `dashboard/` and rebuild, never this directory |
 
 ## Where to look first

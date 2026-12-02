@@ -1,49 +1,127 @@
 import { useCallback, useEffect, useState } from "react";
-import { Alert, Button, Input, Modal, Progress, Space, Tooltip } from "antd";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Collapse,
+  Input,
+  Modal,
+  Popconfirm,
+  Progress,
+  Select,
+  Space,
+  Typography,
+} from "antd";
 import { FolderOpen, ScanLine } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useCurrentUser } from "../hooks/useCurrentUser";
 import {
+  cancelReaVideoJob,
+  getReaVideoCapabilities,
   getReaVideoJob,
   loadReaVideoEntry,
+  probeReaVideo,
   startReaVideoBreakdown,
+  type ReaVideoCapabilities,
   type ReaVideoEntry,
   type ReaVideoJob,
+  type ReaVideoStage,
 } from "../api/reaVideo";
 import { message } from "../utils/antdMessage";
 import { getDesktopBridge } from "../utils/desktopBridge";
 import ExternalAppPresets from "./ExternalAppPresets";
+import VideoBreakdownResult from "./VideoBreakdownResult";
 
-/**
- * The "video breakdown" dialog.
- *
- * It drives the rea-video MCP server: the tool breaks a video down shot by
- * shot and reports how each shot was made, plus a remake plan.
- *
- * A breakdown is a background job that runs for minutes, so the dialog polls
- * the job status until it finishes and then shows where the report landed.
- * rea-video is a local tool, so the call only works from the desktop shell.
- */
-
-/** How often the job status is checked while a breakdown runs. */
 const POLL_INTERVAL_MS = 5_000;
-
-/** Where the last used video is remembered. */
+const POLL_DEADLINE_MS = 30 * 60_000;
 const VIDEO_KEY = "octop:rea-video:last-video";
+const JOB_KEY = "octop:rea-video:last-job";
+const STAGE_LABEL: Record<ReaVideoStage, string> = {
+  probing: "stageProbing",
+  scanning: "stageScanning",
+  shots: "stageShots",
+  frames: "stageFrames",
+  stems: "stageStems",
+  packaging: "stagePackaging",
+  report: "stageReport",
+  done: "stageDone",
+  failed: "stageFailed",
+};
+type SavedJob = {
+  entry: ReaVideoEntry;
+  job: ReaVideoJob;
+  videoPath: string;
+  deadlineAt: number;
+};
 
-function loadLastVideo(): string {
+/** Startup flags exposed in the advanced section, forwarded as `extra_args`. */
+type ExtraFlag = "noOcr" | "noPackaging" | "noStems" | "noAsr";
+
+const EXTRA_FLAGS: ReadonlyArray<{ key: ExtraFlag; arg: string }> = [
+  { key: "noOcr", arg: "--no-ocr" },
+  { key: "noPackaging", arg: "--no-packaging" },
+  { key: "noStems", arg: "--no-stems" },
+  { key: "noAsr", arg: "--no-asr" },
+];
+
+const OCR_LANGS = ["zh", "en", "ja", "ko"] as const;
+
+/** Turn the advanced-section state into `decompose` flags. */
+export function buildExtraArgs(options: {
+  flags: Record<ExtraFlag, boolean>;
+  ocrLang: string;
+  vlm: boolean;
+}): string[] {
+  const args: string[] = [];
+  for (const flag of EXTRA_FLAGS) {
+    if (options.flags[flag.key]) args.push(flag.arg);
+  }
+  if (options.ocrLang) args.push("--ocr-lang", options.ocrLang);
+  // `--vlm` is also sent as the dedicated payload field; keep the flag only
+  // when the option is on, never send `--no-vlm` behind the user's back.
+  if (options.vlm) args.push("--vlm");
+  return args;
+}
+
+/** Format the probed duration as "15.1 s" (or "1:02"). */
+function formatSeconds(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "—";
+  if (seconds < 60) return `${seconds.toFixed(1)} s`;
+  return `${Math.floor(seconds / 60)}:${String(
+    Math.round(seconds % 60),
+  ).padStart(2, "0")}`;
+}
+
+function formatElapsed(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+function storageGet(key: string): string {
   try {
-    return localStorage.getItem(VIDEO_KEY) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
-
-function saveLastVideo(value: string): void {
+function storageSet(key: string, value: string): void {
   try {
-    localStorage.setItem(VIDEO_KEY, value);
+    localStorage.setItem(key, value);
   } catch {
-    /* The breakdown still works; only the shortcut is lost. */
+    /* optional persistence */
+  }
+}
+function readJob(key: string): SavedJob | null {
+  try {
+    const value = JSON.parse(storageGet(key)) as SavedJob;
+    return value?.entry &&
+      value?.job &&
+      typeof value.job.id === "string" &&
+      typeof value.deadlineAt === "number"
+      ? value
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -55,185 +133,593 @@ export default function VideoBreakdownModal({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const user = useCurrentUser();
+  const storageSuffix = user?.id ?? "anonymous";
+  const jobKey = `${JOB_KEY}:${storageSuffix}`;
+  const videoKey = `${VIDEO_KEY}:${storageSuffix}`;
   const [entry, setEntry] = useState<ReaVideoEntry | null>(null);
   const [videoPath, setVideoPath] = useState("");
   const [resolving, setResolving] = useState(false);
-  const [job, setJob] = useState<ReaVideoJob | null>(null);
+  const [saved, setSaved] = useState<SavedJob | null>(null);
   const [error, setError] = useState("");
-  /**
-   * True while the start call is in flight.
-   *
-   * This has to be state, not a ref: the ref guards against a double click
-   * without re-rendering, but the button's loading state needs the render.
-   */
   const [starting, setStarting] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [report, setReport] = useState<{
+    path: string;
+    filename: string;
+  } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [probeState, setProbeState] = useState<
+    | { kind: "idle" }
+    | { kind: "checking" }
+    | { kind: "ok"; text: string }
+    | { kind: "error"; text: string }
+  >({ kind: "idle" });
+  const [capabilities, setCapabilities] = useState<ReaVideoCapabilities | null>(
+    null,
+  );
+  const [capabilitiesChecked, setCapabilitiesChecked] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [flags, setFlags] = useState<Record<ExtraFlag, boolean>>({
+    noOcr: false,
+    noPackaging: false,
+    noStems: false,
+    noAsr: false,
+  });
+  const [ocrLang, setOcrLang] = useState("");
+  const [useVlm, setUseVlm] = useState(false);
+  const shell = getDesktopBridge();
+  const shellAvailable = Boolean(shell?.externalApps);
+  const job = saved?.job ?? null;
 
-  const shellAvailable = Boolean(getDesktopBridge()?.externalApps);
-
-  /** Look the tool up in the shell. */
+  const persist = useCallback(
+    (next: SavedJob | null) => {
+      setSaved(next);
+      if (next) storageSet(jobKey, JSON.stringify(next));
+      else {
+        try {
+          localStorage.removeItem(jobKey);
+        } catch {
+          /* optional persistence */
+        }
+      }
+    },
+    [jobKey],
+  );
   const reloadEntry = useCallback(async () => {
     const found = await loadReaVideoEntry();
     setEntry(found);
     return found;
   }, []);
 
-  // Resolve the tool when the dialog opens. The entry lives in the shell, so
-  // it is only known once the bridge answered.
   useEffect(() => {
-    if (!open) {
-      setJob(null);
-      setError("");
-      setStarting(false);
-      return;
-    }
+    if (!open) return;
     let cancelled = false;
     setResolving(true);
-    void loadReaVideoEntry().then((found) => {
-      if (cancelled) return;
-      setEntry(found);
-      setVideoPath((current) => current || loadLastVideo());
-      setResolving(false);
-    });
+    setError("");
+    setReport(null);
+    setVideoPath(storageGet(videoKey));
+    const restored = readJob(jobKey);
+    persist(restored);
+    setProbeState({ kind: "idle" });
+    setCapabilities(null);
+    setCapabilitiesChecked(false);
+    void loadReaVideoEntry()
+      .then((found) => {
+        if (cancelled) return;
+        setEntry(found);
+        setResolving(false);
+        if (!found) return;
+        // The machine report explains an "empty" result (no transcript, no
+        // VLM judgement) before the user reads it as a bug.
+        void getReaVideoCapabilities(found)
+          .then((caps) => {
+            if (cancelled) return;
+            setCapabilities(caps);
+            setCapabilitiesChecked(true);
+          })
+          .catch(() => {
+            if (!cancelled) setCapabilitiesChecked(true);
+          });
+      })
+      .catch(() => {
+        if (!cancelled) setResolving(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, jobKey, videoKey, persist]);
 
-  // Poll the job while it runs. The tool works in the background, so the
-  // dialog only has to watch the status and report the outcome.
+  // A single timeout schedules a single request; slow calls never overlap.
+  // Closing the modal does not stop the background job watcher.
   useEffect(() => {
-    if (!open || !entry || !job) return;
-    if (job.status !== "running") return;
-    const timer = window.setInterval(() => {
-      void getReaVideoJob(entry, job.id).then((next) => {
-        if (!next) return;
-        setJob(next);
-        if (next.status === "completed") {
-          message.success(t("videoBreakdown.succeeded"));
-          onClose();
-        } else if (next.status === "failed") {
-          setError(next.error || t("videoBreakdown.failed"));
+    if (!saved || saved.job.status !== "running") return;
+    let cancelled = false;
+    const jobId = saved.job.id;
+    const poll = async () => {
+      if (cancelled) return;
+      if (Date.now() >= saved.deadlineAt) {
+        setError(t("videoBreakdown.timedOut", { id: jobId }));
+        return;
+      }
+      try {
+        const latestEntry = entry ?? saved.entry;
+        const next = await getReaVideoJob(latestEntry, jobId);
+        if (cancelled) return;
+        if (Date.now() >= saved.deadlineAt) {
+          setError(t("videoBreakdown.timedOut", { id: jobId }));
+          return;
         }
-      });
-    }, POLL_INTERVAL_MS);
+        if (next) {
+          setSaved((current) => {
+            if (!current || current.job.id !== jobId) return current;
+            const updated = { ...current, entry: latestEntry, job: next };
+            storageSet(jobKey, JSON.stringify(updated));
+            return updated;
+          });
+          setError("");
+          if (next.status === "completed")
+            message.success(t("videoBreakdown.succeeded"));
+          else if (next.status === "failed")
+            setError(next.error || t("videoBreakdown.failed"));
+          if (next.status !== "running") return;
+        } else {
+          setError(t("videoBreakdown.statusUnavailable"));
+        }
+      } catch {
+        if (!cancelled) setError(t("videoBreakdown.statusUnavailable"));
+      }
+      if (!cancelled) window.setTimeout(() => void poll(), POLL_INTERVAL_MS);
+    };
+    const timer = window.setTimeout(() => void poll(), POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [saved, entry, jobKey, t, retry]);
+
+  useEffect(() => {
+    if (!saved || saved.job.status !== "running") return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
-  }, [entry, job, onClose, open, t]);
+  }, [saved?.job.status, saved?.job.id]);
+
+  /**
+   * Check a file with `probe_video`.
+   *
+   * A wrong path used to cost a full 80-second job that could never finish;
+   * probing rejects it in a second. The tool resolves relative paths against
+   * its own root, so the picker's absolute path is what gets sent.
+   */
+  const probe = useCallback(
+    async (target: ReaVideoEntry, path: string) => {
+      setProbeState({ kind: "checking" });
+      try {
+        const result = await probeReaVideo(target, path);
+        if (!result) {
+          setProbeState({ kind: "idle" });
+          return;
+        }
+        // Branch on the error code: the message text is localized by the tool.
+        if (!result.ok) {
+          const message =
+            result.code === "not_found"
+              ? t("videoBreakdown.probe.notFound")
+              : result.code === "unsupported"
+              ? t("videoBreakdown.probe.unsupported")
+              : t("videoBreakdown.probe.failed", {
+                  message: result.error ?? "",
+                });
+          setProbeState({ kind: "error", text: message });
+          return;
+        }
+        setProbeState({
+          kind: "ok",
+          text: t("videoBreakdown.probe.ok", {
+            width: result.data?.width ?? "—",
+            height: result.data?.height ?? "—",
+            duration: formatSeconds(result.data?.duration ?? 0),
+            fps: result.data?.fps ?? "—",
+          }),
+        });
+      } catch (err) {
+        setProbeState({
+          kind: "error",
+          text: t("videoBreakdown.probe.failed", {
+            message: err instanceof Error ? err.message : "",
+          }),
+        });
+      }
+    },
+    [t],
+  );
 
   const start = useCallback(async () => {
-    if (!entry) return;
-    if (starting) return;
+    if (!entry || starting || !videoPath) return;
     setStarting(true);
     setError("");
+    setReport(null);
     try {
-      const started = await startReaVideoBreakdown(entry, videoPath);
+      const started = await startReaVideoBreakdown(entry, videoPath, {
+        vlm: useVlm,
+        extraArgs: buildExtraArgs({ flags, ocrLang, vlm: useVlm }),
+      });
       if (!started) {
         setError(t("videoBreakdown.failed"));
         return;
       }
-      saveLastVideo(videoPath);
-      setJob(started);
+      storageSet(videoKey, videoPath);
+      persist({
+        entry,
+        job: started,
+        videoPath,
+        deadlineAt: Date.now() + POLL_DEADLINE_MS,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : t("videoBreakdown.failed"));
     } finally {
       setStarting(false);
     }
-  }, [entry, starting, t, videoPath]);
+  }, [
+    entry,
+    flags,
+    ocrLang,
+    persist,
+    starting,
+    t,
+    useVlm,
+    videoKey,
+    videoPath,
+  ]);
 
-  const handlePickFile = useCallback(async () => {
-    const bridge = getDesktopBridge();
-    if (!bridge) {
+  const pickFile = useCallback(async () => {
+    if (!shell) {
       message.error(t("externalApps.notSupported"));
       return;
     }
-    const picked = await bridge.openFilePicker();
-    if (!picked) return;
-    setVideoPath(picked);
-    setError("");
-  }, [t]);
+    try {
+      const picked = await shell.openFilePicker();
+      if (picked) {
+        setVideoPath(picked);
+        storageSet(videoKey, picked);
+        setError("");
+        if (entry) void probe(entry, picked);
+        else setProbeState({ kind: "idle" });
+      }
+    } catch {
+      setError(t("videoBreakdown.filePickFailed"));
+    }
+  }, [entry, probe, shell, t, videoKey]);
+
+  const openResult = async (action: "report" | "folder", path?: string) => {
+    if (!saved) return;
+    if (!shell?.reaVideoResult) {
+      setError(t("videoBreakdown.resultOpenFailed"));
+      return;
+    }
+    try {
+      // The shell re-checks that the folder and file belong to this job, so a
+      // path from the renderer never becomes an arbitrary file open.
+      const result = await shell.reaVideoResult.open(
+        saved.entry.id,
+        saved.job.id,
+        saved.job.outDir,
+        action === "report" ? path ?? report?.path : undefined,
+        action,
+      );
+      if (!result) setError(t("videoBreakdown.resultMissing"));
+      else if (action === "report" && typeof result === "object")
+        setReport(result);
+    } catch {
+      setError(t("videoBreakdown.resultOpenFailed"));
+    }
+  };
+
+  const cancelJob = useCallback(async () => {
+    if (!saved || cancelling) return;
+    setCancelling(true);
+    try {
+      const result = await cancelReaVideoJob(saved.entry, saved.job.id);
+      if (!result?.ok) {
+        setError(t("videoBreakdown.cancelJob.failed"));
+        return;
+      }
+      // The tool stops the child process; the files it already wrote stay, so
+      // the message says so instead of promising a clean rollback.
+      message.success(t("videoBreakdown.cancelJob.ok"));
+      const next: ReaVideoJob = {
+        ...saved.job,
+        status: "cancelled",
+        stage: "failed",
+        progress: saved.job.progress,
+      };
+      persist({ ...saved, job: next });
+    } catch {
+      setError(t("videoBreakdown.cancelJob.failed"));
+    } finally {
+      setCancelling(false);
+    }
+  }, [cancelling, persist, saved, t]);
 
   const running = job?.status === "running";
+  const completed = job?.status === "completed";
+  const cancelled = job?.status === "cancelled";
+  // The verdict is read by VideoBreakdownResult; `job.summary` is only the log
+  // tail and is kept as the degraded text when the verdict file is missing.
+  const finished = completed || cancelled;
+  const elapsed =
+    job && saved
+      ? formatElapsed(
+          now - (job.startedAt ?? saved.deadlineAt - POLL_DEADLINE_MS),
+        )
+      : "";
+  const stageText = job ? t(`videoBreakdown.${STAGE_LABEL[job.stage]}`) : "";
+  const percent = job?.status === "completed" ? 100 : job?.progress;
+  const summary = job?.summary?.trim();
 
   return (
     <Modal
       open={open}
-      onCancel={running ? undefined : onClose}
-      maskClosable={!running}
+      onCancel={onClose}
+      maskClosable
       title={t("videoBreakdown.title")}
+      footer={finished ? null : undefined}
       okText={t("videoBreakdown.start")}
       cancelText={t("videoBreakdown.cancel")}
       confirmLoading={starting}
       onOk={() => void start()}
-      okButtonProps={{
-        disabled: !entry || !videoPath || running,
-      }}
+      okButtonProps={{ disabled: !entry || !videoPath || running || resolving }}
     >
       <Space direction="vertical" size={12} style={{ width: "100%" }}>
-        {!shellAvailable ? (
-          <Alert type="warning" showIcon message={t("videoBreakdown.desktopOnly")} />
-        ) : null}
-
-        {shellAvailable && !entry && !resolving ? (
+        {!shellAvailable && (
           <Alert
-            type="info"
+            type="warning"
             showIcon
-            message={t("videoBreakdown.appMissing")}
-            description={t("videoBreakdown.appMissingHint")}
+            message={t("videoBreakdown.desktopOnly")}
           />
-        ) : null}
-
-        {shellAvailable && !entry && !resolving ? (
-          <ExternalAppPresets onConfigured={reloadEntry} />
-        ) : null}
-
-        <div>
-          <div style={{ marginBottom: 6, fontSize: 13 }}>
-            {t("videoBreakdown.videoLabel")}
-          </div>
-          <Input
-            value={videoPath}
-            onChange={(e) => {
-              setVideoPath(e.target.value);
-              setError("");
-            }}
-            placeholder={t("videoBreakdown.videoPlaceholder")}
-            disabled={running}
-            addonAfter={
-              <Tooltip title={t("videoBreakdown.pickFile")}>
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<FolderOpen size={14} />}
-                  onClick={() => void handlePickFile()}
-                  disabled={running}
-                />
-              </Tooltip>
-            }
-          />
-        </div>
-
-        {job ? (
-          <div>
-            <Progress
-              percent={job.status === "running" ? 60 : 100}
-              status={
-                job.status === "failed"
-                  ? "exception"
-                  : job.status === "running"
-                    ? "active"
-                    : "success"
-              }
+        )}
+        {shellAvailable && !entry && !resolving && (
+          <>
+            <Alert
+              type="info"
+              showIcon
+              message={t("videoBreakdown.appMissing")}
+              description={t("videoBreakdown.appMissingHint")}
             />
-            <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
-              {job.status === "running"
-                ? t("videoBreakdown.running", { id: job.id })
-                : job.status === "completed"
-                  ? t("videoBreakdown.completed", { dir: job.outDir })
-                  : t("videoBreakdown.failed")}
-            </div>
-          </div>
-        ) : null}
+            <ExternalAppPresets onConfigured={reloadEntry} />
+          </>
+        )}
 
-        {error ? (
+        {finished && saved ? (
+          <>
+            <Typography.Title level={4} style={{ margin: 0 }}>
+              {cancelled
+                ? t("videoBreakdown.cancelJob.statusCancelled")
+                : t("videoBreakdown.resultTitle")}
+            </Typography.Title>
+            <Typography.Text strong>
+              {saved.videoPath.split(/[\\/]/).pop()}
+            </Typography.Text>
+            {cancelled ? (
+              <>
+                {summary && (
+                  <Typography.Paragraph
+                    style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}
+                  >
+                    {summary}
+                  </Typography.Paragraph>
+                )}
+                <Space wrap>
+                  <Button
+                    icon={<FolderOpen size={14} />}
+                    onClick={() => void openResult("folder")}
+                  >
+                    {t("videoBreakdown.openFolder")}
+                  </Button>
+                  <Button
+                    onClick={() => {
+                      persist(null);
+                      setVideoPath("");
+                      setError("");
+                      setReport(null);
+                      setProbeState({ kind: "idle" });
+                    }}
+                  >
+                    {t("videoBreakdown.anotherVideo")}
+                  </Button>
+                </Space>
+              </>
+            ) : (
+              <>
+                {summary && !job?.outDir && (
+                  <Typography.Paragraph
+                    style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}
+                  >
+                    {summary}
+                  </Typography.Paragraph>
+                )}
+                <VideoBreakdownResult
+                  entry={saved.entry}
+                  outDir={saved.job.outDir}
+                  openReport={() => void openResult("report")}
+                  openFolder={() => void openResult("folder")}
+                  onOpenReportPath={(path) => void openResult("report", path)}
+                  onStartAnother={() => {
+                    persist(null);
+                    setVideoPath("");
+                    setError("");
+                    setReport(null);
+                    setProbeState({ kind: "idle" });
+                  }}
+                />
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <div>
+              <div style={{ marginBottom: 6, fontSize: 13 }}>
+                {t("videoBreakdown.videoLabel")}
+              </div>
+              <Space.Compact style={{ width: "100%" }}>
+                <Input
+                  readOnly
+                  value={videoPath ? videoPath.split(/[\\/]/).pop() : ""}
+                  placeholder={t("videoBreakdown.videoPlaceholder")}
+                />
+                <Button
+                  icon={<FolderOpen size={14} />}
+                  onClick={() => void pickFile()}
+                >
+                  {t("videoBreakdown.pickFile")}
+                </Button>
+              </Space.Compact>
+            </div>
+            {probeState.kind === "checking" && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t("videoBreakdown.probe.checking")}
+              </Typography.Text>
+            )}
+            {probeState.kind === "ok" && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {probeState.text}
+              </Typography.Text>
+            )}
+            {probeState.kind === "error" && (
+              <Alert type="error" showIcon message={probeState.text} />
+            )}
+            {entry && (
+              <Collapse
+                size="small"
+                items={[
+                  {
+                    key: "advanced",
+                    label: t("videoBreakdown.advanced.title"),
+                    children: (
+                      <Space
+                        direction="vertical"
+                        size={8}
+                        style={{ width: "100%" }}
+                      >
+                        <Typography.Text
+                          type="secondary"
+                          style={{ fontSize: 12 }}
+                        >
+                          {t("videoBreakdown.advanced.hint")}
+                        </Typography.Text>
+                        {EXTRA_FLAGS.map((flag) => (
+                          <Checkbox
+                            key={flag.key}
+                            checked={flags[flag.key]}
+                            onChange={(event) =>
+                              setFlags((current) => ({
+                                ...current,
+                                [flag.key]: event.target.checked,
+                              }))
+                            }
+                          >
+                            {t(`videoBreakdown.advanced.${flag.key}`)}
+                          </Checkbox>
+                        ))}
+                        <Space size={8} wrap>
+                          <Typography.Text style={{ fontSize: 12 }}>
+                            {t("videoBreakdown.advanced.ocrLang")}
+                          </Typography.Text>
+                          <Select
+                            size="small"
+                            allowClear
+                            style={{ width: 120 }}
+                            value={ocrLang || undefined}
+                            onChange={(value) => setOcrLang(value ?? "")}
+                            options={OCR_LANGS.map((lang) => ({
+                              value: lang,
+                              label: lang,
+                            }))}
+                          />
+                        </Space>
+                        <Checkbox
+                          checked={useVlm}
+                          onChange={(event) => setUseVlm(event.target.checked)}
+                        >
+                          {t("videoBreakdown.advanced.vlm")}
+                        </Checkbox>
+                        {useVlm && (
+                          <Typography.Text
+                            type="warning"
+                            style={{ fontSize: 12 }}
+                          >
+                            {t("videoBreakdown.advanced.vlmHint")}
+                          </Typography.Text>
+                        )}
+                      </Space>
+                    ),
+                  },
+                ]}
+              />
+            )}
+            {job && (
+              <div style={{ width: "100%" }}>
+                <Progress
+                  percent={percent}
+                  showInfo={percent !== undefined}
+                  status={
+                    job.status === "failed"
+                      ? "exception"
+                      : running
+                      ? "active"
+                      : "success"
+                  }
+                />
+                <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
+                  {running
+                    ? t("videoBreakdown.stageElapsed", {
+                        stage: stageText,
+                        time: elapsed,
+                        id: job.id,
+                      })
+                    : job.status === "failed"
+                    ? t("videoBreakdown.failed")
+                    : t("videoBreakdown.completed", { dir: job.outDir })}
+                </div>
+                {running && (
+                  <Popconfirm
+                    title={t("videoBreakdown.cancelJob.confirm")}
+                    okText={t("videoBreakdown.cancelJob.button")}
+                    cancelText={t("videoBreakdown.cancel")}
+                    onConfirm={() => void cancelJob()}
+                  >
+                    <Button size="small" danger loading={cancelling}>
+                      {t("videoBreakdown.cancelJob.button")}
+                    </Button>
+                  </Popconfirm>
+                )}
+                {error && (
+                  <Button
+                    type="link"
+                    onClick={() => {
+                      setError("");
+                      setSaved((current) => {
+                        if (!current || current.job.id !== job.id)
+                          return current;
+                        const updated = {
+                          ...current,
+                          deadlineAt: Date.now() + POLL_DEADLINE_MS,
+                        };
+                        storageSet(jobKey, JSON.stringify(updated));
+                        return updated;
+                      });
+                      setRetry((value) => value + 1);
+                    }}
+                  >
+                    {t("videoBreakdown.retryQuery")}
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+
+        {error && (
           <Alert
             type="error"
             showIcon
@@ -241,8 +727,54 @@ export default function VideoBreakdownModal({
             message={error}
             onClose={() => setError("")}
           />
-        ) : null}
-
+        )}
+        {entry && shellAvailable && (
+          <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
+            <Typography.Text
+              type="secondary"
+              style={{ fontSize: 12, marginRight: 8 }}
+            >
+              {t("videoBreakdown.env.title")}
+            </Typography.Text>
+            {capabilities ? (
+              <>
+                <span>
+                  {t("videoBreakdown.env.ocr")} {capabilities.ocr ? "✅" : "❌"}
+                </span>
+                <span style={{ margin: "0 8px" }}>·</span>
+                <span>
+                  {t("videoBreakdown.env.asr")} {capabilities.asr ? "✅" : "❌"}
+                  {capabilities.asr
+                    ? ""
+                    : ` (${t("videoBreakdown.env.paused")})`}
+                </span>
+                <span style={{ margin: "0 8px" }}>·</span>
+                <span>
+                  {t("videoBreakdown.env.vlm")} {capabilities.vlm ? "✅" : "❌"}
+                  {capabilities.vlm
+                    ? ""
+                    : ` (${t("videoBreakdown.env.paused")})`}
+                </span>
+              </>
+            ) : (
+              <span>
+                {capabilitiesChecked
+                  ? t("videoBreakdown.env.unknown")
+                  : t("videoBreakdown.probe.checking")}
+              </span>
+            )}
+          </div>
+        )}
+        {entry && capabilities && !capabilities.asr && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t("videoBreakdown.env.asrMissing")}
+          </Typography.Text>
+        )}
+        {entry && capabilities && !capabilities.vlm && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t("videoBreakdown.env.vlmMissing")}
+          </Typography.Text>
+        )}
         <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
           <ScanLine
             size={12}

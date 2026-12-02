@@ -314,7 +314,7 @@ ref」本身还没定论，此时谈「自动合并到主干」是空谈。
 
 **步骤**（分阶段，每阶段单独可交付、可验收）：
 1. **阶段 2a · 恢复门禁链路**：确认候选分支能在 GitHub 上开出 PR 且 `ci.yml` 的
-   `dashboard` / `quality` / `helm` / `test-windows` 四个 job 能在该 PR 上跑起来；
+   `dashboard` / `quality` / `helm` / `command-install` 四个 job 能在该 PR 上跑起来；
    门禁未绿时禁止任何自动合并。
 2. **阶段 2b · 自动合并到 develop**：在 develop 上配置「PR + 必需检查全绿 → 自动合并」，
    目标分支**只限 develop**，且 MUST NOT 合并到 `main`。
@@ -472,6 +472,101 @@ uv run pytest tests/unit -k bridge -q                                # 契约相
 - `docs/RELEASE-MATRIX.md` §6：分发口径一行落定；
 - `docs/backlog.md`：本条目状态 → 已完成；
 - `docs/eval/README.md`：若新增 eval 任务，登记任务集与计数行。
+
+### B-009 · Windows CI 上的桌面壳测试红点（`library/render.test.ts`）
+
+**状态**：待实施（登记日期：2026-12-02）
+**优先级**：P2 常规 —— 不进 P1 是因为 §2 要求 P1 必须能由夜间无人值守批次独立完成，而本条只能在 Windows runner 上验证；夜间批次跑在 Linux 上，看不见这条红点。
+**跟踪**：PR [#11](https://github.com/zhuimeng2026-hub/Octop-electron/pull/11) 的 CI 结果（run [46758697432](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/46758697432)，SHA `521f90b1`）；最近一次命中为 PR [#15](https://github.com/zhuimeng2026-hub/Octop-electron/pull/15) 的 run [46776702339](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/46776702339)，SHA `5db6ac86`
+> **2026-12-02 平台冻结后本条的口径变化**：`windows-arm64` 已按[支持平台与冻结口径](./RELEASE-MATRIX.md#7-支持平台矩阵与冻结口径2026-12-02-定)冻结，不再分配 runner，因此「CI 里 `windows-arm64` 变绿」不再是可达的验收标准。保留本条的理由是：同样的失败签名在 **`windows-amd64`（维护中的 Win10 目标平台）** 上于 `2872ae26` 那轮出现过——这是一个**潜在竞态**，只是那之后未再命中。验收改为「`windows-amd64` 连续两轮不红」。
+**语义来源**：[desktop-video-bridge-contract.md §5](./design/desktop-video-bridge-contract.md) 第 2 条「完成判定」——任务只有在渲染进程成功退出且校验出非空 MP4 之后才算完成。本条目不改该口径，只修测试与环境差异。
+**可无人值守执行**：**否**——复现与验证只能在 Windows runner 上完成，本机（Linux）10/10 通过；agent 无法自行判定修复是否真的生效，必须借助 PR 的 CI 结果。
+
+**背景**：桌面壳有一条既有的 Windows-only 红点（`saveLocal` 用例），它已经**连续两轮**把 `Octop Desktop Package` 的 Windows job 打红，于是该 PR 的 `mergeable_state` 停在 `unstable`，绿色包（含 windows-arm64）也随 `package` job 一起被跳过。不做的后果：桌面壳的 Windows 流水线长期挂着一条没人认领的红，**新回归与旧红点混在一起**——`2872ae26` 那轮 Windows 两个 job 一共 9 条失败用例，`521f90b1` 修掉 MCP 会话 EBUSY 之后只剩 1 条，下一次真回归同样会被当成噪声放过。
+
+**现象**（各轮 Windows job 的失败用例明细）：
+
+| run | SHA | 平台 | 失败用例 |
+|---|---|---|---|
+| 46776702339 | `5db6ac86` | **windows-latest** | 1：`renderLocal renders every target of a batch…`（断言 `state === "completed"`，实际 `failed`，`render.test.ts:322`） |
+| 46758697432 | `521f90b1` | **windows-arm64** | 1：`saveLocal routes single vs batch…` |
+| 46758697432 | `521f90b1` | windows-amd64 / darwin-arm64 / darwin-amd64 | 全绿 |
+| 46674590504 | `2872ae26` | **windows-arm64** | 5：MCP 会话 EBUSY ×3、`the video stream route…`（`Invalid URL`）、`saveLocal routes…` |
+| 46674590504 | `2872ae26` | **windows-amd64** | 4：MCP 会话 EBUSY ×3、`saveLocal routes…` |
+| 46674590504 | `2872ae26` | darwin-arm64 / darwin-amd64 | 2（各）：`preset-paths` 两条 |
+| 本机复跑 | `521f90b1` / `5db6ac86` | linux | 10/10 通过（`5db6ac86` 那轮全量测试 desktop-test 374 pass / 0 fail） |
+
+失败栈（`521f90b1`，windows-arm64）：
+
+```
+✖ saveLocal routes single vs batch, and jobStatus returns the local job
+  Error [LibraryError]: LIBRARY_NOT_FOUND
+      at saveLocal (desktop/src/main/library/render.ts:507)
+      at TestContext.<anonymous> (desktop/src/main/library/render.test.ts:404)
+```
+
+**判断**：不是 `521f90b1` 引入的——该提交的 7 个文件里没有 `render.ts` / `render.test.ts`。`saveLocal` 这条用例在**两轮、两个 Windows 架构上都红**，而同一提交在 darwin 两个架构上全绿、本机 Linux 也 10/10 通过。属于**既有红点，只在 Windows 上出现，且是否命中取决于 runner 时序**（arm64 命中、amd64 这轮没命中）。
+
+**`5db6ac86` 那轮的补充判断**：失败的是**另一条用例**——`renderLocal renders every target of a batch…`（`render.test.ts:306`），断言 `state === "completed"` 实得 `"failed"`。它与 `saveLocal` 那条**同源**，不是独立问题：`settled()` 把 `failed` 也当结束条件（见线索 2），所以 job 在 Windows 上落到 `failed` 终态时，两条用例都会以不同的表象红掉——一条红在 `LIBRARY_NOT_FOUND`（错误码误导），一条红在 `state` 断言（直白）。**同一条根因，两种表象**。修 `settled()` 应同时让这两条转绿；只修一条，另一条会在下一轮 CI 又红。
+
+**本机不处理**：本机（Linux）无 Windows 环境，无法复现也无法验证「是否真的修好」。按 2026-12-02 的约定，**Windows-only 红点由 Windows 侧单独处理**，本条目在 Windows 侧接手前只做「登记 + 取证」，不在本机强行修。Linux 全量测试（`utils/nightly/full-test/run-full-test.sh`）**不覆盖 Windows**，desktop 段全绿不能用来否定本条。
+
+**已知线索**：
+
+1. `render.ts:507` 是 `if (record.job.state !== "completed") throw new LibraryError("LIBRARY_NOT_FOUND")`——断言的是**状态**，不是「文件不存在」；错误码名与实际原因不符，容易把人引向存储层。
+2. 测试的 `settled()`（`render.test.ts:131`）以「状态不在 `preparing|rendering|saving` 里」为结束条件，**`failed` / `cancelled` / `interrupted` 也算结束**。所以任务在 ARM64 上落到别的终态时，`settled()` 照样返回，随后 `saveLocal` 抛错——真实原因被吞掉。**这条线索同时解释 `5db6ac86` 那轮的 `renderLocal` 失败**：`settled()` 提前返回后，断言直接看到 `state === "failed"`。
+3. `makeDeps()` 的 `logger: () => undefined`（`render.test.ts:112`），`fail()` 里那句 `library render <id> failed: <code>` 永远不会出现在测试输出里。
+4. Windows 与平台差异尚未区分：darwin 全绿、Linux 全绿，Windows 两个架构都出现过红点；arm64 命中、amd64 这轮没命中——**更像时序/竞态**，而不是路径或进程派生的平台差异。`5db6ac86` 那轮命中的是 `windows-latest`（amd64），说明**两个架构都可能命中**，只是命中率不同。
+
+**范围**（白名单，越界即停）：
+- `desktop/src/main/library/render.test.ts`
+- `desktop/src/main/library/render.ts`（仅当需要让错误码反映真实原因时）
+- 回写：本条目状态、`docs/design/desktop-video-bridge-contract.md` §4 错误码表（若新增/拆分错误码）
+
+**不在范围**：
+- 不改渲染产物格式、manifest、`render-slot` 互斥语义；
+- 不改 `desktop/src/main/video/*`（G1 视频桥）与 Go 时代语义；
+- 不改 nightly 作业脚本或 `utils/nightly/**`；
+- 不顺手修同轮的 MCP 会话 EBUSY（临时目录 rmdir 占用）与 `Invalid URL`——那两条是**另一起** Windows 特有问题（见下方「相邻问题」），需要各自成条。
+
+**相邻问题**（不属本条，仅记录证据）：
+- `2872ae26` 的 windows-arm64 上，`external-apps/session-reuse.test.ts` 三条用例以 `EBUSY: rmdir 'C:\...\Temp\octop-mcp-session-*'` 失败——子进程/MCP 会话退出前清理临时目录的竞态。**已由 `521f90b1` 修掉**（该提交改了 `session-reuse.test.ts`），本条不重复处理。
+- `2872ae26` 的同轮 `the video stream route resolves a local render...` 以 `TypeError: Invalid URL` 在 `render.test.ts:355` 失败——`status.videoUrl` 为空时 `new URL("")` 抛错。它在 `521f90b1` 那轮通过了，但**症状与本条同源**（job 没到 completed ⇒ `videoUrl` 为空），不是独立问题；修本条时应一并验证它。
+- `preset-paths` 两条已在 `521f90b1` 修掉（夹具改为平台正确的 `.venv/Scripts/python.exe`），不在此列。
+- `5db6ac86` 那轮的 `renderLocal renders every target of a batch…`（`render.test.ts:306`）——已并入本条正文（同源，见「`5db6ac86` 那轮的补充判断」），不是独立条目。
+
+**扩散教训**（为什么本条要按「族」而不是按「用例」记）：同一个 Windows 时序根因，在 `render.test.ts` 里会因**断言点的不同**表现成不同的红点——`saveLocal` 那条红在错误码（`LIBRARY_NOT_FOUND`，误导），`renderLocal` 那条红在 `state` 断言（`failed` vs `completed`），`videoUrl` 那条红在 `Invalid URL`。**三条是同一个根因的三张脸**。所以：修的时候按根因（`settled()` 的终态判定）一次性修，别按红点逐条追；记录的时候把新表象追加进本条的现象表，别新开条目——否则下一次真回归会被当成"又一条新的 Windows 偶发"放过。
+
+**取证要点（给 Windows 侧接手时用）**：`5db6ac86` 那轮的 job log 里**没有** `fail()` 打出的 errorCode——因为 `makeDeps()` 的 `logger` 是 `() => undefined`（线索 3）。要定位真实原因，**第一步必须是先把 logger 接到 `console.error`**，否则只能看到 `failed` 这个结论，看不到原因。
+
+**前置条件**：
+1. 先读 [desktop-video-bridge-contract.md §3、§4、§5](./design/desktop-video-bridge-contract.md)；
+2. 先读 `desktop/src/main/library/render.ts` 的 `runWorker` / `handleEvent` / `fail`；
+3. 需要能触发 `Octop Desktop Package` 工作流的 Windows x64 job（提 PR 即可；ARM64 已冻结，见上方口径变化）。
+
+**步骤**：
+1. 先**取证**不改逻辑：把 `makeDeps()` 的 `logger` 接到 `console.error`，让 `fail()` 打出真实 errorCode；再在 `settled()` 超时/终态非 `completed` 时打印最终 `job.state` 与 `errorCode`。只提交这一版，看 Windows x64 的 CI 输出。
+2. 按证据二选一：若是 `settled()` 提前返回 → 改为「等到 `completed` 或明确的终态 + 断言终态为 `completed`」，失败时报出 state/errorCode 而不是让下游抛一个误导性的 `LIBRARY_NOT_FOUND`；若是 worker 真失败（exitCode≠0 或产物校验不过）→ 查 Windows 上的进程派生与产物路径。
+3. 若确认为「完成判定」口径被测试绕过，考虑让 `saveLocal` 在非 `completed` 时返回能区分「任务未完成」与「记录不存在」的错误码；**改动错误码必须同轮更新契约文档 §4**。
+4. 修完在 PR 上等到 `Octop Desktop Package` 的 `windows-amd64` 变绿，并连续两轮不红（darwin/linux 已冻结，无从验证；见上方口径变化）。
+
+**验收命令**（Windows 侧只能靠 CI，本机仅能做类型与 Linux 回归）：
+```bash
+cd desktop/src && node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test "main/library/render.test.ts"
+cd desktop/src && npm run typecheck
+```
+通过标准：CI 的 `Octop Desktop Package / windows-amd64` 退出码 0，且**连续两轮**不红；本机 Linux 上该文件仍 10/10 通过。
+
+**停止条件**：
+- 需要改渲染产物格式、manifest 校验或不变量才能复现 → 停，报告；
+- 条目的白名单之外需要动 `main/video/**` 或 `session-reuse.test.ts` → 停，那属于相邻问题，另立条目；
+- 两轮 CI 仍无法定位（证据不足以区分时序与平台差异）→ 停在「取证」步骤，把日志贴进本条目，转人工在真机 Windows x64 上复现；
+- 需要放宽 `settled()` 之外的门禁（例如把这条用例 skip 掉）→ **不许可**；要么修好，要么记 blocked 并写明原因。
+
+**完成后回写**：
+- 本条目状态 → 已完成，记录 commit 与 CI run 链接；
+- `docs/design/desktop-video-bridge-contract.md` §4：若新增/拆分错误码，同轮更新；
+- 若确认 nightly 也要覆盖 Windows，另立条目改 `utils/nightly/full-test/`，**不在本条内顺手做**。
 ---
 
 ## 5. 与其它文档的关系

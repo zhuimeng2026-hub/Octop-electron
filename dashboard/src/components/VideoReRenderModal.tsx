@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Input, Modal, Space, Tooltip } from "antd";
+import { Alert, Button, Input, Modal, Space, Tooltip, Typography } from "antd";
 import { FolderOpen, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -11,38 +11,72 @@ import {
 } from "../api/capsuleCinema";
 import { message } from "../utils/antdMessage";
 import { getDesktopBridge } from "../utils/desktopBridge";
+import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 
-/**
- * The "re-render video" dialog.
- *
- * It drives the Capsule Cinema MCP server: the studio re-renders a run
- * directory into a final video with `reassemble_workspace`, which re-runs
- * voice, subtitles, music and the final assembly.
- *
- * The studio is a local process, so the call only works from the desktop
- * shell, where the external-application surface lives. When the studio is
- * configured and a run directory is known, opening the dialog starts the
- * render right away — the sidebar entry is the trigger. Otherwise the dialog
- * asks for the missing pieces first.
- */
+const RESULT_KEY = "octop:capsule-cinema:last-result";
+const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
+type RenderResult = {
+  appId: string;
+  workspaceDir: string;
+  path: string;
+  filename: string;
+  completedAt: number;
+  fingerprint: string;
+};
+type CheckedResult = RenderResult & {
+  size: number;
+  modifiedAt: number;
+  playbackUrl: string;
+};
 
-/** Where the last used run directory is remembered. */
-const WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
-
-function loadWorkspaceDir(): string {
+function storageGet(key: string): string {
   try {
-    return localStorage.getItem(WORKSPACE_KEY) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
-
-function saveWorkspaceDir(value: string): void {
+function storageSet(key: string, value: string): void {
   try {
-    localStorage.setItem(WORKSPACE_KEY, value);
+    localStorage.setItem(key, value);
   } catch {
-    /* The render still works; only the shortcut is lost. */
+    /* keep current session usable */
+  }
+}
+function outputPathFrom(result: unknown): string | undefined {
+  if (!result || typeof result !== "object") return;
+  const outer = result as Record<string, unknown>;
+  const data =
+    outer.data && typeof outer.data === "object"
+      ? (outer.data as Record<string, unknown>)
+      : {};
+  for (const value of [
+    data.output_path,
+    data.output,
+    data.path,
+    data.video_path,
+    data.final_video,
+    outer.output_path,
+    outer.output,
+    outer.path,
+  ]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+}
+function readSavedResult(key: string): RenderResult | null {
+  try {
+    const parsed = JSON.parse(storageGet(key)) as RenderResult;
+    return parsed &&
+      typeof parsed.appId === "string" &&
+      typeof parsed.workspaceDir === "string" &&
+      typeof parsed.path === "string" &&
+      typeof parsed.completedAt === "number" &&
+      typeof parsed.fingerprint === "string"
+      ? parsed
+      : null;
+  } catch {
+    return null;
   }
 }
 
@@ -54,95 +88,195 @@ export default function VideoReRenderModal({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const user = useCurrentUser();
+  const workspaceKey = `octop:capsule-cinema:workspace-dir:${
+    user?.id ?? "anonymous"
+  }`;
+  const resultKey = `${RESULT_KEY}:${user?.id ?? "anonymous"}`;
   const [entry, setEntry] = useState<CapsuleCinemaEntry | null>(null);
   const [workspaceDir, setWorkspaceDir] = useState("");
   const [resolving, setResolving] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  /** Guards the auto-start, so one open never starts two renders. */
-  const autoStarted = useRef(false);
+  const [notice, setNotice] = useState("");
+  const [savedResult, setSavedResult] = useState<RenderResult | null>(null);
+  const [checkedResult, setCheckedResult] = useState<CheckedResult | null>(
+    null,
+  );
+  const [isPrevious, setIsPrevious] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const shell = getDesktopBridge();
+  const shellAvailable = Boolean(shell?.externalApps);
 
-  const shellAvailable = Boolean(getDesktopBridge()?.externalApps);
-
-  /** Look the studio up in the shell. */
   const reloadEntry = useCallback(async () => {
     const found = await loadCapsuleCinemaEntry();
     setEntry(found);
     return found;
   }, []);
 
-  // Resolve the studio when the dialog opens. The entry lives in the shell,
-  // so it is only known once the bridge answered.
   useEffect(() => {
-    if (!open) {
-      autoStarted.current = false;
-      setError("");
-      return;
-    }
+    if (!open) return;
     let cancelled = false;
     setResolving(true);
-    void loadCapsuleCinemaEntry().then((found) => {
-      if (cancelled) return;
-      setEntry(found);
-      setWorkspaceDir((current) => current || loadWorkspaceDir());
-      setResolving(false);
-    });
+    const saved = readSavedResult(resultKey);
+    setSavedResult(saved);
+    setWorkspaceDir(
+      storageGet(workspaceKey) || storageGet(LEGACY_WORKSPACE_KEY),
+    );
+    setCheckedResult(null);
+    setIsPrevious(Boolean(saved));
+    setNotice("");
+    setError("");
+    void loadCapsuleCinemaEntry()
+      .then(async (found) => {
+        if (cancelled) return;
+        setEntry(found);
+        if (saved && shell?.rerenderResult) {
+          const checked = await shell.rerenderResult.resolve(
+            saved.appId,
+            saved.workspaceDir,
+            saved.path,
+            0,
+            { expectedFingerprint: saved.fingerprint },
+          );
+          if (!cancelled && checked) {
+            setCheckedResult({ ...saved, ...checked });
+            setIsPrevious(true);
+          }
+        }
+        if (!cancelled) setResolving(false);
+      })
+      .catch(() => {
+        if (!cancelled) setResolving(false);
+      });
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, resultKey, shell, workspaceKey]);
 
-  const run = useCallback(
-    async (target: CapsuleCinemaEntry, dir: string) => {
-      const workspace = resolveWorkspaceDir(target, dir);
-      if (!workspace) {
-        setError(t("videoReRender.workspaceRequired"));
+  const run = useCallback(async () => {
+    if (!entry || running) return;
+    const workspace = resolveWorkspaceDir(entry, workspaceDir);
+    if (!workspace) {
+      setError(t("videoReRender.workspaceRequired"));
+      return;
+    }
+    const resultBridge = getDesktopBridge()?.rerenderResult;
+    const startedAt = Date.now();
+    setRunning(true);
+    setIsPrevious(Boolean(checkedResult));
+    setError("");
+    setNotice("");
+    const refreshPrevious = async () => {
+      if (!checkedResult || !resultBridge) return;
+      const stillValid = await resultBridge
+        .resolve(
+          checkedResult.appId,
+          checkedResult.workspaceDir,
+          checkedResult.path,
+          0,
+          {
+            expectedFingerprint: checkedResult.fingerprint,
+          },
+        )
+        .catch(() => null);
+      setCheckedResult(stillValid ? { ...checkedResult, ...stillValid } : null);
+    };
+    try {
+      const baseline = await resultBridge?.resolve(
+        entry.id,
+        workspace,
+        undefined,
+        0,
+        { baselineOnly: true },
+      );
+      const result = await reassembleWorkspace(entry, workspace);
+      if (!result) {
+        await refreshPrevious();
+        setError(t("videoReRender.notSupported"));
         return;
       }
-      setRunning(true);
-      setError("");
-      try {
-        const result = await reassembleWorkspace(target, workspace);
-        if (!result) {
-          setError(t("videoReRender.notSupported"));
-          return;
-        }
-        if (!result.ok) {
-          setError(result.message || t("videoReRender.failed"));
-          return;
-        }
-        saveWorkspaceDir(dir);
-        message.success(t("videoReRender.succeeded"));
-        onClose();
-      } catch (err) {
-        setError(err instanceof Error ? err.message : t("videoReRender.failed"));
-      } finally {
-        setRunning(false);
+      if (!result.ok) {
+        await refreshPrevious();
+        setError(result.message || t("videoReRender.failed"));
+        return;
       }
-    },
-    [onClose, t],
-  );
-
-  // Start as soon as the studio and a run directory are both known.
-  useEffect(() => {
-    if (!open || running || resolving) return;
-    if (!entry || !workspaceDir) return;
-    if (autoStarted.current) return;
-    autoStarted.current = true;
-    void run(entry, workspaceDir);
-  }, [entry, open, resolving, run, running, workspaceDir]);
+      storageSet(workspaceKey, workspaceDir);
+      storageSet(LEGACY_WORKSPACE_KEY, workspaceDir);
+      if (!resultBridge) {
+        setNotice(t("videoReRender.previewUnavailable"));
+        return;
+      }
+      const outputPath = outputPathFrom(result);
+      const checked = await resultBridge.resolve(
+        entry.id,
+        workspace,
+        outputPath,
+        startedAt,
+        { baselineFingerprint: baseline?.fingerprint },
+      );
+      if (!checked) {
+        await refreshPrevious();
+        setNotice(t("videoReRender.outputMissing"));
+        return;
+      }
+      const next: RenderResult = {
+        appId: entry.id,
+        workspaceDir: workspace,
+        path: checked.path,
+        filename: checked.filename,
+        completedAt: Date.now(),
+        fingerprint: checked.fingerprint,
+      };
+      storageSet(resultKey, JSON.stringify(next));
+      setSavedResult(next);
+      setCheckedResult({ ...next, ...checked });
+      setIsPrevious(false);
+      message.success(t("videoReRender.succeeded"));
+    } catch (err) {
+      await refreshPrevious();
+      setError(err instanceof Error ? err.message : t("videoReRender.failed"));
+    } finally {
+      setRunning(false);
+    }
+  }, [checkedResult, entry, resultKey, running, t, workspaceDir, workspaceKey]);
 
   const handlePickFolder = useCallback(async () => {
-    const bridge = getDesktopBridge();
-    if (!bridge) {
+    if (!shell) {
       message.error(t("externalApps.notSupported"));
       return;
     }
-    const picked = await bridge.openDirectoryPicker();
-    if (!picked) return;
-    setWorkspaceDir(picked);
-    setError("");
-  }, [t]);
+    const picked = await shell.openDirectoryPicker();
+    if (picked) {
+      setWorkspaceDir(picked);
+      storageSet(workspaceKey, picked);
+      storageSet(LEGACY_WORKSPACE_KEY, picked);
+      setError("");
+    }
+  }, [shell, t, workspaceKey]);
+
+  const doResultAction = async (action: "play" | "reveal") => {
+    if (!checkedResult || !shell?.rerenderResult) return;
+    try {
+      await shell.rerenderResult.open(
+        checkedResult.appId,
+        checkedResult.workspaceDir,
+        checkedResult.path,
+        action,
+      );
+    } catch {
+      setError(t("videoReRender.fileActionFailed"));
+    }
+  };
+  const playInline = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      await video.play();
+    } catch {
+      await doResultAction("play");
+    }
+  };
 
   return (
     <Modal
@@ -150,32 +284,83 @@ export default function VideoReRenderModal({
       onCancel={running ? undefined : onClose}
       maskClosable={!running}
       title={t("videoReRender.title")}
-      okText={t("videoReRender.start")}
-      cancelText={t("videoReRender.cancel")}
-      confirmLoading={running}
-      onOk={() => {
-        if (entry) void run(entry, workspaceDir);
-      }}
-      okButtonProps={{ disabled: !entry || !workspaceDir }}
+      footer={
+        <Space>
+          <Button onClick={onClose} disabled={running}>
+            {t("videoReRender.cancel")}
+          </Button>
+          <Button
+            type="primary"
+            onClick={() => void run()}
+            loading={running}
+            disabled={!entry || !workspaceDir || resolving}
+          >
+            {checkedResult
+              ? t("videoReRender.again")
+              : t("videoReRender.start")}
+          </Button>
+        </Space>
+      }
     >
       <Space direction="vertical" size={12} style={{ width: "100%" }}>
-        {!shellAvailable ? (
-          <Alert type="warning" showIcon message={t("videoReRender.desktopOnly")} />
-        ) : null}
-
-        {shellAvailable && !entry && !resolving ? (
+        {!shellAvailable && (
           <Alert
-            type="info"
+            type="warning"
             showIcon
-            message={t("videoReRender.appMissing")}
-            description={t("videoReRender.appMissingHint")}
+            message={t("videoReRender.desktopOnly")}
           />
-        ) : null}
-
-        {shellAvailable && !entry && !resolving ? (
-          <ExternalAppPresets onConfigured={reloadEntry} />
-        ) : null}
-
+        )}
+        {shellAvailable && !entry && !resolving && (
+          <>
+            <Alert
+              type="info"
+              showIcon
+              message={t("videoReRender.appMissing")}
+              description={t("videoReRender.appMissingHint")}
+            />
+            <ExternalAppPresets onConfigured={reloadEntry} />
+          </>
+        )}
+        {checkedResult && (
+          <section
+            aria-label={t("videoReRender.completed")}
+            style={{
+              border: "1px solid var(--fn-border-color, #e5e7eb)",
+              borderRadius: 8,
+              padding: 12,
+            }}
+          >
+            <Typography.Title level={5} style={{ marginTop: 0 }}>
+              {isPrevious
+                ? t("videoReRender.previousResult")
+                : t("videoReRender.completed")}
+            </Typography.Title>
+            <video
+              ref={videoRef}
+              controls
+              preload="metadata"
+              src={checkedResult.playbackUrl}
+              style={{
+                width: "100%",
+                maxHeight: "32vh",
+                background: "#111",
+                borderRadius: 6,
+              }}
+            />
+            <div style={{ marginTop: 8 }}>{checkedResult.filename}</div>
+            <Typography.Text type="secondary">
+              {new Date(checkedResult.completedAt).toLocaleString()}
+            </Typography.Text>
+            <Space style={{ marginTop: 8 }}>
+              <Button type="primary" onClick={() => void playInline()}>
+                {t("videoReRender.play")}
+              </Button>
+              <Button onClick={() => void doResultAction("reveal")}>
+                {t("videoReRender.showInFolder")}
+              </Button>
+            </Space>
+          </section>
+        )}
         <div>
           <div style={{ marginBottom: 6, fontSize: 13 }}>
             {t("videoReRender.workspaceLabel")}
@@ -184,6 +369,8 @@ export default function VideoReRenderModal({
             value={workspaceDir}
             onChange={(e) => {
               setWorkspaceDir(e.target.value);
+              storageSet(workspaceKey, e.target.value);
+              storageSet(LEGACY_WORKSPACE_KEY, e.target.value);
               setError("");
             }}
             placeholder={t("videoReRender.workspacePlaceholder")}
@@ -193,6 +380,7 @@ export default function VideoReRenderModal({
                 <Button
                   type="text"
                   size="small"
+                  aria-label={t("videoReRender.pickFolder")}
                   icon={<FolderOpen size={14} />}
                   onClick={() => void handlePickFolder()}
                   disabled={running}
@@ -201,8 +389,7 @@ export default function VideoReRenderModal({
             }
           />
         </div>
-
-        {entry ? (
+        {entry && (
           <Alert
             type="info"
             showIcon
@@ -211,9 +398,25 @@ export default function VideoReRenderModal({
               path: entry.path,
             })}
           />
-        ) : null}
-
-        {error ? (
+        )}
+        {running && (
+          <Alert
+            type="info"
+            showIcon
+            role="status"
+            aria-live="polite"
+            message={t("videoReRender.running")}
+          />
+        )}
+        {!checkedResult && savedResult && !resolving && (
+          <Alert
+            type="warning"
+            showIcon
+            message={t("videoReRender.previousUnavailable")}
+          />
+        )}
+        {notice && <Alert type="warning" showIcon message={notice} />}
+        {error && (
           <Alert
             type="error"
             showIcon
@@ -221,8 +424,7 @@ export default function VideoReRenderModal({
             message={error}
             onClose={() => setError("")}
           />
-        ) : null}
-
+        )}
         <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
           <RefreshCw
             size={12}

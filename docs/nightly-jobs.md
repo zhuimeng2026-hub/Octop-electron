@@ -1,6 +1,6 @@
 # 夜间作业：设计原理
 
-> **状态**：活文档。**最新核实：2026-12-01**（全量测试由 02:00 前移到 00:30）。
+> **状态**：活文档。**最新核实：2026-12-02**（`last-tested-rev` 指针收紧为「完整范围 + 全通过」才写）。
 > 本文件是三条夜间定时作业的**设计权威**——为什么这么排、跑什么、
 > 产物在哪、坏了怎么看。各作业自己的细节手册另见 §7。
 >
@@ -37,9 +37,13 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 
 ```
 30 0 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest utils/nightly/full-test/run-full-test.sh  >> /opt/octop-nightly/logs/cron.log 2>&1
-15 1 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    utils/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
-30 2 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   utils/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
+15 1 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    utils/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
+30 2 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   utils/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
 ```
+
+三条**都显式指到 `origin/develop`**：GitHub 是 `develop`/`main` 的合并入口，
+CNB 只是它的镜像，读镜像等于读一份可能滞后的副本。启动器的默认值也已改成
+`origin/develop`（见 §3.1），crontab 里再写一遍是为了让这条依赖在 crontab 上看得见。
 
 每行都满足 CLAUDE.md 对 crontab 的硬要求：绝对路径、脚本自带凭据、
 输出重定向到日志文件、付费/限量动作有前置守卫。
@@ -61,7 +65,7 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 | 启动器 | `/opt/octop-nightly/run-from-develop.sh`（**仓库外**，约 40 行） | 只做 git 铺工作树 + `exec`；不含任何作业逻辑 |
 | 作业脚本 | 仓库内 `utils/nightly/<作业>/` | 全部业务逻辑，唯一出处 |
 
-启动器按每条作业配置的远端与 ref，把目标分支最新 SHA 铺到一个**专用工作树**，再从那里 `exec` 作业脚本。00:30 全量测试显式使用 `origin/develop`，01:15 上游巡检仍按其独立配置读取 CNB。
+启动器按每条作业配置的远端与 ref，把目标分支最新 SHA 铺到一个**专用工作树**，再从那里 `exec` 作业脚本。默认远端与 ref 是 `origin/develop`（GitHub 是合并入口，CNB 只是它的镜像），三条作业都显式指到 `origin/develop`；启动器还会把**解析后**的远端与 ref 导出给作业脚本（`OCTOP_JOB_REMOTE` / `OCTOP_JOB_REF`），作业脚本据此决定「被巡检的代码从哪来」。
 
 ```
 run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
@@ -98,7 +102,13 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 「已接 / 待接」这个结论建立在 patch-id、标题、文件内容三道证据上。
 如果判定逻辑是旧的、代码是新的，结论就没有意义。
 所以 01:15 的判定逻辑（`utils/nightly/upstream-scan/upstream_increment_scan.py`）
-与被巡检代码取自**同一个 SHA**（按巡检作业配置读取的 CNB 上游 ref）。
+与被巡检代码取自**同一个 SHA**——同一个远端、同一个 ref（`origin/develop`）。
+
+这一点是**硬耦合**，不只是版本洁癖：01:15 要用基线 SHA 去 `select_gate_state` 里查
+当天 00:30 的门禁状态，两边 SHA 对不上，巡检报告就只能写「SHA 不匹配」。
+所以 00:30 和 01:15 必须读同一个 ref——这也是 2026-12-02 把 01:15 从 `cnb/develop`
+一起切到 `origin/develop` 的原因（只切 00:30 会让两者读两个不同的源，
+反而更容易对不上）。
 
 ### 3.4 批量验证必须压在 00:00–05:00
 
@@ -183,8 +193,9 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 
 只改仓库里的 `utils/nightly/<作业>/`（那一份就是唯一出处），**不需要**重装任何东西——
 下一轮 crond 触发时，启动器会把新代码铺进工作树。
-本次 SHA 交接调整也更新了 `utils/nightly/run-from-develop.sh`。待 CNB 镜像包含该提交后，
-按 §5.1 重装启动器。
+只有改了 `utils/nightly/run-from-develop.sh` 本身（启动器）才要按 §5.1 重装：
+2026-12-02 把它的默认远端/ref 从 `cnb/develop` 改成 `origin/develop`，
+并新增导出 `OCTOP_JOB_REMOTE` / `OCTOP_JOB_REF`，**那次改了就得重装**。
 
 ### 5.3 手动跑一轮
 
@@ -243,9 +254,40 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
   跑命令用 `uv run --no-sync`；索引源由 `UV_INDEX_URL` 给，不进仓库。
 - **锁文件的索引 URL**：镜像预热读的是 lock 里的绝对 URL，
   改 lock 的索引源会连带影响预热清单。
+- **镜像预热读的是「作业所在工作树」的 lock，不是主工作区的**：
+  `sync-daily.sh` 原先把锁文件路径写死成 `/opt/Octop-electron/uv.lock`，
+  那是**主工作区当前分支**的 lock。主工作区是并发会话的战场，分支随时被切——
+  切到一个功能分支上，预热的就是那个分支的构件清单，与夜间作业真正要装的
+  依赖对不上：缓存里多出一堆用不到的构件，真正要用的反而可能没预热到。
+  现在改读 `SELF_WORKTREE`（脚本自己所在的工作树，即启动器铺好的
+  `origin/develop` 最新 SHA），与被预热对象同源且确定。
+  第二份 `/opt/octop-nightly/fulltest-worktree/uv.lock` 保持不变：
+  00:30 全量测试真正 `uv sync --frozen` 的就是那个工作树。
+  回归测试见 `tests/unit/test_nightly_pypi_lock_source.py`。
 - **前端构建不在本机做**：本机是后端环境，`npm run build` 会 OOM。
   00:30 那条只做 `npx tsc -b` 与前端测试，不产出 `src/octop/dashboard/` 制品
   （见 [deployment-boundary.md](./deployment-boundary.md)）。
+- **拆两路并行跑时，必须给每路不同的 `OCTOP_FULLTEST_HOME`**：工作树
+  `WORKTREE="$FULLTEST_HOME/fulltest-worktree"` 与锁文件都是从 `FULLTEST_HOME`
+  派生的，两路共用会互相 checkout/reset 同一个工作树。
+  用 `OCTOP_FULLTEST_HOME=/opt/octop-staged-js` + `--js-only` 跑前端那路，
+  后端那路仍用 `/opt/octop-nightly` + `--backend-only`，8 个阶段各跑一次不重复。
+- **换工作树后别急着重装依赖**：lock 文件没变时，把旧工作树的 `node_modules`
+  软链过去，再把 `state/dashboard-fulltest-worktree-deps.hash`（文件名里的
+  `$(basename $WORKTREE)` 在两个 home 下相同）复制到新 `state/`，`prep_deps`
+  见到「node_modules 存在 + hash 一致」就会跳过安装。
+- **`last-tested-rev` 只记「完整范围 + 全部通过」的那一版**：写入条件是
+  `BACKEND_ONLY != 1 && JS_ONLY != 1 && FINAL_RC = 0`，所以 `--backend-only`
+  跑一半、甚至**失败**的一轮都不会更新它——下游拿它当「上一版是绿的」才靠谱。
+  改动前写入条件只是 `FINAL_RC != 2`，这两种情况都会把指针写坏。
+  回归测试见 `tests/unit/test_nightly_last_tested_rev.py`。
+- **钉死被测版本用 `PINNED_SHA=<sha>`**：不要用 `OCTOP_JOB_SHA`，它会被
+  `UPSTREAM_REF` 覆盖（脚本第 182–190 行）。
+- **后端门禁结果不在 `stages-*.tsv` 里**：那个 TSV 只记前端/桌面壳 4 阶段
+  （由 `run_stage` 写）。后端 4 门禁走独立路径，结果在
+  `run-reports/<run_id>/report-*.md` 的「门禁结果」表，并归档一份到
+  `reports/report-<run_id>.md`。所以 `--backend-only` 轮次的 `stages-*.tsv`
+  **是空的**——这是设计，不是丢数据。
 
 ## 7. 相关
 

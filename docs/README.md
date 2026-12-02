@@ -93,6 +93,8 @@
 | [product-image-batch-import.md](./product-image-batch-import.md) | 目录图片批量识别与归档（M1 已实现、M3 桌面端目录对话框已实现，M2 任务持久化未实现）+ 大图体积处理（§11 已实现） |
 | [product-video-multi-category-materials.md](./product-video-multi-category-materials.md) | 跨产品分类选素材：使用说明（第一部分，面向创作者）+ 工程侧需求与验收（第二部分，**该主题需求与验收的唯一权威**） |
 | [rea-video-step-cache.md](./rea-video-step-cache.md) | rea-video 拆解分步缓存需求（stems / ASR / OCR 各自落盘、按指纹跳过；含 `.cache/` 布局、失效矩阵、`state.json` 进度改造与验收用例） |
+| [rea-video-integration-parameters.md](./rea-video-integration-parameters.md) | **rea-video 调用参数完整手册**（17 个 MCP 操作全参数面、`decompose` 完整参数与影响范围、Octop 已接/未接清单、已知坑位速查） |
+| [rea-video-feature-tasks.md](./rea-video-feature-tasks.md) | **rea-video 功能实施规格**（F1–F8：分步缓存 + 进度适配 + Octop 侧调用补齐；含实测基线、验收用例、里程碑、工作量估计；交 CNB 侧实施） |
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
@@ -121,6 +123,7 @@
 | [desktop-runtime-layered-download-report-pr35.md](./desktop-runtime-layered-download-report-pr35.md) | PR-3/PR-5 设计与最小实现报告 |
 | [desktop-single-instance.md](./desktop-single-instance.md) | 桌面端进程互斥（单实例）复核（权威） |
 | [desktop-external-apps-mcp.md](./desktop-external-apps-mcp.md) | 桌面端侧栏动作行 + 外部应用 MCP 接入手册（**面向 AI Agent / LLM 的排障手册**：症状→根因判定表、外部应用配置格式与落点、MCP 调用要点、**打包不构建前端的坑**） |
+| [desktop-dashboard-hot-update.md](./desktop-dashboard-hot-update.md) | 桌面端 Dashboard 热更新需求（**只换前端静态资源，不重下整包**；含当前不支持的证据、与 PRD §4.1.1 冻结项的区别、目录布局与状态机、清单协议、**契约版本**、失败回退矩阵、安全约束与 A1–A12 验收） |
 | [concat-editor-integration.md](./concat-editor-integration.md) | Concat 视频编辑器接入 PC 客户端的可行性结论（原生 Slint 界面**不能同窗嵌入**；推荐双窗口路径 A；AGPL 独立进程边界；Win10 绿色免安装可行性与分发口径三候选） |
 
 ## 8. 部署与运维

@@ -155,6 +155,33 @@ export interface ExternalAppValidation {
   ready: boolean;
 }
 
+/**
+ * A known application the shell can configure on this machine.
+ *
+ * The renderer cannot look at the filesystem, so it asks the shell where the
+ * application lives instead of naming a directory itself.
+ */
+export interface ExternalAppPresetInfo {
+  /** Stable id used as the external-application entry id. */
+  id: string;
+  /** Display name. */
+  name: string;
+  /**
+   * Where the application was found.
+   *
+   * Empty when the shell could not find it on this machine.
+   */
+  path: string;
+  /** The absolute interpreter that runs the server script. */
+  command: string;
+  /** The server script, relative to {@link path}. */
+  script: string;
+  /** What the application does. */
+  description: string;
+  /** False when the application is not installed here. */
+  available: boolean;
+}
+
 /** Error codes shared by the sidebar and the shell. */
 export type ExternalAppErrorCode =
   | "NOT_FOUND"
@@ -267,4 +294,9 @@ export const IPC_CHANNELS = {
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
   externalAppsTools: "octop:external-apps:tools",
+  rerenderResultResolve: "octop:rerender-result:resolve",
+  rerenderResultOpen: "octop:rerender-result:open",
+  reaVideoResultOpen: "octop:rea-video-result:open",
+  /** Where the known applications live on this machine. */
+  externalAppsPresets: "octop:external-apps:presets",
 } as const;

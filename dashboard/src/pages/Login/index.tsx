@@ -1,5 +1,11 @@
 import { withBase } from "../../utils/basePath";
-import { useState, useEffect, type ReactNode } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  type ReactNode,
+} from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Checkbox } from "antd";
 import { message } from "@/utils/antdMessage";
@@ -92,52 +98,53 @@ export default function LoginPage() {
     void applyGuestLocale();
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    authApi
-      .getAuthStatus()
-      .then((status) => {
-        if (cancelled) return;
-        if (status.setup_required) {
-          clearAuthToken();
-          navigate("/setup", { replace: true });
-          return;
-        }
-        // Only probe OIDC / captcha after setup is done — otherwise lockdown 503s.
-        authApi
-          .getOauthStatus()
-          .then((next) => {
-            if (!cancelled) {
-              // Desktop client policy: WeChat Open Platform is the only login
-              // route. Other providers may exist on the backend but must not
-              // surface in the packaged shell's login page. The desktop SSO
-              // bridge is present only in the packaged shell (never in a
-              // browser), which also makes this rule unit-testable.
-              const desktopSso = desktopSsoBridge();
-              setProviders(
-                next.providers.filter(
-                  (item) => item.enabled && (!desktopSso || item.kind === "wechat_open"),
-                ),
-              );
-            }
-          })
-          .catch(() => {});
-        authApi
-          .getLdapStatus()
-          .then((next) => {
-            if (!cancelled) setLdap(next);
-          })
-          .catch(() => {});
-      })
-      .catch(() => {
-        // Backend unreachable — let the user attempt login and show a real
-        // error from the request itself; redirecting blindly to /setup
-        // would mask the actual problem.
-      });
-    return () => {
-      cancelled = true;
-    };
+  const [authQuery, setAuthQuery] = useState<"loading" | "failed" | "ready">(
+    "loading",
+  );
+  const authRequestId = useRef(0);
+
+  const loadAuthOptions = useCallback(async () => {
+    const requestId = ++authRequestId.current;
+    setAuthQuery("loading");
+    try {
+      const status = await authApi.getAuthStatus();
+      if (requestId !== authRequestId.current) return;
+      if (status.setup_required) {
+        clearAuthToken();
+        navigate("/setup", { replace: true });
+        return;
+      }
+      // OAuth controls whether the page can offer sign-in. LDAP is supplemental
+      // guidance, so it must not delay the available provider buttons.
+      const oauth = await authApi.getOauthStatus();
+      if (requestId !== authRequestId.current) return;
+      const desktopSso = desktopSsoBridge();
+      setProviders(
+        oauth.providers.filter(
+          (item) =>
+            item.enabled && (!desktopSso || item.kind === "wechat_open"),
+        ),
+      );
+      setAuthQuery("ready");
+      void authApi.getLdapStatus().then(
+        (next) => {
+          if (requestId === authRequestId.current) setLdap(next);
+        },
+        () => {
+          if (requestId === authRequestId.current) setLdap(null);
+        },
+      );
+    } catch {
+      if (requestId === authRequestId.current) setAuthQuery("failed");
+    }
   }, [navigate]);
+
+  useEffect(() => {
+    void loadAuthOptions();
+    return () => {
+      authRequestId.current += 1;
+    };
+  }, [loadAuthOptions]);
 
   useEffect(() => {
     const code = searchParams.get("oidc_error");
@@ -200,7 +207,11 @@ export default function LoginPage() {
         const ssoCode = /SsoError:\s*([A-Za-z]+)/.exec(raw)?.[1] ?? "";
         if (ssoCode !== "cancelled" && raw !== "cancelled") {
           const key =
-            ssoCode === "timeout" ? "state" : ssoCode === "start" ? "generic" : ssoCode || "generic";
+            ssoCode === "timeout"
+              ? "state"
+              : ssoCode === "start"
+              ? "generic"
+              : ssoCode || "generic";
           message.error(
             t(`login.oidcError.${key}`, {
               defaultValue: apiErrorMessage(err, t("login.oidcStartFailed"), t),
@@ -321,6 +332,23 @@ export default function LoginPage() {
           </p>
         )}
 
+        {authQuery === "loading" && (
+          <p
+            role="status"
+            style={{ margin: 0, color: "var(--fn-text-tertiary)" }}
+          >
+            {t("login.authStatusLoading")}
+          </p>
+        )}
+        {authQuery === "failed" && (
+          <div role="alert" style={{ width: "100%", textAlign: "center" }}>
+            <p>{t("login.authStatusFailed")}</p>
+            <Button onClick={() => void loadAuthOptions()}>
+              {t("common.retry")}
+            </Button>
+          </div>
+        )}
+
         {providers.map((provider) => (
           <Button
             key={provider.kind}
@@ -347,7 +375,7 @@ export default function LoginPage() {
           >
             {t("login.remember")}
           </Checkbox>
-        ) : (
+        ) : authQuery === "ready" ? (
           <p
             style={{
               margin: 0,
@@ -360,13 +388,13 @@ export default function LoginPage() {
           >
             {t("login.noProviderEnabled")}
           </p>
-        )}
+        ) : null}
 
         {/* This login page only offers third-party SSO. When no SSO provider is
             configured at all, the local account is the only way in, so keep the
             CLI password-reset hint reachable — but only in that state, so a
             normal SSO login keeps the password-free page it has today. */}
-        {providers.length === 0 && (
+        {authQuery === "ready" && providers.length === 0 && (
           <button
             type="button"
             data-testid="login-forgot-password-toggle"

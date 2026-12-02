@@ -14,10 +14,7 @@ describe("parseArgs", () => {
   });
 
   it("keeps a quoted argument together", () => {
-    expect(parseArgs('--title "two words"')).toEqual([
-      "--title",
-      "two words",
-    ]);
+    expect(parseArgs('--title "two words"')).toEqual(["--title", "two words"]);
   });
 
   it("collapses repeated whitespace", () => {

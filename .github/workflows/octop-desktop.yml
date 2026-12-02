@@ -91,7 +91,7 @@ jobs:
           retention-days: 7
 
   # Job-level `if` cannot read `matrix.*` (GitHub 422). Filter here so only
-  # selected runners start — PRs → darwin-* + windows-*; dispatch honors `platforms`.
+  # selected runners start — PRs → the live target platforms; dispatch honors `platforms`.
   select-platforms:
     name: Select platforms
     if: github.event_name != 'workflow_dispatch' || github.event.inputs.attach_from_run == ''
@@ -109,26 +109,38 @@ jobs:
           import json
           import os
 
+          # 平台冻结口径（2026-12-02 定，见 docs/RELEASE-MATRIX.md §7）：
+          #   后台只在 Linux/Ubuntu 跑 → 服务端便携包只要 linux-amd64
+          #   桌面端只做 Win10          → 客户端只要 windows-amd64
+          # darwin-* / linux-arm64 / windows-arm64 一律冻结，不再分配 runner。
+          # 解冻时把对应条目加回 all_plats 即可，package job 的步骤是通用的。
           all_plats = [
               {"plat": "linux-amd64", "arch": "amd64", "os": "ubuntu-24.04"},
-              {"plat": "linux-arm64", "arch": "arm64", "os": "ubuntu-24.04-arm"},
-              {"plat": "darwin-arm64", "arch": "arm64", "os": "macos-15"},
-              {"plat": "darwin-amd64", "arch": "amd64", "os": "macos-15-intel"},
               {"plat": "windows-amd64", "arch": "amd64", "os": "windows-latest"},
-              {"plat": "windows-arm64", "arch": "arm64", "os": "windows-11-arm"},
           ]
           if os.environ["EVENT_NAME"] == "pull_request":
-              sel = "darwin-arm64,darwin-amd64,windows-amd64,windows-arm64"
+              # PR 只跑 Win10 桌面端（客户端改动的快速门禁）；
+              # 服务端便携包在发版（push v* / dispatch）时才构建。
+              sel = "windows-amd64"
           else:
               sel = os.environ.get("PLATFORMS", "all").lower().replace(" ", "")
           known = {row["plat"] for row in all_plats}
+          frozen = {"darwin-arm64", "darwin-amd64", "linux-arm64", "windows-arm64"}
           if sel == "all":
               selected = all_plats
           else:
               wanted = {part for part in sel.split(",") if part}
               unknown = wanted - known
               if unknown:
-                  raise SystemExit(f"unknown platform(s): {', '.join(sorted(unknown))}")
+                  frozen_wanted = sorted(unknown & frozen)
+                  still_unknown = sorted(unknown - frozen)
+                  if frozen_wanted:
+                      raise SystemExit(
+                          "platform(s) frozen by policy: "
+                          + ", ".join(frozen_wanted)
+                          + " (see docs/RELEASE-MATRIX.md §7)"
+                      )
+                  raise SystemExit(f"unknown platform(s): {', '.join(still_unknown)}")
               selected = [row for row in all_plats if row["plat"] in wanted]
           if not selected:
               raise SystemExit(f"no platforms selected: {sel}")
@@ -231,6 +243,10 @@ jobs:
 
       # Desktop packages use Electron. The separate portable runtime artifact
       # below is still published for server deployments.
+      #
+      # 冻结口径（2026-12-02，见 docs/RELEASE-MATRIX.md §7）：桌面客户端只做
+      # Win10，所以下面这一整段 Electron 只在 windows-* 上跑；linux-amd64
+      # 那一行只出**服务端便携包**（Ubuntu 后台用），不再构建 Linux 桌面客户端。
 
       # archive: false — upload the prebuilt zip as-is. Default archive=true would
       # wrap it again, so Actions UI / "Download artifact" becomes zip-in-zip.
@@ -243,6 +259,7 @@ jobs:
           retention-days: 14
 
       - name: Stage bundled Electron Dashboard
+        if: startsWith(matrix.plat, 'windows-')
         run: |
           set -euo pipefail
           plat="${{ matrix.plat }}"
@@ -256,17 +273,20 @@ jobs:
           printf '{"version":"%s"}\n' "$OCTOP_VERSION" > "${dest}/portable-version.json"
 
       - uses: actions/setup-node@v5
+        if: startsWith(matrix.plat, 'windows-')
         with:
           node-version: "24"
 
       # v6 起改用 node24 运行时；`run_install` 仍存在，留着 false 是为了让
       # 下一步那个显式的 `pnpm install --frozen-lockfile` 是唯一一次安装。
       - uses: pnpm/action-setup@v6
+        if: startsWith(matrix.plat, 'windows-')
         with:
           version: 12.15.0
           run_install: false
 
       - name: Install and check Electron shell
+        if: startsWith(matrix.plat, 'windows-')
         working-directory: desktop/src
         run: |
           pnpm install --frozen-lockfile
@@ -274,6 +294,7 @@ jobs:
           pnpm run test
 
       - name: Build native Electron packages
+        if: startsWith(matrix.plat, 'windows-')
         working-directory: desktop/src
         env:
           OCTOP_PLATFORM: ${{ matrix.plat }}
@@ -300,42 +321,12 @@ jobs:
 
       # archive:false preserves each artifact; different formats must be uploaded
       # separately (one file per artifact), not wrapped in an extra Actions zip.
-      - uses: actions/upload-artifact@v7
-        if: startsWith(matrix.plat, 'darwin-')
-        with:
-          path: desktop/src/release/Octop-desktop-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.dmg
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@v7
-        if: startsWith(matrix.plat, 'darwin-')
-        with:
-          path: desktop/src/release/Octop-desktop-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.zip
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
+      # 只剩 Windows 绿色包：darwin 的 .dmg/.zip 与 linux 的 .deb/.rpm 随平台
+      # 冻结下线；解冻时按同样格式把 upload 步骤加回来即可。
       - uses: actions/upload-artifact@v7
         if: startsWith(matrix.plat, 'windows-')
         with:
           path: desktop/src/release/Octop-desktop-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.zip
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@v7
-        if: startsWith(matrix.plat, 'linux-')
-        with:
-          path: desktop/src/release/Octop-desktop-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.deb
-          archive: false
-          if-no-files-found: error
-          retention-days: 14
-
-      - uses: actions/upload-artifact@v7
-        if: startsWith(matrix.plat, 'linux-')
-        with:
-          path: desktop/src/release/Octop-desktop-${{ matrix.plat }}-${{ env.OCTOP_VERSION }}.rpm
           archive: false
           if-no-files-found: error
           retention-days: 14

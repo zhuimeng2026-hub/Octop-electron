@@ -1,7 +1,7 @@
 # CNB 镜像链路（GitHub → CNB）
 
 > 本文档记录 Octop 仓库的 GitHub → CNB 单向镜像链路：仓库地址形态、凭据存放位置、
-> 三条触发链、本机与生产机的 git 远程配置，以及 2026-11-01 在开发机上的验证结论。
+> 触发链、本机与生产机的 git 远程配置，以及 2026-11-01 在开发机上的验证结论。
 >
 > 相关文件：`.cnb.yml`（CNB 流水线）、`.github/workflows/mirror-to-cnb.yml`（镜像工作流）、
 > `scripts/sync_github_to_cnb.sh`（同步脚本）。
@@ -11,8 +11,8 @@
 
 ## Octop-electron 当前镜像规则
 
-GitHub 是 `develop` 和 `main` 的合并入口。GitHub Actions 与本机的
-`scripts/sync_github_to_cnb.sh` 只向 CNB 快进推送这两条分支，并逐条校验提交 SHA。
+GitHub 是 `develop` 和 `main` 的合并入口。GitHub Actions
+只向 CNB 快进推送这两条分支，并逐条校验提交 SHA。
 功能分支、修复分支和标签由各平台自行管理，镜像任务跳过这些引用及分支清理。
 
 在 CNB 开发的改动可按任务从 CNB 导入 GitHub 的一个独立分支，再提 PR 合入
@@ -22,7 +22,8 @@ GitHub 是 `develop` 和 `main` 的合并入口。GitHub Actions 与本机的
 
 下文早期的全分支、标签、双写和自动清理记录用于历史排障。部署时需让默认分支上的
 Actions 定义和生产机定时任务使用本节对应的新版本。GitHub Actions 无法取得
-`CNB_TOKEN` 时会报告失败，本机任务可使用已有的 CNB 凭据补同步。
+`CNB_TOKEN` 时会报告失败，可手动运行 `scripts/sync_github_to_cnb.sh` 补同步
+（本机原有的每小时 cron 已停用，见 §4.1）。
 
 ## 1. 链路总览
 
@@ -34,7 +35,7 @@ Actions 定义和生产机定时任务使用本节对应的新版本。GitHub Ac
    │  zhuimeng2026-hub/Octop             │    Octop      │
    └──────────┘                          └───────────────┘
         ▲                                       ▲
-        │ 01:40 cron (4 repos)                 │ 02:30 workflow fallback
+        │ 01:40 cron (4 repos)                 │ (schedule 已摘除)
         └──── ocdev:/opt/Octop ──────────────────┘
 ```
 
@@ -81,9 +82,58 @@ https://cnb:<TOKEN>@cnb.cool/mengxa.com/Octop.git
 |---|---|---|
 | GitHub Actions | `.github/workflows/mirror-to-cnb.yml` | 推 GitHub 后即时同步（秒级）；全分支 + 全标签；只快进不带 force |
 | 生产机 cron | `/etc/cron.d/cnb-git-sync-all` → `/usr/local/bin/cnb-git-sync-all` | 每天 01:40 同步四个仓库（含 Octop） |
-| GitHub Actions | 同上工作流的 `schedule`（30 18 * * *，UTC+8 02:30） | 兜底；fork 下 schedule 通常不触发 |
+| ~~GitHub Actions schedule~~ | ~~同上工作流的 `schedule`（30 18 * * *，UTC+8 02:30）~~ | **已于 2026-12-02 摘除**，见 §4.1 |
 | 生产机 cron | `/etc/cron.d/cnb-check` | 每 4 小时 CNB → GitHub 只读体检，只报告不 merge |
-| 本机 cron（Octop-electron） | 本机 crontab：`13 * * * *` → `/opt/Octop-electron/scripts/sync_github_to_cnb.sh` | 每小时同步 Octop-electron（GitHub → CNB）；生产机那张表里没有这个仓 |
+| ~~本机 cron（Octop-electron）~~ | ~~本机 crontab：`13 * * * *` → `/opt/Octop-electron/scripts/sync_github_to_cnb.sh`~~ | **已于 2026-12-02 停用**（见 §4.1）。原为每小时同步 Octop-electron；Actions 工作流已能覆盖同样的内容 |
+
+### 4.1 本机每小时 cron 已停用（2026-12-02）
+
+本机原先有一条 `13 * * * *` 的 cron 跑 `scripts/sync_github_to_cnb.sh`，每小时同步一次
+Octop-electron。它当初被加上的两条理由，到 2026-12-02 都不成立了：
+
+1. **「Actions 工作流推不动」**——当时本仓没配 `CNB_TOKEN` secret，推送步骤
+   `if: env.CNB_TOKEN != ''` 每次判假跳过，而 run 照样显示 success（"绿灯但没同步"）。
+   2026-12-01 补齐 Secret 并修了默认仓库坐标与校验口径，工作流自此真的在推。
+2. **「凭据是第二份拷贝，轮换时容易漏」**——这条理由当时成立，但工作流的
+   `CNB_TOKEN` 与本机 `~/.git-credentials` 是两处独立来源，停掉本机 cron 并不减少
+   轮换面；反而**多一份要维护的拷贝**。
+
+停用后实测（2026-12-02 11:16）：PR#19 合并 → Actions 镜像推 `develop` 到
+`e71ec36d` → CNB 侧 `git ls-remote cnb develop` 已是同一个 SHA。镜像链路没有断。
+
+**两个副作用要记住**：
+
+- **本机 cron 不再清理 CNB 上的陈旧分支**。旧脚本有「CNB 独有分支且内容已并入
+  main/develop 才删」的逻辑（`merge-base --is-ancestor` + `git cherry` patch-id 双证据，
+  判定失败则保守保留）。新脚本只处理 main/develop，这段逻辑整个没有了。
+  **从 origin 删分支后，CNB 上不会自动清理，需要手动删。**
+- **本机 cron 直接执行主工作区里的脚本**（`/opt/Octop-electron/scripts/...`），
+  而主工作区分支随时会被切。分支切换或 rebase 进行中时，cron 可能跑到
+  半切换状态的脚本。停用后这个隐患一并消失。
+
+### 4.2 Actions 的 `schedule` 触发器已摘除（2026-12-02）
+
+工作流原本还有一条 `schedule: - cron: '30 18 * * *'`（每天北京时间 02:30），
+触发后跑的是**和 push 触发完全同一个 job**。它已连同本机 cron 一起摘除。
+
+摘它的理由，除了「push 触发已经覆盖同样的内容」之外，主要是它自己的战绩：
+
+| 日期 | 结论 | 实际发生了什么 |
+|---|---|---|
+| 2026-11-30 | success | 当时 `CNB_TOKEN` 还没配 → 推送步骤**静默跳过**，是「绿灯但没同步」 |
+| 2026-12-01 | **failure** | `failed to push some refs`（分支刚创建时的镜像竞态，PR#14 修的） |
+
+**它从来没有独立成功同步过一次。** 需要手动补同步时用 `workflow_dispatch`。
+
+> ⚠ 注意「schedule 跑在 GitHub 托管的 runner 上」这件事：镜像方向是
+> GitHub → CNB，全程不经过本机，所以「本机在内网」不影响它能不能跑。
+> 摘它不是因为内网，是因为它冗余且不可靠。
+>
+> 同样地，**CNB 这边的 `.cnb.yml` 流水线大概率已经是历史遗留**——它最后一次改动是
+> 2026-11-01，头里那句「GitHub Actions 在本仓库被禁用（token 无 admin 权限）」
+> 今天已不成立；GitHub 侧的 `ci.yml`（2026-12-02）、`release.yml`（2026-11-29）
+> 都在活跃维护，已完整覆盖 tag → 构建 → Release → 级联那条链路。
+> 要不要把 CNB 流水线整体退休，得先确认 CNB 上的 NPC bot 提 PR 链路还在不在用。
 
 ## 5. 远程配置（生产机与开发机现已对齐）
 
@@ -189,14 +239,19 @@ git push cnb 606362301c06c735fb48fca687d4a33c88a124b7:refs/heads/main
   全集合 diff 必然恒红；
 - Secret 缺失时补一个 warn 步骤，用 `::warning::` 标注"本次没有推送"，不让空跑伪装成同步成功。
 
-本机另加一条**每小时** cron 跑 `scripts/sync_github_to_cnb.sh` 作为工作流之外的兜底
-（生产机 `cnb-git-sync-all` 的表里没有这个仓）：
+本机原本另加一条**每小时** cron 跑 `scripts/sync_github_to_cnb.sh` 作为工作流之外的兜底
+（生产机 `cnb-git-sync-all` 的表里没有这个仓）。**该 cron 已于 2026-12-02 停用**，见 §4.1。
+
+<details>
+<summary>已停用的每小时 cron 原文</summary>
 
 ```bash
 13 * * * * PATH=/usr/local/bin:/usr/bin:/bin HOME=/root GIT_TERMINAL_PROMPT=0 \
  REPO_DIR=/opt/Octop-electron /opt/Octop-electron/scripts/sync_github_to_cnb.sh \
   >> /opt/Octop-electron/scripts/logs/cnb-sync.log 2>&1
 ```
+
+</details>
 
 验证证据：
 
@@ -287,12 +342,13 @@ credential store 把共享的 path 级条目折叠掉）。
 
 | 做法 | 结果 |
 |---|---|
-| 只推 GitHub，交给脚本/工作流搬到 CNB | ✅ 唯一推荐路径；脚本每小时补漏 + 校验 |
+| 只推 GitHub，交给脚本/工作流搬到 CNB | ✅ 唯一推荐路径；工作流推送后即时同步 + 校验 |
 | 直推 CNB，同一批也推 GitHub | 两端能一致，但本机哨兵已拦，属于绕过约定 |
 | 直推 CNB，没推 GitHub | ❌ CNB 单边前进 → 分叉熔断（见 §7.3），凭据钩子还会把原因掩盖成 ENOBUFS（见 §7.2） |
 
-同步由两条自动链路完成：GitHub Actions（push 后即时）与本机每小时 cron（补漏）。
-两条都推 GitHub 上的权威 SHA，不需要人工在两端各推一次。
+同步由 GitHub Actions 自动完成：push 后即时同步（每天 02:30 的 `schedule` 兜底已于 2026-12-02 摘除）。
+推的都是 GitHub 上的权威 SHA，不需要人工在两端各推一次。
+（本机原有的每小时 cron 已于 2026-12-02 停用，见 §4.1。）
 
 **什么时候会不一致**：同一批提交里，CNB 侧推成功、GitHub 侧被拒（常见于并发会话各自提交、
 GitHub 那边非快进），就会只留下 CNB 单边前进。2026-12-01 那 3 个提交就是这么来的——
@@ -453,7 +509,7 @@ runner 手上没有这个对象 → 推不上 CNB → verifying 段判「CNB 缺
    把所有分支 tip 的对象取到本地——竞态窗口就此消失。
 2. **对象仍拿不到就跳过，不判红**：分支在 fetch 之后、推送之前才创建时，
    逐分支补一次定向 fetch；仍拿不到就记一条 warning 跳过，
-   留给本机 `scripts/sync_github_to_cnb.sh`（每小时）补齐。
+   留给下一轮工作流补齐（本机每小时 cron 已于 2026-12-02 停用，见 §4.1）。
    工作流把这类 ref 记进 `/tmp/unmirrored-refs.txt`，**verifying 段不再把它们算作不一致**；
    本机脚本同理（`SKIPPED_REFS`），原先那条"本地不存在"记成**真异常**、
    还会连带触发"校验仍不一致"——竞态被误判成故障。

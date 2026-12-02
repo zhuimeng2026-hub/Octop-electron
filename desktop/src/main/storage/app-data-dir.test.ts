@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { resolveAppDataDir, resolveUserDataRedirect, APP_DATA_DIR_NAME } from "./app-data-dir";
+import {
+  prepareWindowsGreenPaths,
+  resolveAppDataDir,
+  resolveUserDataRedirect,
+  windowsGreenPaths,
+  APP_DATA_DIR_NAME,
+} from "./app-data-dir";
 import { ClientSettingsStore } from "./client-settings";
 import { ExternalAppStore } from "../external-apps/store";
 
@@ -87,6 +93,23 @@ test("resolveUserDataRedirect gives up when the application folder cannot be wri
   await writeFile(blocked, "not a directory", "utf8");
   const resolved = resolveUserDataRedirect({ executableDir: exeDir });
   assert.equal(resolved, null);
+});
+
+test("strict Windows paths stay beside the executable and are created together", async () => {
+  const exeDir = await tempDir();
+  const paths = windowsGreenPaths(exeDir);
+  assert.equal(prepareWindowsGreenPaths(paths), null);
+  assert.equal(paths.data, join(exeDir, "data"));
+  for (const path of [paths.data, paths.sessionData, paths.temp, paths.logs, paths.crashDumps]) {
+    assert.ok(existsSync(path), path);
+  }
+});
+
+test("strict Windows preparation reports an unwritable root", async () => {
+  const exeDir = await tempDir();
+  const paths = windowsGreenPaths(exeDir);
+  await writeFile(paths.data, "blocked", "utf8");
+  assert.equal(prepareWindowsGreenPaths(paths), exeDir);
 });
 
 test("the external-application list is written next to the application", async () => {

@@ -40,7 +40,9 @@ describe("Login forgot-password hint", () => {
     expect(screen.queryByTestId("login-forgot-password")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    await user.click(screen.getByTestId("login-forgot-password-toggle"));
+    // The toggle only renders once the auth status has loaded, so wait for it
+    // instead of assuming a synchronous first paint.
+    await user.click(await screen.findByTestId("login-forgot-password-toggle"));
 
     const dialog = await screen.findByRole("dialog");
     const hint = screen.getByTestId("login-forgot-password");

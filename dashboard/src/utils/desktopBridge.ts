@@ -155,6 +155,29 @@ export interface ExternalAppEntry extends ExternalAppConfig {
 }
 
 /**
+ * A known application the shell can configure on this machine.
+ *
+ * The renderer has no filesystem access, so the shell resolves where each
+ * known application lives instead of the page naming a directory.
+ */
+export interface ExternalAppPresetInfo {
+  /** Stable id used as the external-application entry id. */
+  id: string;
+  /** Display name. */
+  name: string;
+  /** Where the application was found; empty when it is not installed. */
+  path: string;
+  /** The absolute interpreter that runs the server script. */
+  command: string;
+  /** The server script, relative to {@link path}. */
+  script: string;
+  /** What the application does. */
+  description: string;
+  /** False when the application is not installed on this machine. */
+  available: boolean;
+}
+
+/**
  * The external-application surface of the desktop bridge.
  *
  * Absent on an older shell and in a browser — feature detection gates every
@@ -172,11 +195,48 @@ export interface ExternalAppsBridge {
   ): Promise<ExternalAppInvokeResult>;
   /** Tools exposed by an MCP-backed entry. */
   tools(id: string): Promise<ExternalAppTool[]>;
+  /** Where the known applications live on this machine. */
+  presets?(): Promise<ExternalAppPresetInfo[]>;
 }
 
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
+  rerenderResult?: {
+    resolve(
+      appId: string,
+      workspaceDir: string,
+      outputPath: string | undefined,
+      startedAt: number,
+      checks?: {
+        baselineFingerprint?: string;
+        expectedFingerprint?: string;
+        baselineOnly?: boolean;
+      },
+    ): Promise<{
+      path: string;
+      filename: string;
+      size: number;
+      modifiedAt: number;
+      fingerprint: string;
+      playbackUrl: string;
+    } | null>;
+    open(
+      appId: string,
+      workspaceDir: string,
+      path: string,
+      action: "play" | "reveal",
+    ): Promise<boolean>;
+  };
+  reaVideoResult?: {
+    open(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      reportPath: string | undefined,
+      action: "report" | "folder",
+    ): Promise<{ path: string; filename: string } | boolean | null>;
+  };
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the
    * relay could not bind — both mean "derive the address from the page origin".

@@ -93,7 +93,9 @@ describe("Login page SSO entry (S2)", () => {
   it("exchanges a desktop bridge code for a JWT and enters /chat", async () => {
     const request = vi.fn().mockResolvedValue("auth-code-1");
     (window as unknown as { octopDevSso?: unknown }).octopDevSso = { request };
-    authApi.exchangeOidcCode.mockResolvedValue({ access_token: "exchanged-jwt" });
+    authApi.exchangeOidcCode.mockResolvedValue({
+      access_token: "exchanged-jwt",
+    });
 
     const replace = vi.fn();
     Object.defineProperty(window, "location", {
@@ -168,9 +170,13 @@ describe("Login page SSO entry (S2)", () => {
     render(<LoginPage />);
 
     await waitFor(() => expect(authApi.getOauthStatus).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: /wechat_open|微信/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /wechat_open|微信/ }),
+    ).toBeNull();
     // Guidance copy instead of a dead button.
-    expect(screen.getByText(/login\.noProvider|login\.ssoUnavailable/)).toBeTruthy();
+    expect(
+      screen.getByText(/login\.noProvider|login\.ssoUnavailable/),
+    ).toBeTruthy();
   });
 
   it("silently resets when the user closes the desktop SSO window", async () => {
@@ -184,7 +190,9 @@ describe("Login page SSO entry (S2)", () => {
 
     const { default: LoginPage } = await import("./index");
     render(<LoginPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /wechat_open|微信/ }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    );
 
     await waitFor(() => expect(request).toHaveBeenCalledOnce());
     await waitFor(() => expect(message.error).not.toHaveBeenCalled());
@@ -203,11 +211,55 @@ describe("Login page SSO entry (S2)", () => {
 
     const { default: LoginPage } = await import("./index");
     render(<LoginPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /wechat_open|微信/ }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    );
 
     await waitFor(() => expect(request).toHaveBeenCalledOnce());
-    await waitFor(() => expect(message.error).toHaveBeenCalledWith("login.oidcError.state"));
+    await waitFor(() =>
+      expect(message.error).toHaveBeenCalledWith("login.oidcError.state"),
+    );
 
     delete (window as unknown as { octopDevSso?: unknown }).octopDevSso;
+  });
+  it("shows a pending status without presenting an empty-provider state", async () => {
+    let resolveStatus!: (value: { setup_required: boolean }) => void;
+    authApi.getAuthStatus.mockReturnValue(
+      new Promise((resolve) => {
+        resolveStatus = resolve;
+      }),
+    );
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "login.authStatusLoading",
+    );
+    expect(screen.queryByText("login.noProviderEnabled")).toBeNull();
+    resolveStatus({ setup_required: false });
+
+    expect(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows a retry action after a status request fails and recovers on retry", async () => {
+    authApi.getAuthStatus
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ setup_required: false });
+
+    const { default: LoginPage } = await import("./index");
+    render(<LoginPage />);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "login.authStatusFailed",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "common.retry" }));
+
+    expect(
+      await screen.findByRole("button", { name: /wechat_open|微信/ }),
+    ).toBeInTheDocument();
+    expect(authApi.getAuthStatus).toHaveBeenCalledTimes(2);
   });
 });

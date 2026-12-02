@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+### 修复
+- pre-commit 门禁的步骤顺序：把「刷新暂存区（re-stage）」从 `make restore-lock` 之后移到**所有格式化之后**（含前端 prettier）。原先 re-stage 排在 prettier 之前，于是 prettier 对 dashboard 源码的改写只落在工作区、进不了索引 —— commit 存的仍是 prettier 之前的形态，HEAD 永远不是 prettier-clean 的，下一个碰这些文件的 commit 又会被 prettier 改一遍（「格式化跑步机」）。`make restore-lock` 仍保持在 re-stage 之前（私网索引 URL 不得进 commit，失败即中止提交）。回归测试见 `tests/unit/test_precommit_hook.py`
+
+### 变更
+- 夜间全量测试作业由每天 **02:00 前移到 00:30**（crond 与仓库内脚本、注释同步更新）。理由有二：一是 LLM 复核所用的模型按日重置配额，00:30 抢在重置后的第一批，额度充裕时跑完；二是 00:30 早于 01:15 的上游增量巡检，巡检报告引用的门禁结论因此是**当天**那份，而不是前一天留下的。作业内容、判定口径、产物路径与退出码约定均未变。设计说明见 [docs/nightly-jobs.md](./docs/nightly-jobs.md)
+
 ## [1.5.4] - 2026-12-01
 
 ### 新增

@@ -58,6 +58,9 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
         check=True,
         capture_output=True,
         text=True,
+        # Windows 的默认编码是 cp1252，解不出中文输出；统一按 UTF-8 解码。
+        encoding="utf-8",
+        errors="replace",
     )
 
 
@@ -90,6 +93,10 @@ def _run(repo: Path) -> subprocess.CompletedProcess[str]:
         cwd=str(repo),
         capture_output=True,
         text=True,
+        # 脚本按 UTF-8 输出中文；Windows 默认按 cp1252 解码会抛
+        # UnicodeDecodeError。
+        encoding="utf-8",
+        errors="replace",
     )
 
 

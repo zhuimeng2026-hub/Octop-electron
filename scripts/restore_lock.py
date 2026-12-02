@@ -40,6 +40,7 @@ stage，否则被污染的 uv.lock 会被 `git add` 进这次提交。
 
 from __future__ import annotations
 
+import contextlib
 import re
 import subprocess
 import sys
@@ -117,6 +118,17 @@ def _run_git(args: list[str], root: Path, what: str) -> bool:
 
 
 def main() -> int:
+    # 输出里有中文。Windows 上 stdout 被重定向成管道时默认编码是 cp1252，
+    # print 会直接抛 UnicodeEncodeError——脚本被调用方（pre-commit、测试）
+    # 当成子进程跑时必踩。统一按 UTF-8 输出，调用方按 UTF-8 解码。
+    # 改不动就算了（控制台已经是 Unicode 了），但绝不能因此把门禁搞挂。
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            reconfigure(encoding="utf-8", errors="replace")
+
     root = _repo_root()
     lock = root / LOCK_NAME
     if not lock.is_file():

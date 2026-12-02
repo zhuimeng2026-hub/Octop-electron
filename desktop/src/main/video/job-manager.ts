@@ -22,6 +22,7 @@ import { Readable } from "node:stream";
 import AdmZip from "adm-zip";
 
 import { signalTree } from "../supervisor/process-tree";
+import { videoWorkerEnv } from "./worker-env";
 import { extractVideoPackage } from "./package-reader";
 import {
   acquireRenderSlot,
@@ -81,6 +82,7 @@ export interface VideoJobManagerOptions {
   octopHome: string;
   /** The installed render runtime (exe-sibling `video-runtime/`). */
   runtimeDir: string;
+  greenTemp?: string;
   /** Identifies the server; jobs of two servers never share a namespace. */
   serverScope: string;
   logger: (line: string) => void;
@@ -556,7 +558,7 @@ export class VideoJobManager {
 
     const child = spawn(nodePath, args, {
       cwd: outDir,
-      env: { ...process.env, OCTOP_DESKTOP_VIDEO_CACHE: outDir },
+      env: videoWorkerEnv(runtimeDir, outDir, this.options.greenTemp),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -912,11 +914,20 @@ export async function streamVideoFile(
     "Access-Control-Allow-Origin": "*",
     "Content-Disposition": `inline; filename="${fileName.replace(/[^\w.-]/g, "_")}"`,
   };
+  if (request.method === "HEAD") {
+    headers["Content-Length"] = String(size);
+    return new Response(null, { status: 200, headers });
+  }
   if (range) {
-    const length = range.end - range.start + 1;
-    headers["Content-Range"] = `bytes ${range.start}-${range.end}/${size}`;
+    if (range.start < 0 || range.end < range.start || range.start >= size) {
+      headers["Content-Range"] = `bytes */${size}`;
+      return new Response(null, { status: 416, headers });
+    }
+    const end = Math.min(range.end, size - 1);
+    const length = end - range.start + 1;
+    headers["Content-Range"] = `bytes ${range.start}-${end}/${size}`;
     headers["Content-Length"] = String(length);
-    return new Response(Readable.toWeb(createReadStream(path, { start: range.start, end: range.end })) as ReadableStream, {
+    return new Response(Readable.toWeb(createReadStream(path, { start: range.start, end })) as ReadableStream, {
       status: 206,
       headers,
     });

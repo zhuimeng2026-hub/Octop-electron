@@ -64,6 +64,10 @@ def git(cwd: str | Path, *args: str, check: bool = True) -> subprocess.Completed
         capture_output=True,
         text=True,
         check=False,
+        # git 的输出是仓库里的原始字节（提交标题等中文是 UTF-8）。Windows 上
+        # 默认按 cp1252 解码会抛 UnicodeDecodeError——巡检直接跑不起来。
+        encoding="utf-8",
+        errors="replace",
     )
     if check and proc.returncode != 0:
         raise ScanError(f"git {' '.join(args)} 失败：{proc.stderr.strip() or proc.stdout.strip()}")
@@ -328,11 +332,26 @@ def read_gate_summary(path: str | Path | None) -> dict[str, str]:
         text = Path(path).read_text(encoding="utf-8")
     except OSError:
         return {}
+    if Path(path).suffix == ".json":
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return {"note": "全量测试状态文件格式无效"}
+        return {
+            "version": str(data.get("commit", "")),
+            "verdict": str(data.get("status", "未知")),
+            "date": str(data.get("scheduled_date", "")),
+            "scope": str(data.get("scope", "")),
+            "run_id": str(data.get("run_id", "")),
+            "reason": str(data.get("reason", "")),
+        }
     found: dict[str, str] = {}
     version = re.search(r"被测版本：([0-9a-f]{7,40})", text)
     if version:
         found["version"] = version.group(1)
-    verdict = re.search(r"后端结论：\*\*(.+?)\*\*", text)
+    verdict = re.search(r"- 结论：\*\*(.+?)\*\*", text)
+    if not verdict:
+        verdict = re.search(r"后端结论：\*\*(.+?)\*\*", text)
     if verdict:
         found["verdict"] = verdict.group(1)
     return found
@@ -359,10 +378,16 @@ def render_markdown(payload: dict[str, object]) -> str:
     add(f"- merge-base：`{str(payload['merge_base'])[:8]}`")
     gate = payload.get("gate") or {}
     if isinstance(gate, dict) and gate:
-        add(
-            f"- 二开 tip 门禁参考：版本 `{str(gate.get('version', ''))[:8]}`，"
-            f"后端结论 **{gate.get('verdict', '未知')}**"
-        )
+        if gate.get("note"):
+            add(f"- 二开 tip 门禁参考：{gate['note']}")
+        else:
+            reason = f"；{gate['reason']}" if gate.get("reason") else ""
+            add(
+                f"- 二开 tip 门禁参考：日期 `{gate.get('date', 'legacy')}`，"
+                f"版本 `{str(gate.get('version', ''))[:8]}`，范围 `{gate.get('scope', 'legacy')}`，"
+                f"全局结论 **{gate.get('verdict', '未知')}**（run `{gate.get('run_id', 'legacy')}`）"
+                f"{reason}"
+            )
     add("")
     summary = payload["summary"]
     assert isinstance(summary, dict)
@@ -480,6 +505,8 @@ def run_scan(args: argparse.Namespace) -> tuple[int, dict[str, object]]:
             tree.close()
 
     gate = read_gate_summary(args.gate_summary)
+    if args.gate_note:
+        gate = {"note": args.gate_note}
     payload = build_payload(
         run_id=args.run_id,
         repo=repo,
@@ -524,6 +551,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default="",
         help="可选：二开 tip 的全量门禁汇总文件，用来做上下文",
     )
+    parser.add_argument("--gate-note", default="", help="未找到当日匹配门禁时的说明")
     return parser.parse_args(argv)
 
 
