@@ -1,5 +1,5 @@
 > 类型：需求
-> 状态：M1–M4 已实现（本机冒烟验证；全量交 CI）
+> 状态：M1–M4 客户端 + 服务端与发布流程已实现（本机冒烟验证；全量交 CI）
 > 最新核实：2026-12-02
 > 取代关系：无（新文档）——**不取代** PRD §4.1.1 对「远程 thin 壳」的冻结决定，理由见 §1
 
@@ -128,6 +128,45 @@ PRD §4.1.1 冻结的是**「远程 thin 壳」**：壳不内嵌前端，启动�
 - `active` 只在**校验全部通过**后才写入；写之前先把旧 `active` 挪进 `previous`。
 - `consecutiveFailures` 在任一步失败时 +1，成功激活时归零；`>= 2` 时**停止自动检查**，直到用户手动触发。
 - 目录名即版本号，`state.json` 里记录的版本找不到目录时视为失效 → 回退内置。
+
+---
+
+## 4.1 服务端落点与发布流程
+
+清单协议（§5）由服务端实现，客户端只是消费方。三块落点：
+
+| 关注点 | 落点 |
+|---|---|
+| 发布产物存储（descriptor 校验、sha256 自算、目录逃逸防护） | `src/octop/infra/control/desktop/dashboard_release.py` |
+| 清单端点 + bundle 下载端点 | `src/octop/api/routers/desktop/dashboard_update.py` |
+| 免鉴权放行（JWT 中间件 + 首次安装的 setup lockdown） | `src/octop/api/deps.py` `_JWT_EXEMPT_PREFIXES`；`src/octop/api/middleware/setup_lockdown.py` `_OPEN_PREFIXES` |
+
+**为什么必须免鉴权**：壳在启动 30 秒后发起检查，那时用户可能还没登录；而 bundle 是公开的构建产物，
+不是用户数据。401 会被壳当成「检查失败」，连续两次就会停掉自动检查 —— 所以这两个端点既要在 JWT
+中间件放行，也要在首次安装的 503 熔断里放开，否则新装用户永远拿不到第一个热更包。
+
+**发布目录**：`<OCTOP_HOME>/dashboard-releases/<channel>/`，内含 `dashboard-<version>.zip` 与
+`release.json`。服务端读 descriptor 时会**重新计算** zip 的 sha256 并与 descriptor 比对，不一致视为
+未发布 —— 半个 png 的复制过程不会把一份必然被壳丢弃的包发出去。
+
+**发布流程**（`sha256` 必须与 zip 同时产生，不能手写）：
+
+```bash
+cd dashboard && npm run build                       # 产出 build-info.json（§11）
+python3 scripts/publish-dashboard-bundle.py --version 1.5.5 --notes "拆解结论面板支持取消任务"
+#   → 打包 src/octop/dashboard → 算 sha256 → 写 release.json → 落到发布目录
+```
+
+- `--version` 必须**高于**壳上已有的版本：清单版本不高于当前时壳什么都不做（§5）。
+- `--version` 默认取 `pyproject.toml` 的项目版本；若显式传入且与 `build-info.json` 的 `version`
+  不一致，脚本直接报错 —— 壳在解压后会交叉校验这两个值，对不上就整包丢弃。
+- `--tree` / `--root` / `--channel` 可覆盖，`--dry-run` 只打包不发布。
+
+**子路径部署（`/videogen`）下的额外约束**：清单里的 `zip.url` 由 `request.base_url` 推导，
+因此带部署前缀；但**下载下来的 HTML 已经写死了构建时的 `base`**（`dashboard/vite.config.ts` 的
+`base`）。所以热更包必须由**面向该部署前缀**的构建产出（`BASE_URL=/videogen/ npm run build`），
+与整体部署口径一致（`docs/deployment-boundary.md`）。根路径部署的包发到子路径后台，
+`index.html` 会去 `/assets/...` 取资源而 404 —— 这是构建期约束，运行期无法补救。
 
 ---
 
@@ -288,7 +327,7 @@ export const SHELL_CONTRACT_VERSION = 3;
 | 完整性 | **必须** sha256 比对，不通过一律丢弃（现有整包下载没有这一步，不要照抄） |
 | 路径穿越 | 复用 `isSafeEntryPath()`；命中即整包拒绝，不是跳过该条目 |
 | 符号链接 | 复用 `restoreSymlinks` 的既有判定，前端包内**不允许**出现符号链接，出现即拒绝 |
-| 扩展名白名单 | `html htm js mjs css json map svg png jpg jpeg webp ico woff woff2 ttf otf txt` |
+| 扩展名白名单 | `html htm js mjs css json map svg png jpg jpeg webp ico woff woff2 ttf otf txt webm ts`（`webm` 是吉祥物动画、`ts` 是 monaco 的 nls 语言包，都是真实构建产物；白名单按 `dashboard/` 实际产出的扩展名集合回归测试，见 `extract.test.ts`） |
 | 禁止项 | 包内出现 `exe dll node bat cmd ps1 sh py msi` 等可执行/脚本 → 整包拒绝 |
 | 体积上限 | 解压后总大小 ≤ 200 MB，条目数 ≤ 5000（防 zip bomb） |
 | 权限边界 | 下载 URL 只由主进程从清单读取，**不接受渲染进程传入**（§6.2 口径） |
@@ -389,13 +428,20 @@ export const SHELL_CONTRACT_VERSION = 3;
 | §7 契约版本 | 已实现·已验证 | `shared/ipc-contract.ts` 的 `SHELL_CONTRACT_VERSION = 3`（Q4）；两端校验 |
 | §9 安全约束 | 已实现·已验证 | `manifest.ts`（https + sha256 必填）、`extract.ts`（zip-slip / 符号链接 / 扩展名 / 体积） |
 | §10 触发与开关 | 已实现·已验证 | 启动后 30 s 异步、24 h 窗口、`dashboardAutoUpdate`、`OCTOP_DASHBOARD_UPDATE=0` |
+| §4.1 服务端：发布产物存储 | 已实现·已验证 | `src/octop/infra/control/desktop/dashboard_release.py`；`tests/unit/desktop/test_dashboard_release.py` 26 用例 |
+| §4.1 服务端：清单端点 + bundle 下载 | 已实现·已验证 | `src/octop/api/routers/desktop/dashboard_update.py`；`tests/unit/api/test_dashboard_update_exempt.py` 7 用例（含 `/videogen` 前缀） |
+| §4.1 服务端：免鉴权放行 | 已实现·已验证 | `api/deps.py` 的 `_JWT_EXEMPT_PREFIXES`、`api/middleware/setup_lockdown.py` 的 `_OPEN_PREFIXES` |
+| §4.1 发布流程 | 已实现·已验证 | `scripts/publish-dashboard-bundle.py`（本机对假产物跑通打包 + sha256 + descriptor） |
 | §11 构建侧配套 | 已实现·未验证（需 Windows 打包机） | `dashboard/vite.config.ts` 写 `build-info.json`；`utils/build-green.ps1` 追加验收 + `-NoDashboard` |
 | §13 M4 设置页「检查界面更新」 | 已实现·已验证 | `dashboard/src/pages/Settings/AdvancedSettings/DesktopUpdatePanel.tsx` |
 | §12 A1–A12 | 已覆盖（A11 见下行） | `manager.test.ts` / `manifest.test.ts` / `state.test.ts` / `resolver.test.ts` |
 | §12 A11 立即生效 | **不做**（Q2 建议：下次启动生效） | 不实现 reload，故无对应代码路径 |
 
-**测试覆盖**：`desktop/src/main/dashboard-update/` 下 77 个用例（`state.test.ts` 16、`resolver.test.ts` 16、
-`manifest.test.ts` 20、`manager.test.ts` 25），逐条对应 §12 的 A1–A12。
+**测试覆盖**：`desktop/src/main/dashboard-update/` 下 78 个用例（`state.test.ts` 16、`resolver.test.ts` 16、
+`manifest.test.ts` 20、`manager.test.ts` 25、`extract.test.ts` 6），逐条对应 §12 的 A1–A12；
+`extract.test.ts` 另外把扩展名白名单与 `dashboard/` 实际产出的扩展名集合比对（产物不存在时该用例 skip）。
+
+服务端：`tests/unit/desktop/test_dashboard_release.py`（26）+ `tests/unit/api/test_dashboard_update_exempt.py`（7）。
 
 **与本机未跑的部分**：`utils/build-green.ps1` 的打包验收需要 Windows + 打包机，本地未执行；
 全量测试与跨平台覆盖由 `.cnb.yml` 承担。
@@ -406,5 +452,6 @@ export const SHELL_CONTRACT_VERSION = 3;
 
 | 日期 | 变更 |
 |---|---|
+| 2026-12-02 | 补齐服务端与发布流程（§4.1）：发布产物存储、清单 + bundle 端点、JWT/setup 放行、`scripts/publish-dashboard-bundle.py`；白名单补 `.webm` / `.ts`（真实产物含 2 个 webm、13 个 `*.d.ts`，原白名单会让每次发布都被整包拒绝）；§9 白名单行同步；新增 §4.1 说明子路径部署下热更包必须面向该前缀构建。 |
 | 2026-12-02 | 实施（M1–M4）：新增 §14.1 实现状态表，标注各项落点与验证情况；A11 按 Q2 不实现。 |
 | 2026-12-02 | 初稿。核实「当前不支持热更新」的三条证据（远程前端被 `packaged` 短路、整包更新缺 sha256、dev HMR 不进发行包）；给出「本地资源热更」方案，明确与 PRD §4.1.1 冻结的远程 thin 壳不是同一条路；含目录布局、清单协议、契约版本、失败矩阵、安全约束与 A1–A12 验收用例 |

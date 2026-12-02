@@ -14,10 +14,22 @@ import AdmZip from "adm-zip";
 
 import { detectSingleRoot, isSafeEntryPath } from "../supervisor/runtime-extractor";
 
-/** Extensions a front-end bundle may contain (§9). */
+/**
+ * Extensions a front-end bundle may contain (§9).
+ *
+ * The list is broader than the doc's because the real build output needs it: a
+ * bundle carrying one extension that is not here is rejected *whole*, so a
+ * missing entry is not an edge case — it is every release failing to install.
+ * `.webm` is the mascot animation and `.ts` is monaco's nls catalogue, which
+ * ships as `*.d.ts` re-exports (inert static assets, never executed by the
+ * browser). `extract.test.ts` asserts this list against the extensions the
+ * `dashboard/` build actually emits, so a future format cannot slip through.
+ */
 export const DASHBOARD_ALLOWED_EXTENSIONS: readonly string[] = [
   ".html", ".htm", ".js", ".mjs", ".css", ".json", ".map", ".svg",
   ".png", ".jpg", ".jpeg", ".webp", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".txt",
+  ".webm",
+  ".ts",
 ];
 
 /** Extensions that must reject the whole archive when present (§9). */
