@@ -17,7 +17,8 @@
  * See {@link REASSEMBLE_TIMEOUT_MS} for why the call budget is large.
  */
 
-import { invokeExternalApp, listExternalApps } from "./externalApps";
+import { invokeExternalApp, listExternalApps, listManagedComponents } from "./externalApps";
+import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import type {
   ExternalAppEntry,
   ExternalAppInvokeResult,
@@ -60,19 +61,22 @@ export interface CapsuleCinemaEntry {
 }
 
 /**
- * Find the Capsule Cinema MCP entry among the configured external apps.
+ * Find the Capsule Cinema entry among the configured external apps.
  *
- * The studio is recognised by its directory: the MCP server lives in
- * `capsule-cinema/scripts/mcp_server.py`, so the app directory carries that
- * name. The entry name is checked too, so a studio installed under another
- * folder is still found.
+ * The studio is recognised by its directory: it lives in a folder called
+ * `capsule-cinema`, so the app directory carries that name. The entry name is
+ * checked too, so a studio installed under another folder is still found.
+ *
+ * Both kinds are accepted: the studio is driven through its MCP server, but
+ * the managed registration that ships it is a `cli` entry (it runs
+ * `scripts/run_concat.py`). Matching on `mcp` alone made the studio
+ * invisible to the re-render flow while the very same component was
+ * registered and reported as ready.
  */
 export function findCapsuleCinemaEntry(
   entries: ExternalAppEntry[],
 ): CapsuleCinemaEntry | null {
-  const candidates = entries.filter(
-    (entry) => entry.kind === "mcp" && entry.enabled,
-  );
+  const candidates = entries.filter((entry) => entry.enabled);
   const match =
     candidates.find((entry) =>
       entry.path.toLowerCase().includes("capsule-cinema"),
@@ -83,10 +87,48 @@ export function findCapsuleCinemaEntry(
   return { id: match.id, name: match.name, path: match.path };
 }
 
-/** Load the configured Capsule Cinema entry, or null when none is set up. */
+/**
+ * Load the configured Capsule Cinema entry, or null when none is set up.
+ *
+ * Two sources are consulted, in this order:
+ *
+ * 1. the user's own external-app entries (`listExternalApps`);
+ * 2. the shell-managed registration (`listManagedComponents`), which is how
+ *    the studio is normally installed — the shell registers and versions it
+ *    itself, so it is *not* part of the user's list. Looking only at (1) made
+ *    the studio invisible and produced "未找到胶囊影棚外部应用" for an
+ *    installation the shell reported as ready.
+ */
 export async function loadCapsuleCinemaEntry(): Promise<CapsuleCinemaEntry | null> {
   try {
-    return findCapsuleCinemaEntry(await listExternalApps());
+    const configured = findCapsuleCinemaEntry(await listExternalApps());
+    if (configured) return configured;
+
+    const managed = await listManagedComponents();
+    const studio = managed.find((item) => item.id.includes("capsule"));
+    if (!studio) {
+      // The shell knows which components it manages; saying so here turns
+      // "未找到胶囊影棚外部应用" from a guess into a fact.
+      reportRendererError(
+        "error",
+        new Error(
+          `[capsule-cinema] no managed component; the shell reports: ` +
+            (managed.length
+              ? managed.map((item) => `${item.id}=${item.state}`).join(", ")
+              : "(no managed components at all)"),
+        ),
+      );
+      return null;
+    }
+    if (studio.state !== "ready") return null;
+    // The managed registration knows the id of the entry the shell bound it
+    // to; the path is not exposed, and the studio resolves relative
+    // workspaces against its own root, so the id is enough.
+    return {
+      id: studio.entryId ?? "managed-capsule-cinema",
+      name: "胶囊影棚",
+      path: "",
+    };
   } catch {
     // A failed load must not break the sidebar; the entry stays absent.
     return null;

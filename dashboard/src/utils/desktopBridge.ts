@@ -213,6 +213,24 @@ export interface ExternalAppsBridge {
   tools(id: string): Promise<ExternalAppTool[]>;
   /** Where the known applications live on this machine. */
   presets?(): Promise<ExternalAppPresetInfo[]>;
+  /**
+   * The components the shell manages itself (the studio, the video
+   * breakdown tool). They live in their own channel because they are
+   * registered, versioned and rolled back by the shell rather than
+   * configured by the user — so they are *not* part of `list()`.
+   */
+  managed?(): Promise<ManagedComponentInfo[]>;
+}
+
+/** One shell-managed component, as the shell reports it. */
+export interface ManagedComponentInfo {
+  id: string;
+  version: string;
+  state: "ready" | "missing" | "invalid" | "unregistered";
+  message: string;
+  /** Id of the user-configured entry this component is bound to, if any. */
+  entryId: string | null;
+  missingPaths: string[];
 }
 
 export interface OctopDesktopBridge {

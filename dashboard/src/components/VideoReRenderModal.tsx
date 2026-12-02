@@ -11,6 +11,7 @@ import {
 } from "../api/capsuleCinema";
 import { message } from "../utils/antdMessage";
 import { getDesktopBridge } from "../utils/desktopBridge";
+import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 
@@ -131,6 +132,15 @@ export default function VideoReRenderModal({
       .then(async (found) => {
         if (cancelled) return;
         setEntry(found);
+        // The entry being absent is a normal state (the studio is not
+        // installed yet); a *throw* is not, and the silent catch below used
+        // to swallow it without a trace.
+        reportRendererError(
+          "error",
+          found
+            ? new Error(`[video-re-render] entry resolved id=${found.id}`)
+            : new Error("[video-re-render] no capsule-cinema entry configured"),
+        );
         if (saved && shell?.rerenderResult) {
           const checked = await shell.rerenderResult.resolve(
             saved.appId,
@@ -146,7 +156,8 @@ export default function VideoReRenderModal({
         }
         if (!cancelled) setResolving(false);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        reportRendererError("error", err);
         if (!cancelled) setResolving(false);
       });
     return () => {
@@ -183,6 +194,10 @@ export default function VideoReRenderModal({
       setCheckedResult(stillValid ? { ...checkedResult, ...stillValid } : null);
     };
     try {
+      reportRendererError(
+        "error",
+        new Error(`[video-re-render] run start entry=${entry.id} workspace=${workspace}`),
+      );
       const baseline = await resultBridge?.resolve(
         entry.id,
         workspace,
@@ -192,11 +207,19 @@ export default function VideoReRenderModal({
       );
       const result = await reassembleWorkspace(entry, workspace);
       if (!result) {
+        reportRendererError(
+          "error",
+          new Error(`[video-re-render] reassemble returned no result entry=${entry.id}`),
+        );
         await refreshPrevious();
         setError(t("videoReRender.notSupported"));
         return;
       }
       if (!result.ok) {
+        reportRendererError(
+          "error",
+          new Error(`[video-re-render] reassemble failed entry=${entry.id} message=${result.message ?? ""}`),
+        );
         await refreshPrevious();
         setError(result.message || t("videoReRender.failed"));
         return;
@@ -234,6 +257,7 @@ export default function VideoReRenderModal({
       setIsPrevious(false);
       message.success(t("videoReRender.succeeded"));
     } catch (err) {
+      reportRendererError("error", err);
       await refreshPrevious();
       setError(err instanceof Error ? err.message : t("videoReRender.failed"));
     } finally {
@@ -246,12 +270,21 @@ export default function VideoReRenderModal({
       message.error(t("externalApps.notSupported"));
       return;
     }
-    const picked = await shell.openDirectoryPicker();
-    if (picked) {
-      setWorkspaceDir(picked);
-      storageSet(workspaceKey, picked);
-      storageSet(LEGACY_WORKSPACE_KEY, picked);
-      setError("");
+    try {
+      const picked = await shell.openDirectoryPicker();
+      reportRendererError(
+        "error",
+        new Error(`[video-re-render] folder picked=${picked ?? "<cancelled>"}`),
+      );
+      if (picked) {
+        setWorkspaceDir(picked);
+        storageSet(workspaceKey, picked);
+        storageSet(LEGACY_WORKSPACE_KEY, picked);
+        setError("");
+      }
+    } catch (err) {
+      reportRendererError("error", err);
+      message.error(t("videoReRender.failed"));
     }
   }, [shell, t, workspaceKey]);
 

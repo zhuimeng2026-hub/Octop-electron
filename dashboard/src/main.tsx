@@ -13,6 +13,7 @@ import {
   tryReloadOnStaleChunk,
 } from "./utils/reloadOnStaleChunk";
 import { bootNativeWindowChrome } from "./utils/nativeWindowChrome";
+import { report as reportRendererError } from "./utils/rendererErrorReporter";
 import {
   markDesktopProfile,
   shouldSkipServiceWorker,
@@ -60,7 +61,29 @@ if (typeof window !== "undefined") {
     ) {
       return;
     }
+    // The shell serves the Dashboard over `octop://app`, which has no
+    // Service Worker support — the browser rejects the registration every
+    // time and the promise rejects with it. Nothing is broken, and reporting
+    // it as an error would drown the real failures.
+    if (
+      msg.includes("ServiceWorkerRegistration") ||
+      msg.includes("The URL protocol of the current origin")
+    ) {
+      return;
+    }
     console.error("[UnhandledRejection]", reason);
+    // The console line dies with the window; the shell's log is the file that
+    // survives a crash, so the same error is forwarded there.
+    reportRendererError("unhandledrejection", reason);
+  });
+
+  // A synchronous throw in a handler never reaches the console at all when it
+  // kills the renderer — the window simply disappears. This is the listener
+  // that leaves a trace.
+  window.addEventListener("error", (event) => {
+    if (event.error) {
+      reportRendererError("error", event.error);
+    }
   });
 
   // Native window buttons are drawn by the OS, so paint them in the stored

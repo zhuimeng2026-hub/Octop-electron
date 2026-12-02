@@ -2,12 +2,14 @@ import { app, BrowserWindow, ipcMain } from "electron";
 
 import { EARLY_IPC } from "../../shared/early-ipc";
 import { encodeShellError, SHELL_ERROR_PARAM, type ShellFailure } from "../../shared/shell-error";
+import { desktopLog } from "../log/desktop-log";
 import {
   concealWindowsMenuBar,
   windowBackground,
   windowChrome,
   type WindowChromeTheme,
 } from "./chrome";
+import { watchForCrashes, hasRendererCrashed } from "./crash-watch";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./size";
 
 /**
@@ -72,6 +74,41 @@ export function createEarlyWindow(options: EarlyWindowOptions): EarlyWindow {
     concealWindowsMenuBar(win);
     win.show();
   });
+
+  // This window *becomes* the Dashboard (the splash is replaced in place, not
+  // closed), so it is the one the user is looking at when the page crashes.
+  // Without these listeners a dead renderer takes the window with it, the last
+  // window closes, the app quits — and the reason is never written anywhere.
+  // The crash flag lives in crash-watch so `window-all-closed` (main) sees the
+  // same value; a local copy here would leave the app quitting as before.
+  watchForCrashes(win, {
+    windowGone: (reason, detail) =>
+      desktopLog().error(`[crash] renderer gone: ${reason} (${detail})`),
+    unresponsive: (detail) => desktopLog().warn(`[crash] renderer unresponsive: ${detail}`),
+    responsive: (detail) => desktopLog().info(`[crash] renderer ${detail}`),
+    preloadError: (detail) => desktopLog().error(`[crash] ${detail}`),
+    loadFailed: (detail) => desktopLog().error(`[crash] document failed to load: ${detail}`),
+  });
+  // Keep the window (and therefore the app) alive when the renderer died: the
+  // process may quit before the event is delivered, and a quit is exactly
+  // what loses the evidence. The flag is set by the listener above, so this
+  // does not depend on `isCrashed()`, which is not reliable at close time.
+  win.on("close", (event) => {
+    if (hasRendererCrashed() && !win.isDestroyed()) {
+      event.preventDefault();
+      desktopLog().warn("[crash] refusing to close a window whose renderer crashed");
+    }
+  });
+
+  // Diagnostic hook: OCTOP_DEBUG_CRASH_RENDERER=1 kills the renderer shortly
+  // after the window opens, so the crash path can be verified on a real build
+  // instead of being taken on faith. Off unless the flag is set.
+  if (process.env.OCTOP_DEBUG_CRASH_RENDERER === "1") {
+    desktopLog().warn("[crash] OCTOP_DEBUG_CRASH_RENDERER=1 — crashing the renderer on purpose");
+    setTimeout(() => {
+      if (!win.isDestroyed()) win.webContents.forcefullyCrashRenderer();
+    }, 8000);
+  }
   // The splash names the build it is starting; the failure page gets the same
   // value in its payload so the two can never disagree. `theme` is the resolved
   // mode — the page is static and does not track a later OS change.

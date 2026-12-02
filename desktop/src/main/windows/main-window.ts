@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain } from "electron";
 
 import { IPC_CHANNELS } from "../../shared/ipc-contract";
 import { attachWindowDrop, DROP_REPORT_SCRIPT } from "../drop/window-drop";
+import { desktopLog } from "../log/desktop-log";
 import {
   concealWindowsMenuBar,
   isAppNavigation,
@@ -9,6 +10,7 @@ import {
   windowChrome,
   type WindowChromeTheme,
 } from "./chrome";
+import { watchForCrashes } from "./crash-watch";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./size";
 
 /**
@@ -106,6 +108,30 @@ export function createMainWindow(options: {
   });
 
   installDashboardGuards(win, options);
+
+  // A renderer that dies leaves no trace by itself: the shell would log
+  // nothing and the user would only be able to say "it crashed". Record the
+  // reason, the exit code and the preload/load failures that precede it.
+  watchForCrashes(win, {
+    windowGone: (reason, detail) =>
+      desktopLog().error(`[crash] renderer gone: ${reason} (${detail})`),
+    unresponsive: (detail) => desktopLog().warn(`[crash] renderer unresponsive: ${detail}`),
+    responsive: (detail) => desktopLog().info(`[crash] renderer ${detail}`),
+    preloadError: (detail) => desktopLog().error(`[crash] ${detail}`),
+    loadFailed: (detail) => desktopLog().error(`[crash] document failed to load: ${detail}`),
+  });
+
+  // A dead renderer takes the window with it, and the last closed window
+  // quits the app — so the process can die before the `render-process-gone`
+  // event is even delivered, and the crash reason is lost. Keep the window
+  // alive instead: the user gets the error page and the shell stays up, which
+  // is both recoverable and the only way the reason reaches the log.
+  win.on("close", (event) => {
+    if (!win.isDestroyed() && win.webContents.isCrashed()) {
+      event.preventDefault();
+      desktopLog().warn("[crash] refusing to close a window whose renderer crashed");
+    }
+  });
 
   // The boot splash (#octop-boot) is still the loading page. The page menu
   // appears only after React replaces that splash.
