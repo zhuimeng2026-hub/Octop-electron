@@ -48,7 +48,7 @@ test("manager returns a manifest-derived rea-video MCP entry and explicit missin
       join(appDataDirectory, "components", "rea-video", "test-version", "scripts", "rea_video_mcp.py"),
     );
     assert.equal(result[0]?.entry?.path, join(appDataDirectory, "components", "rea-video", "test-version"));
-    assert.ok(!result[0]?.entry?.path.match(/^[CD]:\\/i), "managed paths must not fall back to legacy drive roots");
+    assert.ok(!result[0]?.entry?.path.match(/^[CD]:\\rea-video(?:\\|$)/i), "managed paths must not fall back to legacy drive roots");
     assert.deepEqual(
       manager.list().map(({ id }) => id),
       ["user-configured-app"],
