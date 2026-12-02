@@ -17,8 +17,7 @@
 
 Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 
-- 已接入：`start_breakdown`、`get_job`、`capabilities`。
-- Octop 已接入 `start_breakdown`、`get_job`、`capabilities`；其他操作应按 `api.OPERATIONS` 与 Octop 的调用映射逐项核对，不用固定数量描述差距。
+- Octop 当前已接入：`start_breakdown`、`get_job`、`capabilities`；其他操作按 `api.OPERATIONS` 与 Octop 的调用映射逐项核对，不用固定数量描述差距。
 - 现有 Octop 外部应用 MCP 管理器已经支持 stdio、会话复用、超时和通用 `tools/call`，应优先扩展现有桥，不另造协议客户端。
 - 集成时必须把输出目录、缓存目录和组件运行时路径改为 Octop 受控目录，不能继续默认写入组件仓库目录。
 
