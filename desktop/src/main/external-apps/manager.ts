@@ -132,8 +132,13 @@ export class ExternalAppManager {
    * Resolve manifest-backed components without mutating user configuration or
    * reusing legacy filesystem presets.
    */
-  listManagedComponents(): ManagedComponentInfo[] {
-    return (this.managedComponentRegistry?.list() ?? []).map((item) => ({
+  listManagedComponents(): ManagedComponentRegistration[] {
+    return this.managedComponentRegistry?.list() ?? [];
+  }
+
+  /** Renderer-safe projection of the internal managed registration. */
+  listManagedComponentInfo(): ManagedComponentInfo[] {
+    return this.listManagedComponents().map((item) => ({
       id: item.id,
       version: item.paths?.manifest.version ?? "",
       state: item.state,
