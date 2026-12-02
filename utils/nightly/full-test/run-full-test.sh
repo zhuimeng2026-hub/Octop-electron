@@ -79,7 +79,10 @@ log() { echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')] full-test: $*";
 RUN_ID="$(TZ=Asia/Shanghai date '+%Y%m%dT%H%M%S%z')-$RANDOM"
 RUN_DATE="$(TZ=Asia/Shanghai date '+%F')"
 TARGET_SHA="${OCTOP_JOB_SHA:-${PINNED_SHA:-}}"
-RUN_REPORT_DIR="$FULLTEST_HOME/run-reports/$RUN_ID"
+# 本轮报告目录。默认在 $FULLTEST_HOME/run-reports/<run_id> 下；编排器会把它指到
+# 自己的运行目录（OCTOP_RUN_REPORT_DIR），好让「这一轮的 run-state.json」有个
+# 确定的位置——它读回的还是同一份 run-state.json，格式没有第二套。
+RUN_REPORT_DIR="${OCTOP_RUN_REPORT_DIR:-$FULLTEST_HOME/run-reports/$RUN_ID}"
 RUN_STATE="$RUN_REPORT_DIR/run-state.json"
 write_run_state() {
     local status="$1" sha="${2:-${TARGET_SHA:-}}" reason="${3:-}" tmp="$RUN_STATE.tmp" scope="Python backend, Dashboard, Electron desktop"

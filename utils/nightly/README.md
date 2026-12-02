@@ -7,8 +7,14 @@
 | `full-test/` | Python 后端、Dashboard、Electron 桌面壳检查 | 00:30 | `run-full-test.sh`（`run-full-test-parallel.sh` 为兼容入口） |
 | `upstream-scan/` | 上游增量巡检（只查不改） | 01:15 | `run-scan.sh` |
 | `pypi-mirror-sync/` | PyPI 镜像缓存预热 | 02:30 | `sync-daily.sh` |
+| `orchestrate/` | 无人值守编排：集成 PR → 解冲突 → 全量测试 → 推进 `main` | **尚未启用** | `run-orchestrator.sh` |
 
-`run-from-develop.sh` 是三条作业共用的**启动器**：它把 `cnb/develop` 的最新 SHA
+`orchestrate/` 是**代码已在仓库、但尚未启用**的一层：默认配置是「只演练、不写远端」。
+它复用 `full-test/` 的全量测试，门禁只认 `full-test/` 写的那份 `run-state.json`，
+**没有第二套门禁格式**。启用清单见
+[docs/nightly-jobs.md §5.6](../../docs/nightly-jobs.md)。
+
+`run-from-develop.sh` 是各作业共用的**启动器**：它把 `cnb/develop` 的最新 SHA
 铺到一个专用工作树，再从那里 `exec` 作业脚本——这样 crond 调的路径不受主工作区
 当前分支影响，而「跑的是哪一版」永远等于 `cnb/develop` 的最新。
 
@@ -27,6 +33,18 @@
 
 各作业的用法与退出码见各自脚本头部；01:15 的判定口径见
 [docs/upstream-scan.md](../../docs/upstream-scan.md)。
+
+## 编排的隔离演练
+
+`orchestrate/` 自带隔离仓库演练（裸库当远端、假 runner、假测试），六类失败路径
+逐个走一遍，不碰网络与凭据：
+
+```bash
+cd utils/nightly/orchestrate
+python3 -m unittest discover -s tests -t .
+```
+
+仓内的 pytest 也把它拉起来：`tests/unit/test_nightly_orchestrator.py`。
 
 ## 改动作业脚本之后
 
