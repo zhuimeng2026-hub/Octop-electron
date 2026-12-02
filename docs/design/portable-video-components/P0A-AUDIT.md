@@ -66,3 +66,14 @@ Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 2. 选定 Capsule 的稳定调用入口，写出适配层接口，不先假设其已有 MCP。
 3. 将两个组件的版本、入口、运行时和校验值写入 Octop 的组件清单；rea-video 的操作数从锁定版本源码读取，Capsule 的 MCP 适配层尚待实现。
 4. 在 Windows 普通用户权限下验证中文路径、移动目录、取消和结果回传。
+
+## 5. 第二批：受管 rea-video 注册入口
+
+已核对 `ExternalAppManager` 的生产构造点位于 `desktop/src/main/index.ts`；`appDataDir` 已在该作用域可用。当前以可选的 `ManagedComponentRegistry` 注入 manager，并提供 `listManagedComponents()` 查询受管组件状态。
+
+- rea-video manifest 锁定仓库、源码 commit、版本、MCP 脚本入口和 Python runtime。
+- 管理器按 manifest 与 `appDataDir` 生成 MCP 配置：Python runtime 为 command，`scripts/rea_video_mcp.py` 为参数，工作目录位于版本目录。
+- 受管配置与已保存的用户 external-apps 分开；`list()`、`save()`、`remove()` 和既有 MCP 会话管理不变。
+- 文件未安装时返回 `missing` 状态、缺失路径和 manifest 派生配置，不回退到 C:/D:。Capsule Cinema 未注册。
+- 当前没有新增 renderer IPC；后续如需界面展示/安装，需要单独设计状态 IPC 和安装流程。本批不包含下载器。
+
