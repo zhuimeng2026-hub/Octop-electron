@@ -25,6 +25,12 @@ function manifest(
   };
 }
 
+function withoutField(field: keyof ManagedComponentManifest): ManagedComponentManifest {
+  const value: Record<string, unknown> = { ...manifest() };
+  delete value[field];
+  return value as unknown as ManagedComponentManifest;
+}
+
 test("resolves a pinned version and all paths below the Windows app data root", () => {
   const resolved = resolveManagedComponentPaths(manifest(), dataRoot, win);
   assert.ok(resolved);
@@ -73,7 +79,7 @@ test("rejects an empty root and missing or empty manifest fields", () => {
   ] as const) {
     assert.throws(
       () => resolveManagedComponentPaths(withoutField(field), dataRoot, win),
-      /empty|unsupported/,
+      /empty|unsupported|required/,
       `missing ${field} is rejected`,
     );
   }
@@ -138,10 +144,18 @@ test("accepts only the declared runtime kinds", () => {
   );
   assert.throws(
     () => resolveManagedComponentPaths(
-      manifest({ runtime: undefined } as unknown as ManagedComponentManifest),
+      manifest({ runtime: { executable: "runtime/bin/runner.exe" } as ManagedComponentManifest["runtime"] }),
       dataRoot,
       win,
     ),
     /runtime kind is unsupported/,
+  );
+  assert.throws(
+    () => resolveManagedComponentPaths(
+      manifest({ runtime: undefined } as unknown as ManagedComponentManifest),
+      dataRoot,
+      win,
+    ),
+    /runtime is required/,
   );
 });
