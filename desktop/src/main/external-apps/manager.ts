@@ -4,6 +4,7 @@ import type {
   ExternalAppInvokeResult,
   ExternalAppPresetInfo,
   ExternalAppTool,
+  ManagedComponentInfo,
 } from "../../shared/ipc-contract";
 import {
   McpSession,
@@ -131,8 +132,15 @@ export class ExternalAppManager {
    * Resolve manifest-backed components without mutating user configuration or
    * reusing legacy filesystem presets.
    */
-  listManagedComponents(): ManagedComponentRegistration[] {
-    return this.managedComponentRegistry?.list() ?? [];
+  listManagedComponents(): ManagedComponentInfo[] {
+    return (this.managedComponentRegistry?.list() ?? []).map((item) => ({
+      id: item.id,
+      version: item.paths?.manifest.version ?? "",
+      state: item.state,
+      message: item.message,
+      entryId: item.entry?.id ?? null,
+      missingPaths: item.missingPaths,
+    }));
   }
 
   /**
