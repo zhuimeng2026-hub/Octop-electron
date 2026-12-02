@@ -55,6 +55,7 @@ import {
 } from "./supervisor/runtime-extractor";
 import { RuntimeInstallError, type RuntimeErrorCode } from "./runtime/types";
 import { runtimeReady } from "./runtime/download";
+import { bundledActive, resolveActiveDashboard } from "./dashboard-update/resolver";
 import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager } from "./runtime/manager";
 import { sha256File } from "./supervisor/sha256";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
@@ -1731,9 +1732,27 @@ async function boot(): Promise<void> {
   // (<resources>/portable/packages/octop/dashboard). The helper adds that
   // level from the resources root; passing resourcesRoot() to
   // bundledDashboardDir directly would look one level too high and 404.
-  const dashboardDir = resolveBundledDashboardDir(
+  const bundledDashboardDir = resolveBundledDashboardDir(
     resourcesRoot(),
     strictWindowsGreen ? undefined : process.env.OCTOP_DASHBOARD_DIR,
+  );
+  // Hot-updated front-ends live under <OCTOP_HOME>/dashboard; the resolver
+  // picks the activated one and silently falls back to the bundled copy.
+  // It is deliberately synchronous and network-free: it gates the first paint.
+  let activeDashboard = bundledActive(bundledDashboardDir);
+  try {
+    activeDashboard = resolveActiveDashboard({
+      bundled: bundledDashboardDir,
+      root: join(octopHome, "dashboard"),
+      contractVersion: 1,
+    });
+  } catch (err) {
+    desktopLog().warn(`dashboard resolver failed, using bundled copy: ${String(err)}`);
+  }
+  const dashboardDir = activeDashboard.dir;
+  desktopLog().info(
+    `dashboard: ${activeDashboard.source}${activeDashboard.version ? ` ${activeDashboard.version}` : ""} ` +
+      `dir=${dashboardDir}${activeDashboard.reason ? ` (fallback: ${activeDashboard.reason})` : ""}`,
   );
 
   // §7 accounts: the device credential lives in the data root, next to the
