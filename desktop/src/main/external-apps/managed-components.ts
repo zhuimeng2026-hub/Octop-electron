@@ -4,7 +4,7 @@ import type {
   ResolvedManagedComponent,
 } from "../../shared/ipc-contract";
 
-type PathApi = typeof nodePath;
+type PathApi = Pick<typeof nodePath, "sep" | "resolve" | "join" | "relative" | "isAbsolute">;
 
 const COMPONENT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -28,6 +28,9 @@ export function resolveManagedComponentPaths(
   }
 
   const root = pathApi.resolve(rootInput);
+  if (!manifest.runtime || !["python", "node", "executable"].includes(manifest.runtime.kind)) {
+    throw new Error("runtime kind is unsupported");
+  }
   const id = requireSegment(manifest.id, "component id");
   const version = requireSegment(manifest.version, "component version");
   requireText(manifest.repository, "repository");
@@ -70,10 +73,6 @@ export function resolveManagedComponentPaths(
     manifest.cacheDirectory,
     "cache directory",
   );
-
-  if (!["python", "node", "executable"].includes(manifest.runtime.kind)) {
-    throw new Error("runtime kind is unsupported");
-  }
 
   return {
     manifest,
