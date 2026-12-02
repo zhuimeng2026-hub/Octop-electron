@@ -36,7 +36,7 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 所以 crontab 里只有三行（安装方式见 §5）：
 
 ```
-30 0 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest utils/nightly/full-test/run-full-test.sh  >> /opt/octop-nightly/logs/cron.log 2>&1
+30 0 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest utils/nightly/full-test/run-full-test.sh  >> /opt/octop-nightly/logs/cron.log 2>&1
 15 1 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    utils/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
 30 2 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   utils/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
 ```
@@ -61,7 +61,7 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 | 启动器 | `/opt/octop-nightly/run-from-develop.sh`（**仓库外**，约 40 行） | 只做 git 铺工作树 + `exec`；不含任何作业逻辑 |
 | 作业脚本 | 仓库内 `utils/nightly/<作业>/` | 全部业务逻辑，唯一出处 |
 
-启动器把 `cnb/develop` 的最新 SHA 铺到一个**专用工作树**，再从那里 `exec` 作业脚本：
+启动器按每条作业配置的远端与 ref，把目标分支最新 SHA 铺到一个**专用工作树**，再从那里 `exec` 作业脚本。00:30 全量测试显式使用 `origin/develop`，01:15 上游巡检仍按其独立配置读取 CNB。
 
 ```
 run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
@@ -70,7 +70,7 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 于是：
 
 - crond 调的路径固定存在，不受主工作区分支影响；
-- 启动器获取 `cnb/develop` 并将完整 SHA 交给 00:30 测试入口。本轮脚本和测试代码使用同一提交；
+- 启动器获取 `origin/develop` 并将完整 SHA 交给 00:30 测试入口。本轮脚本和测试代码使用同一提交；
 - 启动器在工作树检出、重置和清理前先取得该作业工作树锁，并持锁直到作业退出；目标提交取本次 fetch 更新的专用 ref；
 - 作业逻辑只有一份（在仓库里），改一处就够，没有影子副本。
 
@@ -98,7 +98,7 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 「已接 / 待接」这个结论建立在 patch-id、标题、文件内容三道证据上。
 如果判定逻辑是旧的、代码是新的，结论就没有意义。
 所以 01:15 的判定逻辑（`utils/nightly/upstream-scan/upstream_increment_scan.py`）
-与被巡检代码取自**同一个 SHA**（`cnb/develop` 最新）。
+与被巡检代码取自**同一个 SHA**（按巡检作业配置读取的 CNB 上游 ref）。
 
 ### 3.4 批量验证必须压在 00:00–05:00
 
@@ -166,8 +166,8 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 ```bash
 # 1. 启动器：仓库里的源装到仓库外
 #    ⚠ 主工作区当前分支未必含 utils/nightly/（本机常年停在 hotfix 分支），
-#    所以直接从 cnb/develop 取，别依赖主工作区的工作树。
-git -C /opt/Octop-electron show cnb/develop:utils/nightly/run-from-develop.sh \
+#    所以直接从 origin/develop 取，别依赖主工作区的工作树。
+git -C /opt/Octop-electron show origin/develop:utils/nightly/run-from-develop.sh \
     > /opt/octop-nightly/run-from-develop.sh
 chmod 755 /opt/octop-nightly/run-from-develop.sh
 

@@ -8,7 +8,7 @@
 #
 # 真正干活的是被测仓库里的 utils/linux_full_test_llm_review.py：环境预检 → ruff /
 # ruff format --check / mypy / 全量 pytest -m "not live" → 出报告。
-# LLM 只在测试失败后做可选分析，不影响测试退出码。
+# LLM 只在测试失败后做可选诊断，不影响测试退出码。失败结果可交给受信任的修复处理器，处理器结论也不改写测试状态。
 # 本脚本只做 crond 环境适配、版本钉死、前置守卫与产物归档，不重复实现测试逻辑。
 #
 # ── 覆盖范围 ───────────────────────────────────────────────────────────────
@@ -22,9 +22,9 @@
 # 那批 .go 文件是旧壳遗留、正在清理，测它没有信号价值。
 #
 # ── 为什么要固定被测版本 ───────────────────────────────────────────────────
-# 每一晚在**独立工作树**里 checkout 到 cnb/develop 的最新 SHA 再跑，主工作树
+# 每一晚在**独立工作树**里 checkout 到 origin/develop 的最新 SHA 再跑，主工作树
 # （/opt/Octop-electron，有并发会话在改代码）不参与，nightly 不会被拖下水。
-# 上游出新版会**自动**跟随 cnb/develop；想钉死某个版本就在 PINNED_SHA 写死 SHA。
+# GitHub 是 develop 的合并入口；CNB 仅镜像 main/develop。想钉死某个版本就在 PINNED_SHA 写 SHA。
 #
 # 用法：run-full-test.sh [--dry-run] [--backend-only|--js-only]
 # 退出码：0 = 所选检查通过或预检完成；1 = 检查失败；2 = 运行阻塞；3 = 已有一轮在跑。
@@ -37,8 +37,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FULLTEST_HOME="${OCTOP_FULLTEST_HOME:-/opt/octop-nightly}"
 REPO="${OCTOP_REPO:-/opt/Octop-electron}"                 # 只用来 fetch / 取对象，不在这里跑测试
 WORKTREE="$FULLTEST_HOME/fulltest-worktree"   # 真正跑测试的 checkout
-UPSTREAM_REMOTE="cnb"
-UPSTREAM_REF="cnb/develop"
+UPSTREAM_REMOTE="${OCTOP_JOB_REMOTE:-origin}"
+UPSTREAM_REF="${OCTOP_JOB_REF:-origin/develop}"
 PINNED_SHA="${OCTOP_JOB_SHA:-${PINNED_SHA:-}}" # 启动器传入；独立运行可用 PINNED_SHA
 STATE_DIR="$FULLTEST_HOME/state"
 LOG_DIR="$FULLTEST_HOME/logs"
@@ -60,6 +60,7 @@ MODEL_BASE_URL="${TEST_MODEL_BASE_URL:-https://api.minimaxi.com/v1}"
 TEST_JOBS="${TEST_JOBS:-6}"
 TEST_TIMEOUT="${TEST_TIMEOUT:-7200}"        # pytest 超时（秒）
 TEST_LLM_TIMEOUT="${TEST_LLM_TIMEOUT:-600}" # 复核调用超时（秒）
+REMEDIATION_TIMEOUT="${OCTOP_NIGHTLY_REMEDIATION_TIMEOUT:-1800}" # 受信任的修复处理器最长运行时间
 JS_TIMEOUT="${JS_TIMEOUT:-3600}"             # JS 类型检查 / 测试阶段超时（秒）
 DEPS_TIMEOUT="${DEPS_TIMEOUT:-3600}"         # 前端依赖安装超时（秒）
 
@@ -95,7 +96,30 @@ RUN_COMPLETE=0
 trap '[ "$RUN_COMPLETE" = 1 ] || [ ! -f "$RUN_STATE" ] || write_run_state blocked "${TARGET_SHA:-}" "脚本异常退出，结果证据不完整"' EXIT
 BACKEND_ONLY=0
 JS_ONLY=0
-die() { log "前置检查失败：$*"; write_run_state blocked "${TARGET_SHA:-}" "$*"; RUN_COMPLETE=1; exit 2; }
+die() {
+    local reason="$*" notice="$FULLTEST_HOME/run-reports/$RUN_ID/preflight-notification.txt"
+    log "前置检查失败：$reason"
+    write_run_state blocked "${TARGET_SHA:-}" "$reason"
+    if [ "${DRY_RUN:-0}" != 1 ] && [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ]; then
+        mkdir -p "$(dirname "$notice")" 2>/dev/null || true
+        {
+            echo "Octop nightly test blocked"
+            echo "run_id: $RUN_ID"
+            echo "tested_commit: ${TARGET_SHA:-unknown}"
+            echo "reason: $reason"
+            echo "report: $RUN_STATE"
+        } > "$notice"
+        if command -v curl >/dev/null 2>&1; then
+            curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
+                --data-binary "@$notice" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
+                || log "阻塞通知发送失败；正文保存在 $notice"
+        else
+            log "找不到 curl，阻塞通知正文保存在 $notice"
+        fi
+    fi
+    RUN_COMPLETE=1
+    exit 2
+}
 
 DRY_RUN=0
 for arg in "$@"; do
@@ -183,7 +207,7 @@ if [ -n "$PINNED_SHA" ]; then
     TARGET_SHA="$(git rev-parse --verify "$PINNED_SHA^{commit}" 2>/dev/null)" || die "PINNED_SHA 不是有效 commit：$PINNED_SHA"
     log "按 PINNED_SHA 钉死被测版本：$TARGET_SHA"
 else
-    # 远端 ref 名不带 remote 前缀：cnb/develop 在远端叫 develop。
+    # 远端 ref 名不带 remote 前缀：origin/develop 在远端叫 develop。
     UPSTREAM_BRANCH="${UPSTREAM_REF#*/}"
     log "拉取 $UPSTREAM_REMOTE $UPSTREAM_BRANCH ……"
     git fetch "$UPSTREAM_REMOTE" "$UPSTREAM_BRANCH" --quiet || die "fetch $UPSTREAM_REMOTE $UPSTREAM_BRANCH 失败"
@@ -524,6 +548,172 @@ if [ -n "$TEST_MODEL_API_KEY" ] && [ -x "${PYTHON:-/nonexistent}" ] && [ "$BACKE
         --worktree "$WORKTREE" --tsv "$STAGE_TSV" --out "$JS_REVIEW_FILE" \
         --llm-timeout "$TEST_LLM_TIMEOUT" 2>&1 | sed 's/^/[full-test] /' || true
 fi
+
+# A trusted operator handler may take the immutable failure report and perform
+# bounded remediation on its own branch. Its free-form output is never executed.
+REMEDIATION_STATUS="not_needed"
+if [ "$FINAL_RC" != 0 ]; then
+    REMEDIATION_STATUS="needs_human"
+    REMEDIATION_REASON="未配置受信任的夜间修复处理器"
+    HANDLER="${OCTOP_NIGHTLY_REMEDIATION_HANDLER:-}"
+    HANDLER_RESULT="$RUN_REPORT_DIR/remediation-handler-result.json"
+    DISPATCH_RESULT="$RUN_REPORT_DIR/remediation-result.json"
+    HANDLER_LOG="$LOG_DIR/$RUN_ID-remediation.log"
+    REMEDIATION_HOME="$FULLTEST_HOME/remediation-home"
+
+    if [ -z "$HANDLER" ]; then
+        :
+    elif [[ "$HANDLER" != /* ]] || [ ! -x "$HANDLER" ]; then
+        REMEDIATION_REASON="修复处理器必须是可执行的绝对路径"
+    else
+        rm -f "$HANDLER_RESULT"
+        mkdir -p "$REMEDIATION_HOME" "$FULLTEST_HOME/remediation-runs/$RUN_ID" \
+            || die "无法创建隔离的修复工作目录"
+        log "把失败报告交给受信任处理器：$HANDLER"
+        if 9>&- timeout --signal=TERM --kill-after=30 "$REMEDIATION_TIMEOUT" \
+            env -i PATH="$PATH" HOME="$REMEDIATION_HOME" \
+                OCTOP_NIGHTLY_RUN_ID="$RUN_ID" \
+                OCTOP_NIGHTLY_TARGET_SHA="$TARGET_SHA" \
+                OCTOP_NIGHTLY_REPORT_DIR="$RUN_REPORT_DIR" \
+                OCTOP_NIGHTLY_SUMMARY="$SUMMARY_MD" \
+                OCTOP_NIGHTLY_HANDLER_RESULT="$HANDLER_RESULT" \
+                OCTOP_NIGHTLY_REMEDIATION_FULLTEST_HOME="$FULLTEST_HOME/remediation-runs/$RUN_ID" \
+                "$HANDLER" --repo "$REPO" --target-sha "$TARGET_SHA" \
+                --report-dir "$RUN_REPORT_DIR" --result-file "$HANDLER_RESULT" \
+            > "$HANDLER_LOG" 2>&1; then
+            if [ -s "$HANDLER_RESULT" ] && command -v python3 >/dev/null 2>&1; then
+                REMEDIATION_STATUS="$(python3 - "$HANDLER_RESULT" "$FULLTEST_HOME/remediation-runs/$RUN_ID" <<'PY'
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+with open(sys.argv[1], encoding="utf-8") as result_file:
+    result = json.load(result_file)
+status = result.get("status")
+if status == "repair_candidate_ready":
+    test_home = Path(sys.argv[2]).resolve(strict=True)
+    report_path = Path(result.get("full_test_report", "")).resolve(strict=True)
+    with report_path.open(encoding="utf-8") as report_file:
+        test_state = json.load(report_file)
+    valid = (
+        isinstance(result.get("branch"), str)
+        and re.fullmatch(r"codex/nightly-[A-Za-z0-9._/-]+", result["branch"]) is not None
+        and type(result.get("pr_number")) is int
+        and result["pr_number"] > 0
+        and isinstance(result.get("commit"), str)
+        and re.fullmatch(r"[0-9a-f]{40}", result["commit"]) is not None
+        and isinstance(result.get("base_sha"), str)
+        and re.fullmatch(r"[0-9a-f]{40}", result["base_sha"]) is not None
+        and isinstance(result.get("pr_head_sha"), str)
+        and re.fullmatch(r"[0-9a-f]{40}", result["pr_head_sha"]) is not None
+        and result.get("full_test_status") == "pass"
+        and report_path.is_file()
+        and os.path.commonpath((str(test_home), str(report_path))) == str(test_home)
+        and report_path.name == "run-state.json"
+        and test_state.get("commit") == result.get("commit")
+        and test_state.get("scope") == "Python backend, Dashboard, Electron desktop"
+        and test_state.get("status") == "pass"
+    )
+    if not valid:
+        raise SystemExit(1)
+elif status not in {"needs_human", "blocked"}:
+    raise SystemExit(1)
+print(status)
+PY
+                )" || REMEDIATION_STATUS="needs_human"
+                case "$REMEDIATION_STATUS" in
+                    repair_candidate_ready) REMEDIATION_REASON="处理器已生成通过全量验证的修复候选" ;;
+                    needs_human) REMEDIATION_REASON="处理器结果缺失、无效或要求人工判断" ;;
+                    blocked) REMEDIATION_REASON="处理器报告阻塞，需人工检查" ;;
+                esac
+                if [ "$REMEDIATION_STATUS" = "repair_candidate_ready" ]; then
+                    IFS=$'\t' read -r HANDLER_PR HANDLER_COMMIT HANDLER_BASE HANDLER_HEAD HANDLER_BRANCH \
+                        <<< "$(python3 - "$HANDLER_RESULT" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as result_file:
+    result = json.load(result_file)
+print(
+    result["pr_number"],
+    result["commit"],
+    result["base_sha"],
+    result["pr_head_sha"],
+    result["branch"],
+    sep="\t",
+)
+PY
+                        )"
+                    CANDIDATE_REF="refs/octop-nightly/$RUN_ID"
+                    if git -C "$REPO" fetch --quiet origin \
+                        "+refs/heads/develop:$CANDIDATE_REF/develop" \
+                        "+refs/pull/$HANDLER_PR/head:$CANDIDATE_REF/pr-head" \
+                        "+refs/pull/$HANDLER_PR/merge:$CANDIDATE_REF/pr-merge" \
+                        && [ "$(git -C "$REPO" rev-parse "$CANDIDATE_REF/develop^{commit}" 2>/dev/null)" = "$HANDLER_BASE" ] \
+                        && [ "$(git -C "$REPO" rev-parse "$CANDIDATE_REF/pr-head^{commit}" 2>/dev/null)" = "$HANDLER_HEAD" ] \
+                        && [ "$(git -C "$REPO" rev-parse "$CANDIDATE_REF/pr-merge^{commit}" 2>/dev/null)" = "$HANDLER_COMMIT" ] \
+                        && [ "$(git -C "$REPO" rev-parse "$HANDLER_COMMIT^1" 2>/dev/null)" = "$HANDLER_BASE" ] \
+                        && [ "$(git -C "$REPO" rev-parse "$HANDLER_COMMIT^2" 2>/dev/null)" = "$HANDLER_HEAD" ]; then
+                        REMEDIATION_REASON="处理器已生成并全量验证修复 PR #$HANDLER_PR（$HANDLER_BRANCH）"
+                    else
+                        REMEDIATION_STATUS="needs_human"
+                        REMEDIATION_REASON="修复候选的 PR、develop 基线或合并提交已变化，或无法验证其证据"
+                    fi
+                fi
+            else
+                REMEDIATION_REASON="处理器未产生可验证的机器结果"
+            fi
+        else
+            REMEDIATION_REASON="修复处理器失败或超时"
+        fi
+    fi
+
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$DISPATCH_RESULT" "$RUN_ID" "$TARGET_SHA" "$REMEDIATION_STATUS" "$REMEDIATION_REASON" <<'PY'
+import json
+import sys
+
+path, run_id, target_sha, status, reason = sys.argv[1:]
+with open(path, "w", encoding="utf-8") as result_file:
+    json.dump(
+        {
+            "run_id": run_id,
+            "tested_commit": target_sha,
+            "status": status,
+            "reason": reason,
+        },
+        result_file,
+        ensure_ascii=False,
+        indent=2,
+    )
+    result_file.write("\n")
+PY
+        printf '\n## 修复交接\n\n- 状态：`%s`\n- 说明：%s\n- 机器结果：`%s`\n' \
+            "$REMEDIATION_STATUS" "$REMEDIATION_REASON" "$DISPATCH_RESULT" >> "$SUMMARY_MD"
+    else
+        REMEDIATION_REASON="找不到 python3，无法写入修复交接状态"
+    fi
+
+    NOTIFY_FILE="$RUN_REPORT_DIR/remediation-notification.txt"
+    {
+        echo "Octop nightly test $FINAL_STATUS"
+        echo "run_id: $RUN_ID"
+        echo "tested_commit: $TARGET_SHA"
+        echo "remediation_status: $REMEDIATION_STATUS"
+        echo "reason: ${REMEDIATION_REASON:-由处理器生成修复候选并通过全量验证}"
+        echo "report: $SUMMARY_MD"
+    } > "$NOTIFY_FILE"
+    if [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ] && [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ]; then
+        curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
+            --data-binary "@$NOTIFY_FILE" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
+            || log "失败通知发送失败；通知正文保存在 $NOTIFY_FILE"
+    elif [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ]; then
+        log "未配置 OCTOP_NIGHTLY_WEBHOOK；需人工处理时请查看 $DISPATCH_RESULT"
+    fi
+fi
+
 if [ "$FINAL_RC" != 2 ]; then
     echo "$TARGET_SHA" > "$STATE_DIR/last-tested-rev"
 fi
@@ -544,6 +734,7 @@ esac
 log "结束 $(date '+%Y-%m-%d %H:%M:%S')"
 exit "$FINAL_RC"
 
-# 本脚本由启动器 utils/nightly/run-from-develop.sh 从 cnb/develop 的工作树里调起：
-#   30 0 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
+# 本脚本的默认目标为 GitHub origin/develop。全量测试 cron 应显式将启动器指向该 ref：
+#   30 0 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop \
+#     /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
 #     utils/nightly/full-test/run-full-test.sh >> /opt/octop-nightly/logs/cron.log 2>&1
