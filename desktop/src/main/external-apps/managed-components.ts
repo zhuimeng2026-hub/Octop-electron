@@ -28,9 +28,14 @@ export function resolveManagedComponentPaths(
   }
 
   const root = pathApi.resolve(rootInput);
-  if (!manifest.runtime || !["python", "node", "executable"].includes(manifest.runtime.kind)) {
+  const runtime = manifest.runtime;
+  if (!runtime || typeof runtime !== "object") {
+    throw new Error("runtime is required");
+  }
+  if (!["python", "node", "executable"].includes(runtime.kind)) {
     throw new Error("runtime kind is unsupported");
   }
+  const runtimeExecutable = requireText(runtime.executable, "runtime executable");
   const id = requireSegment(manifest.id, "component id");
   const version = requireSegment(manifest.version, "component version");
   requireText(manifest.repository, "repository");
@@ -51,7 +56,7 @@ export function resolveManagedComponentPaths(
   const runtimePath = resolveWithin(
     pathApi,
     root,
-    manifest.runtime?.executable,
+    runtimeExecutable,
     "runtime executable",
   );
   const workingDirectoryPath = resolveWithin(
