@@ -31,7 +31,11 @@ const ACTIVE_FILE = "active.json";
  * activation and rollback guarantees.
  */
 export class ManagedComponentInstaller {
-  constructor(private readonly appDataDirectory: string) {}
+  private readonly appDataDirectory: string;
+
+  constructor(appDataDirectory: string) {
+    this.appDataDirectory = appDataDirectory;
+  }
 
   async inspect(manifest: ManagedComponentManifest): Promise<ManagedComponentInstallResult> {
     const activeVersion = await this.readActiveVersion(manifest.id);
