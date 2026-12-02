@@ -8,17 +8,17 @@
 已确认：
 
 - `rea_video/api.py` 是 CLI 与 MCP 共用的唯一接口契约来源。
-- `scripts/rea_video_mcp.py` 使用 stdio MCP，工具名与 `api.OPERATIONS` 一一对应。
+- `scripts/rea_video_mcp.py` 使用 stdio MCP，工具注册依据 `api.OPERATIONS` 动态生成；具体操作数随锁定源码版本变化。
 - 返回统一信封：成功为 `{ok, op, data}`，失败为 `{ok, op, error:{code,message}}`。
 - 长拆解采用 `start_breakdown` 返回 `job_id`，再由 `get_job` 轮询；不应在 Octop 中用长超时同步等待。
-- 当前契约共 17 个操作，包含拆解、任务管理、拆解包读取、复核/纠错、复刻方案、模型和偏好。
+- 本次核对的 `rea_video/api.py` 源码快照中，`api.OPERATIONS` 当前登记 19 个操作，涵盖拆解、任务管理、拆解包读取、复核/纠错、复刻方案、模型和偏好。操作集合以锁定版本的源码注册表为准；后续审查应从 `api.OPERATIONS` 读取/计算数量，不把 19 写成固定接口契约。
 - `rea_video/stepcache.py` 对 stems、ASR、OCR 三个高耗时步骤提供可失效缓存。
 - `rea_video/integrations/capsule_cinema.py` 已存在交接适配方向。
 
 Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 
 - 已接入：`start_breakdown`、`get_job`、`capabilities`。
-- 尚未提供用户入口：`probe_video`、`cancel_job`、`get_breakdown`、`list_pack`、`get_pack`、复核/纠错和复刻方案等 14 个操作。
+- Octop 已接入 `start_breakdown`、`get_job`、`capabilities`；其他操作应按 `api.OPERATIONS` 与 Octop 的调用映射逐项核对，不用固定数量描述差距。
 - 现有 Octop 外部应用 MCP 管理器已经支持 stdio、会话复用、超时和通用 `tools/call`，应优先扩展现有桥，不另造协议客户端。
 - 集成时必须把输出目录、缓存目录和组件运行时路径改为 Octop 受控目录，不能继续默认写入组件仓库目录。
 
@@ -32,7 +32,7 @@ Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 - `index.js` 是 OpenClaw Skill 主入口，负责把工作流路由到仓库内 Python 脚本，并对环境变量做白名单传递。
 - 已有工作流入口包括完整视频、仅分镜、拼接、反馈/局部返工和视频转配方。
 - `index.js` 可以收集工作区中的 storyboard、图片、镜头视频和最终视频等产物。
-- 仓库根目录及已核验路径中没有 `scripts/mcp_server.py`；不能假设 Capsule 已提供与 rea-video 相同的 MCP stdio 服务。
+- 已核验的 Capsule Cinema 仓库中不存在 `scripts/mcp_server.py`，也没有可直接使用的现成 MCP stdio 服务；不得把该路径配置为内置 MCP 入口。统一 MCP 调用需要由 Octop 侧增加轻量适配层，或先确认并调用其真实 CLI/Node 入口。
 
 结论：
 
@@ -46,7 +46,7 @@ Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 当前 develop 已有：
 
 - `docs/desktop-external-apps-mcp.md)：外部应用配置、stdio JSON-RPC、会话复用、超时和动作行。
-- `docs/rea-video-integration-parameters.md`：rea-video 17 个操作及当前接入差距。
+- `docs/rea-video-integration-parameters.md`：rea-video 操作参数与接入差距；操作集合及数量应以对应版本 `rea_video/api.py` 的 `OPERATIONS` 为准。
 - `docs/desktop-component-download-post-deploy-check.md`、`docs/desktop-runtime-layered-download-*.md`：组件下载/运行时分层设计。
 - `docs/windows-green-directory.md`、`docs/windows-minimal-download-plan.md`：绿色目录和最小下载规划。
 
@@ -58,5 +58,5 @@ Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 
 1. 将 rea-video 的 3 个已接操作迁移到受控工作目录并做真实 MCP stdio 测试。
 2. 选定 Capsule 的稳定调用入口，写出适配层接口，不先假设其已有 MCP。
-3. 将两个组件的版本、入口、运行时和校验值写入 Octop 的组件清单。
+3. 将两个组件的版本、入口、运行时和校验值写入 Octop 的组件清单；rea-video 的操作数从锁定版本源码读取，Capsule 的 MCP 适配层尚待实现。
 4. 在 Windows 普通用户权限下验证中文路径、移动目录、取消和结果回传。
