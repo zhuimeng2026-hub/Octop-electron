@@ -8,20 +8,20 @@ import { ManagedComponentInstaller } from "./managed-installer";
 
 function manifest(version: string): ManagedComponentManifest {
   return {
-    id: "test-component",
+    id: "rea-video",
     version,
-    repository: "example/test-component",
-    source: "https://example.test/test-component",
-    entry: "scripts/server.py",
-    runtime: { kind: "python", executable: "runtime/python.exe" },
+    repository: "zhuimeng2026-hub/rea-video",
+    source: "https://github.com/zhuimeng2026-hub/rea-video",
+    entry: "scripts/rea_video_mcp.py",
+    runtime: { kind: "python", executable: "runtime/python/python.exe" },
     workingDirectory: ".",
-    dataDirectory: "component-data/test-component",
-    cacheDirectory: "cache/test-component",
+    dataDirectory: "components-data/rea-video",
+    cacheDirectory: "cache/rea-video",
   };
 }
 
 async function writeRuntime(root: string): Promise<void> {
-  const runtime = join(root, "runtime");
+  const runtime = join(root, "runtime", "python");
   await mkdir(runtime, { recursive: true });
   const runtimePath = join(runtime, "python.exe");
   await writeFile(runtimePath, "runtime\n", "utf8");
@@ -31,7 +31,7 @@ async function writeRuntime(root: string): Promise<void> {
 async function writeSource(root: string, valid: boolean): Promise<string> {
   const source = join(root, valid ? "source-valid" : "source-invalid");
   await mkdir(join(source, "scripts"), { recursive: true });
-  if (valid) await writeFile(join(source, "scripts", "server.py"), "# entry\n", "utf8");
+  if (valid) await writeFile(join(source, "scripts", "rea_video_mcp.py"), "# entry\n", "utf8");
   return source;
 }
 
