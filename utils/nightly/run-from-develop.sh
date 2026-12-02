@@ -40,10 +40,26 @@ shift 2
 log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] launcher: $*"; }
 die() { log "启动失败：$*"; exit 2; }
 
+# Acquire the per-worktree lock before checkout/reset/clean can mutate files, and
+# keep fd 9 open across exec so the job retains the lock for its entire run.
+LOCK_DIR="${OCTOP_NIGHTLY_LOCK_DIR:-${OCTOP_FULLTEST_HOME:-/opt/octop-nightly}}"
+mkdir -p "$LOCK_DIR" 2>/dev/null || die "建锁目录失败：$LOCK_DIR"
+LOCK_KEY="$(basename "$WT")"
+if [[ "$REL" == utils/nightly/full-test/* ]]; then LOCK_KEY="full-test"; fi
+LOCK_FILE="${OCTOP_JOB_LOCK_FILE:-$LOCK_DIR/.${LOCK_KEY}.lock}"
+exec 9>"$LOCK_FILE" || die "无法打开锁文件：$LOCK_FILE"
+if ! flock -n 9; then
+    log "同一夜间作业仍在运行，本轮跳过（不排队）"
+    exit 3
+fi
+
 cd "$REPO" || die "cd $REPO 失败"
 
-git fetch "$REMOTE" "${REF#*/}" --quiet || die "fetch $REMOTE $REF 失败"
-SHA="$(git rev-parse --verify "$REF^{commit}" 2>/dev/null)" || die "解析不了 $REF"
+PRIVATE_REF="refs/nightly-jobs/${LOCK_KEY}"
+git fetch --no-write-fetch-head "$REMOTE" "+${REF#*/}:$PRIVATE_REF" --quiet \
+    || die "fetch $REMOTE $REF 失败"
+SHA="$(git rev-parse --verify "$PRIVATE_REF^{commit}" 2>/dev/null)" \
+    || die "解析不了本次 fetch 的 $REF"
 
 # 目录被删但注册还在时，worktree add 会直接失败 → 先 prune。
 git worktree prune >/dev/null 2>&1
@@ -51,7 +67,7 @@ if [ -e "$WT/.git" ]; then
     git -C "$WT" checkout --detach --force "$SHA" >/dev/null 2>&1 \
         || die "工作树 checkout 失败：$WT"
     git -C "$WT" reset --hard "$SHA" >/dev/null 2>&1 || die "工作树 reset 失败：$WT"
-    git -C "$WT" clean -fdq >/dev/null 2>&1
+    git -C "$WT" clean -fdq >/dev/null 2>&1 || die "工作树 clean 失败：$WT"
 else
     mkdir -p "$(dirname "$WT")" 2>/dev/null || die "建目录失败"
     git worktree add --detach "$WT" "$SHA" >/dev/null 2>&1 || die "建工作树失败：$WT"
@@ -61,5 +77,6 @@ TARGET="$WT/$REL"
 [ -f "$TARGET" ] || die "作业脚本不存在：$TARGET"
 log "工作树=$WT @ ${SHA:0:8}  作业=$REL"
 export OCTOP_JOB_SHA="$SHA"
+export OCTOP_JOB_LOCK_HELD=1 OCTOP_JOB_LOCK_FILE="$LOCK_FILE"
 
 exec "$TARGET" "$@"

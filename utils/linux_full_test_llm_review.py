@@ -53,8 +53,10 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 # 报告与日志落在仓库内被 git 忽略的目录里，CI 与本地都能直接取。
@@ -259,7 +261,11 @@ def preflight(sync: bool) -> str:
         if not candidate or not Path(candidate).exists():
             continue
         probe = subprocess.run(  # noqa: S603
-            [str(candidate), "-c", "import sys, pytest, octop; print(sys.version.split()[0], pytest.__version__)"],
+            [
+                str(candidate),
+                "-c",
+                "import sys, pytest, octop; print(sys.version.split()[0], pytest.__version__)",
+            ],
             cwd=str(REPO_DIR),
             capture_output=True,
             text=True,
@@ -283,7 +289,7 @@ def tail_str(text: str, limit: int = 1200) -> str:
     return text[-limit:] if text else "(无输出)"
 
 
-def test_env() -> dict[str, str]:
+def test_env(*, isolate_credentials: bool = False) -> dict[str, str]:
     """测试子进程的环境：沙箱化的 HOME / OCTOP_HOME，外部 DB 配置一律摘掉。
 
     仓库里的 conftest 也会清这些变量，但那是测试内部的最后一道保险；脚本这一层
@@ -306,6 +312,25 @@ def test_env() -> dict[str, str]:
         "OCTOP_DATABASE_PASSWORD",
     ):
         env.pop(key, None)
+    if isolate_credentials:
+        # pytest reads this before command-line arguments and can change collection.
+        env.pop("PYTEST_ADDOPTS", None)
+        for key in list(env):
+            upper = key.upper()
+            if any(
+                marker in upper
+                for marker in (
+                    "_API_KEY",
+                    "_ACCESS_KEY",
+                    "_TOKEN",
+                    "_SECRET",
+                    "_PASSWORD",
+                    "_PRIVATE_KEY",
+                    "_CREDENTIAL",
+                    "APPLICATION_CREDENTIALS",
+                )
+            ):
+                env.pop(key, None)
     return env
 
 
@@ -326,6 +351,14 @@ class Stage:
         return not self.skipped and self.exit_code == 0
 
     def to_dict(self) -> dict[str, Any]:
+        if self.exit_code == -1:
+            classification = "timeout" if "被终止" in self.summary else "blocked"
+        elif self.name == "pytest" and self.exit_code in {2, 3, 4, 5}:
+            classification = "blocked"
+        elif self.exit_code not in (None, 0):
+            classification = "failed"
+        else:
+            classification = "passed"
         return {
             "name": self.name,
             "cmd": " ".join(self.cmd),
@@ -333,6 +366,7 @@ class Stage:
             "duration_s": round(self.duration_s, 1),
             "summary": self.summary,
             "skipped": self.skipped,
+            "classification": classification,
             "log": str(self.log_path),
         }
 
@@ -427,9 +461,10 @@ def run_gates(
     pytest_targets: list[str],
     timeout_s: int,
     jobs: int,
+    isolate_credentials: bool = False,
 ) -> list[Stage]:
     stages: list[Stage] = []
-    env = test_env()
+    env = test_env(isolate_credentials=isolate_credentials)
 
     stages.append(
         run_stage("ruff-check", [python, "-m", "ruff", "check", "src", "tests"], stamp=stamp)
@@ -447,9 +482,7 @@ def run_gates(
     if jobs > 0:
         pytest_cmd += ["-n", str(jobs)]
     pytest_cmd += pytest_targets or ["tests"]
-    stages.append(
-        run_stage("pytest", pytest_cmd, stamp=stamp, env=env, timeout_s=timeout_s)
-    )
+    stages.append(run_stage("pytest", pytest_cmd, stamp=stamp, env=env, timeout_s=timeout_s))
     return stages
 
 
@@ -590,6 +623,12 @@ def git_info() -> tuple[str, str]:
     ) or "(unknown)"
 
 
+def pin_scheduled_pytest_scope(args: argparse.Namespace) -> None:
+    """Ignore caller/environment selectors for the unattended full test run."""
+    args.pytest_args = '-m "not live" -q'
+    args.targets = ["tests"]
+
+
 def write_reports(
     meta: dict[str, Any],
     stages: list[Stage],
@@ -607,8 +646,11 @@ def write_reports(
     )
 
     payload = {
-        "finished_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "finished_at": datetime.now(ZoneInfo("Asia/Shanghai")).isoformat(timespec="seconds"),
         "final": final,
+        "scheduled_date": meta.get("scheduled_date", ""),
+        "timezone": meta.get("timezone", "Asia/Shanghai"),
+        "scope": meta.get("scope", ""),
         "model_ref": meta.get("model_ref", ""),
         "model_source": meta.get("model_source", ""),
         "branch": meta["branch"],
@@ -619,12 +661,16 @@ def write_reports(
         "review": {"ok": not review_error, "error": review_error, "text": review},
     }
     json_path = REPORT_DIR / f"report-{stamp}.json"
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path = json_path.with_suffix(json_path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp_path.replace(json_path)
 
     md = [
         "# Linux 全量测试 + LLM 复核报告",
         "",
         f"- 时间：{payload['finished_at']}",
+        f"- 日期（{payload['timezone']}）：{payload['scheduled_date']}",
+        f"- 范围：{payload['scope']}",
         f"- 分支 / 提交：{meta['branch']} / {meta['commit']}",
         f"- 平台：{meta['platform']}，python {meta['python_version']}",
         f"- 复核模型：{meta.get('model_ref') or '(未解析)'}"
@@ -641,8 +687,7 @@ def write_reports(
     if counts:
         md += [
             "",
-            "pytest 计数："
-            + " / ".join(f"{k} {v}" for k, v in sorted(counts.items())),
+            "pytest 计数：" + " / ".join(f"{k} {v}" for k, v in sorted(counts.items())),
         ]
     md += ["", "## LLM 复核", ""]
     if review_error:
@@ -659,21 +704,6 @@ def write_reports(
     return md_path
 
 
-def has_real_regression(review: str) -> bool:
-    """从复核文本里粗判是否点名了"真回归"。
-
-    只认明确的归因表行：`| 根因 | 真回归 | … |`。总判断里顺嘴提一句不算，
-    避免把"没有真回归"这类否定句误判成阻塞。
-    """
-    for line in review.splitlines():
-        if not line.strip().startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if any("真回归" in c for c in cells[1:2]):
-            return True
-    return False
-
-
 # ── 入口 ─────────────────────────────────────────────────────────────────────
 
 
@@ -683,6 +713,9 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--test-only", action="store_true", help="只跑测试，不做 LLM 复核")
+    parser.add_argument(
+        "--scheduled", action="store_true", help="固定夜间全量测试范围，忽略外部 pytest 参数"
+    )
     parser.add_argument("--review-only", action="store_true", help="只做复核，不跑测试")
     parser.add_argument("--dry-run", action="store_true", help="只解析环境与默认模型，不执行")
     parser.add_argument("--no-sync", action="store_true", help="跳过 uv sync（依赖已装好）")
@@ -704,7 +737,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("targets", nargs="*", help="pytest 目标路径（默认整仓 tests）")
     args = parser.parse_args(argv)
 
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+    if args.scheduled:
+        pin_scheduled_pytest_scope(args)
+
+    now_shanghai = datetime.now(ZoneInfo("Asia/Shanghai"))
+    stamp = now_shanghai.strftime("%Y%m%d-%H%M%S")
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     branch, commit = git_info()
     meta: dict[str, Any] = {
@@ -715,15 +752,21 @@ def main(argv: list[str] | None = None) -> int:
         "platform": sys.platform,
         "python_version": sys.version.split()[0],
         "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "scheduled_date": now_shanghai.date().isoformat(),
+        "timezone": "Asia/Shanghai",
+        "scope": "pytest -m 'not live' tests"
+        if args.scheduled
+        else f"pytest {args.pytest_args} {' '.join(args.targets or ['tests'])}",
     }
 
     endpoint = None
+    review_error = ""
     if not args.test_only:
         try:
             endpoint = resolve_default_model()
         except RuntimeError as exc:
-            log(f"默认模型不可用：{exc}")
-            return 2
+            review_error = str(exc)
+            log(f"默认模型不可用：{review_error}；继续运行测试，跳过可选复核")
     if endpoint is not None:
         meta["model_ref"] = endpoint.ref
         meta["model_source"] = endpoint.source
@@ -732,19 +775,21 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.dry_run:
         log(f"仓库：{REPO_DIR}，分支 {branch}@{commit}")
-        log(f"pytest 命令：python -m pytest {args.pytest_args} {' '.join(args.targets or ['tests'])}")
+        log(
+            f"pytest 命令：python -m pytest {args.pytest_args} {' '.join(args.targets or ['tests'])}"
+        )
         log("dry-run：未执行任何阶段")
         return 0
 
     stages: list[Stage] = []
     review = ""
-    review_error = ""
 
     if not args.review_only:
         try:
             python = preflight(sync=not args.no_sync)
         except RuntimeError as exc:
             log(f"预检失败：{exc}")
+            write_reports(meta, [], "", str(exc), "blocked")
             return 2
         SANDBOX_DIR.mkdir(parents=True, exist_ok=True)
         for sub in ("home", "octop-home"):
@@ -759,6 +804,7 @@ def main(argv: list[str] | None = None) -> int:
             pytest_targets=args.targets,
             timeout_s=args.timeout,
             jobs=jobs,
+            isolate_credentials=args.scheduled,
         )
     else:
         pytest_stage = Stage("pytest", [], REPORT_DIR / "pytest.log")
@@ -768,8 +814,13 @@ def main(argv: list[str] | None = None) -> int:
             pytest_stage.log_path = latest[-1]
         stages = [pytest_stage]
 
-    # --review-only 没跑门禁，没有"全绿"这回事：阶段表里只有一条占位证据。
-    all_green = all(s.ok for s in stages) if not args.review_only else False
+    # Publish deterministic test evidence before any optional model call.
+    final = "pass" if (all(s.ok for s in stages) if not args.review_only else False) else "fail"
+    if any(
+        s.exit_code == -1 or (s.name == "pytest" and s.exit_code in {2, 3, 4, 5}) for s in stages
+    ):
+        final = "blocked"
+    md_path = write_reports(meta, stages, "", review_error if endpoint is None else "", final)
 
     if not args.test_only and endpoint is not None:
         prompt = build_review_prompt(stages, meta)
@@ -780,16 +831,8 @@ def main(argv: list[str] | None = None) -> int:
             review = ""
             log(f"复核失败：{review_error}")
 
-    if review_error:
-        final = "error"
-    elif not all_green:
-        final = "fail"
-    elif review and has_real_regression(review):
-        final = "fail"
-    else:
-        final = "pass"
-
-    md_path = write_reports(meta, stages, review, review_error, final)
+    if not args.test_only and endpoint is not None:
+        md_path = write_reports(meta, stages, review, review_error, final)
     log(f"结论：{final}（报告 {md_path.name}）")
     if final == "pass":
         return 0
