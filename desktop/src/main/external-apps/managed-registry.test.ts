@@ -22,6 +22,15 @@ test("manager returns a manifest-derived rea-video MCP entry and explicit missin
   const appDataDirectory = await mkdtemp(join(tmpdir(), "octop-managed-rea-"));
   const manager = await makeManager(appDataDirectory, "test-version");
   try {
+    manager.save({
+      id: "user-configured-app",
+      name: "User configured app",
+      kind: "cli",
+      path: appDataDirectory,
+      command: "manual-tool",
+      args: [],
+      enabled: true,
+    });
     const result = manager.listManagedComponents();
     assert.equal(result.length, 1);
     assert.equal(result[0]?.id, "rea-video");
@@ -40,7 +49,11 @@ test("manager returns a manifest-derived rea-video MCP entry and explicit missin
     );
     assert.equal(result[0]?.entry?.path, join(appDataDirectory, "components", "rea-video", "test-version"));
     assert.ok(!result[0]?.entry?.path.match(/^[CD]:\\/i), "managed paths must not fall back to legacy drive roots");
-    assert.equal(manager.list().length, 0, "manifest entries do not mutate the user external-app store");
+    assert.deepEqual(
+      manager.list().map(({ id }) => id),
+      ["user-configured-app"],
+      "managed entries do not replace or add to the user external-app store",
+    );
   } finally {
     manager.dispose();
     await rm(appDataDirectory, { recursive: true, force: true });
@@ -75,6 +88,27 @@ test("registry reports an unregistered id without inventing a fallback path", ()
   const registry = new ManagedComponentRegistry("C:\\Octop\\data");
   const result = registry.resolve("capsule-cinema");
   assert.equal(result.state, "unregistered");
+  assert.match(result.message, /未注册/);
+  assert.equal(result.entry, null);
+  assert.equal(result.paths, null);
+
+  const missingReaVideo = registry.resolve("rea-video");
+  assert.equal(missingReaVideo.state, "unregistered");
+  assert.match(missingReaVideo.message, /rea-video/);
+  assert.equal(missingReaVideo.entry, null);
+});
+
+test("registry returns an invalid state for an unsafe manifest path", () => {
+  const registry = new ManagedComponentRegistry(join(tmpdir(), "octop-managed-path-check"), [
+    {
+      ...REA_VIDEO_COMPONENT_MANIFEST,
+      runtime: { kind: "python", executable: "../../outside/python.exe" },
+    },
+  ]);
+
+  const result = registry.resolve("rea-video");
+  assert.equal(result.state, "invalid");
+  assert.match(result.message, /escapes its managed root/);
   assert.equal(result.entry, null);
   assert.equal(result.paths, null);
 });
