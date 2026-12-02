@@ -91,7 +91,21 @@ test("a directory without the interpreter does not resolve", async () => {
   }
 });
 
-test("the known presets name a script and at least one candidate", () => {
+test("the built-in rea-video preset is explicitly a legacy manual-install fallback", () => {
+  assert.equal(PRESET_APPS.length, 1);
+  const reaVideo = PRESET_APPS[0];
+  assert.ok(reaVideo);
+  assert.equal(reaVideo.id, "preset-rea-video");
+  assert.match(reaVideo.name, /legacy/);
+  assert.match(reaVideo.description, /手工安装回退/);
+  assert.match(reaVideo.description, /非绿色版受管组件/);
+  assert.deepEqual(reaVideo.candidates, ["D:\\rea-video", "C:\\rea-video"]);
+  assert.equal(reaVideo.script, "scripts/rea_video_mcp.py");
+  assert.ok(!PRESET_APPS.some((app) => app.id === "preset-capsule-cinema"));
+  assert.ok(!PRESET_APPS.some((app) => app.script === "scripts/mcp_server.py"));
+});
+
+test("the legacy preset entries remain structurally usable", () => {
   for (const app of PRESET_APPS) {
     assert.ok(app.id, "a preset has an id");
     assert.ok(app.candidates.length > 0, `${app.id} has candidates`);
