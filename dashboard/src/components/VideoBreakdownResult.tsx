@@ -11,7 +11,7 @@ import {
   Typography,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { FileText, FolderOpen, RotateCcw } from "lucide-react";
+import { Clapperboard, FileText, FolderOpen, RotateCcw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
 
@@ -69,6 +69,10 @@ export default function VideoBreakdownResult({
   openFolder,
   onOpenReportPath,
   onStartAnother,
+  onHandoff,
+  handoffRunning,
+  handoffError,
+  onDismissHandoffError,
 }: {
   entry: ReaVideoEntry;
   outDir: string;
@@ -77,6 +81,17 @@ export default function VideoBreakdownResult({
   /** Receives `artifacts["report.html"]` so the shell can verify it. */
   onOpenReportPath: (path: string) => void;
   onStartAnother: () => void;
+  /**
+   * Hands the breakdown over to Capsule Cinema, which writes a workspace
+   * the re-render dialog can use. Absent when the studio is not configured.
+   */
+  onHandoff?: () => void;
+  /** Whether the handoff is running. */
+  handoffRunning?: boolean;
+  /** Why the handoff failed, when it did. */
+  handoffError?: string;
+  /** Clears the handoff error. */
+  onDismissHandoffError?: () => void;
 }) {
   const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
@@ -390,10 +405,28 @@ export default function VideoBreakdownResult({
         <Button icon={<FolderOpen size={14} />} onClick={openFolder}>
           {t("videoBreakdown.openFolder")}
         </Button>
+        {onHandoff && (
+          <Button
+            icon={<Clapperboard size={14} />}
+            loading={handoffRunning}
+            onClick={() => void onHandoff()}
+          >
+            {t("videoBreakdown.handoffToStudio")}
+          </Button>
+        )}
         <Button icon={<RotateCcw size={14} />} onClick={onStartAnother}>
           {t("videoBreakdown.anotherVideo")}
         </Button>
       </Space>
+      {handoffError && (
+        <Alert
+          type="warning"
+          showIcon
+          closable
+          message={handoffError}
+          onClose={() => onDismissHandoffError?.()}
+        />
+      )}
     </Space>
   );
 }

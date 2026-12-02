@@ -1,0 +1,231 @@
+/**
+ * The handoff from a rea-video breakdown to a Capsule Cinema workspace.
+ *
+ * The two tools speak different contracts:
+ *
+ * - rea-video writes a *breakdown package* — `breakdown.json`, `VIDEO.md`,
+ *   `shots/`, `stems/` — under its own `out/` tree.
+ * - Capsule Cinema renders inside its own `output/` tree, and a directory is
+ *   only a re-renderable workspace when it carries a `storyboard.json`
+ *   (the studio reads the shot order and the voice-over paths from there).
+ *
+ * So the bridge is not a file copy: it asks the studio to turn the breakdown
+ * into a storyboard, which lands a real workspace under the studio's
+ * `output/`, and that workspace is what the re-render dialog can then pick.
+ *
+ * The studio's own `remake_reference.py` covers the *remake* route — it
+ * rebuilds the video shot by shot and never writes a `storyboard.json`, so
+ * it is not a workspace the re-render dialog can use. The storyboard route
+ * (`produce_video` with `storyboard_only`) is the one that produces one.
+ */
+
+import { invokeExternalApp } from "./externalApps";
+import type { ExternalAppInvokeResult } from "../utils/desktopBridge";
+import { getDesktopBridge } from "../utils/desktopBridge";
+import {
+  loadCapsuleCinemaEntry,
+  type CapsuleCinemaEntry,
+} from "./capsuleCinema";
+
+/**
+ * The studio tool that turns a requirement into a shot list.
+ *
+ * With `storyboard_only` it writes the workspace and the storyboard but
+ * generates no media, so it calls no paid provider.
+ */
+const PRODUCE_VIDEO_TOOL = "produce_video";
+
+/**
+ * How long the studio may take to plan a storyboard.
+ *
+ * The studio allows an hour for the same step; the planning call itself is
+ * much shorter, but a slow model must not look like a hang.
+ */
+export const STORYBOARD_TIMEOUT_MS = 900_000;
+
+/** The outcome of one handoff attempt. */
+export interface CapsuleHandoffResult {
+  /** Whether the studio produced a workspace. */
+  ok: boolean;
+  /**
+   * The workspace directory, when the studio reported one.
+   *
+   * Absolute, and inside the studio's own `output/` tree.
+   */
+  workspaceDir: string;
+  /** The studio's error message, when it reported one. */
+  error?: string;
+}
+
+/**
+ * Read the workspace out of a studio result.
+ *
+ * The studio wraps its payload in an envelope, and the workspace can appear
+ * under more than one key depending on which branch ran, so every known
+ * spelling is tried before giving up.
+ *
+ * The path alone is not proof of success: the studio reports the workspace it
+ * created even when the run failed (planning needs an LLM, and the machine
+ * may not have one configured). The caller checks the outcome separately.
+ */
+export function readWorkspaceDir(
+  result: ExternalAppInvokeResult | null,
+): string {
+  const raw = result?.data;
+  if (!raw || typeof raw !== "object") return "";
+  const outer = raw as Record<string, unknown>;
+  const inner =
+    outer.data && typeof outer.data === "object"
+      ? (outer.data as Record<string, unknown>)
+      : {};
+  for (const value of [
+    inner.workspace_dir,
+    inner.workspaceDir,
+    outer.workspace_dir,
+    outer.workspaceDir,
+    outer.output_dir,
+    inner.output_dir,
+  ]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return "";
+}
+
+/**
+ * Whether the studio reported the handoff as successful.
+ *
+ * The studio's envelope carries `ok` at the top level, and its payload
+ * carries `success` for the run itself. Both must hold: the studio reports a
+ * failed run with a workspace path anyway, so reading only the path would
+ * hand the user a workspace with no storyboard in it.
+ */
+export function readHandoffOk(result: ExternalAppInvokeResult | null): boolean {
+  const raw = result?.data;
+  if (!raw || typeof raw !== "object") return false;
+  const outer = raw as Record<string, unknown>;
+  if (outer.ok === false) return false;
+  const inner =
+    outer.data && typeof outer.data === "object"
+      ? (outer.data as Record<string, unknown>)
+      : null;
+  // A payload that reports its own failure is a failed run, whatever the
+  // transport said.
+  if (inner && inner.success === false) return false;
+  if (outer.success === false) return false;
+  return true;
+}
+
+/** Read the studio's error message out of a result, if it reported one. */
+export function readHandoffError(result: ExternalAppInvokeResult | null): string {
+  const raw = result?.data;
+  if (!raw || typeof raw !== "object") {
+    return result?.ok ? "" : result?.message ?? "";
+  }
+  const outer = raw as Record<string, unknown>;
+  if (outer.ok === true) return "";
+  const error = outer.error;
+  if (typeof error === "string" && error.trim()) return error.trim();
+  if (error && typeof error === "object") {
+    const message = (error as Record<string, unknown>).message;
+    if (typeof message === "string" && message.trim()) return message.trim();
+  }
+  const issues = Array.isArray(outer.issues) ? outer.issues : [];
+  for (const issue of issues) {
+    if (issue && typeof issue === "object") {
+      const message = (issue as Record<string, unknown>).message;
+      if (typeof message === "string" && message.trim()) return message.trim();
+    }
+  }
+  return result?.ok ? "" : result?.message ?? "";
+}
+
+/**
+ * Turn a finished breakdown into a Capsule Cinema workspace.
+ *
+ * The breakdown's own verdict — how each shot was made — becomes the
+ * requirement the studio plans against, so the storyboard it writes follows
+ * the source video instead of inventing a new one.
+ *
+ * The studio decides whether the handoff worked; this only reports it.
+ */
+export async function handoffBreakdownToStudio(
+  entry: CapsuleCinemaEntry,
+  input: {
+    /** The breakdown verdict, as text. */
+    verdict: string;
+    /** Target length of the new video, in seconds. */
+    targetDuration?: number;
+    /** Aspect ratio of the source, e.g. `9:16`. */
+    aspectRatio?: string;
+  },
+): Promise<CapsuleHandoffResult> {
+  const result = await invokeExternalApp(entry.id, {
+    tool: PRODUCE_VIDEO_TOOL,
+    payload: {
+      requirements: input.verdict,
+      // The cheapest route: the studio writes the shot list and the
+      // workspace, and generates no media at all.
+      storyboard_only: true,
+      ...(input.targetDuration
+        ? { target_duration: Math.round(input.targetDuration) }
+        : {}),
+      ...(input.aspectRatio ? { aspect_ratio: input.aspectRatio } : {}),
+    },
+    timeoutMs: STORYBOARD_TIMEOUT_MS,
+  });
+  const workspaceDir = readWorkspaceDir(result);
+  if (!readHandoffOk(result) || !workspaceDir) {
+    return {
+      ok: false,
+      workspaceDir: "",
+      error: readHandoffError(result),
+    };
+  }
+  // The studio reports the directory it created even when the run failed, so
+  // the directory is checked before it is called a workspace: without a
+  // storyboard in it, the re-render would fail later.
+  const bridge = getDesktopBridge()?.capsuleWorkspaces;
+  if (bridge) {
+    const usable = await bridge.check(entry.id, workspaceDir).catch(() => false);
+    if (!usable) {
+      return {
+        ok: false,
+        workspaceDir: "",
+        error: "WORKSPACE_INCOMPLETE",
+      };
+    }
+  }
+  return { ok: true, workspaceDir, error: "" };
+}
+
+/**
+ * Hand a breakdown over to the studio and report the new workspace.
+ *
+ * The studio may not be configured at all; that is reported as a failed
+ * handoff rather than an exception, so the caller can show it.
+ */
+export async function handoffBreakdown(
+  input: {
+    verdict: string;
+    targetDuration?: number;
+    aspectRatio?: string;
+  },
+): Promise<CapsuleHandoffResult> {
+  const entry = await loadCapsuleCinemaEntry();
+  if (!entry) {
+    return {
+      ok: false,
+      workspaceDir: "",
+      error: "CAPSULE_NOT_CONFIGURED",
+    };
+  }
+  try {
+    return await handoffBreakdownToStudio(entry, input);
+  } catch (err) {
+    return {
+      ok: false,
+      workspaceDir: "",
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}

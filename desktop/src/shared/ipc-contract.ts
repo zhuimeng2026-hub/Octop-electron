@@ -217,6 +217,25 @@ export interface ExternalAppPresetInfo {
   available: boolean;
 }
 
+/**
+ * One Capsule Cinema workspace that can be re-rendered.
+ *
+ * The studio only accepts directories under its own `output/` tree, and
+ * `run_concat.py` reads the shot order from `<workspace>/storyboard.json`.
+ * A directory without that file is not a workspace, so the shell lists only
+ * the ones a re-render can actually use.
+ */
+export interface CapsuleWorkspaceInfo {
+  /** Absolute path of the workspace directory. */
+  path: string;
+  /** Directory name, e.g. `run_20260101_120000`. */
+  name: string;
+  /** Whether the workspace already holds a rendered final video. */
+  hasVideo: boolean;
+  /** When the workspace was last written, in epoch milliseconds. */
+  modifiedAt: number;
+}
+
 /** Error codes shared by the sidebar and the shell. */
 export type ExternalAppErrorCode =
   | "NOT_FOUND"
@@ -253,6 +272,14 @@ export interface ExternalAppInvokeOptions {
    * default one.
    */
   timeoutMs?: number;
+  /**
+   * The caller's access token.
+   *
+   * The shell uses it to read the server's active model and hand the
+   * credentials to a local tool that calls the model itself. The token never
+   * reaches the tool.
+   */
+  token?: string;
 }
 
 /** Outcome of invoking an external application. */
@@ -345,6 +372,10 @@ export const IPC_CHANNELS = {
   externalAppsTools: "octop:external-apps:tools",
   rerenderResultResolve: "octop:rerender-result:resolve",
   rerenderResultOpen: "octop:rerender-result:open",
+  /** Workspaces of the configured Capsule Cinema install that can be re-rendered. */
+  capsuleWorkspacesList: "octop:capsule-workspaces:list",
+  /** Whether a directory is a workspace the studio can re-render. */
+  capsuleWorkspaceCheck: "octop:capsule-workspaces:check",
   reaVideoResultOpen: "octop:rea-video-result:open",
   /** Where the known applications live on this machine. */
   externalAppsPresets: "octop:external-apps:presets",

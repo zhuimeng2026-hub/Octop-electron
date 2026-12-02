@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
+  type CapsuleWorkspaceInfo,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
@@ -53,6 +54,26 @@ const bridge = {
     },
     open(appId: string, workspaceDir: string, path: string, action: "play" | "reveal"): Promise<boolean> {
       return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultOpen, { appId, workspaceDir, path, action });
+    },
+  },
+  /**
+   * The Capsule Cinema workspaces on this machine that can be re-rendered.
+   *
+   * The renderer cannot look at the filesystem, so the shell scans the studio's
+   * own `output/` tree and reports the workspaces that carry a storyboard.
+   */
+  capsuleWorkspaces: {
+    list(appId: string): Promise<CapsuleWorkspaceInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspacesList, appId);
+    },
+    /**
+     * Whether a directory is a workspace the studio can re-render.
+     *
+     * A handoff may report a directory that holds no storyboard; the shell
+     * checks, so the page can tell a real workspace from a bare folder.
+     */
+    check(appId: string, workspaceDir: string): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspaceCheck, appId, workspaceDir);
     },
   },
   reaVideoResult: {

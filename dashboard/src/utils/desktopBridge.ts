@@ -152,6 +152,14 @@ export interface ExternalAppInvokeOptions {
    * default one.
    */
   timeoutMs?: number;
+  /**
+   * The caller's access token.
+   *
+   * The shell uses it to read the server's active model and hand the
+   * credentials to a local tool that calls the model itself. The token never
+   * reaches the tool.
+   */
+  token?: string;
 }
 
 /** Outcome of invoking an external application. */
@@ -215,9 +223,44 @@ export interface ExternalAppsBridge {
   presets?(): Promise<ExternalAppPresetInfo[]>;
 }
 
+/**
+ * One Capsule Cinema workspace that can be re-rendered.
+ *
+ * The studio only accepts directories under its own `output/` tree, and
+ * `run_concat.py` reads the shot order from `<workspace>/storyboard.json`.
+ * A directory without that file is not a workspace, so the shell lists only
+ * the ones a re-render can actually use.
+ */
+export interface CapsuleWorkspaceInfo {
+  /** Absolute path of the workspace directory. */
+  path: string;
+  /** Directory name, e.g. `run_20260101_120000`. */
+  name: string;
+  /** Whether the workspace already holds a rendered final video. */
+  hasVideo: boolean;
+  /** When the workspace was last written, in epoch milliseconds. */
+  modifiedAt: number;
+}
+
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
+  /**
+   * The Capsule Cinema workspaces on this machine that can be re-rendered.
+   *
+   * Absent on a shell from before this channel existed — the page then falls
+   * back to typing a path.
+   */
+  capsuleWorkspaces?: {
+    list(appId: string): Promise<CapsuleWorkspaceInfo[]>;
+    /**
+     * Whether a directory is a workspace the studio can re-render.
+     *
+     * A handoff may report a directory that holds no storyboard; the shell
+     * checks, so the page can tell a real workspace from a bare folder.
+     */
+    check(appId: string, workspaceDir: string): Promise<boolean>;
+  };
   rerenderResult?: {
     resolve(
       appId: string,

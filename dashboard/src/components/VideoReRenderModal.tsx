@@ -1,21 +1,44 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Input, Modal, Space, Tooltip, Typography } from "antd";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Alert,
+  Button,
+  Input,
+  Modal,
+  Select,
+  Space,
+  Tooltip,
+  Typography,
+} from "antd";
 import { FolderOpen, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
+  isWorkspaceInsideStudio,
+  listCapsuleWorkspaces,
   loadCapsuleCinemaEntry,
   reassembleWorkspace,
   resolveWorkspaceDir,
+  unwrapCapsuleCinemaResult,
   type CapsuleCinemaEntry,
 } from "../api/capsuleCinema";
 import { message } from "../utils/antdMessage";
 import { getDesktopBridge } from "../utils/desktopBridge";
+import type { CapsuleWorkspaceInfo } from "../utils/desktopBridge";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 
 const RESULT_KEY = "octop:capsule-cinema:last-result";
 const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
+
+/**
+ * Where the breakdown dialog leaves the workspace it handed over.
+ *
+ * The two dialogs are siblings, so the handoff passes through storage rather
+ * than through props: whichever entry opened the breakdown, the re-render
+ * dialog finds the workspace the same way.
+ */
+const HANDOFF_WORKSPACE_KEY = "octop:capsule-cinema:handoff-workspace";
+
 type RenderResult = {
   appId: string;
   workspaceDir: string;
@@ -40,6 +63,13 @@ function storageGet(key: string): string {
 function storageSet(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
+  } catch {
+    /* keep current session usable */
+  }
+}
+function storageRemove(key: string): void {
+  try {
+    localStorage.removeItem(key);
   } catch {
     /* keep current session usable */
   }
@@ -95,6 +125,7 @@ export default function VideoReRenderModal({
   const resultKey = `${RESULT_KEY}:${user?.id ?? "anonymous"}`;
   const [entry, setEntry] = useState<CapsuleCinemaEntry | null>(null);
   const [workspaceDir, setWorkspaceDir] = useState("");
+  const [workspaces, setWorkspaces] = useState<CapsuleWorkspaceInfo[]>([]);
   const [resolving, setResolving] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
@@ -111,8 +142,59 @@ export default function VideoReRenderModal({
   const reloadEntry = useCallback(async () => {
     const found = await loadCapsuleCinemaEntry();
     setEntry(found);
+    if (found) setWorkspaces(await listCapsuleWorkspaces(found));
     return found;
   }, []);
+
+  /**
+   * Remember the chosen workspace.
+   *
+   * The path is only kept when the studio could actually work with it, so a
+   * directory another tool owns never comes back and fails the next time.
+   */
+  const rememberWorkspace = useCallback(
+    (value: string) => {
+      if (!value) {
+        storageRemove(workspaceKey);
+        storageRemove(LEGACY_WORKSPACE_KEY);
+        return;
+      }
+      storageSet(workspaceKey, value);
+      storageSet(LEGACY_WORKSPACE_KEY, value);
+    },
+    [workspaceKey],
+  );
+
+  const selectWorkspace = useCallback(
+    (value: string) => {
+      setWorkspaceDir(value);
+      rememberWorkspace(value);
+      setError("");
+    },
+    [rememberWorkspace],
+  );
+
+  /**
+   * The workspaces the user can pick from.
+   *
+   * Only the ones the shell found inside the studio's output tree are
+   * offered, so a pick always works. A remembered path that is not in the
+   * list stays selectable — the studio may have been moved since — but it
+   * is marked, so it is never silently treated as a fresh choice.
+   */
+  const workspaceOptions = useMemo(() => {
+    const options = workspaces.map((item) => ({
+      value: item.path,
+      label: item.hasVideo
+        ? item.name
+        : `${item.name}${t("videoReRender.workspaceNoVideo")}`,
+    }));
+    const known = new Set(options.map((option) => option.value));
+    if (workspaceDir && !known.has(workspaceDir)) {
+      options.push({ value: workspaceDir, label: workspaceDir });
+    }
+    return options;
+  }, [t, workspaceDir, workspaces]);
 
   useEffect(() => {
     if (!open) return;
@@ -120,9 +202,11 @@ export default function VideoReRenderModal({
     setResolving(true);
     const saved = readSavedResult(resultKey);
     setSavedResult(saved);
-    setWorkspaceDir(
-      storageGet(workspaceKey) || storageGet(LEGACY_WORKSPACE_KEY),
-    );
+    // A workspace the breakdown dialog handed over wins over the remembered
+    // one: it is the fresh result of the work the user just finished.
+    const handedOver = storageGet(HANDOFF_WORKSPACE_KEY);
+    const remembered = handedOver || storageGet(workspaceKey) || storageGet(LEGACY_WORKSPACE_KEY);
+    setWorkspaceDir(remembered);
     setCheckedResult(null);
     setIsPrevious(Boolean(saved));
     setNotice("");
@@ -131,6 +215,23 @@ export default function VideoReRenderModal({
       .then(async (found) => {
         if (cancelled) return;
         setEntry(found);
+        if (found) setWorkspaces(await listCapsuleWorkspaces(found));
+        // A remembered path that the studio could never work with — a
+        // breakdown folder left behind by another tool — is dropped here
+        // instead of being offered and then refused.
+        if (remembered && found && !isWorkspaceInsideStudio(found, remembered)) {
+          storageRemove(workspaceKey);
+          storageRemove(LEGACY_WORKSPACE_KEY);
+          if (!cancelled) {
+            setWorkspaceDir("");
+            setNotice(
+              t("videoReRender.workspaceDropped", {
+                path: remembered,
+                root: `${found.path.replace(/\\/g, "/").replace(/\/+$/, "")}/output`,
+              }),
+            );
+          }
+        }
         if (saved && shell?.rerenderResult) {
           const checked = await shell.rerenderResult.resolve(
             saved.appId,
@@ -159,6 +260,17 @@ export default function VideoReRenderModal({
     const workspace = resolveWorkspaceDir(entry, workspaceDir);
     if (!workspace) {
       setError(t("videoReRender.workspaceRequired"));
+      return;
+    }
+    // The studio only renders inside its own output tree. A directory from
+    // another tool would be refused by the studio, so it is caught here
+    // with a message that names the real reason.
+    if (!isWorkspaceInsideStudio(entry, workspaceDir)) {
+      setError(
+        t("videoReRender.workspaceOutsideStudio", {
+          root: `${entry.path.replace(/\\/g, "/").replace(/\/+$/, "")}/output`,
+        }),
+      );
       return;
     }
     const resultBridge = getDesktopBridge()?.rerenderResult;
@@ -196,13 +308,22 @@ export default function VideoReRenderModal({
         setError(t("videoReRender.notSupported"));
         return;
       }
-      if (!result.ok) {
+      // The studio's own verdict decides whether the render happened. The
+      // bridge only reports the transport, and the studio reports a failed
+      // render with `ok: false` inside a successful call — reading the
+      // transport flag alone made a failed render look like a finished one.
+      const outcome = unwrapCapsuleCinemaResult(result);
+      if (!outcome) {
         await refreshPrevious();
-        setError(result.message || t("videoReRender.failed"));
+        setError(t("videoReRender.notSupported"));
         return;
       }
-      storageSet(workspaceKey, workspaceDir);
-      storageSet(LEGACY_WORKSPACE_KEY, workspaceDir);
+      if (!outcome.ok) {
+        await refreshPrevious();
+        setError(outcome.error || t("videoReRender.failed"));
+        return;
+      }
+      rememberWorkspace(workspaceDir);
       if (!resultBridge) {
         setNotice(t("videoReRender.previewUnavailable"));
         return;
@@ -249,8 +370,7 @@ export default function VideoReRenderModal({
     const picked = await shell.openDirectoryPicker();
     if (picked) {
       setWorkspaceDir(picked);
-      storageSet(workspaceKey, picked);
-      storageSet(LEGACY_WORKSPACE_KEY, picked);
+      rememberWorkspace(picked);
       setError("");
     }
   }, [shell, t, workspaceKey]);
@@ -365,29 +485,56 @@ export default function VideoReRenderModal({
           <div style={{ marginBottom: 6, fontSize: 13 }}>
             {t("videoReRender.workspaceLabel")}
           </div>
-          <Input
-            value={workspaceDir}
-            onChange={(e) => {
-              setWorkspaceDir(e.target.value);
-              storageSet(workspaceKey, e.target.value);
-              storageSet(LEGACY_WORKSPACE_KEY, e.target.value);
-              setError("");
-            }}
-            placeholder={t("videoReRender.workspacePlaceholder")}
-            disabled={running}
-            addonAfter={
-              <Tooltip title={t("videoReRender.pickFolder")}>
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label={t("videoReRender.pickFolder")}
-                  icon={<FolderOpen size={14} />}
-                  onClick={() => void handlePickFolder()}
-                  disabled={running}
-                />
-              </Tooltip>
-            }
-          />
+          {workspaceOptions.length > 0 ? (
+            <Select
+              value={workspaceDir || undefined}
+              onChange={(value) => selectWorkspace(value)}
+              placeholder={t("videoReRender.workspacePlaceholder")}
+              disabled={running}
+              style={{ width: "100%" }}
+              options={workspaceOptions}
+              optionFilterProp="label"
+              showSearch
+              allowClear={false}
+              notFoundContent={t("videoReRender.workspaceEmpty")}
+            />
+          ) : (
+            <Input
+              value={workspaceDir}
+              onChange={(e) => {
+                setWorkspaceDir(e.target.value);
+                rememberWorkspace(e.target.value);
+                setError("");
+              }}
+              placeholder={t("videoReRender.workspacePlaceholder")}
+              disabled={running}
+              addonAfter={
+                <Tooltip title={t("videoReRender.pickFolder")}>
+                  <Button
+                    type="text"
+                    size="small"
+                    aria-label={t("videoReRender.pickFolder")}
+                    icon={<FolderOpen size={14} />}
+                    onClick={() => void handlePickFolder()}
+                    disabled={running}
+                  />
+                </Tooltip>
+              }
+            />
+          )}
+          {workspaceOptions.length > 0 && (
+            <div style={{ marginTop: 6 }}>
+              <Button
+                type="link"
+                size="small"
+                onClick={() => void handlePickFolder()}
+                disabled={running}
+                style={{ padding: 0 }}
+              >
+                {t("videoReRender.workspaceManual")}
+              </Button>
+            </div>
+          )}
         </div>
         {entry && (
           <Alert

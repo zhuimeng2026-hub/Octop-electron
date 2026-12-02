@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   render: vi.fn(),
   resolve: vi.fn(),
   open: vi.fn(),
+  listWorkspaces: vi.fn(),
   legacyShell: false,
   entry: { id: "studio", name: "Capsule Cinema", path: "/studio" },
 }));
@@ -27,6 +28,7 @@ vi.mock("../api/capsuleCinema", async (importOriginal) => ({
 vi.mock("../utils/desktopBridge", () => {
   const bridge = {
     externalApps: {},
+    capsuleWorkspaces: { list: mocks.listWorkspaces },
     rerenderResult: { resolve: mocks.resolve, open: mocks.open },
   };
   const legacyBridge = { externalApps: bridge.externalApps };
@@ -87,6 +89,7 @@ describe("VideoReRenderModal", () => {
       async (_app, _workspace, _path, startedAt) => (startedAt ? output : null),
     );
     mocks.open.mockResolvedValue(true);
+    mocks.listWorkspaces.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -197,5 +200,85 @@ describe("VideoReRenderModal", () => {
     expect(mocks.render).toHaveBeenCalledOnce();
     expect(mocks.resolve).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("drops a remembered workspace that belongs to another studio", async () => {
+    // A breakdown folder left behind by another tool. The studio would
+    // refuse it, so the dialog drops it instead of offering a choice that
+    // cannot work — and it says so rather than failing silently.
+    localStorage.setItem("octop:capsule-cinema:workspace-dir", "D:/rea-video/out");
+    openDialog();
+
+    expect(await screen.findByText("videoReRender.workspaceDropped")).toBeInTheDocument();
+    // The unusable path is not offered as a selection any more.
+    expect(
+      (await screen.findByRole("dialog")).querySelector("input")?.value,
+    ).toBe("");
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "videoReRender.start" }),
+    );
+    expect(mocks.render).not.toHaveBeenCalled();
+  });
+
+  it("offers the studio's own workspaces as choices", async () => {
+    // The list comes from the shell, which scans the studio's output tree.
+    mocks.listWorkspaces.mockResolvedValue([
+      { path: "/studio/output/run_01", name: "run_01", hasVideo: true, modifiedAt: 2 },
+      { path: "/studio/output/run_02", name: "run_02", hasVideo: false, modifiedAt: 1 },
+    ]);
+    openDialog();
+
+    // The picker replaces the free-text field when workspaces are known.
+    const picker = await screen.findByRole("combobox");
+    fireEvent.mouseDown(picker);
+    // Both workspaces are offered; a workspace without a finished video is
+    // marked as such.
+    await waitFor(() =>
+      expect(screen.getAllByText(/run_01/).length).toBeGreaterThan(0),
+    );
+    expect(screen.getAllByText(/run_02/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/videoReRender\.workspaceNoVideo/).length).toBeGreaterThan(0);
+  });
+
+  it("falls back to typing a path when the studio has no workspace to offer", async () => {
+    mocks.listWorkspaces.mockResolvedValue([]);
+    openDialog();
+
+    // Without a list there is nothing to pick, so the path field stays.
+    expect(
+      (await screen.findByRole("dialog")).querySelector("input"),
+    ).not.toBeNull();
+  });
+
+  it("reports the studio's own failure instead of looking for a missing video", async () => {
+    // The studio answers a failed render with `ok: false` inside a call the
+    // transport considered fine. That verdict has to reach the user.
+    mocks.render.mockResolvedValue({
+      ok: true,
+      data: {
+        ok: false,
+        status: "failed",
+        data: {},
+        issues: [],
+        error: "Command exited with code 1.",
+        stderr_tail: "错误：workspace_dir must be under D:\\capsule-cinema\\output",
+      },
+    });
+    openDialog();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "videoReRender.start" }),
+    );
+
+    expect(
+      await screen.findByText("Command exited with code 1."),
+    ).toBeInTheDocument();
+    // Only the pre-render baseline check may resolve; no finished output is
+    // ever looked up or opened after the studio reported a failure.
+    expect(mocks.resolve).toHaveBeenCalledTimes(1);
+    expect(mocks.resolve.mock.calls[0][4]).toEqual({ baselineOnly: true });
+    expect(mocks.open).not.toHaveBeenCalled();
+    expect(screen.queryByText("videoReRender.outputMissing")).toBeNull();
   });
 });

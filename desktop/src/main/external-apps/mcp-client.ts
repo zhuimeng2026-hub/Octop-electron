@@ -211,10 +211,16 @@ export class McpSession {
  */
 export async function startMcpSession(
   entry: ExternalAppConfig,
+  envOverrides?: Record<string, string>,
 ): Promise<{ session: McpSession } | { error: McpSessionError }> {
   const command = resolveCommand(entry);
   const cwd = resolveCwd(entry);
-  const child = spawnExternal(command, entry.args, { cwd, env: process.env });
+  // The overrides carry the server's model configuration into the tool, so
+  // the tool does not need a copy of it on disk.
+  const env = envOverrides
+    ? { ...process.env, ...envOverrides }
+    : process.env;
+  const child = spawnExternal(command, entry.args, { cwd, env });
 
   const session = new McpSession(child);
 
@@ -299,6 +305,95 @@ export async function listMcpTools(
   return mapped;
 }
 
+/**
+ * The business-level failure an MCP tool reported inside a successful call.
+ *
+ * An MCP server may answer a tool call with `isError: false` and still report
+ * that the work itself failed — the studio wraps every tool result in an
+ * envelope like `{"ok": false, "error": "..."}`. That envelope is the tool's
+ * own verdict, so the shell has to read it: treating the transport success as
+ * a success makes the UI announce a finished render that never happened.
+ */
+export interface McpToolOutcome {
+  /** Whether the tool reported success. */
+  ok: boolean;
+  /** The tool's own error message, when it reported one. */
+  message?: string;
+  /** The tool's own error code, when it reported one. */
+  code?: string;
+}
+
+/**
+ * Read the business-level verdict out of a tool result.
+ *
+ * Both shapes are accepted: the envelope as an object (`structuredContent`
+ * or a JSON object inside the text content) and the flat form some servers
+ * use (`{"ok": false, "error": "..."}`). A result without an `ok` field says
+ * nothing about the work, so it counts as a success — the transport already
+ * told us the call itself went through.
+ */
+export function readToolOutcome(payload: unknown): McpToolOutcome {
+  if (!payload || typeof payload !== "object") return { ok: true };
+  const raw = payload as Record<string, unknown>;
+  if (typeof raw.ok !== "boolean") return { ok: true };
+  const ok = raw.ok;
+  if (ok) return { ok: true };
+  const error = raw.error;
+  if (error && typeof error === "object") {
+    const detail = error as Record<string, unknown>;
+    return {
+      ok: false,
+      message: typeof detail.message === "string" ? detail.message : undefined,
+      code: typeof detail.code === "string" ? detail.code : undefined,
+    };
+  }
+  const issues = raw.issues;
+  if (Array.isArray(issues)) {
+    for (const issue of issues) {
+      if (issue && typeof issue === "object") {
+        const detail = issue as Record<string, unknown>;
+        if (typeof detail.message === "string" && detail.message.trim()) {
+          return {
+            ok: false,
+            message: detail.message,
+            code: typeof detail.code === "string" ? detail.code : undefined,
+          };
+        }
+      }
+    }
+  }
+  return {
+    ok: false,
+    message: typeof error === "string" ? error : undefined,
+    code: typeof raw.code === "string" ? raw.code : undefined,
+  };
+}
+
+/**
+ * Parse the text blocks of a tool result as JSON.
+ *
+ * The studio puts its envelope in the text content and repeats it in
+ * `structuredContent`, but a server that only fills the text blocks must
+ * still be understood — so both are tried.
+ */
+function parseToolPayload(
+  structured: unknown,
+  text: string,
+): Record<string, unknown> | null {
+  if (structured && typeof structured === "object") {
+    return structured as Record<string, unknown>;
+  }
+  if (!text.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Call one tool and normalize its result. */
 export async function callMcpTool(
   session: McpSession,
@@ -325,10 +420,19 @@ export async function callMcpTool(
       | undefined;
     const isError = result?.isError === true;
     const text = extractText(result?.content);
+    const payload = parseToolPayload(result?.structuredContent, text);
+    // A tool that reports `ok: false` inside its own envelope failed, even
+    // though the transport call itself succeeded. Reporting that as a success
+    // is what made a failed re-render look like a finished one.
+    const outcome = readToolOutcome(payload);
+    const failed = isError || !outcome.ok;
+    const detail = outcome.message?.trim() || "";
     return {
-      ok: !isError,
-      code: isError ? "MCP_TOOL_FAILED" : "",
-      message: isError ? text || "工具返回错误" : "调用成功",
+      ok: !failed,
+      code: failed ? "MCP_TOOL_FAILED" : "",
+      message: failed
+        ? detail || text || "工具返回错误"
+        : "调用成功",
       stdout: text,
       data: result?.structuredContent ?? result,
     };

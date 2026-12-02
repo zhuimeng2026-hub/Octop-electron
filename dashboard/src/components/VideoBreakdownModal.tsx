@@ -30,6 +30,7 @@ import {
 } from "../api/reaVideo";
 import { message } from "../utils/antdMessage";
 import { getDesktopBridge } from "../utils/desktopBridge";
+import { handoffBreakdown } from "../api/capHandoff";
 import ExternalAppPresets from "./ExternalAppPresets";
 import VideoBreakdownResult from "./VideoBreakdownResult";
 
@@ -37,6 +38,15 @@ const POLL_INTERVAL_MS = 5_000;
 const POLL_DEADLINE_MS = 30 * 60_000;
 const VIDEO_KEY = "octop:rea-video:last-video";
 const JOB_KEY = "octop:rea-video:last-job";
+
+/**
+ * Where a handed-over workspace is left for the re-render dialog.
+ *
+ * The two dialogs are siblings, so the workspace is passed through storage
+ * rather than through props: whichever entry opened the breakdown, the
+ * re-render dialog finds the workspace the same way.
+ */
+const HANDOFF_WORKSPACE_KEY = "octop:capsule-cinema:handoff-workspace";
 const STAGE_LABEL: Record<ReaVideoStage, string> = {
   probing: "stageProbing",
   scanning: "stageScanning",
@@ -160,6 +170,9 @@ export default function VideoBreakdownModal({
   );
   const [capabilitiesChecked, setCapabilitiesChecked] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [handoffRunning, setHandoffRunning] = useState(false);
+  const [handoffError, setHandoffError] = useState("");
+  const [handoffDone, setHandoffDone] = useState("");
   const [flags, setFlags] = useState<Record<ExtraFlag, boolean>>({
     noOcr: false,
     noPackaging: false,
@@ -415,6 +428,47 @@ export default function VideoBreakdownModal({
     }
   };
 
+  /**
+   * Hand this breakdown over to Capsule Cinema.
+   *
+   * The studio writes a workspace under its own `output/` tree — one the
+   * re-render dialog can actually pick — and reports where it landed. The
+   * new workspace is remembered for that dialog, so the user can render
+   * straight away instead of hunting for the folder.
+   */
+  const handoffToStudio = useCallback(async () => {
+    if (handoffRunning) return;
+    setHandoffRunning(true);
+    setHandoffError("");
+    try {
+      const result = await handoffBreakdown({
+        verdict:
+          saved?.job.summary?.trim() ||
+          t("videoBreakdown.handoff.defaultRequirement"),
+      });
+      if (!result.ok || !result.workspaceDir) {
+        setHandoffError(
+          result.error === "CAPSULE_NOT_CONFIGURED"
+            ? t("videoBreakdown.handoff.studioMissing")
+            : result.error === "WORKSPACE_INCOMPLETE"
+            ? t("videoBreakdown.handoff.incomplete")
+            : result.error || t("videoBreakdown.handoff.failed"),
+        );
+        return;
+      }
+      // The re-render dialog reads this when it opens.
+      storageSet(HANDOFF_WORKSPACE_KEY, result.workspaceDir);
+      message.success(t("videoBreakdown.handoff.ok", { dir: result.workspaceDir }));
+      setHandoffDone(result.workspaceDir);
+    } catch (err) {
+      setHandoffError(
+        err instanceof Error ? err.message : t("videoBreakdown.handoff.failed"),
+      );
+    } finally {
+      setHandoffRunning(false);
+    }
+  }, [handoffRunning, saved?.job.summary, t]);
+
   const cancelJob = useCallback(async () => {
     if (!saved || cancelling) return;
     setCancelling(true);
@@ -471,6 +525,14 @@ export default function VideoBreakdownModal({
       okButtonProps={{ disabled: !entry || !videoPath || running || resolving }}
     >
       <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        {handoffDone && (
+          <Alert
+            type="success"
+            showIcon
+            message={t("videoBreakdown.handoff.done", { dir: handoffDone })}
+            description={t("videoBreakdown.handoff.doneHint")}
+          />
+        )}
         {!shellAvailable && (
           <Alert
             type="warning"
@@ -544,6 +606,10 @@ export default function VideoBreakdownModal({
                   openReport={() => void openResult("report")}
                   openFolder={() => void openResult("folder")}
                   onOpenReportPath={(path) => void openResult("report", path)}
+                  onHandoff={() => void handoffToStudio()}
+                  handoffRunning={handoffRunning}
+                  handoffError={handoffError}
+                  onDismissHandoffError={() => setHandoffError("")}
                   onStartAnother={() => {
                     persist(null);
                     setVideoPath("");

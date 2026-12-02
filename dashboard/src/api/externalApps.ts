@@ -1,4 +1,5 @@
 import { getDesktopBridge } from "../utils/desktopBridge";
+import { getAuthToken } from "./request";
 import type {
   ExternalAppConfig,
   ExternalAppEntry,
@@ -66,7 +67,14 @@ export async function invokeExternalApp(
 ): Promise<ExternalAppInvokeResult | null> {
   const api = bridge();
   if (!api) return null;
-  return api.invoke(id, options);
+  // The shell reads the server's active model with this token and hands the
+  // credentials to a local tool that calls the model itself. The token stops
+  // at the shell.
+  const token = getAuthToken();
+  return api.invoke(id, {
+    ...options,
+    ...(token ? { token } : {}),
+  });
 }
 
 /** Tools exposed by an MCP-backed entry. */

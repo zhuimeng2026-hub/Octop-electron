@@ -47,6 +47,10 @@ import {
 } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
 import { newExternalAppId } from "./external-apps/ids";
+import {
+  fetchRuntimeModelEnv,
+  isCapsuleCinemaEntry,
+} from "./external-apps/runtime-model";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
 import { readLoginShellEnv, resolveOctopHome } from "./supervisor/shell-env";
@@ -85,7 +89,11 @@ import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
-import { resolveRerenderResult } from "./video/rerender-result";
+import { isPathInside, resolveRerenderResult } from "./video/rerender-result";
+import {
+  isCapsuleWorkspace,
+  listCapsuleWorkspaces,
+} from "./video/capsule-workspaces";
 import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
@@ -695,6 +703,7 @@ function registerExternalAppsIpc(): void {
             tool?: unknown;
             payload?: unknown;
             timeoutMs?: unknown;
+            token?: unknown;
           })
         : {};
       return externalApps.invoke(id, {
@@ -707,6 +716,7 @@ function registerExternalAppsIpc(): void {
           typeof options.timeoutMs === "number" && options.timeoutMs > 0
             ? options.timeoutMs
             : undefined,
+        token: typeof options.token === "string" ? options.token : undefined,
       });
     },
   );
@@ -811,6 +821,30 @@ function registerExternalAppsIpc(): void {
     return { path: reportPath, filename: reportPath.slice(reportPath.lastIndexOf(sep) + 1) };
   });
   ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
+
+  ipcMain.handle(IPC_CHANNELS.capsuleWorkspacesList, async (_event, appId: unknown) => {
+    if (typeof appId !== "string" || !appId) throw new Error("INVALID_CONFIG");
+    const outputRoot = await capsuleOutputRoot(appId);
+    if (!outputRoot) throw new Error("INVALID_CONFIG");
+    return listCapsuleWorkspaces(outputRoot);
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.capsuleWorkspaceCheck,
+    async (_event, args: unknown) => {
+      const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+      const appId = typeof input.appId === "string" ? input.appId : "";
+      const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+      if (!appId || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(appId);
+      if (!outputRoot) throw new Error("INVALID_CONFIG");
+      // The directory must sit inside the studio's own output tree, or it is
+      // not the studio's workspace and the check would say nothing.
+      const real = await fs.realpath(workspace).catch(() => null);
+      if (!real || !isPathInside(outputRoot, real)) return false;
+      return isCapsuleWorkspace(real);
+    },
+  );
 
 }
 
@@ -1607,6 +1641,23 @@ async function boot(): Promise<void> {
   externalApps = new ExternalAppManager({
     store: externalAppStore,
     logger: desktopLog(),
+    // The studio calls the model itself, so the shell hands it the server's
+    // active model when it starts. The studio then follows the server's
+    // model settings without a copy of them in its own files.
+    envForEntry: async (entry, token) => {
+      if (!isCapsuleCinemaEntry(entry)) return undefined;
+      const env = await fetchRuntimeModelEnv(backendBase, token);
+      if (!env) {
+        desktopLog().info(
+          `desktop ${appVersion} no runtime model for ${entry.id}; the studio keeps its own configuration`,
+        );
+        return undefined;
+      }
+      desktopLog().info(
+        `desktop ${appVersion} runtime model for ${entry.id}: ${env.CREW_MODEL_NAME}`,
+      );
+      return env;
+    },
   });
 
   // Restore the video-environment bridge. The old Go shell injected it into
