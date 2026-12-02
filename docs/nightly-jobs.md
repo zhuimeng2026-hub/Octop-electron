@@ -254,6 +254,16 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
   跑命令用 `uv run --no-sync`；索引源由 `UV_INDEX_URL` 给，不进仓库。
 - **锁文件的索引 URL**：镜像预热读的是 lock 里的绝对 URL，
   改 lock 的索引源会连带影响预热清单。
+- **镜像预热读的是「作业所在工作树」的 lock，不是主工作区的**：
+  `sync-daily.sh` 原先把锁文件路径写死成 `/opt/Octop-electron/uv.lock`，
+  那是**主工作区当前分支**的 lock。主工作区是并发会话的战场，分支随时被切——
+  切到一个功能分支上，预热的就是那个分支的构件清单，与夜间作业真正要装的
+  依赖对不上：缓存里多出一堆用不到的构件，真正要用的反而可能没预热到。
+  现在改读 `SELF_WORKTREE`（脚本自己所在的工作树，即启动器铺好的
+  `origin/develop` 最新 SHA），与被预热对象同源且确定。
+  第二份 `/opt/octop-nightly/fulltest-worktree/uv.lock` 保持不变：
+  00:30 全量测试真正 `uv sync --frozen` 的就是那个工作树。
+  回归测试见 `tests/unit/test_nightly_pypi_lock_source.py`。
 - **前端构建不在本机做**：本机是后端环境，`npm run build` 会 OOM。
   00:30 那条只做 `npx tsc -b` 与前端测试，不产出 `src/octop/dashboard/` 制品
   （见 [deployment-boundary.md](./deployment-boundary.md)）。
