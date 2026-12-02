@@ -211,6 +211,8 @@ jobs:
     name: Backend checks (Windows)
     runs-on: windows-latest
     if: ${{ !startsWith(github.head_ref, 'chore/sync-develop-after-') }}
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v7
 
