@@ -183,6 +183,8 @@ export class ExternalAppManager {
       payload?: Record<string, unknown>;
       /** Budget for a long-running tool call, in milliseconds. */
       timeoutMs?: number;
+      /** Extra arguments for a managed CLI entry, appended after its script. */
+      cliArgs?: string[];
     },
   ): Promise<ExternalAppInvokeResult> {
     const entry = this.resolveEntry(id);
@@ -212,7 +214,7 @@ export class ExternalAppManager {
 
     return entry.kind === "mcp"
       ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs)
-      : this.invokeCli(entry);
+      : this.invokeCli(entry, args?.cliArgs);
   }
 
   /** List the tools of an MCP-backed entry. */
@@ -247,7 +249,7 @@ export class ExternalAppManager {
   }
 
   /** Start a CLI entry and capture its output. */
-  private invokeCli(entry: ExternalAppConfig): Promise<ExternalAppInvokeResult> {
+  private invokeCli(entry: ExternalAppConfig, cliArgs?: string[]): Promise<ExternalAppInvokeResult> {
     const command = resolveCommand(entry);
     const cwd = resolveCwd(entry);
     return new Promise<ExternalAppInvokeResult>((resolve) => {
@@ -255,7 +257,7 @@ export class ExternalAppManager {
       let stderr = "";
       let settled = false;
 
-      const child = spawnExternal(command, entry.args, {
+      const child = spawnExternal(command, cliArgs ? [...entry.args.slice(0, 1), ...cliArgs] : entry.args, {
         cwd,
         env: process.env,
       });
