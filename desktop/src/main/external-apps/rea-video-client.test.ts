@@ -78,5 +78,5 @@ test("maps cancel_job to the same task and output contract", async () => {
   await client.start({ taskId: "task-2", workspaceDir: "C:\\project", videoPath: "C:\\input.mp4" });
   const result = await client.cancel("task-2");
   assert.equal(result.status, "cancelled");
-  assert.equal(result.breakdownPath.endsWith("\\\\breakdown.json"), true);
+  assert.equal(result.breakdownPath.endsWith("\\breakdown.json"), true);
 });
