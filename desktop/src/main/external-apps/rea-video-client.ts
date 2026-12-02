@@ -90,10 +90,13 @@ function outputPaths(outputDir: string) {
 export class ReaVideoClient {
   private readonly tasks = new Map<string, { jobId: string; workspaceDir: string; videoPath: string; outputDir: string }>();
 
-  constructor(
-    private readonly invoker: ReaVideoInvoker,
-    private readonly appId = "managed-rea-video",
-  ) {}
+  private readonly invoker: ReaVideoInvoker;
+  private readonly appId: string;
+
+  constructor(invoker: ReaVideoInvoker, appId = "managed-rea-video") {
+    this.invoker = invoker;
+    this.appId = appId;
+  }
 
   async start(input: ReaVideoStartInput): Promise<ReaVideoTaskResult> {
     const workspaceDir = requireAbsolute("workspaceDir", input.workspaceDir);
