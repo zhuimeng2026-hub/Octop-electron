@@ -44,15 +44,15 @@ test("polls get_job and maps progress without copying cache logic", async () => 
   const starter = new ReaVideoClient({
     invoke: async () => ok({ job_id: "job-1", status: "running" }),
   });
-  await starter.start({
+  await client.start({
     taskId: "task-1",
     workspaceDir: "C:\\project",
     videoPath: "C:\\input.mp4",
   });
-  const status = await starter.status("task-1");
+  const status = await client.status("task-1");
   assert.equal(status.status, "completed");
   assert.deepEqual(status.progress, { step: 3 });
-  assert.equal(call, 0);
+  assert.equal(call, 2);
 });
 
 test("maps MCP failures and unknown tasks to failures", async () => {
