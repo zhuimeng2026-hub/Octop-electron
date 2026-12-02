@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+## [1.5.5] - 2026-12-03
+
+### 新增
+- Win10 桌面端一键全量测试脚本（`utils/windows-desktop/win_full_test.py`）：一键跑完 Win10 桌面端全量测试，本机后端默认关闭；配套的 CI 映射表见 `utils/windows-desktop/README.md`
+
 ### 修复
 - pre-commit 门禁的步骤顺序：把「刷新暂存区（re-stage）」从 `make restore-lock` 之后移到**所有格式化之后**（含前端 prettier）。原先 re-stage 排在 prettier 之前，于是 prettier 对 dashboard 源码的改写只落在工作区、进不了索引 —— commit 存的仍是 prettier 之前的形态，HEAD 永远不是 prettier-clean 的，下一个碰这些文件的 commit 又会被 prettier 改一遍（「格式化跑步机」）。`make restore-lock` 仍保持在 re-stage 之前（私网索引 URL 不得进 commit，失败即中止提交）。回归测试见 `tests/unit/test_precommit_hook.py`
 
