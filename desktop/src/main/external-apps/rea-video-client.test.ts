@@ -36,13 +36,10 @@ test("polls get_job and maps progress without copying cache logic", async () => 
   const client = new ReaVideoClient({
     invoke: async (_id, args) => {
       call++;
+      if (args?.tool === "start_breakdown") return ok({ job_id: "job-1", status: "running" });
       assert.equal(args?.tool, "get_job");
-      return ok({ status: "completed", progress: { step: 3 }, out: "C:\\project\\rea-video\\task-1" });
+      return ok({ status: "completed", progress: { step: 3 } });
     },
-  });
-  // Seed task state through the real start call.
-  const starter = new ReaVideoClient({
-    invoke: async () => ok({ job_id: "job-1", status: "running" }),
   });
   await client.start({
     taskId: "task-1",
@@ -78,7 +75,7 @@ test("maps cancel_job to the same task and output contract", async () => {
       return ok({ status: "cancelled" });
     },
   });
-  await client.start({ taskId: "task-2", workspaceDir: "C:\\\\project", videoPath: "C:\\\\input.mp4" });
+  await client.start({ taskId: "task-2", workspaceDir: "C:\\project", videoPath: "C:\\input.mp4" });
   const result = await client.cancel("task-2");
   assert.equal(result.status, "cancelled");
   assert.equal(result.breakdownPath.endsWith("\\\\breakdown.json"), true);
