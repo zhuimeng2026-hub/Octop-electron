@@ -299,18 +299,18 @@ Windows 绿色版（`app.isPackaged && win32`）**强制**把日志写到应用�
 
 ## 7. 一键启动（热更新版）
 
-`dev-hot.ps1` + `dev-hot.cmd`（仓库根目录）。启动**未打包**的 Electron +
+`utils/dev-hot.ps1` + `utils/dev-hot.cmd`。启动**未打包**的 Electron +
 Vite HMR 的 Dashboard，并把日志钉在仓库的 `logs/` 下。
 
 ```bash
 # 检查环境是否齐全（不启动）
-powershell -NoProfile -ExecutionPolicy Bypass -File ./dev-hot.ps1 -Check
+powershell -NoProfile -ExecutionPolicy Bypass -File ./utils/dev-hot.ps1 -Check
 
 # 启动
-powershell -NoProfile -ExecutionPolicy Bypass -File ./dev-hot.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File ./utils/dev-hot.ps1
 ```
 
-或直接双击 `dev-hot.cmd`。
+或直接双击 `utils/dev-hot.cmd`。脚本路径按自身位置推导，不依赖当前工作目录。
 
 **为什么必须是未打包版**：壳代码写死了
 `app.isPackaged ? null : readDashboardDev(...)` —— Vite HMR **只在未打包**的
