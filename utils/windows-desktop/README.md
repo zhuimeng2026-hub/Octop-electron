@@ -55,7 +55,7 @@ logs/<step>.log        # 每个环节的原始输出（stdout+stderr 合并，�
 
 | CI 文件 | Job | 本脚本对应步骤 |
 |---|---|---|
-| `.github/workflows/octop-desktop.yml` | `Octop Desktop Package`（Windows 段） | `desktop/src`: `pnpm install --frozen-lockfile` / `pnpm run typecheck` / `pnpm run test` |
+| `.github/workflows/m1-desktop-smoke.yml` | `Desktop compile / ${{ matrix.os }}`（matrix 仅 `windows-latest`，`working-directory: desktop/src`） | `desktop/src`: `pnpm install --frozen-lockfile` / `pnpm run typecheck` / `pnpm run test` |
 
 **仅当加 `--with-backend` 时才跑**：
 
@@ -65,6 +65,9 @@ logs/<step>.log        # 每个环节的原始输出（stdout+stderr 合并，�
 
 Electron 打包（`electron-builder`）不在范围内——那是发布流程，见
 [docs/desktop-windows-build.md](../../docs/desktop-windows-build.md)。
+注意：`octop-desktop.yml` 是**打包/发布**流水线（Build dashboard → 选平台 →
+装配 green zip → electron-builder → 上传产物），它**不跑** typecheck/test，
+桌面壳的编译与用例门禁只在上面那个 `m1-desktop-smoke.yml` 的 `desktop` job 里。
 
 ## 踩过的坑
 

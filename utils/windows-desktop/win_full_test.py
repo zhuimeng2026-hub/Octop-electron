@@ -15,14 +15,16 @@ pnpm.cmd 等），在 Linux/macOS 上不能跑。Linux 夜间全量走
 CI 文件                       默认      Job / 命令
 ============================  ========  ==========================================
 ``.github/workflows/           ✅ 跑     ``desktop/src``:
-``octop-desktop.yml``                   ``pnpm install --frozen-lockfile``
-（Windows 段）                          / ``pnpm run typecheck``
-                                        / ``pnpm run test``
+``m1-desktop-smoke.yml``                 ``pnpm install --frozen-lockfile``
+（``desktop`` job，matrix 仅               / ``pnpm run typecheck``
+``windows-latest``）                        / ``pnpm run test``
 ``.github/workflows/ci.yml``   ⛔ 不跑   ``test-windows``（210-232 行）：
 ``test-windows``               （开关）  ``make install`` / ``make lint`` /
                                         ``make typecheck`` /
                                         ``make test PYTEST_JOBS=logical``
 ============================  ========  ==========================================
+
+（``octop-desktop.yml`` 是打包/发布流水线，不跑 typecheck/test，故不在此列。）
 
 后端那一组需要加 ``--with-backend`` 才会跑；只在需要验证本地后端时才用。
 理由：当前版本客户端连远程后台，本地后端的门禁与桌面端发版无直接关系，
@@ -593,7 +595,7 @@ def _run_all(runner: Runner, args, run_id: str) -> None:
             "（需要时加 --with-backend）",
         )
 
-    # ── 桌面端门禁（CI: octop-desktop.yml 的 Windows job 测试段）——默认跑 ──
+    # ── 桌面端门禁（CI: m1-desktop-smoke.yml 的 desktop job）——默认跑 ──
     if not args.backend_only:
         runner._log("\n──────── 桌面端门禁（pnpm typecheck / pnpm run test）────────")
         desktop_dir = REPO_ROOT / "desktop" / "src"
@@ -605,7 +607,7 @@ def _run_all(runner: Runner, args, run_id: str) -> None:
                 "pnpm install",
                 [pnpm, "install", "--frozen-lockfile"],
                 cwd=desktop_dir,
-                detail="CI octop-desktop.yml 的 Install 段",
+                detail="CI m1-desktop-smoke.yml 的 Install 段",
                 env=env,
                 timeout=timeout,
             )
