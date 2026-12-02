@@ -610,6 +610,7 @@
     "WEBAUTHN_INVALID_DOMAIN": "通行密钥需要有效域名。请通过 http://localhost 打开（不要用 127.0.0.1 等 IP 地址）。",
     "WEBAUTHN_LOGIN_DISABLED": "登录页的通行密钥登录已关闭。管理员可在「应用设置 → 通行密钥」中开启。",
     "PRODUCT_LIBRARY_ASSET_INACTIVE": "所选素材已被停用，无法创建项目：{assets}。请重新选择后再试。",
+    "PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED": "请先确认分镜，再重新生成配音。",
     "MISSING_CREDENTIALS": "需要登录。",
     "BACKUP_REMOTE_UNSUPPORTED": "该远端备份提供方尚未支持。",
     "BACKUP_REMOTE_FAILED": "远端备份同步未成功（{detail}）。本地归档已保留。",

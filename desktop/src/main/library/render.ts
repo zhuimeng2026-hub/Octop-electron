@@ -34,7 +34,7 @@ import {
   type RenderReservation,
 } from "../video/render-slot";
 import { LibraryError } from "./library-types";
-import { libraryToken, LocalLibraryStore, storeJobOwner } from "./store";
+import { libraryToken, LocalLibraryStore, safeAssetName, storeJobOwner } from "./store";
 import { videoWorkerEnv } from "../video/worker-env";
 
 /** One render may take this long before the shell gives up. */
@@ -356,6 +356,71 @@ async function runWorker(
   }
 }
 
+/** One narration clip that travelled with the render payload. */
+interface NarrationClipPayload {
+  /** Asset-relative file name the audio plan references. */
+  filename: string;
+  /** Base64 of the clip bytes. */
+  data: string;
+}
+
+/**
+ * Read the narration clips out of the render payload.
+ *
+ * The dashboard downloads them from the server (the shell never holds a server
+ * token for this path), so they arrive inline. Names are normalised the same
+ * way as picture assets: a clip can only ever land as a basename.
+ */
+function readNarrationClips(value: unknown): NarrationClipPayload[] {
+  if (!Array.isArray(value)) return [];
+  const clips: NarrationClipPayload[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const entry = item as Record<string, unknown>;
+    const filename = asString(entry.filename);
+    const data = asString(entry.data);
+    if (!filename || !data) continue;
+    const name = safeAssetName(filename);
+    if (seen.has(name)) throw new LibraryError("LIBRARY_INVALID");
+    seen.add(name);
+    clips.push({ filename: name, data });
+  }
+  return clips;
+}
+
+/**
+ * Write the re-narrated clips into the package and the plan that plays them.
+ *
+ * Only the audio is touched: `script.json` keeps the frames the user approved,
+ * and the plan carries scene-level audio with no timing overrides. The renderer
+ * merges the plan at load time (`remotion/project.mjs` `mergeAudioPlan`).
+ */
+async function writeNarration(
+  assetsDir: string,
+  audioJson: unknown,
+  clips: NarrationClipPayload[],
+): Promise<void> {
+  if (audioJson === undefined || audioJson === null || audioJson === "") {
+    if (clips.length > 0) throw new LibraryError("LIBRARY_INVALID");
+    return;
+  }
+  if (clips.length === 0) throw new LibraryError("LIBRARY_INVALID");
+  // A plan may only reference clips that travelled with it, or the renderer
+  // would silently drop the voice and hand back the old audio.
+  const text = scriptBytes(audioJson).toString("utf8");
+  for (const clip of clips) {
+    if (!text.includes(clip.filename)) throw new LibraryError("LIBRARY_INVALID");
+  }
+  await mkdir(assetsDir, { recursive: true, mode: 0o700 });
+  for (const clip of clips) {
+    const bytes = Buffer.from(clip.data, "base64");
+    if (bytes.length === 0) throw new LibraryError("LIBRARY_INVALID");
+    await writeFile(join(assetsDir, clip.filename), bytes, { mode: 0o600, flag: "wx" });
+  }
+  await writeFile(join(dirname(assetsDir), "audio.json"), text, { mode: 0o600 });
+}
+
 /**
  * Assemble a render project entirely from local material and start the worker.
  * `body` is the payload of `call("renderLocal", { body })`.
@@ -420,12 +485,14 @@ export async function renderLocal(
     await deps.store.copyInto(assetsDir, wanted);
 
     const scriptHash = createHash("sha256").update(script).digest("hex");
+    const narrationClips = readNarrationClips(body.narrationClips);
     try {
       await writeFile(join(dataDir, "script.json"), script, { mode: 0o600 });
-      if (body.audioJson !== undefined && body.audioJson !== null && body.audioJson !== "") {
-        await writeFile(join(dataDir, "audio.json"), scriptBytes(body.audioJson), { mode: 0o600 });
-      }
-    } catch {
+      // Re-narrating re-attaches audio over the same script: the clips land in
+      // assets/ and the plan in audio.json, so the worker plays the new voice.
+      await writeNarration(assetsDir, body.audioJson, narrationClips);
+    } catch (error) {
+      if (error instanceof LibraryError) throw error;
       throw new LibraryError("LIBRARY_IO");
     }
 

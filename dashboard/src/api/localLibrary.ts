@@ -317,6 +317,10 @@ export const localLibrary = {
   /**
    * Render entirely from local material. `script` is the confirmed Remotion
    * script; `assetMap` maps each scene asset basename to a local asset id.
+   *
+   * `audioJson` + `narrationClips` carry a re-narrated audio plan: the shell
+   * writes the clips into `assets/` and the plan as `audio.json`, then renders
+   * the *same* script, so only the voice changes.
    */
   async renderLocal(options: {
     projectId: string;
@@ -324,6 +328,7 @@ export const localLibrary = {
     script: unknown;
     assetMap: Record<string, string>;
     audioJson?: unknown;
+    narrationClips?: Array<{ filename: string; data: string }>;
     targets?: LocalVideoTargetRequest[];
   }): Promise<{ jobId: string; state: string }> {
     if (options.targets?.length && !supportsLocalRenderTargets()) {
@@ -336,6 +341,9 @@ export const localLibrary = {
         script: options.script,
         assetMap: options.assetMap,
         audioJson: options.audioJson,
+        ...(options.narrationClips?.length
+          ? { narrationClips: options.narrationClips }
+          : {}),
         ...(options.targets?.length && supportsLocalRenderTargets()
           ? { targets: options.targets }
           : {}),

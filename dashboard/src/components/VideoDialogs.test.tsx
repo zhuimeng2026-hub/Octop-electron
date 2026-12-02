@@ -1,8 +1,54 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import {
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+  cleanup,
+} from "@testing-library/react";
 
 import VideoReRenderModal from "./VideoReRenderModal";
 import VideoBreakdownModal from "./VideoBreakdownModal";
+import VideoNarrationModal from "./VideoNarrationModal";
+
+/** The narration dialog's two server calls, stubbed per test. */
+const narrationApi = vi.hoisted(() => ({
+  projects: vi.fn(),
+  getStoryboard: vi.fn(),
+  saveStoryboard: vi.fn(),
+}));
+
+vi.mock("../api/modules/productLibrary", async () => {
+  const actual =
+    await vi.importActual<Record<string, unknown>>(
+      "../api/modules/productLibrary",
+    );
+  return {
+    ...actual,
+    productLibraryApi: {
+      ...(actual.productLibraryApi as Record<string, unknown>),
+      projects: narrationApi.projects,
+      getStoryboard: narrationApi.getStoryboard,
+      saveStoryboard: narrationApi.saveStoryboard,
+    },
+  };
+});
+
+const narrationHttp = vi.hoisted(() => ({
+  renderNarration: vi.fn(),
+  downloadNarrationClips: vi.fn(),
+}));
+
+vi.mock("../api/videoNarration", () => ({
+  renderNarration: narrationHttp.renderNarration,
+  downloadNarrationClips: narrationHttp.downloadNarrationClips,
+}));
+
+const localRender = vi.hoisted(() => vi.fn());
+
+vi.mock("../api/localLibrary", () => ({
+  localLibrary: { renderLocal: localRender },
+}));
 
 /**
  * The two video dialogs of the customer desktop shell.
@@ -58,6 +104,9 @@ describe("video dialogs", () => {
   });
 
   afterEach(() => {
+    // These dialogs stay mounted in test children; unmount them before the
+    // shell bridge disappears or the next case renders a stale tree.
+    cleanup();
     delete (window as unknown as Record<string, unknown>).octopDesktop;
     vi.restoreAllMocks();
   });
@@ -205,4 +254,6 @@ describe("video dialogs", () => {
       ).not.toContain("ant-btn-loading");
     });
   });
+
+
 });
