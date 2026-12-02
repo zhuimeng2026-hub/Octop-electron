@@ -884,7 +884,7 @@ Octop 以多种形态交付，选择逻辑与渠道详见 [交付矩阵](./RELEA
 
 ### 后端全量测试验收口径
 
-本节记录 Octop 服务端的产品验收门槛。夜间失败归因与候选修复见[后端修复手册](./backend-nightly-repair.md)。Octop-electron 的 00:30 三组件检查见[夜间作业说明](./nightly-jobs.md)，验收范围与运行证据要求见[夜间全量测试评估](./nightly-full-test-review.md)。
+本节记录 Octop 服务端的产品验收门槛。夜间失败归因与候选修复见[后端修复手册](./backend-nightly-repair.md)。Octop-electron 的 00:30 三组件检查见[夜间作业说明](./nightly-jobs.md)，验收范围与运行证据要求见[夜间全量测试评估](./nightly-full-test-review.md)。日常功能分支合入、高风险候选全量测试与失败交接见[develop 集成与夜间测试流程](./develop-integration-and-nightly-test-workflow.md)。
 
 后端无人值守全量测试沿用现有唯一的 systemd 计划：每天 **02:10（Asia/Shanghai）**
 触发 `octop-backend-full-test.timer`。验收报告必须记录实际测试 checkout 的分支与完整

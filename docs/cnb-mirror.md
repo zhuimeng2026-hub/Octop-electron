@@ -9,6 +9,21 @@
 > 凭据部分（`~/.git-credentials` 的 path 级条目、`credential.useHttpPath` 匹配规则、
 > 体检自愈脚本）另见 [git-credentials.md](git-credentials.md)。
 
+## Octop-electron 当前镜像规则
+
+GitHub 是 `develop` 和 `main` 的合并入口。GitHub Actions 与本机的
+`scripts/sync_github_to_cnb.sh` 只向 CNB 快进推送这两条分支，并逐条校验提交 SHA。
+功能分支、修复分支和标签由各平台自行管理，镜像任务跳过这些引用及分支清理。
+
+在 CNB 开发的改动可按任务从 CNB 导入 GitHub 的一个独立分支，再提 PR 合入
+`develop`。通过发布验证的代码再进入 `main`。如果 CNB 的 `main` 或
+`develop` 已存在独有提交，先通过 GitHub PR 合入这些提交并保留其祖先关系，
+再重跑镜像。快进推送会拒绝覆盖任何一侧的历史。
+
+下文早期的全分支、标签、双写和自动清理记录用于历史排障。部署时需让默认分支上的
+Actions 定义和生产机定时任务使用本节对应的新版本。GitHub Actions 无法取得
+`CNB_TOKEN` 时会报告失败，本机任务可使用已有的 CNB 凭据补同步。
+
 ## 1. 链路总览
 
 ```
