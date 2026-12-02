@@ -241,6 +241,18 @@ export interface ResolvedManagedComponent {
   cacheDirectoryPath: string;
 }
 
+export type ManagedComponentState = "ready" | "missing" | "invalid" | "unregistered";
+
+/** Renderer-safe status for a manifest-backed component. */
+export interface ManagedComponentInfo {
+  id: string;
+  version: string;
+  state: ManagedComponentState;
+  message: string;
+  entryId: string | null;
+  missingPaths: string[];
+}
+
 /** How one external application is invoked. */
 export interface ExternalAppInvokeOptions {
   /** MCP tool to call. Required for MCP-backed entries. */
@@ -335,4 +347,8 @@ export const IPC_CHANNELS = {
   reaVideoResultOpen: "octop:rea-video-result:open",
   /** Where the known applications live on this machine. */
   externalAppsPresets: "octop:external-apps:presets",
+  externalAppsManaged: "octop:external-apps:managed",
+  reaVideoStart: "octop:rea-video:start",
+  reaVideoStatus: "octop:rea-video:status",
+  reaVideoCancel: "octop:rea-video:cancel",
 } as const;
