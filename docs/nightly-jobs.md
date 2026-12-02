@@ -261,6 +261,11 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
   都绿**，再把这个指针当作「已全绿」的依据。
 - **钉死被测版本用 `PINNED_SHA=<sha>`**：不要用 `OCTOP_JOB_SHA`，它会被
   `UPSTREAM_REF` 覆盖（脚本第 182–190 行）。
+- **后端门禁结果不在 `stages-*.tsv` 里**：那个 TSV 只记前端/桌面壳 4 阶段
+  （由 `run_stage` 写）。后端 4 门禁走独立路径，结果在
+  `run-reports/<run_id>/report-*.md` 的「门禁结果」表，并归档一份到
+  `reports/report-<run_id>.md`。所以 `--backend-only` 轮次的 `stages-*.tsv`
+  **是空的**——这是设计，不是丢数据。
 
 ## 7. 相关
 
