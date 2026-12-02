@@ -41,16 +41,31 @@ export interface LoginLogEvent {
   data?: Record<string, string | number | boolean | null | undefined>;
 }
 
-function formatDetail(detail: string | undefined, data: LoginLogEvent["data"]): string {
+/**
+ * Only primitives survive into a line. The type says so, but a `data` built
+ * from an API response arrives as `Record<string, unknown>` at the call site
+ * and TypeScript only checks the declared shape — so the rule is enforced here
+ * rather than trusted. A whole object flattened into one line is unreadable;
+ * the shell would flatten or truncate it anyway.
+ */
+function formatDetail(detail: unknown, data: unknown): string {
   const parts: string[] = [];
-  if (detail) parts.push(detail);
-  if (data) {
-    for (const [key, value] of Object.entries(data)) {
-      if (value === undefined || value === null) continue;
+  if (typeof detail === "string" && detail) parts.push(detail);
+  if (data && typeof data === "object") {
+    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+      if (!isPrimitive(value)) continue;
       parts.push(`${key}=${String(value)}`);
     }
   }
   return parts.length ? ` ${parts.join(" ")}` : "";
+}
+
+function isPrimitive(value: unknown): boolean {
+  return (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  );
 }
 
 /**

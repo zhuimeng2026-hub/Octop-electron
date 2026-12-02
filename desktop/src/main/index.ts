@@ -33,6 +33,7 @@ import {
 } from "../shared/ipc-contract";
 import { resolveAppVersion } from "./app-version";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
+import { sanitizeRendererLog } from "./log/renderer-log";
 import { DeviceCredentialStore } from "./session/device-credential";
 import { DeviceSessionClient } from "./session/device-session";
 import { requestDesktopSso } from "./dev-sso";
@@ -1008,12 +1009,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.logWrite,
     (_event, level: unknown, message: unknown): void => {
-      const safeLevel = typeof level === "string" && level === "error" ? "error" : "info";
-      const text = typeof message === "string" ? message : String(message ?? "");
-      if (!text) return;
-      const collapsed = text.replace(/[\r\n]+/g, " ").trim().slice(0, 2000);
-      if (!collapsed) return;
-      desktopLog()[safeLevel](`[renderer] ${collapsed}`);
+      const line = sanitizeRendererLog(level, message);
+      if (!line) return;
+      desktopLog()[line.level](line.message);
     },
   );
 

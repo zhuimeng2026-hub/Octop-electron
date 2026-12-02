@@ -81,17 +81,34 @@ logWrite: "octop:log:write",
 
 ### 3.2 壳侧处理器（净化）
 
-`desktop/src/main/index.ts`：
+净化规则本身放在 `desktop/src/main/log/renderer-log.ts` 的 `sanitizeRendererLog()`
+—— 它是这条链路里唯一与安全有关的部分，抽出来才能在**不启动 Electron** 的
+前提下用 `node --test` 覆盖。`desktop/src/main/index.ts` 只负责注册：
 
 ```ts
+import { sanitizeRendererLog } from "./log/renderer-log";
+
 ipcMain.handle(IPC_CHANNELS.logWrite, (_event, level: unknown, message: unknown): void => {
-  const safeLevel = typeof level === "string" && level === "error" ? "error" : "info";
-  const text = typeof message === "string" ? message : String(message ?? "");
-  if (!text) return;
-  const collapsed = text.replace(/[\r\n]+/g, " ").trim().slice(0, 2000);
-  if (!collapsed) return;
-  desktopLog()[safeLevel](`[renderer] ${collapsed}`);
+  const line = sanitizeRendererLog(level, message);
+  if (!line) return;
+  desktopLog()[line.level](line.message);
 });
+```
+
+`sanitizeRendererLog()` 返回 `{ level, message }` 或 `null`（空消息直接丢掉，
+不写空行），并在消息前统一加 `[renderer] ` 前缀：
+
+```ts
+export const RENDERER_LOG_MAX_CHARS = 2000;
+
+export function sanitizeRendererLog(level: unknown, message: unknown) {
+  const safeLevel = level === "error" ? "error" : "info";
+  const text = typeof message === "string" ? message : String(message ?? "");
+  if (!text) return null;
+  const collapsed = text.replace(/[\r\n]+/g, " ").trim().slice(0, RENDERER_LOG_MAX_CHARS);
+  if (!collapsed) return null;
+  return { level: safeLevel, message: `[renderer] ${collapsed}` };
+}
 ```
 
 净化有三条，缺一不可：
@@ -143,6 +160,11 @@ export function logLoginEvent(event: LoginLogEvent): void {
 
 `data` 只接受**基本类型**（`string | number | boolean | null | undefined`），
 非基本类型直接丢弃 —— 一条日志里塞一个完整对象，没人看得下去。
+
+这条规则在 `formatDetail()` 里**真的执行**，不只是类型标注：调用点常拿到
+`Record<string, unknown>`（来自接口响应），TypeScript 只校验声明的形状，
+类型通不过不代表运行时干净。所以格式化时逐个值判 `string | number | boolean`，
+数组 / 对象 / 函数一律跳过。
 
 ### 3.5 Dashboard 侧桥类型
 
@@ -325,6 +347,20 @@ Electron 里生效。所以这个脚本启动的是 `node_modules` 里的 `elect
 | 桌面端类型检查 | `tsc --noEmit` → **0 错误** |
 | Dashboard 类型检查 | `tsc -b` → **0 错误** |
 | 桌面端热更相关单测 | `main/dashboard-update/*.test.ts` → **83 passed / 0 failed** |
+| 净化规则单测 | `node --test main/log/renderer-log.test.ts` → **4 passed / 0 failed** |
+| 页面日志器单测 | `npx vitest run src/utils/loginLog.test.ts` → **5 passed / 0 failed** |
+
+两条新单测对应验收里的 C7–C10：
+
+| 用例 | 落在哪 |
+|---|---|
+| C7 换行不产生第二条 | `renderer-log.test.ts`「collapses newlines…」 |
+| C8 超长截断 2000 | `renderer-log.test.ts`「truncates to the cap…」 |
+| C9 浏览器模式退回 console | `loginLog.test.ts`「falls back to the console…」 |
+| C10 旧壳无此通道照常工作 | `loginLog.test.ts`「works against an old shell…」 |
+
+C1–C6 是端到端行为（要真机起壳 + 起后端），本地只能验证埋点确实被调用；
+判定仍按 Issue 的清单在真机上跑一遍。
 
 **本地只做冒烟**（导入不报错、类型通过、相关单测过）。
 **全量测试交 `.cnb.yml`**，本地不跑。
@@ -340,6 +376,7 @@ Electron 里生效。所以这个脚本启动的是 `node_modules` 里的 `elect
 | `log?` 是可选方法 | 旧壳无此通道时页面照常工作 |
 | 消息截断 2000 字符 | 单行超长会被截断，够用且防文件膨胀 |
 | 未做日志轮转测试 | 沿用 `desktop-log.ts` 既有逻辑，本次未改动 |
+| 净化只挡「一条日志」层面的攻击 | 页面仍能写任意**内容**（这是日志器的本职）；它挡的是伪造级别、拆行、撑大文件 |
 
 **可能的后续**（如需再提 Issue 给 Bot）：
 
