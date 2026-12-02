@@ -125,7 +125,25 @@ export class ExternalAppManager {
 
   /** Resolve a user entry first, then a manifest-backed managed component. */
   private resolveEntry(id: string): ExternalAppConfig | null {
-    return this.find(id) ?? this.managedComponentRegistry?.resolve(id).entry ?? null;
+    return this.find(id) ?? this.managedRegistrationFor(id)?.entry ?? null;
+  }
+
+  private managedRegistrationFor(id: string): ManagedComponentRegistration | undefined {
+    const componentId = id === "managed-rea-video"
+      ? "rea-video"
+      : id === "managed-capsule-cinema"
+        ? "capsule-cinema"
+        : id;
+    return this.managedComponentRegistry?.list().find(
+      (registration) => registration.id === componentId || registration.entry?.id === id,
+    );
+  }
+
+  private developerOverrideError(id: string): { code: string; message: string } | null {
+    if (this.find(id)) return null;
+    const registration = this.managedRegistrationFor(id);
+    if (!registration?.developerOverride || registration.state === "ready") return null;
+    return { code: "INVALID_CONFIG", message: registration.message };
   }
 
   /**
@@ -140,7 +158,7 @@ export class ExternalAppManager {
   listManagedComponentInfo(): ManagedComponentInfo[] {
     return this.listManagedComponents().map((item) => ({
       id: item.id,
-      version: item.paths?.manifest.version ?? "",
+      version: item.developerOverride ? "local checkout" : item.paths?.manifest.version ?? "",
       state: item.state,
       message: item.message,
       entryId: item.entry?.id ?? null,
@@ -187,6 +205,8 @@ export class ExternalAppManager {
       cliArgs?: string[];
     },
   ): Promise<ExternalAppInvokeResult> {
+    const overrideError = this.developerOverrideError(id);
+    if (overrideError) return { ok: false, ...overrideError };
     const entry = this.resolveEntry(id);
     if (!entry) {
       return {
@@ -219,6 +239,10 @@ export class ExternalAppManager {
 
   /** List the tools of an MCP-backed entry. */
   async listTools(id: string): Promise<ExternalAppTool[]> {
+    const overrideError = this.developerOverrideError(id);
+    if (overrideError) {
+      throw new McpSessionError(overrideError.code, overrideError.message);
+    }
     const entry = this.resolveEntry(id);
     if (!entry) {
       throw new McpSessionError("UNKNOWN_APP", "找不到该外部应用配置");

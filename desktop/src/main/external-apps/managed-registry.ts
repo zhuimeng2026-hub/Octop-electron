@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import * as nodePath from "node:path";
+import { existsSync, statSync } from "node:fs";
 import type {
   ExternalAppConfig,
   ExternalAppValidation,
@@ -54,6 +55,35 @@ export interface ManagedComponentRegistration {
   paths: ResolvedManagedComponent | null;
   validation: ExternalAppValidation | null;
   missingPaths: string[];
+  /** True when paths come from a developer-only source checkout. */
+  developerOverride: boolean;
+}
+
+export interface ManagedComponentDeveloperOverride {
+  root?: string;
+  python?: string;
+}
+
+export type ManagedComponentDeveloperOverrides = Partial<
+  Record<"rea-video" | "capsule-cinema", ManagedComponentDeveloperOverride>
+>;
+
+/** Read developer-only overrides. Packaged applications always ignore them. */
+export function readManagedComponentDeveloperOverrides(
+  env: NodeJS.ProcessEnv,
+  isPackaged: boolean,
+): ManagedComponentDeveloperOverrides {
+  if (isPackaged) return {};
+  const result: ManagedComponentDeveloperOverrides = {};
+  for (const [id, prefix] of [
+    ["rea-video", "OCTOP_DEV_REA_VIDEO"],
+    ["capsule-cinema", "OCTOP_DEV_CAPSULE_CINEMA"],
+  ] as const) {
+    const root = env[`${prefix}_DIR`]?.trim();
+    const python = env[`${prefix}_PYTHON`]?.trim();
+    if (root || python) result[id] = { root, python };
+  }
+  return result;
 }
 
 /**
@@ -64,12 +94,15 @@ export interface ManagedComponentRegistration {
 export class ManagedComponentRegistry {
   private readonly manifests = new Map<string, ManagedComponentManifest>();
   private readonly appDataDirectory: string;
+  private readonly developerOverrides: ManagedComponentDeveloperOverrides;
 
   constructor(
     appDataDirectory: string,
     manifests: readonly ManagedComponentManifest[] = [],
+    developerOverrides: ManagedComponentDeveloperOverrides = {},
   ) {
     this.appDataDirectory = appDataDirectory;
+    this.developerOverrides = developerOverrides;
     for (const manifest of manifests) this.register(manifest);
   }
 
@@ -95,6 +128,7 @@ export class ManagedComponentRegistry {
         paths: null,
         validation: null,
         missingPaths: [],
+        developerOverride: false,
       };
     }
 
@@ -115,7 +149,58 @@ export class ManagedComponentRegistry {
         paths: null,
         validation: null,
         missingPaths: [],
+        developerOverride: false,
       };
+    }
+
+    const override = this.developerOverrides[manifest.id as "rea-video" | "capsule-cinema"];
+    if (override) {
+      try {
+        const paths = resolveDeveloperOverride(manifest, override, this.appDataDirectory);
+        const entry: ExternalAppConfig = {
+          id: isReaVideo ? "managed-rea-video" : "managed-capsule-cinema",
+          name: isReaVideo ? "rea-video（开发源码）" : "capsule-cinema（开发源码）",
+          kind: isReaVideo ? "mcp" : "cli",
+          path: paths.componentDirectory,
+          command: paths.runtimePath,
+          args: [paths.entryPath],
+          cwd: paths.workingDirectoryPath,
+          description: `${manifest.id} developer source checkout (version not reported)`,
+          enabled: true,
+        };
+        const missingPaths = [
+          paths.componentDirectory,
+          paths.entryPath,
+          paths.runtimePath,
+        ].filter((path) => !existsSync(path));
+        if (existsSync(paths.entryPath) && !statSync(paths.entryPath).isFile()) {
+          missingPaths.push(paths.entryPath);
+        }
+        if (missingPaths.length) {
+          return {
+            id, state: "missing",
+            message: `开发源码配置不完整，${manifest.id} 缺少：${missingPaths.join(", ")}`,
+            entry, paths, validation: null, missingPaths, developerOverride: true,
+          };
+        }
+        const validation = validateEntry(entry);
+        if (!validation.ok) {
+          return {
+            id, state: "invalid", message: `开发源码配置无效：${validation.message}`,
+            entry, paths, validation, missingPaths: [], developerOverride: true,
+          };
+        }
+        return {
+          id, state: "ready", message: `${manifest.id} 开发源码已就绪（本地版本未报告）`,
+          entry, paths, validation, missingPaths: [], developerOverride: true,
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "开发源码配置无效";
+        return {
+          id, state: "invalid", message: `开发源码配置无效：${message}`,
+          entry: null, paths: null, validation: null, missingPaths: [], developerOverride: true,
+        };
+      }
     }
 
     let paths: ResolvedManagedComponent | null;
@@ -130,6 +215,7 @@ export class ManagedComponentRegistry {
         paths: null,
         validation: null,
         missingPaths: [],
+        developerOverride: false,
       };
     }
 
@@ -142,6 +228,7 @@ export class ManagedComponentRegistry {
         paths: null,
         validation: null,
         missingPaths: [],
+        developerOverride: false,
       };
     }
 
@@ -175,6 +262,7 @@ export class ManagedComponentRegistry {
         paths,
         validation: null,
         missingPaths,
+        developerOverride: false,
       };
     }
 
@@ -188,6 +276,7 @@ export class ManagedComponentRegistry {
         paths,
         validation,
         missingPaths: [],
+        developerOverride: false,
       };
     }
 
@@ -201,6 +290,35 @@ export class ManagedComponentRegistry {
       paths,
       validation,
       missingPaths: [],
+      developerOverride: false,
     };
   }
+}
+
+function resolveDeveloperOverride(
+  manifest: ManagedComponentManifest,
+  override: ManagedComponentDeveloperOverride,
+  appDataDirectory: string,
+): ResolvedManagedComponent {
+  const root = override.root?.trim() ?? "";
+  const python = override.python?.trim() ?? "";
+  if (!root) throw new Error("源码目录变量必须与 Python 变量一起配置");
+  if (!nodePath.isAbsolute(root)) throw new Error("源码目录必须是绝对路径");
+  if (python && !nodePath.isAbsolute(python)) throw new Error("Python 解释器必须是绝对路径");
+  const componentDirectory = nodePath.resolve(root);
+  const entryPath = nodePath.resolve(componentDirectory, manifest.entry);
+  const runtimePath = python || nodePath.join(
+    componentDirectory,
+    ".venv",
+    process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
+  );
+  return {
+    manifest,
+    componentDirectory,
+    entryPath,
+    runtimePath,
+    workingDirectoryPath: componentDirectory,
+    dataDirectoryPath: nodePath.resolve(appDataDirectory, manifest.dataDirectory),
+    cacheDirectoryPath: nodePath.resolve(appDataDirectory, manifest.cacheDirectory),
+  };
 }

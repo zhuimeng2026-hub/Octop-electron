@@ -47,7 +47,12 @@ import {
 } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
-import { CAPSULE_CINEMA_COMPONENT_MANIFEST, ManagedComponentRegistry, REA_VIDEO_COMPONENT_MANIFEST } from "./external-apps/managed-registry";
+import {
+  CAPSULE_CINEMA_COMPONENT_MANIFEST,
+  ManagedComponentRegistry,
+  readManagedComponentDeveloperOverrides,
+  REA_VIDEO_COMPONENT_MANIFEST,
+} from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
@@ -1629,7 +1634,7 @@ async function boot(): Promise<void> {
     managedComponentRegistry: new ManagedComponentRegistry(appDataDir, [
       REA_VIDEO_COMPONENT_MANIFEST,
       CAPSULE_CINEMA_COMPONENT_MANIFEST,
-    ]),
+    ], readManagedComponentDeveloperOverrides(process.env, app.isPackaged)),
   });
   reaVideoClient = new ReaVideoClient(externalApps);
 
