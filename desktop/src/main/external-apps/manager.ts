@@ -43,6 +43,17 @@ export interface ExternalAppManagerOptions {
   cliTimeoutMs?: number;
   /** Optional manifest registry; independent from saved user external-app entries. */
   managedComponentRegistry?: ManagedComponentRegistry;
+  /**
+   * Extra environment for the MCP servers this manager starts.
+   *
+   * The studio reads its model configuration from the environment, so the
+   * shell hands it the server's active model here. It is resolved once per
+   * session, so a model change in the server takes effect on the next start.
+   */
+  envForEntry?: (
+    entry: ExternalAppConfig,
+    token: string,
+  ) => Promise<Record<string, string> | undefined>;
 }
 
 /**
@@ -57,6 +68,10 @@ export class ExternalAppManager {
   private readonly logger: ExternalAppLogger;
   private readonly cliTimeoutMs: number;
   private readonly managedComponentRegistry?: ManagedComponentRegistry;
+  private readonly envForEntry?: (
+    entry: ExternalAppConfig,
+    token: string,
+  ) => Promise<Record<string, string> | undefined>;
   /**
    * Live MCP sessions, one per entry.
    *
@@ -66,12 +81,20 @@ export class ExternalAppManager {
    * avoids paying the server's start-up cost (seconds) on every poll.
    */
   private readonly sessions = new Map<string, McpSession>();
+  /**
+   * The access token of the call that is opening a session, if any.
+   *
+   * It is read when the environment is resolved and dropped right after, so
+   * it does not outlive the call that carried it.
+   */
+  private pendingToken = "";
 
   constructor(options: ExternalAppManagerOptions) {
     this.store = options.store;
     this.logger = options.logger ?? silentLogger;
     this.cliTimeoutMs = options.cliTimeoutMs ?? 120_000;
     this.managedComponentRegistry = options.managedComponentRegistry;
+    this.envForEntry = options.envForEntry;
   }
 
   /**
@@ -202,6 +225,8 @@ export class ExternalAppManager {
       timeoutMs?: number;
       /** Extra arguments for a managed CLI entry, appended after its script. */
       cliArgs?: string[];
+      /** The caller's access token, used to read the server's active model. */
+      token?: string;
     },
   ): Promise<ExternalAppInvokeResult> {
     const overrideError = this.developerOverrideError(id);
@@ -231,9 +256,16 @@ export class ExternalAppManager {
       `[external-apps] invoke entry=${id} kind=${entry.kind} tool=${args?.tool ?? "-"}`,
     );
 
-    return entry.kind === "mcp"
-      ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs)
-      : this.invokeCli(entry, args?.cliArgs);
+    // The token is only needed while a session is being opened, so it is
+    // held for that moment and dropped afterwards.
+    this.pendingToken = args?.token ?? "";
+    try {
+      return entry.kind === "mcp"
+        ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs)
+        : this.invokeCli(entry, args?.cliArgs);
+    } finally {
+      this.pendingToken = "";
+    }
   }
 
   /** List the tools of an MCP-backed entry. */
@@ -272,9 +304,16 @@ export class ExternalAppManager {
   }
 
   /** Start a CLI entry and capture its output. */
-  private invokeCli(entry: ExternalAppConfig, cliArgs?: string[]): Promise<ExternalAppInvokeResult> {
+  private async invokeCli(
+    entry: ExternalAppConfig,
+    cliArgs?: string[],
+  ): Promise<ExternalAppInvokeResult> {
     const command = resolveCommand(entry);
     const cwd = resolveCwd(entry);
+    const overrides = await this.envFor(entry);
+    const env = overrides
+      ? { ...process.env, ...overrides }
+      : process.env;
     return new Promise<ExternalAppInvokeResult>((resolve) => {
       let stdout = "";
       let stderr = "";
@@ -282,7 +321,7 @@ export class ExternalAppManager {
 
       const child = spawnExternal(command, cliArgs ? [...entry.args.slice(0, 1), ...cliArgs] : entry.args, {
         cwd,
-        env: process.env,
+        env,
       });
 
       const finish = (result: ExternalAppInvokeResult) => {
@@ -387,6 +426,27 @@ export class ExternalAppManager {
   }
 
   /**
+   * The extra environment an entry's MCP server is started with.
+   *
+   * A failure here must not stop the server from starting: the tool may have
+   * its own configuration, and a missing model is better reported by the
+   * tool than by a handshake error.
+   */
+  private async envFor(
+    entry: ExternalAppConfig,
+  ): Promise<Record<string, string> | undefined> {
+    if (!this.envForEntry) return undefined;
+    try {
+      return await this.envForEntry(entry, this.pendingToken);
+    } catch (error) {
+      this.logger.warn(
+        `[external-apps] env resolution failed entry=${entry.id}: ${String(error)}`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
    * The live session for an entry, started on first use.
    *
    * A cached session is reused so the server keeps running between calls.
@@ -400,7 +460,7 @@ export class ExternalAppManager {
     if (cached?.alive) return cached;
     if (cached) this.sessions.delete(entry.id);
 
-    const started = await startMcpSession(entry);
+    const started = await startMcpSession(entry, await this.envFor(entry));
     if ("error" in started) {
       this.logger.warn(
         `[external-apps] mcp handshake failed entry=${entry.id} code=${started.error.code}`,

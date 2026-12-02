@@ -19,7 +19,9 @@
 
 import { invokeExternalApp, listExternalApps, listManagedComponents } from "./externalApps";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
+import { getDesktopBridge } from "../utils/desktopBridge";
 import type {
+  CapsuleWorkspaceInfo,
   ExternalAppEntry,
   ExternalAppInvokeResult,
 } from "../utils/desktopBridge";
@@ -135,6 +137,30 @@ export async function loadCapsuleCinemaEntry(): Promise<CapsuleCinemaEntry | nul
   }
 }
 
+/**
+ * List the studio workspaces on this machine that can be re-rendered.
+ *
+ * The shell scans the studio's own `output/` tree, because the renderer
+ * cannot look at the filesystem. Only directories that carry a
+ * `storyboard.json` are returned — the studio reads the shot order from
+ * there, so a directory without one cannot be re-rendered.
+ *
+ * Returns an empty list on an older shell, or when the studio is not
+ * installed; the caller then falls back to typing a path.
+ */
+export async function listCapsuleWorkspaces(
+  entry: CapsuleCinemaEntry,
+): Promise<CapsuleWorkspaceInfo[]> {
+  const bridge = getDesktopBridge()?.capsuleWorkspaces;
+  if (!bridge) return [];
+  try {
+    return await bridge.list(entry.id);
+  } catch {
+    // A failed scan must not block the dialog; the user can still type a path.
+    return [];
+  }
+}
+
 /** One scene of a workspace that failed and wants a new take. */
 export interface SceneRepairRequest {
   /** Run directory, absolute or relative to the studio root. */
@@ -145,6 +171,80 @@ export interface SceneRepairRequest {
   imagePrompt?: string;
   /** Optional replacement video prompt. */
   videoPrompt?: string;
+}
+
+/**
+ * The result of one Capsule Cinema tool call.
+ *
+ * The studio wraps every tool result in an envelope whose `ok` says whether
+ * the **work** succeeded — not just whether the MCP call went through. The
+ * desktop bridge only reports the transport level, so the envelope has to be
+ * unwrapped here: a call that answered `{"ok": false, "error": "..."}` is a
+ * failed render even though the bridge said the call was fine.
+ */
+export interface CapsuleCinemaResult {
+  /** Whether the studio reported the work as successful. */
+  ok: boolean;
+  /** Payload of a successful call. */
+  data?: Record<string, unknown>;
+  /** The studio's error message, when it reported one. */
+  error?: string;
+  /** The studio's error code, when it reported one. */
+  code?: string;
+}
+
+/**
+ * Unwrap the envelope the studio puts around every tool result.
+ *
+ * The MCP transport reports its own failures in its own way (a rejected call
+ * or `isError`), so both shapes have to be handled: a call that never
+ * arrived, and a call that arrived carrying a failed verdict.
+ */
+export function unwrapCapsuleCinemaResult(
+  result: ExternalAppInvokeResult | null,
+): CapsuleCinemaResult | null {
+  if (!result) return null;
+  const raw = result.data;
+  if (raw && typeof raw === "object") {
+    const payload = raw as Record<string, unknown>;
+    if (typeof payload.ok === "boolean") {
+      const error = payload.error;
+      const detail =
+        error && typeof error === "object"
+          ? (error as Record<string, unknown>)
+          : null;
+      const issues = Array.isArray(payload.issues) ? payload.issues : [];
+      let issueMessage = "";
+      for (const issue of issues) {
+        if (issue && typeof issue === "object") {
+          const text = (issue as Record<string, unknown>).message;
+          if (typeof text === "string" && text.trim()) {
+            issueMessage = text;
+            break;
+          }
+        }
+      }
+      return {
+        ok: payload.ok,
+        data:
+          payload.data && typeof payload.data === "object"
+            ? (payload.data as Record<string, unknown>)
+            : undefined,
+        error:
+          (detail && typeof detail.message === "string" ? detail.message : "") ||
+          issueMessage ||
+          (typeof error === "string" ? error : undefined),
+        code:
+          (detail && typeof detail.code === "string" ? detail.code : "") ||
+          (typeof payload.code === "string" ? payload.code : undefined),
+      };
+    }
+  }
+  // The shell reports a failed call with `ok: false` and a message.
+  return {
+    ok: result.ok,
+    error: result.ok ? undefined : result.message,
+  };
 }
 
 /**
@@ -209,4 +309,26 @@ export function resolveWorkspaceDir(
     return `${root}/${relative}`;
   }
   return `${root}/${WORKSPACE_DIR_NAME}/${relative}`;
+}
+
+/**
+ * Whether a workspace lives inside the studio's own output tree.
+ *
+ * The studio refuses to touch anything outside `<studio>/output/`, so a
+ * directory from another tool — a breakdown folder, say — is rejected
+ * before any work starts. Catching it here turns an opaque render failure
+ * into a message that names the actual problem.
+ */
+export function isWorkspaceInsideStudio(
+  entry: CapsuleCinemaEntry,
+  workspaceDir: string,
+): boolean {
+  const workspace = resolveWorkspaceDir(entry, workspaceDir).replace(
+    /\\/g,
+    "/",
+  );
+  const root = `${entry.path.replace(/\\/g, "/").replace(/\/+$/, "")}/${WORKSPACE_DIR_NAME}`;
+  return (
+    workspace === root || workspace.startsWith(`${root}/`)
+  );
 }

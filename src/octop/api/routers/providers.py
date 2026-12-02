@@ -56,6 +56,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# The admin router carries the provider-management endpoints. It is declared
+# here so the desktop-handoff route below can register on it.
+admin_router = APIRouter()
+
 
 class ProviderCreateBody(BaseModel):
     name: str
@@ -408,9 +412,62 @@ async def list_providers(
     return [_public_row(r) for r in server.services.provider_repo.list_all()]
 
 
-# ── Admin endpoints ─────────────────────────────────────────────────────────
+# ── Desktop handoff ─────────────────────────────────────────────────────────
 
-admin_router = APIRouter()
+
+class RuntimeModelConfig(BaseModel):
+    """The model coordinates a local tool needs to reach this server's model."""
+
+    provider_name: str = Field(description="Name of the provider the model belongs to.")
+    model: str = Field(description="Model id to request.")
+    base_url: str = Field(description="OpenAI-compatible base URL of the provider.")
+    api_key: str = Field(description="API key for the provider.")
+
+
+@router.get(
+    "/runtime-model",
+    summary="Read the model coordinates for a local tool",
+    description=(
+        "Return the base URL, API key and model id of the currently active "
+        "provider. This is the one route that hands out a stored key: the "
+        "desktop shell needs it to start a local tool (a video studio) that "
+        "calls the model itself. The key never reaches the browser — the "
+        "shell reads it and injects it into the tool's environment."
+    ),
+    response_model=RuntimeModelConfig,
+)
+async def get_runtime_model_config(
+    _: Any = Depends(require_permission("providers")),
+    server: Any = Depends(get_server),
+) -> RuntimeModelConfig:
+    """Resolve the active provider into credentials a local tool can use."""
+    provider_name, model_id = server.services.settings_repo.get_active_model()
+    if not provider_name or not model_id:
+        raise OctopError(
+            ErrorCode.NOT_FOUND,
+            "no active model is configured; pick one under Models first",
+        )
+    row = server.services.provider_repo.get_by_name(provider_name)
+    if row is None:
+        raise OctopError(ErrorCode.NOT_FOUND, f"provider not found: {provider_name}")
+    base_url = (row.base_url or "").strip().rstrip("/")
+    if not base_url:
+        raise OctopError(
+            ErrorCode.NOT_FOUND,
+            f"provider {provider_name} has no base URL configured",
+        )
+    api_key = (row.api_key or "").strip()
+    if not api_key:
+        raise OctopError(
+            ErrorCode.NOT_FOUND,
+            f"provider {provider_name} has no API key configured",
+        )
+    return RuntimeModelConfig(
+        provider_name=provider_name,
+        model=model_id,
+        base_url=base_url,
+        api_key=api_key,
+    )
 
 
 class MagpieDiscoveryResponse(BaseModel):

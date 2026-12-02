@@ -1,0 +1,170 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+
+import {
+  handoffBreakdownToStudio,
+  readHandoffError,
+  readWorkspaceDir,
+} from "./capHandoff";
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  check: vi.fn(),
+}));
+
+vi.mock("./externalApps", () => ({
+  invokeExternalApp: mocks.invoke,
+  listExternalApps: vi.fn(async () => []),
+}));
+
+vi.mock("../utils/desktopBridge", () => ({
+  getDesktopBridge: () => ({
+    capsuleWorkspaces: { check: mocks.check },
+  }),
+}));
+
+vi.mock("./capsuleCinema", () => ({
+  loadCapsuleCinemaEntry: vi.fn(async () => ({
+    id: "studio",
+    name: "Capsule Cinema",
+    path: "/studio",
+  })),
+}));
+
+const entry = { id: "studio", name: "Capsule Cinema", path: "/studio" };
+
+describe("capHandoff", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.check.mockResolvedValue(true);
+  });
+
+  it("reads the workspace from the studio envelope", () => {
+    expect(
+      readWorkspaceDir({
+        ok: true,
+        code: "",
+        message: "",
+        data: { ok: true, data: { workspace_dir: "/studio/output/run_01" } },
+      }),
+    ).toBe("/studio/output/run_01");
+    // Some branches report it one level up.
+    expect(
+      readWorkspaceDir({
+        ok: true,
+        code: "",
+        message: "",
+        data: { ok: true, workspace_dir: "/studio/output/run_02" },
+      }),
+    ).toBe("/studio/output/run_02");
+    expect(readWorkspaceDir(null)).toBe("");
+  });
+
+  it("reads the studio's own failure message", () => {
+    expect(
+      readHandoffError({
+        ok: true,
+        code: "",
+        message: "",
+        data: { ok: false, error: { message: "规划失败" } },
+      }),
+    ).toBe("规划失败");
+    expect(
+      readHandoffError({
+        ok: true,
+        code: "",
+        message: "",
+        data: { ok: false, error: "直接字符串" },
+      }),
+    ).toBe("直接字符串");
+    // A successful call has no error to report.
+    expect(
+      readHandoffError({
+        ok: true,
+        code: "",
+        message: "",
+        data: { ok: true, data: {} },
+      }),
+    ).toBe("");
+  });
+
+  it("asks the studio for a storyboard only, so no provider is paid for", async () => {
+    mocks.invoke.mockResolvedValue({
+      ok: true,
+      code: "",
+      message: "",
+      data: { ok: true, data: { workspace_dir: "/studio/output/run_01" } },
+    });
+
+    const result = await handoffBreakdownToStudio(entry, {
+      verdict: "混合制作：实拍 70%",
+      targetDuration: 30,
+      aspectRatio: "9:16",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.workspaceDir).toBe("/studio/output/run_01");
+    expect(mocks.invoke).toHaveBeenCalledWith("studio", {
+      tool: "produce_video",
+      payload: {
+        requirements: "混合制作：实拍 70%",
+        storyboard_only: true,
+        target_duration: 30,
+        aspect_ratio: "9:16",
+      },
+      timeoutMs: expect.any(Number),
+    });
+  });
+
+  it("reports a failed handoff instead of throwing", async () => {
+    mocks.invoke.mockResolvedValue({
+      ok: true,
+      code: "",
+      message: "",
+      data: { ok: false, error: { message: "workspace_dir must stay under ..." } },
+    });
+
+    const result = await handoffBreakdownToStudio(entry, { verdict: "x" });
+    expect(result.ok).toBe(false);
+    expect(result.workspaceDir).toBe("");
+    expect(result.error).toBe("workspace_dir must stay under ...");
+  });
+
+  it("does not accept a workspace the studio reported for a failed run", async () => {
+    // The studio reports the directory it created even when the run failed.
+    // Reading only the path would hand the user a workspace with no
+    // storyboard in it.
+    mocks.invoke.mockResolvedValue({
+      ok: true,
+      code: "",
+      message: "",
+      data: {
+        ok: false,
+        error: { message: "规划任务未返回有效JSON" },
+        data: {
+          success: false,
+          workspace_dir: "/studio/output/general_video_20260101",
+          error: "规划任务 plan_video_production 未返回有效JSON；原始响应: Connection error.",
+        },
+      },
+    });
+
+    const result = await handoffBreakdownToStudio(entry, { verdict: "x" });
+    expect(result.ok).toBe(false);
+    expect(result.workspaceDir).toBe("");
+    expect(result.error).toBe("规划任务未返回有效JSON");
+  });
+
+  it("does not accept a directory that holds no storyboard", async () => {
+    mocks.invoke.mockResolvedValue({
+      ok: true,
+      code: "",
+      message: "",
+      data: { ok: true, data: { workspace_dir: "/studio/output/run_01" } },
+    });
+    mocks.check.mockResolvedValue(false);
+
+    const result = await handoffBreakdownToStudio(entry, { verdict: "x" });
+    expect(result.ok).toBe(false);
+    expect(result.error).toBe("WORKSPACE_INCOMPLETE");
+  });
+});
