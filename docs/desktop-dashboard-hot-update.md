@@ -168,8 +168,9 @@ python3 scripts/publish-dashboard-bundle.py --notes "拆解结论面板支持取
   > `build-info.json`，它才是唯一真相。
 - `--tree` / `--root` / `--channel` 可覆盖，`--dry-run` 只打包不发布。
 
-**发布前置检查（脚本无法替你做）**：确认 `src/octop/dashboard/index.html` 里是 `/assets/...`
-而不是 `/videogen/assets/...`。前者才是桌面端能加载的产物（§4.1）。CI 的 wheel 构建产出的是后者。
+**发布前置检查（脚本已替你做）**：`publish-dashboard-bundle.py` 会校验 `src/octop/dashboard/index.html`
+里的资源引用能否在产物树内解析。解析不到（形如 `/videogen/assets/...`）说明产物带了部署前缀，
+脚本**拒绝发布**并提示用 `BASE_URL` 留空重建（§4.1）。CI 的 wheel 构建产出的是带前缀的那份。
 
 **产物内部的 `base` 必须是 `/`（不是部署前缀）**：桌面端从 `octop://app/` 加载**本地文件**，
 壳把 `octop://app/<pathname>` 直接映射到 dashboard 目录（`desktop/src/main/index.ts` 的
@@ -198,8 +199,9 @@ octop://app/videogen/assets/x.js  → <dashboardDir>/videogen/assets/x.js   ← 
 热更包替换的就是桌面端内置的那一份，所以跟着 `build-exe.ps1` 的口径走。把 `base=/videogen/` 的产物
 当热更包发出去，壳会整包激活成功、启动却白屏 —— 上传和激活两端都不会报错，只有用户看到空白窗口。
 
-> 这条约束目前**只能人工保证**：`publish` 脚本无法从产物反推 `base`。发布前须确认那份
-> `src/octop/dashboard` 是 `build-exe.ps1` 产出的（`BASE_URL` 留空），不是 CI 的 wheel 产物。
+> 这条约束**由发布脚本强制**：`publish-dashboard-bundle.py` 读 `index.html` 的资源引用，
+> 判断它能否在产物树内解析 —— 能解析说明 base 是 `/`，解析不到说明带了前缀。
+> 带前缀的产物会被**拒绝发布**并给出修复指引，不会流到壳上。
 
 **实测（2026-12-02，`base=/` 构建的 523 文件产物）**：`src/octop/dashboard/index.html` 引用
 `src="/assets/index.h6PYFZN9.js"`，`index.html` 内**没有任何** `videogen` 前缀。把同一份产物按

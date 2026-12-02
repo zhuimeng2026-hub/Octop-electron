@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -56,6 +57,45 @@ def _build_info(tree: Path) -> dict[str, object]:
     if not isinstance(payload, dict):
         raise SystemExit(f"{path} must hold a JSON object")
     return payload
+
+
+def _asset_base(tree: Path) -> str:
+    """The base path the built ``index.html`` bakes into its asset references.
+
+    The shell serves the Dashboard from ``octop://app/`` and maps
+    ``octop://app/<pathname>`` straight onto the dashboard directory
+    (``main/index.ts`` → ``registerProtocol`` → ``resolveDashboardFile``). It
+    knows nothing about any deployment prefix, so the bundle it loads must
+    reference its assets at the root (``/assets/...``).
+
+    A bundle built with a sub-path base (``BASE_URL=/videogen/``) references
+    ``/videogen/assets/...``; the shell then looks for
+    ``<dashboardDir>/videogen/assets/...``, finds nothing, and the window comes
+    up blank — after the bundle was downloaded, verified and *activated*. That
+    failure is silent, so it is caught here instead.
+
+    The base is read off the *first file reference that exists in the tree*:
+    the shell resolves a reference against the dashboard root, so a reference
+    that resolves inside the tree proves the base is ``/`` and one that does
+    not proves the base carries a prefix.
+    """
+    html = (tree / "index.html").read_text(encoding="utf-8", errors="replace")
+    for ref in re.findall(r'(?:src|href)="([^"]+)"', html):
+        if not ref or ref.startswith(("http://", "https://", "data:", "//", "#")):
+            continue
+        path = ref.split("?", 1)[0].split("#", 1)[0]
+        if not path.startswith("/"):
+            # A relative reference resolves against the directory itself.
+            return "./"
+        if (tree / path.lstrip("/")).is_file():
+            # Resolves inside the tree — the shell will find it too.
+            return "/"
+        # The reference points outside the tree: the base is the leading
+        # segment the build prefixed (``/videogen/assets/app.js``).
+        segments = [s for s in path.split("/") if s]
+        if len(segments) >= 2:
+            return "/" + str(segments[0])
+    return "/"
 
 
 def _pack(tree: Path, out_dir: Path, version: str) -> Path:
@@ -95,6 +135,17 @@ def main(argv: list[str] | None = None) -> int:
 
     if not (args.tree / "index.html").is_file():
         raise SystemExit(f"{args.tree}/index.html is missing — nothing to publish")
+
+    base = _asset_base(args.tree)
+    if base != "/":
+        raise SystemExit(
+            f"the built dashboard references its assets at {base!r}, not at the root. "
+            "The shell serves the Dashboard from octop://app/ and maps that path "
+            "straight onto the dashboard directory, so a bundle built with a "
+            "sub-path base would download, verify and activate successfully and "
+            "then render a blank window. Rebuild with BASE_URL unset (base '/'), "
+            "the same way the desktop package builds its bundled copy."
+        )
 
     build_info = _build_info(args.tree)
     contract = build_info.get("contractVersion")
