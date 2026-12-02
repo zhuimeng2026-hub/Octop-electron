@@ -69,7 +69,7 @@ window.octopDesktopVideo = {
 | `archiveGroups` | 确认分组归档 |
 | `listProducts` / `productAssets` | 本机产品与素材查询 |
 | `remove` / `read` | 删除与读取本机素材 |
-| `renderLocal` | 本机渲染编排（读本机素材目录组装 `assets/`） |
+| `renderLocal` | 本机渲染编排（读本机素材目录组装 `assets/`）；载荷里的 `audioJson` + `narrationClips[]` 用于「只回灌 audio」的重新配音：片段写进 `assets/`，计划写成 `audio.json`，`script.json` 原样不动 |
 | `saveLocal` / `saveLocalBatch` | 本机成片保存（单个 / 批量） |
 | `jobStatus` | 本机渲染任务状态 |
 

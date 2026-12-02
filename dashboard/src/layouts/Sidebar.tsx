@@ -50,6 +50,7 @@ import SidebarNavCustomizer from "./SidebarNavCustomizer";
 import OnboardingGuide from "../components/OnboardingGuide";
 import VideoReRenderModal from "../components/VideoReRenderModal";
 import VideoBreakdownModal from "../components/VideoBreakdownModal";
+import VideoNarrationModal from "../components/VideoNarrationModal";
 import styles from "./Sidebar.module.less";
 
 const NAV_GROUPS_STORAGE_KEY = "octop:sidebar-nav-groups";
@@ -313,6 +314,7 @@ export default function Sidebar({
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [reRenderOpen, setReRenderOpen] = useState(false);
   const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [narrationOpen, setNarrationOpen] = useState(false);
   const onboardingChecked = useRef(false);
   const navSections = useMemo(
     () => sectionsFromLayout(catalog, savedLayout),
@@ -422,6 +424,10 @@ export default function Sidebar({
     }
     if (action === "video-breakdown") {
       setBreakdownOpen(true);
+      return;
+    }
+    if (action === "video-narration") {
+      setNarrationOpen(true);
     }
   }, []);
 
@@ -503,6 +509,13 @@ export default function Sidebar({
     <VideoBreakdownModal
       open={breakdownOpen}
       onClose={() => setBreakdownOpen(false)}
+    />
+  );
+
+  const narration = (
+    <VideoNarrationModal
+      open={narrationOpen}
+      onClose={() => setNarrationOpen(false)}
     />
   );
 
@@ -746,6 +759,7 @@ export default function Sidebar({
           {onboarding}
           {reRender}
           {breakdown}
+          {narration}
         </div>
       </div>
     );
@@ -834,6 +848,7 @@ export default function Sidebar({
         {onboarding}
         {reRender}
         {breakdown}
+        {narration}
       </div>
     </div>
   );

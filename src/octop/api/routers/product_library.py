@@ -31,6 +31,15 @@ from octop.infra.product_library.narration import (
     render_narration_clips,
     resolve_voice_preset,
 )
+from octop.infra.product_library.narration_clips import (
+    audio_plan,
+    clip_dir,
+    clip_name,
+    narration_lines,
+    plan_digest,
+    synthesize_line,
+    write_clip,
+)
 from octop.infra.product_library.package_export import export_project_package
 from octop.infra.product_library.recognition import (
     group_local_plan,
@@ -1062,5 +1071,147 @@ async def download_storyboard_package(
         media_type="application/zip",
         filename=f"storyboard-{project_id}.zip",
         background=BackgroundTask(package.unlink, missing_ok=True),
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+class NarrationBody(BaseModel):
+    """Which scene lines to read again, and with which voice.
+
+    The script is **not** sent: the confirmed draft already holds the lines the
+    user approved, so a caller cannot narrate text the draft never confirmed.
+    """
+
+    voice_id: str | None = Field(
+        default=None,
+        description="Voice preset id; unknown ids fall back to the provider default.",
+    )
+
+
+class NarrationLine(BaseModel):
+    scene_id: str
+    line: str
+
+
+class NarrationClip(BaseModel):
+    scene_id: str
+    filename: str
+    sha256: str
+    bytes: int
+
+
+class NarrationResponse(BaseModel):
+    """One clip per scene of the confirmed draft, plus the plan that plays them.
+
+    ``clips`` is empty when no provider is configured; the client then keeps
+    its local voice instead of failing the edit.
+    """
+
+    project_id: str
+    voice_id: str | None = None
+    lines: list[NarrationLine]
+    clips: list[NarrationClip]
+    audio_plan: dict[str, Any]
+    plan_digest: str
+    degraded: bool = Field(
+        default=False,
+        description="True when the provider produced no clip for every line.",
+    )
+
+
+@router.post(
+    "/product-library/projects/{project_id}/narration",
+    summary="Re-render the confirmed storyboard's narration (audio only)",
+)
+async def render_narration(
+    project_id: str,
+    body: NarrationBody,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> NarrationResponse:
+    """Generate one narration clip per scene of a **confirmed** storyboard.
+
+    This is the audio half of "改文案 → 重出成片": the picture script is frozen,
+    so the desktop client only re-attaches an ``audio.json`` plan and re-renders
+    the same frames. Nothing here changes the storyboard itself.
+
+    The clips are stored per owner and project; ``GET
+    /product-library/projects/{id}/narration/{filename}`` serves them back.
+
+    Requires the draft to be confirmed (409 otherwise): narrating an unconfirmed
+    plan would read lines the user has not accepted yet.
+    """
+    _service(server).get_project(user.id, project_id)
+    draft = await asyncio.to_thread(load_draft, server.services.paths.root, user.id, project_id)
+    if not draft:
+        raise _not_found()
+    if not draft.get("confirmed"):
+        raise OctopError(
+            ErrorCode.PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED,
+            "storyboard must be confirmed before its narration is rendered",
+        )
+    script = draft.get("script")
+    if not isinstance(script, dict):
+        raise HTTPException(status_code=422, detail="saved storyboard is invalid")
+
+    lines = narration_lines(script)
+    voice_id = resolve_voice_preset(body.voice_id or draft.get("narration_voice"))
+    root = clip_dir(server.services.paths.root, user.id, project_id)
+    manager = _voice_manager(server)
+    rendered: dict[str, str] = {}
+    clips: list[NarrationClip] = []
+    failed = 0
+    for scene_id, line in lines:
+        try:
+            audio, media_type = await synthesize_line(line=line, voice_id=voice_id, manager=manager)
+        except OctopError:
+            # One unavailable provider must not lose the whole edit: the
+            # client keeps its local voice for the lines without a clip.
+            failed += 1
+            continue
+        name = clip_name(scene_id, media_type)
+        digest = await asyncio.to_thread(write_clip, root, name, audio)
+        rendered[scene_id] = name
+        clips.append(
+            NarrationClip(scene_id=scene_id, filename=name, sha256=digest, bytes=len(audio))
+        )
+    plan = audio_plan(script, rendered)
+    return NarrationResponse(
+        project_id=project_id,
+        voice_id=voice_id,
+        lines=[NarrationLine(scene_id=scene_id, line=line) for scene_id, line in lines],
+        clips=clips,
+        audio_plan=plan,
+        plan_digest=plan_digest(plan),
+        degraded=bool(lines) and failed == len(lines),
+    )
+
+
+@router.get(
+    "/product-library/projects/{project_id}/narration/{filename}",
+    summary="Download one re-rendered narration clip",
+)
+async def download_narration_clip(
+    project_id: str,
+    filename: str,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> FileResponse:
+    """Serve one clip produced by the narration endpoint.
+
+    The name is matched against the stored files instead of being joined onto
+    the directory, so a crafted name cannot walk out of it.
+    """
+    _service(server).get_project(user.id, project_id)
+    if not filename or "/" in filename or "\\" in filename or filename.startswith("."):
+        raise _not_found()
+    root = clip_dir(server.services.paths.root, user.id, project_id)
+    path = root / filename
+    if not path.is_file():
+        raise _not_found()
+    return FileResponse(
+        path,
+        media_type="audio/mpeg" if path.suffix == ".mp3" else "audio/wav",
+        filename=filename,
         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )
