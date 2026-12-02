@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, win32 } from "node:path";
 import type { ExternalAppInvokeResult } from "../../shared/ipc-contract";
 
 export interface ReaVideoInvoker {
@@ -61,16 +61,24 @@ function envelopeData(result: ExternalAppInvokeResult): Record<string, unknown> 
   return nested && typeof nested === "object" ? nested as Record<string, unknown> : outer;
 }
 
+function isPortableAbsolute(value: string): boolean {
+  return isAbsolute(value) || win32.isAbsolute(value);
+}
+
+function joinPortable(base: string, child: string): string {
+  return win32.isAbsolute(base) ? win32.join(base, child) : join(base, child);
+}
+
 function requireAbsolute(name: string, value: string): string {
-  if (!value || !isAbsolute(value)) throw new Error(`${name} 必须是绝对路径`);
+  if (!value || !isPortableAbsolute(value)) throw new Error(`${name} 必须是绝对路径`);
   return value;
 }
 
 function outputPaths(outputDir: string) {
   return {
     outputDir,
-    videoMdPath: join(outputDir, "VIDEO.md"),
-    breakdownPath: join(outputDir, "breakdown.json"),
+    videoMdPath: joinPortable(outputDir, "VIDEO.md"),
+    breakdownPath: joinPortable(outputDir, "breakdown.json"),
   };
 }
 
@@ -93,7 +101,7 @@ export class ReaVideoClient {
     const taskId = input.taskId || randomUUID();
     const outputDir = requireAbsolute(
       "outputDir",
-      input.outputDir || join(workspaceDir, "rea-video", taskId),
+      input.outputDir || joinPortable(workspaceDir, "rea-video", taskId),
     );
     const result = await this.invoker.invoke(this.appId, {
       tool: "start_breakdown",
