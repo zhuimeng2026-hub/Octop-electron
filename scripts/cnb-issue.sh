@@ -133,6 +133,78 @@ cmd_show() {
   echo
 }
 
+# 判定「Bot 到底干完没有」—— 三类信号一起看：
+#   ① 评论数变化  ② Bot 回帖里有没有 sha  ③ activities 有没有被 mentioned
+# 只看 ① 会误判：Bot 可能只回一句「收到」，那不算有结果。
+cmd_status() {
+  local number="${1:-}"
+  [ -n "$number" ] || die "用法: cnb-issue.sh status <issue_number>"
+
+  # JSON 走文件而不是命令行参数：Issue 正文动辄几万字符，
+  # 当 argv 传会 "Argument list too long"。
+  local d="$WORKDIR/cnb-status-$number"
+  mkdir -p "$d"
+  api_get "issues/$number"                          > "$d/issue.json"
+  api_get "issues/$number/comments?page=1&page_size=50"   > "$d/comments.json"
+  api_get "issues/$number/activities?page=1&page_size=50" > "$d/activities.json"
+
+  python - "$number" "$d" <<'PY'
+import json, os, re, sys
+
+number, d = sys.argv[1:3]
+
+def load(name):
+    try:
+        with open(os.path.join(d, name), encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+issue = load("issue.json") or {}
+comments = load("comments.json") or []
+acts = load("activities.json") or []
+if isinstance(comments, dict):
+    comments = comments.get("comments", comments.get("data", []))
+if isinstance(acts, dict):
+    acts = acts.get("activities", acts.get("data", []))
+
+bot = "deepseek-v4.1-flash"
+bot_comments = [c for c in comments if bot in str((c.get("author") or {}).get("nickname", ""))]
+mentioned = [a for a in acts if a.get("type") == "mentioned"]
+
+print(f"issue #{number}  state={issue.get('state')}  comments={issue.get('comment_count')}")
+print(f"  activities      : {len(acts)}  其中 mentioned={len(mentioned)}")
+print(f"  bot 回帖        : {len(bot_comments)}")
+
+# ② Bot 回帖里给出的提交号
+shas = []
+for c in bot_comments:
+    for m in re.findall(r"`([0-9a-f]{7,40})`", c.get("body") or ""):
+        if m not in shas:
+            shas.append(m)
+print(f"  回帖提到的 sha  : {', '.join(shas[:6]) if shas else '（无）'}")
+
+print()
+if not mentioned:
+    print("⚠️  activities 里没有 mentioned —— 很可能没 @ 到 Bot。")
+    print("    首行须为 @npc/CodeBuddy(deepseek-v4.1-flash)，不能写 @人类。")
+elif not bot_comments:
+    print("⏳ 已触发，但 Bot 还没回帖。继续轮询（通常 40 秒 ~ 20 分钟）。")
+elif not shas:
+    print("⚠️  Bot 回了帖，但没给提交号 —— 只算「收到」，不算「已交付」。")
+    print("    可追问：请给出分支名与提交号。")
+else:
+    last = bot_comments[-1]
+    print(f"✅ Bot 已回帖并给出提交号（最近一条 {last.get('created_at')}）。")
+    print("   下一步：git fetch origin <branch> && git log --oneline origin/<branch> -5")
+    print("   核对 sha 在不在、diff 改了什么 —— 别只信回帖。")
+
+if issue.get("state") != "open":
+    print(f"\n注意：issue 状态为 {issue.get('state')}，已不在 open。")
+PY
+  rm -rf "$d"
+}
+
 cmd_list() {
   local size="${1:-20}"
   api_get "issues?page=1&page_size=$size"
@@ -143,6 +215,7 @@ case "${1:-}" in
   create)  shift; cmd_create "$@" ;;
   comment) shift; cmd_comment "$@" ;;
   show)    shift; cmd_show "$@" ;;
+  status)  shift; cmd_status "$@" ;;
   list)    shift; cmd_list "$@" ;;
   *)
     cat >&2 <<'USAGE'
@@ -150,6 +223,7 @@ case "${1:-}" in
   scripts/cnb-issue.sh create  "标题" body.md [labels] [priority]
   scripts/cnb-issue.sh comment <issue_number> comment.md
   scripts/cnb-issue.sh show    <issue_number>
+  scripts/cnb-issue.sh status  <issue_number>    # 判定 Bot 是否已交付
   scripts/cnb-issue.sh list    [page_size]
 
 环境变量: CNB_REPO (默认 mengxa.com/Octop-electron) / CNB_TOKEN

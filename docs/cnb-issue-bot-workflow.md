@@ -1,11 +1,41 @@
 # 向 CNB 提需求、让 Bot 承接开发的完整流程
 
 本文记录「本机做验证与复核 → 在 cnb.cool 上提 Issue → 由 `@npc/CodeBuddy`
-承接开发 → 复核回帖」的完整操作办法。已在 `mengxa.com/Octop-electron` 上实跑
-验证（Issue #19 / #21 / PR #22 一轮完整闭环）。
+承接开发 → **获取结果** → 复核回帖」的完整操作办法。已在 `mengxa.com/Octop-electron`
+上实跑验证（Issue #19 / #21 / #23 / PR #22 一轮完整闭环）。
 
 **分工是固定的**：本机只做连通性验证、代码复核与文档沉淀；**实际代码开发由
 Bot 在 CNB 侧完成**。本地不重复实现已在 Issue 里交付的功能。
+
+## 全流程一图
+
+```
+① 取令牌 (§0)
+      ↓
+② 读已有 Issue 摸现状 (§1)  ← 必读评论，里面常藏着上一轮的结论修正
+      ↓
+③ 写正文：首行 @npc/CodeBuddy (§2)  ← 唯一的触发方式
+      ↓
+④ 提交 Issue（Python 生成 JSON + curl --data-binary）(§3)
+      ↓
+⑤ 写「请开好权限」段 (§4)  ← Bot 推不上去的头号原因
+      ↓
+⑥ 获取结果：轮询评论 + 验 sha + 查 activities (§5)  ← 最容易漏的一环
+      ↓
+⑦ 独立复核（worktree + junction）(§6)
+      ↓
+⑧ 回帖复核结论（首行仍须 @npc/CodeBuddy）(§6)
+      ↓
+⑨ Bot 确认收尾 → 等人工合并 PR
+```
+
+**三个最容易卡住的地方**（都实测踩过）：
+
+| 卡点 | 表现 | 在哪 |
+|---|---|---|
+| 令牌取错来源 | 调 API 稳定 401 `errcode:16` | §0 / §7 坑 1 |
+| 回帖没 @ 到 Bot | 48 分钟毫无动静，且**无任何报错** | §2 / §5.4 |
+| 权限没开 | Bot 回了「推不上去」 | §4 |
 
 ---
 
@@ -13,7 +43,7 @@ Bot 在 CNB 侧完成**。本地不重复实现已在 Issue 里交付的功能�
 
 | 项 | 值 |
 |---|---|
-| API 基地址 | `https://api.cnb.cool`（**不是** `cnb.cool`，见 §6 坑 2） |
+| API 基地址 | `https://api.cnb.cool`（**不是** `cnb.cool`，见 §7 坑 2） |
 | 仓库标识 | `组织/仓库名`，不带 `.git`，如 `mengxa.com/Octop-electron` |
 | 令牌来源 | `~/.cnb_token`，内容形如 `cnb:<token>` |
 | 令牌权限 | 创建/评论 Issue 需 `repo-issue:rw` |
@@ -224,7 +254,7 @@ curl -s -X POST \
 - `labels` / `assignees` / `priority` 需要 **Reporter 及以上**角色；保密仓库要 Master。
 - 评论里的 `@npc/CodeBuddy(deepseek-v4.1-flash)` 同样能触发 Bot —— 用它来追问，
   比新建 issue 更省事。
-- 网页路径与 API 路径**不一样**（见 §6 坑 3），发给人看的链接用后者。
+- 网页路径与 API 路径**不一样**（见 §7 坑 3），发给人看的链接用后者。
 
 ---
 
@@ -265,9 +295,119 @@ CNB 上多个 NPC 可能**并行做同一件事**。Bot 自己会发现并合并
 
 ---
 
-## 5. 复核与回帖
+## 5. 获取结果：Bot 到底干完没有
 
-Bot 回帖后，本机按 §6 的分工做**验证与复核**，然后在 issue 下回帖。
+提交完不等于交付完。Bot 是**异步**的，必须主动轮询。三类信号，**缺一不可**：
+
+| 信号 | 看什么 | 含义 |
+|---|---|---|
+| ① 评论数变化 | `comment_count` 变大 | Bot 说话了（但可能只是"收到"） |
+| ② **提交号** | Bot 回帖里给出的 `sha` | Bot **真的写了代码** |
+| ③ 远端分支 | `git ls-remote` 的新 SHA | 代码**真的推上去了** |
+
+只有 ②③ 对上，才算「有结果」。**光有 ① 不算** —— Bot 可能只回一句「收到」。
+
+### 5.1 轮询评论（最常用）
+
+```bash
+# 只看计数，适合循环轮询
+curl -s -H "accept: application/json" -H "Authorization: Bearer $TOK" \
+  "https://api.cnb.cool/{repo}/-/issues/{number}" \
+  | python -c "import json,sys; d=json.load(sys.stdin); print(d['comment_count'], d['updated_at'])"
+```
+
+轮询脚本（每 15 秒查一次，超过 N 条就停）：
+
+```bash
+base=$(comment_count_now)
+for i in $(seq 1 20); do
+  sleep 15
+  c=$(comment_count_now)
+  [ "$c" -gt "$base" ] && { echo "有新评论"; break; }
+done
+```
+
+**实测响应时间**：Bot 通常 **40 秒 ~ 20 分钟**回帖。超过 1 小时没动静，
+八成是**没 @ 到它**（见 §5.4），不是它慢。
+
+### 5.2 判定「Bot 真的动手了」
+
+Bot 的回帖会带**分支名 + 提交号**，例如：
+
+```
+推在 **`feature/dashboard-hot-update-server`**，提交 **`ff796108`**
+```
+
+拿到 `sha` 后**必须自己验一遍**，不能只信回帖：
+
+```bash
+git fetch origin <branch>
+git log --oneline origin/<branch> -5      # sha 在不在
+git diff <上一个sha>..<新sha> --stat       # 改了什么
+git ls-remote --heads origin <branch>     # 远端真的到这儿了吗
+```
+
+> 三种「假完成」都实测见过：
+> - 回帖说有 `sha`，但**分支上没这个提交**（推失败了没提）
+> - 分支有提交，但**没推**到 origin
+> - 推了，但**推到另一个分支**（多分支并存时容易发生）
+
+### 5.3 查活动流：判断 Bot 是否被触发
+
+```bash
+curl -s -H "accept: application/json" -H "Authorization: Bearer $TOK" \
+  "https://api.cnb.cool/{repo}/-/issues/{number}/activities?page=1&page_size=20"
+```
+
+关键看 `type`：
+
+| `type` | 含义 |
+|---|---|
+| `opened` | Issue 创建 |
+| `commented` | 有人发评论 |
+| `mentioned` | **有人被 @ 了** —— Bot 被触发时会出现 |
+
+```jsonc
+{"created_at":"...","type":"commented"}   // 只是发了条普通评论
+{"created_at":"...","type":"mentioned"}   // @ 生效了，Bot 会收到
+```
+
+### 5.4 Bot 不响应时的排查顺序
+
+按这个顺序查，**别跳步**：
+
+| # | 检查 | 判据 | 处置 |
+|---|---|---|---|
+| 1 | activities 有没有 `mentioned` | 没有 → **没 @ 到 Bot** | 补发一条首行 `@npc/CodeBuddy(...)` 的评论 |
+| 2 | 首行是不是 `@人类` | 是 → 错 | 同上 |
+| 3 | 是否在代码块/引用块里 @ | 是 → 不生效 | 移到正文第一行 |
+| 4 | 令牌是否有效 | 401 | 见 §0 |
+| 5 | Bot 是否已回「收到」但没给 sha | 是 → 只是确认，没干活 | 追问：明确要求给出分支名与提交号 |
+
+> **实测案例**：Issue #23 的复核帖首行误写成 `@cnb.xxx(爱美食)`（@ 我自己），
+> activities 里只有 `commented`、**没有 `mentioned`**，Bot 48 分钟没动静。
+> 补发一条正确 @ 的帖子后，**38 秒**就回了。
+
+### 5.5 结果的完整判据（验收表）
+
+一个 Issue 从提出到收尾，这些都要对上才算完：
+
+| 阶段 | 判据 | 谁验 |
+|---|---|---|
+| 已受理 | Bot 回帖（带或不带 sha） | 看 activities |
+| 已交付 | 回帖给出**分支名 + 提交号**，且远端真的有 | `git ls-remote` |
+| 已自测 | Bot 给出**冒烟数据**（tsc / 单测数字），并声明**没跑全量** | 读回帖 |
+| 已复核 | 你独立跑过（worktree + junction），结论回帖 | §6 |
+| 已收尾 | Bot 明确「无遗留动作」，你确认 | 回帖 |
+
+> Bot 的自我报告**要交叉验证**。它说「29 passed」是真的，但你换个环境跑可能
+> 数字不同（依赖版本、产物）。**别把它的数字当成你的结论**。
+
+---
+
+## 6. 复核与回帖
+
+Bot 回帖后（且 §5 的三类信号都对上了），本机做**验证与复核**，然后在 issue 下回帖。
 
 ### 复核方式
 
@@ -307,19 +447,22 @@ cmd //c mklink /J "D:\Octop-electron\desktop\src\node_modules" "D:\Octop-electro
 | 全量测试 | **交给 `.cnb.yml`**，本地不跑 |
 | 产物级验证 | 用真实构建产物跑（如白名单 vs 真实扩展名集合） |
 
-### 回帖也要带 @npc
+### 回帖首行必须 @ Bot
 
 ```markdown
-@cnb.dQ1kL4C0gHA(爱美食)
+@npc/CodeBuddy(deepseek-v4.1-flash)
 
 ## 复核通过 —— `<sha>` 确认收
 
 （逐条确认 Bot 的加固点 + 最终验证数据）
 ```
 
+> ⚠️ **不要写 `@cnb.xxx(爱美食)`** —— 那是 @ 人类自己，Bot 收不到，且没有任何报错。
+> 这是实测踩过的坑，详见 §2「回帖也必须 @ Bot」。
+
 ---
 
-## 6. 踩坑记录
+## 7. 踩坑记录
 
 1. **令牌要用 `~/.cnb_token`，不是 `~/.git-credentials` 的那条**。后者调 API 稳定 401
    `errcode:16`。文件内容带 `cnb:` 前缀，要剥掉。
@@ -345,9 +488,9 @@ cmd //c mklink /J "D:\Octop-electron\desktop\src\node_modules" "D:\Octop-electro
 
 ---
 
-## 7. 一键脚本
+## 8. 一键脚本
 
-仓库内 `scripts/cnb-issue.sh` 封装了「取令牌 → 生成 JSON → 提交 → 回帖」：
+仓库内 `scripts/cnb-issue.sh` 封装了「取令牌 → 生成 JSON → 提交 → 回帖 → **判结果**」：
 
 ```bash
 # 提 issue（正文来自文件）
@@ -358,14 +501,39 @@ scripts/cnb-issue.sh comment 21 comment.md
 
 # 读 issue + 评论
 scripts/cnb-issue.sh show 21
+
+# ★ 判定 Bot 是否已交付（§5 的三类信号一次看全）
+scripts/cnb-issue.sh status 23
 ```
 
+`status` 的输出与判据：
+
+```
+issue #23  state=open  comments=5
+  activities      : 8  其中 mentioned=2      ← ② 被 @ 过，Bot 会收到
+  bot 回帖        : 2
+  回帖提到的 sha  : ff796108, 901098af, ...  ← ② Bot 真的给了提交号
+
+✅ Bot 已回帖并给出提交号（最近一条 ...）。
+   下一步：git fetch origin <branch> && ...
+```
+
+它会替你判三种情况：
+
+| 输出 | 含义 | 下一步 |
+|---|---|---|
+| `⚠️ 没有 mentioned` | 没 @ 到 Bot | 补发 `@npc/CodeBuddy(...)`，见 §5.4 |
+| `⏳ 已触发但没回帖` | 正常等待中 | 继续轮询 |
+| `⚠️ 回了帖但没给 sha` | 只是「收到」 | 追问要分支名 + 提交号 |
+| `✅ 已给出提交号` | 有交付 | 去 `git fetch` 复核 |
+
 脚本内已包含令牌读取、Python 生成 JSON、`--data-binary` 发送、
-UTF-8 无 BOM 落盘这几个坑的处理。
+UTF-8 无 BOM 落盘、以及 **JSON 走文件而非 argv**（issue 正文太长，
+当命令行参数会 `Argument list too long`）这几个坑的处理。
 
 ---
 
-## 8. 关联文档
+## 9. 关联文档
 
 - [cnb-openapi.md](./cnb-openapi.md) —— CNB Open API 的通用调用约定与踩坑
 - [git-credentials.md](./git-credentials.md) —— 凭据管理与体检脚本
