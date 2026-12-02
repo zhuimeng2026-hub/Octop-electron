@@ -60,6 +60,31 @@ test("returns null when the component is missing from the injected manifest", ()
 });
 
 test("rejects an empty root and missing or empty manifest fields", () => {
+  for (const field of [
+    "id",
+    "version",
+    "repository",
+    "source",
+    "entry",
+    "runtime",
+    "workingDirectory",
+    "dataDirectory",
+    "cacheDirectory",
+  ] as const) {
+    assert.throws(
+      () => resolveManagedComponentPaths(withoutField(field), dataRoot, win),
+      /empty|unsupported/,
+      `missing ${field} is rejected`,
+    );
+  }
+  assert.throws(
+    () => resolveManagedComponentPaths(
+      manifest({ runtime: { kind: "python" } as ManagedComponentManifest["runtime"] }),
+      dataRoot,
+      win,
+    ),
+    /runtime executable is empty/,
+  );
   assert.throws(() => resolveManagedComponentPaths(manifest(), "  ", win), /empty/);
   assert.throws(() => resolveManagedComponentPaths(manifest(), "relative\\data", win), /absolute/);
   assert.throws(() => resolveManagedComponentPaths(manifest({ id: "" }), dataRoot, win), /component id is empty/);
