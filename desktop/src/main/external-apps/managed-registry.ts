@@ -47,11 +47,13 @@ export interface ManagedComponentRegistration {
  */
 export class ManagedComponentRegistry {
   private readonly manifests = new Map<string, ManagedComponentManifest>();
+  private readonly appDataDirectory: string;
 
   constructor(
-    private readonly appDataDirectory: string,
+    appDataDirectory: string,
     manifests: readonly ManagedComponentManifest[] = [],
   ) {
+    this.appDataDirectory = appDataDirectory;
     for (const manifest of manifests) this.register(manifest);
   }
 
