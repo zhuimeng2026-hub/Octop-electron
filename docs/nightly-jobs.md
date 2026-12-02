@@ -246,6 +246,21 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 - **前端构建不在本机做**：本机是后端环境，`npm run build` 会 OOM。
   00:30 那条只做 `npx tsc -b` 与前端测试，不产出 `src/octop/dashboard/` 制品
   （见 [deployment-boundary.md](./deployment-boundary.md)）。
+- **拆两路并行跑时，必须给每路不同的 `OCTOP_FULLTEST_HOME`**：工作树
+  `WORKTREE="$FULLTEST_HOME/fulltest-worktree"` 与锁文件都是从 `FULLTEST_HOME`
+  派生的，两路共用会互相 checkout/reset 同一个工作树。
+  用 `OCTOP_FULLTEST_HOME=/opt/octop-staged-js` + `--js-only` 跑前端那路，
+  后端那路仍用 `/opt/octop-nightly` + `--backend-only`，8 个阶段各跑一次不重复。
+- **换工作树后别急着重装依赖**：lock 文件没变时，把旧工作树的 `node_modules`
+  软链过去，再把 `state/dashboard-fulltest-worktree-deps.hash`（文件名里的
+  `$(basename $WORKTREE)` 在两个 home 下相同）复制到新 `state/`，`prep_deps`
+  见到「node_modules 存在 + hash 一致」就会跳过安装。
+- **`--backend-only` 也会写全局 `last-tested-rev`**：`STATE_DIR` 是全局的，
+  而写入条件只是 `FINAL_RC != 2`——于是只测一半、甚至**失败**的一轮也会把 SHA
+  写进去，下游拿它当「上一版是绿的」就会踩空。分阶段跑完必须**自己核对八个阶段
+  都绿**，再把这个指针当作「已全绿」的依据。
+- **钉死被测版本用 `PINNED_SHA=<sha>`**：不要用 `OCTOP_JOB_SHA`，它会被
+  `UPSTREAM_REF` 覆盖（脚本第 182–190 行）。
 
 ## 7. 相关
 
