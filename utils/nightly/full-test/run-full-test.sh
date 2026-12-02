@@ -714,8 +714,17 @@ PY
     fi
 fi
 
-if [ "$FINAL_RC" != 2 ]; then
+# last-tested-rev 只记「完整范围、全部通过」的那一版。
+#
+# 原行为是「只要不是阻塞就写」，于是两种情况会把这个指针写坏：
+#   1. `--backend-only` / `--js-only` 跑一半——指针声称「这一版测过」，
+#      实际另一半根本没跑；
+#   2. 失败的一轮（FINAL_RC=1 ≠ 2）——下游拿它当「上一版是绿的」就会踩空。
+# 两种情况下指针都会骗人，所以收紧成「完整范围 + 全部通过」才写。
+if [ "$BACKEND_ONLY" != 1 ] && [ "$JS_ONLY" != 1 ] && [ "$FINAL_RC" = 0 ]; then
     echo "$TARGET_SHA" > "$STATE_DIR/last-tested-rev"
+else
+    log "不更新 last-tested-rev（backend_only=$BACKEND_ONLY js_only=$JS_ONLY 结论=$FINAL_STATUS）"
 fi
 
 # ── 日志留存 ─────────────────────────────────────────────────────────────────

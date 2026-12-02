@@ -1,6 +1,6 @@
 # 夜间作业：设计原理
 
-> **状态**：活文档。**最新核实：2026-12-01**（全量测试由 02:00 前移到 00:30）。
+> **状态**：活文档。**最新核实：2026-12-02**（`last-tested-rev` 指针收紧为「完整范围 + 全通过」才写）。
 > 本文件是三条夜间定时作业的**设计权威**——为什么这么排、跑什么、
 > 产物在哪、坏了怎么看。各作业自己的细节手册另见 §7。
 >
@@ -255,10 +255,11 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
   软链过去，再把 `state/dashboard-fulltest-worktree-deps.hash`（文件名里的
   `$(basename $WORKTREE)` 在两个 home 下相同）复制到新 `state/`，`prep_deps`
   见到「node_modules 存在 + hash 一致」就会跳过安装。
-- **`--backend-only` 也会写全局 `last-tested-rev`**：`STATE_DIR` 是全局的，
-  而写入条件只是 `FINAL_RC != 2`——于是只测一半、甚至**失败**的一轮也会把 SHA
-  写进去，下游拿它当「上一版是绿的」就会踩空。分阶段跑完必须**自己核对八个阶段
-  都绿**，再把这个指针当作「已全绿」的依据。
+- **`last-tested-rev` 只记「完整范围 + 全部通过」的那一版**：写入条件是
+  `BACKEND_ONLY != 1 && JS_ONLY != 1 && FINAL_RC = 0`，所以 `--backend-only`
+  跑一半、甚至**失败**的一轮都不会更新它——下游拿它当「上一版是绿的」才靠谱。
+  改动前写入条件只是 `FINAL_RC != 2`，这两种情况都会把指针写坏。
+  回归测试见 `tests/unit/test_nightly_last_tested_rev.py`。
 - **钉死被测版本用 `PINNED_SHA=<sha>`**：不要用 `OCTOP_JOB_SHA`，它会被
   `UPSTREAM_REF` 覆盖（脚本第 182–190 行）。
 - **后端门禁结果不在 `stages-*.tsv` 里**：那个 TSV 只记前端/桌面壳 4 阶段
