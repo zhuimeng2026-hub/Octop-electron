@@ -240,6 +240,54 @@ export interface ExternalAppTool {
   inputSchema?: Record<string, unknown> | null;
 }
 
+/** A component version pinned by Octop's portable component manifest. */
+export interface ManagedComponentManifest {
+  /** Stable component key, used under the application data directory. */
+  id: string;
+  /** Immutable component version directory name. */
+  version: string;
+  /** Source repository, for example owner/repository. */
+  repository: string;
+  /** Source revision, release tag, or immutable artifact URL. */
+  source: string;
+  /** Entry path relative to the component version directory. */
+  entry: string;
+  /** Runtime executable path relative to the Octop application data directory. */
+  runtime: {
+    kind: "python" | "node" | "executable";
+    executable: string;
+  };
+  /** Working directory relative to the component version directory. */
+  workingDirectory: string;
+  /** Data directory relative to the Octop application data directory. */
+  dataDirectory: string;
+  /** Cache directory relative to the Octop application data directory. */
+  cacheDirectory: string;
+}
+
+/** Absolute paths derived from a managed component manifest. */
+export interface ResolvedManagedComponent {
+  manifest: ManagedComponentManifest;
+  componentDirectory: string;
+  entryPath: string;
+  runtimePath: string;
+  workingDirectoryPath: string;
+  dataDirectoryPath: string;
+  cacheDirectoryPath: string;
+}
+
+export type ManagedComponentState = "ready" | "missing" | "invalid" | "unregistered";
+
+/** Renderer-safe status for a manifest-backed component. */
+export interface ManagedComponentInfo {
+  id: string;
+  version: string;
+  state: ManagedComponentState;
+  message: string;
+  entryId: string | null;
+  missingPaths: string[];
+}
+
 /** How one external application is invoked. */
 export interface ExternalAppInvokeOptions {
   /** MCP tool to call. Required for MCP-backed entries. */
@@ -348,4 +396,8 @@ export const IPC_CHANNELS = {
   reaVideoResultOpen: "octop:rea-video-result:open",
   /** Where the known applications live on this machine. */
   externalAppsPresets: "octop:external-apps:presets",
+  externalAppsManaged: "octop:external-apps:managed",
+  reaVideoStart: "octop:rea-video:start",
+  reaVideoStatus: "octop:rea-video:status",
+  reaVideoCancel: "octop:rea-video:cancel",
 } as const;

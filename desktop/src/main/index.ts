@@ -46,6 +46,13 @@ import {
   windowsGreenPaths,
 } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
+import { ReaVideoClient } from "./external-apps/rea-video-client";
+import {
+  CAPSULE_CINEMA_COMPONENT_MANIFEST,
+  ManagedComponentRegistry,
+  readManagedComponentDeveloperOverrides,
+  REA_VIDEO_COMPONENT_MANIFEST,
+} from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
@@ -113,6 +120,7 @@ import {
   type WindowsMenuCommandId,
 } from "./windows/app-menu";
 import { createEarlyWindow } from "./windows/early-window";
+import { hasRendererCrashed, isQuitRequestedByUser } from "./windows/crash-watch";
 import { runDesktopSso, SsoError } from "./sso/desktop-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
@@ -169,6 +177,7 @@ let settingsStore: ClientSettingsStore;
 // Configured external applications (CLI / MCP). Built during boot, once the
 // user-data directory is known.
 let externalApps: ExternalAppManager;
+let reaVideoClient: ReaVideoClient;
 // The directory the shell writes its own data to. Resolved during boot: it is
 // next to the executable, so a green copy of the application keeps its
 // configuration when it is moved to another machine.
@@ -651,7 +660,17 @@ async function runShellUpdate(
  * stable error code so the sidebar can show a readable message.
  */
 function registerExternalAppsIpc(): void {
-  ipcMain.handle(IPC_CHANNELS.externalAppsList, () => externalApps.list());
+  ipcMain.handle(IPC_CHANNELS.externalAppsList, () => {
+    const entries = externalApps.list();
+    // The "应用未找到" dialog is shown when no entry matches, and the user
+    // has no way to tell "not configured" from "the shell could not read its
+    // configuration" — so both facts are logged here.
+    desktopLog().info(
+      `[external-apps] list entries=${entries.length} ` +
+        `ids=${entries.map((entry) => `${entry.id}:${entry.kind}:${entry.enabled ? "on" : "off"}`).join(",") || "-"}`,
+    );
+    return entries;
+  });
 
   ipcMain.handle(
     IPC_CHANNELS.externalAppsSave,
@@ -697,17 +716,34 @@ function registerExternalAppsIpc(): void {
             timeoutMs?: unknown;
           })
         : {};
-      return externalApps.invoke(id, {
-        tool: typeof options.tool === "string" ? options.tool : undefined,
-        payload:
-          options.payload && typeof options.payload === "object"
-            ? (options.payload as Record<string, unknown>)
-            : {},
-        timeoutMs:
-          typeof options.timeoutMs === "number" && options.timeoutMs > 0
-            ? options.timeoutMs
-            : undefined,
-      });
+      const tool = typeof options.tool === "string" ? options.tool : undefined;
+      const timeoutMs =
+        typeof options.timeoutMs === "number" && options.timeoutMs > 0
+          ? options.timeoutMs
+          : undefined;
+      // An external app is a separate process: it can fail to start, hang, or
+      // exit with a code of its own, and none of that reaches the shell's log
+      // unless it is written here.
+      desktopLog().info(`[external-apps] invoke id=${id} tool=${tool ?? "-"} timeoutMs=${timeoutMs ?? "-"}`);
+      try {
+        const result = await externalApps.invoke(id, {
+          tool,
+          payload:
+            options.payload && typeof options.payload === "object"
+              ? (options.payload as Record<string, unknown>)
+              : {},
+          timeoutMs,
+        });
+        desktopLog().info(
+          `[external-apps] invoke done id=${id} tool=${tool ?? "-"} ok=${result?.ok ?? "?"}`,
+        );
+        return result;
+      } catch (err) {
+        desktopLog().error(
+          `[external-apps] invoke failed id=${id} tool=${tool ?? "-"} error=${err instanceof Error ? err.message : String(err)}`,
+        );
+        throw err;
+      }
     },
   );
 
@@ -811,6 +847,32 @@ function registerExternalAppsIpc(): void {
     return { path: reportPath, filename: reportPath.slice(reportPath.lastIndexOf(sep) + 1) };
   });
   ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
+  ipcMain.handle(IPC_CHANNELS.externalAppsManaged, () => {
+    const managed = externalApps.listManagedComponentInfo();
+    // The managed components live in their own channel, apart from the
+    // user-configured entries: a feature that looks for its component here
+    // and finds nothing must be able to say *why* in the log.
+    desktopLog().info(
+      `[external-apps] managed components: ` +
+        managed
+          .map((item) => `${item.id}=${item.state}${item.message ? ` (${item.message})` : ""}`)
+          .join("; ") || "(none)",
+    );
+    return managed;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
+    if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");
+    return reaVideoClient.start(input as Parameters<ReaVideoClient["start"]>[0]);
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoStatus, async (_event, taskId: unknown) => {
+    if (typeof taskId !== "string" || !taskId) throw new Error("INVALID_CONFIG");
+    return reaVideoClient.status(taskId);
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoCancel, async (_event, taskId: unknown) => {
+    if (typeof taskId !== "string" || !taskId) throw new Error("INVALID_CONFIG");
+    return reaVideoClient.cancel(taskId);
+  });
 
 }
 
@@ -1607,7 +1669,14 @@ async function boot(): Promise<void> {
   externalApps = new ExternalAppManager({
     store: externalAppStore,
     logger: desktopLog(),
+    // Manifest resolution uses the same appDataDir as the portable component
+    // layout; this does not rewrite or migrate user-managed external-app entries.
+    managedComponentRegistry: new ManagedComponentRegistry(appDataDir, [
+      REA_VIDEO_COMPONENT_MANIFEST,
+      CAPSULE_CINEMA_COMPONENT_MANIFEST,
+    ], readManagedComponentDeveloperOverrides(process.env, app.isPackaged)),
   });
+  reaVideoClient = new ReaVideoClient(externalApps);
 
   // Restore the video-environment bridge. The old Go shell injected it into
   // the page; the Electron shell must expose the same contract through IPC.
@@ -1977,6 +2046,15 @@ app.on("before-quit", (event) => {
 });
 
 app.on("window-all-closed", () => {
+  // A crashed renderer closes its window, which lands here — and quitting now
+  // would destroy the evidence of *why* it crashed before anyone can read it.
+  // The shell stays up so the crash line is in the log, and the user can
+  // restart the window from the tray. A deliberate exit is a different
+  // matter: the user asked for it, so it is honoured.
+  if (hasRendererCrashed() && !isQuitRequestedByUser()) {
+    desktopLog().error("[crash] the last window closed after a renderer crash — staying alive");
+    return;
+  }
   // darwin + tray keeps the process so the Dock icon can open the window again.
   // Windows and Linux hide the dashboard window instead of closing it, so this
   // does not fire for that button. A real close (the splash, or closeBehavior

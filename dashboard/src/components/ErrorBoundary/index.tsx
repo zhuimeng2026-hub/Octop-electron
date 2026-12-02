@@ -5,6 +5,7 @@ import {
   isChunkLoadError,
   tryReloadOnStaleChunk,
 } from "../../utils/reloadOnStaleChunk";
+import { report as reportRendererError } from "../../utils/rendererErrorReporter";
 import ErrorFallback, { type ErrorFallbackAction } from "./ErrorFallback";
 
 interface Props {
@@ -44,6 +45,9 @@ export default class GlobalErrorBoundary extends Component<Props, State> {
     }
     this.setState({ chunkReloading: false });
     console.error("[GlobalErrorBoundary]", error, info.componentStack);
+    // The console line dies with the window; forward it to the shell's log,
+    // which is the file that survives, together with the component stack.
+    reportRendererError("react", error, info.componentStack ?? undefined);
   }
 
   handleRetry = () => {

@@ -234,6 +234,93 @@ log?(level: "info" | "error", message: string): void;
 > 壳侧 SSO 的日志本来就比较完整，本次**不重复加**；本次只补**渲染进程 → 壳**
 > 这段跨进程链路（此前是断的）。
 
+### 4.5 渲染进程崩溃与未捕获异常
+
+壳侧记录的是**壳**看见的事��；渲染进程自己崩了、抛了异常，壳一开始什么都不知道。
+这条链路上原来有一个断口：渲染进程一死，窗口跟着销毁，最后一个窗口关闭触发
+`app.quit()`，进程在 `render-process-gone` 事件送达前就退出了 —— **崩溃原因
+从来没被记录过**，用户只能说「闪退」。
+
+| 埋点 | 位置 |
+|---|---|
+| `[crash] renderer gone: <原因> (reason=… exitCode=…)` | `windows/crash-watch.ts`（壳侧） |
+| `[crash] renderer unresponsive: …` / `[crash] renderer recovered` | 同上 |
+| `[crash] preload=… error=…` | 同上（preload 挂了，页面就没有桥） |
+| `[crash] document failed to load: code=… description=… url=…` | 同上 |
+| `[crash] the last window closed after a renderer crash — staying alive` | `main/index.ts` |
+| `[renderer-crash] error \| unhandledrejection \| react` | `dashboard/src/utils/rendererErrorReporter.ts`（页面侧，转发到壳） |
+
+壳侧的监听挂在**绿色版真正使用的那个窗口**上（`windows/early-window.ts` 的
+`createEarlyWindow`）。远程薄壳走 `createMainWindow`，两个窗口都挂了监听。
+
+页面侧的三个来源：
+
+- `window.addEventListener("error")` —— 事件处理函数里同步抛出的异常；
+- `window.addEventListener("unhandledrejection")` —— 没人接的 Promise 拒绝，
+  这是最常见的一种（`useEffect` 里的 `await` 没人 catch）；
+- `GlobalErrorBoundary.componentDidCatch` —— React 渲染期抛出的异常，带组件栈。
+
+**验证方式**：设 `OCTOP_DEBUG_CRASH_RENDERER=1` 会在窗口打开 8 秒后主动
+`forcefullyCrashRenderer()`，用来在真机上确认崩溃链路确实落盘（该开关只用于
+诊断，默认关闭）。
+
+### 4.6 外部应用（壳侧）
+
+外部应用是**独立的进程**（MCP server 或 CLI），它启动失败、卡住、或自己
+退出，壳一概看不见，除非壳把它记下来。
+
+| 埋点 | 位置 |
+|---|---|
+| `[external-apps] list entries=<n> ids=<id:kind:on/off,…]` | `main/index.ts` |
+| `[external-apps] managed components: <id>=<state> (<message>); …` | 同上 |
+| `[external-apps] invoke id=… tool=… timeoutMs=…` | 同上（调用前） |
+| `[external-apps] invoke done id=… tool=… ok=<bool>` | 同上（调用后） |
+| `[external-apps] invoke failed id=… tool=… error=…` | 同上（失败） |
+
+`list` 那条尤其有用：「未找到 XX 外部应用」的提示框里，**到底装了哪些条目**
+（id / kind / 是否启用）会直接写进日志，不必再猜。
+
+**受管组件走的是另一条通道**：`externalAppsManaged`（`listManagedComponents`），
+不在 `externalApps.list()` 里 —— 壳自己注册、版本化、可以回滚，不属于
+「用户配置的条目」。所以查「某个功能为什么说找不到组件」时，两条通道都要看：
+`list` 看用户配的，`managed components` 看壳托管的。
+
+### 4.7 后端侧（远程后台自己的日志，与壳的 `desktop.log` 分开）
+
+微信登录的失败大多发生在**后端**——状态校验、provider 配置、code 交换。
+这些日志在后台的 `octop.log` 里，不在壳的 `desktop.log` 里。
+
+| 埋点 | 位置 |
+|---|---|
+| `SSO callback rejected: state mismatch (query_state=… cookie_state=… code=… error=…)` | `api/routers/auth_oauth.py` |
+| `SSO callback accepted (code=… error=…)` | 同上 |
+| `SSO login started (kind=… redirect_uri=…)` | `infra/auth/sso/service.py` |
+| `SSO callback: the provider returned an error (…)` | 同上 |
+| `SSO callback: the provider sent no state` | 同上 |
+| `SSO callback: no login state matched (expired, already used, or the state cookie did not survive the round trip)` | 同上 |
+| `SSO callback: the provider row is missing or disabled (kind=…)` | 同上 |
+| `SSO callback: no adapter for kind=…` | 同上 |
+| `SSO callback: incomplete exchange (kind=… configured=… code=…)` | 同上 |
+| `SSO callback returned an invalid token (kind=…)` | 同上（`logger.exception`） |
+| `SSO callback exchange failed (kind=…)` | 同上（`logger.exception`） |
+| `SSO login refused (kind=… subject=… code=…)` | 同上（用户禁用 / 身份已占用） |
+| `SSO login failed (kind=… subject=…)` | 同上（`logger.exception`） |
+| `SSO login succeeded (kind=… subject=… user_id=… bound=…)` | 同上 |
+| `WeChat authorize URL built (appid=… scope=… redirect_uri=…)` | `infra/auth/sso/providers/wechat_open.py` |
+| `WeChat credential probe returned errcode=…` | 同上 |
+| `WeChat profile lookup returned errcode=… (the sign-in itself is unaffected)` | 同上 |
+| `WeChat profile lookup ok (nickname=… avatar=… unionid=…)` | 同上 |
+
+**`state mismatch` 是微信登录最常见的一类失败**：state cookie 没活过往返
+（重启了后台、剥掉了 base path、跨域写 cookie 失败）都会落到这里。日志里
+同时打了 `query_state` / `cookie_state` / `code` 三个布尔值，足够区分
+「后端没发 state」「cookie 丢了」「用户拒了授权」。
+
+**已知缺口**：`api/routers/auth.py` 的**密码登录**（`POST /auth/login`）
+没有失败日志 —— `invalid credentials`、账号锁定、验证码失败都是静默的。
+微信登录链路不经过这里，所以不影响桌面端；但浏览器模式下用密码登录时，
+后端日志里看不到失败原因。
+
 ---
 
 ## 5. 日志长什么样
@@ -377,12 +464,15 @@ C1–C6 是端到端行为（要真机起壳 + 起后端），本地只能验证
 | 消息截断 2000 字符 | 单行超长会被截断，够用且防文件膨胀 |
 | 未做日志轮转测试 | 沿用 `desktop-log.ts` 既有逻辑，本次未改动 |
 | 净化只挡「一条日志」层面的攻击 | 页面仍能写任意**内容**（这是日志器的本职）；它挡的是伪造级别、拆行、撑大文件 |
+| 崩溃日志只覆盖壳侧可见的部分 | 渲染进程**死**之前的最后一行 JS 日志仍拿不到（浏览器不保留崩溃时的 console）；能拿到的是异常本身与它的堆栈 |
+| 崩溃后没有界面反馈 | 壳留在托盘里，日志里有原因；用户看不到提示页 |
 
 **可能的后续**（如需再提 Issue 给 Bot）：
 
 1. 把热更链路的 manifest / 下载 / 解压 / 激活结果也接进同一个文件；
-2. 渲染进程的**未捕获异常**（`window.onerror` / `unhandledrejection`）转发到壳；
-3. 桌面端设置页加一个「打开日志目录」按钮。
+2. ~~渲染进程的**未捕获异常**（`window.onerror` / `unhandledrejection`）转发到壳~~ —— **已实现**，见 §4.5；
+3. 桌面端设置页加一个「打开日志目录」按钮；
+4. 崩溃后给用户一个可读的提示页（现在是壳留在托盘里，日志里有原因，但没有界面反馈）。
 
 ---
 

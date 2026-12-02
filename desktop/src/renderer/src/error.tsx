@@ -86,6 +86,13 @@ function ErrorPage() {
 
   const title = payload.title ?? "Octop 无法启动";
   const { message, detail, version } = payload;
+  /**
+   * True when this page is the crash page rather than the launch-failure
+   * page. After a renderer crash the shell deliberately stays alive, so
+   * "退出应用" has to ask the shell to quit instead of closing the window.
+   */
+  const isCrashPage = title.includes("崩溃");
+  const canQuit = typeof window.octopShell?.quit === "function";
 
   const copyLabel =
     copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败" : "复制错误信息";
@@ -98,6 +105,14 @@ function ErrorPage() {
   };
 
   const handleRetry = () => window.octopShell?.restart();
+
+  const handleQuit = () => {
+    if (isCrashPage && canQuit) {
+      window.octopShell?.quit();
+      return;
+    }
+    window.close();
+  };
 
   return (
     <main className={styles.result}>
@@ -121,7 +136,7 @@ function ErrorPage() {
           <button
             type="button"
             className={styles.button}
-            onClick={() => window.close()}
+            onClick={handleQuit}
             autoFocus={!canRetry}
           >
             退出应用

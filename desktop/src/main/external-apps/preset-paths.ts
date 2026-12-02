@@ -2,18 +2,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * Where the known video tools may live on this machine.
+ * Legacy filesystem discovery for manually installed external applications.
  *
- * The renderer cannot look at the filesystem, so a preset that hard-codes one
- * directory silently breaks when the project sits somewhere else. The shell
- * resolves the candidates instead: the first directory that actually exists
- * wins, and the interpreter is looked up inside it.
- *
- * The candidates are ordered by how likely they are to be the real one: a
- * drive-letter root first (the usual place a project is cloned), then the
- * common data locations.
+ * These candidates are only a compatibility fallback for users who cloned
+ * rea-video themselves into the old C:/D: locations. They are not the
+ * portable/green component layout. Managed components must be resolved from
+ * their injected manifest by managed-components.ts, rooted at Octop's app
+ * data directory.
  */
-
 /** A known application, described by the folders it may be installed in. */
 export interface PresetApp {
   /** Stable id used as the external-application entry id. */
@@ -31,33 +27,25 @@ export interface PresetApp {
 }
 
 /**
- * The applications this build knows how to configure.
+ * Only rea-video has a legacy manual-install MCP preset.
  *
- * The interpreter is relative to the application directory, so the entry works
- * wherever the project was cloned to.
+ * Capsule Cinema has no `scripts/mcp_server.py` MCP server. Add a Capsule
+ * preset only after an Octop-side adapter with a verified invocation contract
+ * exists. User-defined external-app entries remain supported independently.
  */
 export const PRESET_APPS: readonly PresetApp[] = [
   {
-    id: "preset-capsule-cinema",
-    name: "胶囊影棚",
-    candidates: [
-      "D:\\capsule-cinema",
-      "C:\\capsule-cinema",
-    ],
-    script: "scripts/mcp_server.py",
-    interpreters: [".venv\\Scripts\\python.exe"],
-    description: "视频合成与重新渲染（MCP）",
-  },
-  {
+    // Keep this id stable for existing UI references. The candidates below
+    // are legacy manual-clone locations, never managed component locations.
     id: "preset-rea-video",
-    name: "rea-video",
+    name: "rea-video（legacy 手工安装）",
     candidates: [
       "D:\\rea-video",
       "C:\\rea-video",
     ],
     script: "scripts/rea_video_mcp.py",
     interpreters: [".venv\\Scripts\\python.exe"],
-    description: "逐镜头视频拆解（MCP）",
+    description: "逐镜头视频拆解（legacy 手工安装回退；非绿色版受管组件）",
   },
 ];
 
@@ -72,10 +60,11 @@ export interface ResolvedPreset {
 }
 
 /**
- * Find where a preset lives on this machine.
+ * Resolve a legacy manual-install preset on this machine.
  *
- * Returns null when no candidate directory exists, so the caller can report a
- * readable reason instead of writing an entry that can never work.
+ * This resolver is intentionally separate from managed-components.ts. It only
+ * checks legacy user clone locations and must not be used for portable component
+ * manifests. Returns null when no candidate directory exists.
  */
 export function resolvePreset(app: PresetApp): ResolvedPreset | null {
   for (const candidate of app.candidates) {

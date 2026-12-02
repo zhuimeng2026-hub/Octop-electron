@@ -9,6 +9,7 @@ import {
   type ExternalAppInvokeResult,
   type ExternalAppPresetInfo,
   type ExternalAppTool,
+  type ManagedComponentInfo,
   type ExternalAppValidation,
   type IssuedSession,
   type PlatformInfo,
@@ -193,6 +194,20 @@ const bridge = {
     presets(): Promise<ExternalAppPresetInfo[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsPresets);
     },
+    managed(): Promise<ManagedComponentInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManaged);
+    },
+    reaVideo: {
+      start(input: Record<string, unknown>): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoStart, input);
+      },
+      status(taskId: string): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoStatus, taskId);
+      },
+      cancel(taskId: string): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoCancel, taskId);
+      },
+    },
   },
   /**
    * Device session (§7 accounts). The renderer can ask for a JWT, but the
@@ -272,6 +287,14 @@ contextBridge.exposeInMainWorld("octopDesktopLibrary", libraryBridge);
 contextBridge.exposeInMainWorld("octopShell", {
   restart(): void {
     ipcRenderer.send("octop:early-restart");
+  },
+  /**
+   * A real, orderly exit. The crash page needs it because the shell stays
+   * alive after a renderer crash — otherwise "退出应用" would only close the
+   * window and leave the process running with nothing on screen.
+   */
+  quit(): void {
+    ipcRenderer.send("octop:early-quit");
   },
 });
 

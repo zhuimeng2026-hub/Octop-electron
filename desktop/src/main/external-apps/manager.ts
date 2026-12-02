@@ -4,6 +4,7 @@ import type {
   ExternalAppInvokeResult,
   ExternalAppPresetInfo,
   ExternalAppTool,
+  ManagedComponentInfo,
 } from "../../shared/ipc-contract";
 import {
   McpSession,
@@ -16,6 +17,10 @@ import { spawnExternal } from "./spawn";
 import { PRESET_APPS, resolvePreset } from "./preset-paths";
 import { ExternalAppStore } from "./store";
 import { resolveCommand, resolveCwd, validateEntry } from "./validate";
+import {
+  type ManagedComponentRegistration,
+  ManagedComponentRegistry,
+} from "./managed-registry";
 
 /** Minimal logger shape — the desktop log satisfies it. */
 export interface ExternalAppLogger {
@@ -36,6 +41,8 @@ export interface ExternalAppManagerOptions {
   logger?: ExternalAppLogger;
   /** How long a CLI invocation may run before it is terminated. */
   cliTimeoutMs?: number;
+  /** Optional manifest registry; independent from saved user external-app entries. */
+  managedComponentRegistry?: ManagedComponentRegistry;
 }
 
 /**
@@ -49,6 +56,7 @@ export class ExternalAppManager {
   private readonly store: ExternalAppStore;
   private readonly logger: ExternalAppLogger;
   private readonly cliTimeoutMs: number;
+  private readonly managedComponentRegistry?: ManagedComponentRegistry;
   /**
    * Live MCP sessions, one per entry.
    *
@@ -63,6 +71,7 @@ export class ExternalAppManager {
     this.store = options.store;
     this.logger = options.logger ?? silentLogger;
     this.cliTimeoutMs = options.cliTimeoutMs ?? 120_000;
+    this.managedComponentRegistry = options.managedComponentRegistry;
   }
 
   /**
@@ -114,6 +123,48 @@ export class ExternalAppManager {
     return this.store.load().find((entry) => entry.id === id) ?? null;
   }
 
+  /** Resolve a user entry first, then a manifest-backed managed component. */
+  private resolveEntry(id: string): ExternalAppConfig | null {
+    return this.find(id) ?? this.managedRegistrationFor(id)?.entry ?? null;
+  }
+
+  private managedRegistrationFor(id: string): ManagedComponentRegistration | undefined {
+    const componentId = id === "managed-rea-video"
+      ? "rea-video"
+      : id === "managed-capsule-cinema"
+        ? "capsule-cinema"
+        : id;
+    const registration = this.managedComponentRegistry?.resolve(componentId);
+    return registration?.state === "unregistered" ? undefined : registration;
+  }
+
+  private developerOverrideError(id: string): { code: "INVALID_CONFIG"; message: string } | null {
+    if (this.find(id)) return null;
+    const registration = this.managedRegistrationFor(id);
+    if (!registration?.developerOverride || registration.state === "ready") return null;
+    return { code: "INVALID_CONFIG", message: registration.message };
+  }
+
+  /**
+   * Resolve manifest-backed components without mutating user configuration or
+   * reusing legacy filesystem presets.
+   */
+  listManagedComponents(): ManagedComponentRegistration[] {
+    return this.managedComponentRegistry?.list() ?? [];
+  }
+
+  /** Renderer-safe projection of the internal managed registration. */
+  listManagedComponentInfo(): ManagedComponentInfo[] {
+    return this.listManagedComponents().map((item) => ({
+      id: item.id,
+      version: item.developerOverride ? "local checkout" : item.paths?.manifest.version ?? "",
+      state: item.state,
+      message: item.message,
+      entryId: item.entry?.id ?? null,
+      missingPaths: item.missingPaths,
+    }));
+  }
+
   /**
    * Where the known applications live on this machine.
    *
@@ -149,9 +200,13 @@ export class ExternalAppManager {
       payload?: Record<string, unknown>;
       /** Budget for a long-running tool call, in milliseconds. */
       timeoutMs?: number;
+      /** Extra arguments for a managed CLI entry, appended after its script. */
+      cliArgs?: string[];
     },
   ): Promise<ExternalAppInvokeResult> {
-    const entry = this.find(id);
+    const overrideError = this.developerOverrideError(id);
+    if (overrideError) return { ok: false, ...overrideError };
+    const entry = this.resolveEntry(id);
     if (!entry) {
       return {
         ok: false,
@@ -178,12 +233,16 @@ export class ExternalAppManager {
 
     return entry.kind === "mcp"
       ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs)
-      : this.invokeCli(entry);
+      : this.invokeCli(entry, args?.cliArgs);
   }
 
   /** List the tools of an MCP-backed entry. */
   async listTools(id: string): Promise<ExternalAppTool[]> {
-    const entry = this.find(id);
+    const overrideError = this.developerOverrideError(id);
+    if (overrideError) {
+      throw new McpSessionError(overrideError.code, overrideError.message);
+    }
+    const entry = this.resolveEntry(id);
     if (!entry) {
       throw new McpSessionError("UNKNOWN_APP", "找不到该外部应用配置");
     }
@@ -213,7 +272,7 @@ export class ExternalAppManager {
   }
 
   /** Start a CLI entry and capture its output. */
-  private invokeCli(entry: ExternalAppConfig): Promise<ExternalAppInvokeResult> {
+  private invokeCli(entry: ExternalAppConfig, cliArgs?: string[]): Promise<ExternalAppInvokeResult> {
     const command = resolveCommand(entry);
     const cwd = resolveCwd(entry);
     return new Promise<ExternalAppInvokeResult>((resolve) => {
@@ -221,7 +280,7 @@ export class ExternalAppManager {
       let stderr = "";
       let settled = false;
 
-      const child = spawnExternal(command, entry.args, {
+      const child = spawnExternal(command, cliArgs ? [...entry.args.slice(0, 1), ...cliArgs] : entry.args, {
         cwd,
         env: process.env,
       });

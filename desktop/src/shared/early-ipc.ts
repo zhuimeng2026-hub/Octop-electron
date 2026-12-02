@@ -13,6 +13,15 @@
  */
 export const EARLY_IPC = {
   restart: "octop:early-restart",
+  /**
+   * The crash page's "退出应用" button.
+   *
+   * After a renderer crash the shell deliberately stays alive (the crash
+   * reason lives in the log and the window must not be taken down by the
+   * crash itself), so `window.close()` alone would leave the app running
+   * with no window. This asks for a real, orderly exit instead.
+   */
+  quit: "octop:early-quit",
 } as const;
 
 /**
