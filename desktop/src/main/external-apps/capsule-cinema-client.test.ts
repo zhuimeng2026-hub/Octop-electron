@@ -1,3 +1,4 @@
+import test from "node:test";
 import { buildCapsuleStoryboard, prepareCapsuleTask, runCapsuleCinema } from "./capsule-cinema-client";
 
 const tempRoot = process.env.TEMP || "/tmp";
