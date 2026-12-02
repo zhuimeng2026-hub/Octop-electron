@@ -56,6 +56,7 @@ import {
 import { RuntimeInstallError, type RuntimeErrorCode } from "./runtime/types";
 import { runtimeReady } from "./runtime/download";
 import { bundledActive, resolveActiveDashboard } from "./dashboard-update/resolver";
+import { DashboardUpdateManager, INITIAL_CHECK_DELAY_MS } from "./dashboard-update/manager";
 import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager } from "./runtime/manager";
 import { sha256File } from "./supervisor/sha256";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
@@ -1755,6 +1756,26 @@ async function boot(): Promise<void> {
       `dir=${dashboardDir}${activeDashboard.reason ? ` (fallback: ${activeDashboard.reason})` : ""}`,
   );
 
+  // Hot-update manager (§6.2). Constructing it does no I/O; the check is armed
+  // later, after the window is up, so it can never delay the first paint.
+  let dashboardUpdater: DashboardUpdateManager | null = null;
+  try {
+    dashboardUpdater = new DashboardUpdateManager({
+      root: join(octopHome, "dashboard"),
+      backendBase: backendBase ?? "",
+      contractVersion: 1,
+      fetchImpl: (url, init) =>
+        net.fetch(url, {
+          cache: init?.cache,
+          headers: init?.headers,
+          signal: init?.signal,
+        }),
+      log: (line) => desktopLog().info(line),
+    });
+  } catch (err) {
+    desktopLog().warn(`dashboard update manager unavailable: ${String(err)}`);
+  }
+
   // §7 accounts: the device credential lives in the data root, next to the
   // database it unlocks, and only the main process ever sees it.
   const cipher = safeStorageCipher();
@@ -1822,6 +1843,38 @@ async function boot(): Promise<void> {
   // flash the user sees when "正在准备本地服务" finishes.
   const appOrigin = dashboardDev ? windowOrigin : PACKAGED_APP_ORIGIN;
   continueInEarlyWindow(early, appOrigin);
+
+  // Dashboard hot update (§10): 30 s after boot, fully async, never awaited.
+  // Nothing above can abort a launch — the manager swallows its own errors and
+  // the timer is unref'd so a quit is not delayed by a pending check.
+  scheduleDashboardUpdate(dashboardUpdater, dashboardDev !== null);
+}
+
+/**
+ * Arm the automatic Dashboard update check (§10).
+ *
+ * `OCTOP_DASHBOARD_UPDATE=0` turns the whole thing off, including the timer —
+ * an offline or diagnostic run must not send a single request (A12). A dev
+ * server already serves the front-end, so the check is pointless there.
+ */
+function scheduleDashboardUpdate(updater: DashboardUpdateManager | null, devServer: boolean): void {
+  if (!updater) return;
+  const flag = (process.env.OCTOP_DASHBOARD_UPDATE ?? "").trim();
+  if (flag === "0" || flag === "false") {
+    desktopLog().info("dashboard update: disabled by OCTOP_DASHBOARD_UPDATE");
+    return;
+  }
+  if (devServer) return;
+  try {
+    const timer = setTimeout(() => {
+      void updater.autoCheck().then((outcome) => {
+        desktopLog().info(`dashboard update: ${outcome.status}`);
+      });
+    }, INITIAL_CHECK_DELAY_MS);
+    timer.unref?.();
+  } catch (err) {
+    desktopLog().warn(`dashboard update: could not arm the check: ${String(err)}`);
+  }
 }
 
 app.whenReady().then(boot).catch((err) => {
