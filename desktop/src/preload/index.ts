@@ -8,6 +8,7 @@ import {
   type ExternalAppInvokeResult,
   type ExternalAppPresetInfo,
   type ExternalAppTool,
+  type ManagedComponentInfo,
   type ExternalAppValidation,
   type IssuedSession,
   type PlatformInfo,
@@ -171,6 +172,20 @@ const bridge = {
     /** Where the known applications live on this machine. */
     presets(): Promise<ExternalAppPresetInfo[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsPresets);
+    },
+    managed(): Promise<ManagedComponentInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManaged);
+    },
+    reaVideo: {
+      start(input: Record<string, unknown>): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoStart, input);
+      },
+      status(taskId: string): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoStatus, taskId);
+      },
+      cancel(taskId: string): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoCancel, taskId);
+      },
     },
   },
   /**
