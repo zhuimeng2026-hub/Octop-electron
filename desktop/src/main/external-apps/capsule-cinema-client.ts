@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { ExternalAppManager } from "./manager";
 
 export interface CapsuleCinemaRequest {
@@ -89,9 +89,8 @@ function ensureAbsolute(pathValue: string, label: string): string {
 }
 
 function isWithin(child: string, parent: string): boolean {
-  const childPath = resolve(child);
-  const parentPath = resolve(parent);
-  return childPath === parentPath || childPath.startsWith(parentPath.endsWith("\\") ? parentPath : `${parentPath}\\`);
+  const relation = relative(resolve(parent), resolve(child));
+  return relation === "" || (!relation.startsWith("..") && !isAbsolute(relation));
 }
 
 export async function prepareCapsuleTask(request: CapsuleCinemaRequest): Promise<{
