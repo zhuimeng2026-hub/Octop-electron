@@ -134,12 +134,11 @@ export class ExternalAppManager {
       : id === "managed-capsule-cinema"
         ? "capsule-cinema"
         : id;
-    return this.managedComponentRegistry?.list().find(
-      (registration) => registration.id === componentId || registration.entry?.id === id,
-    );
+    const registration = this.managedComponentRegistry?.resolve(componentId);
+    return registration?.state === "unregistered" ? undefined : registration;
   }
 
-  private developerOverrideError(id: string): { code: string; message: string } | null {
+  private developerOverrideError(id: string): { code: "INVALID_CONFIG"; message: string } | null {
     if (this.find(id)) return null;
     const registration = this.managedRegistrationFor(id);
     if (!registration?.developerOverride || registration.state === "ready") return null;

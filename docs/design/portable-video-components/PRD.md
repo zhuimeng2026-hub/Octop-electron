@@ -160,7 +160,7 @@ Octop/
 
 - Without a source directory, Octop MUST resolve `<app data>/components/<id>/<manifest version>`, use the portable Python runtime, and preserve existing data/cache paths.
 - With a source directory, Octop MUST use that checkout's `.venv` interpreter by default: `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on macOS/Linux. The matching `_PYTHON` variable MAY select another interpreter.
-- Setting `_PYTHON` without `_DIR` MUST be a configuration error. Directories and interpreters MUST be absolute paths. Missing roots, fixed entries, or interpreters MUST produce component-specific status and call diagnostics, with no fallback to the manifest installation or PATH Python.
+- Setting `_PYTHON` without `_DIR` MUST be a configuration error. Directories and interpreters MUST be fully qualified absolute paths; on Windows, a drive root or UNC share is required, so drive-less `\foo` and `/foo` paths MUST be rejected. Missing roots, fixed entries, or interpreters MUST produce component-specific status and call diagnostics, with no fallback to the manifest installation or PATH Python.
 - The main process MUST derive each fixed script, working directory, and command from the component ID. The renderer MUST NOT supply a developer path or arbitrary command. The installer MUST NOT write into an override checkout. Component jobs MAY keep their existing writes to Octop data/output directories.
 - Packaged applications MUST ignore the developer variables. Status MUST label an override `local checkout`, not with the manifest's pinned SHA.
 - Manual `external-apps.json` settings MUST keep their existing behavior; a saved manual entry with the same ID MUST take precedence over the managed fallback.
@@ -175,7 +175,13 @@ $env:OCTOP_DEV_CAPSULE_CINEMA_DIR = 'D:\work\capsule-cinema 源码'
 # 可选：若项目默认 .venv 不存在或要使用其它解释器，填写绝对路径
 $env:OCTOP_DEV_REA_VIDEO_PYTHON = 'D:\work\rea-video 源码\.venv\Scripts\python.exe'
 $env:OCTOP_DEV_CAPSULE_CINEMA_PYTHON = 'D:\work\capsule-cinema 源码\.venv\Scripts\python.exe'
+
+# 在同一会话启动源码版桌面端；此 pnpm script 调用 scripts/run-dev.sh
+Set-Location 'D:\work\Octop-electron\desktop\src'
+pnpm run dev
 ```
+
+`pnpm run dev` 是当前桌面开发启动命令；Windows 需安装 pnpm 12、桌面依赖，并确保 Git Bash 提供的 `bash` 在 `PATH` 中，因为 package script 会调用 `bash scripts/run-dev.sh`。
 
 关闭覆盖并恢复 manifest 解析：
 
@@ -198,9 +204,9 @@ Remove-Item Env:OCTOP_DEV_CAPSULE_CINEMA_DIR, Env:OCTOP_DEV_CAPSULE_CINEMA_PYTHO
 
 | 要求 | 实现状态 | 可判定检查 |
 |---|---|---|
-| 两个组件独立选择本地源码、固定入口和对应 Python；打包版忽略开发变量 | 已实现·已验证 | 注册器单测分别断言路径、入口、解释器及 packaged guard：通过 |
+| 两个组件独立选择本地源码、固定入口和对应 Python；打包版忽略开发变量 | 已实现·已验证 | 注册器单测分别断言路径、入口、解释器、Win32 drive/UNC 校验及 packaged guard：通过 |
 | 默认 manifest/便携 Python、data/cache、手工配置语义保持原样 | 已实现·已验证 | 原 manifest 路径测试通过；手工配置实现未改动 |
 | 错误路径可诊断且 manager 不启动无效覆盖；本地版本不伪报 pinned SHA | 已实现·已验证 | manager invoke/tools 单测断言错误与不启动；managed 状态版本值为 `local checkout`：通过 |
 | 文档说明入口差异、Windows 设置/清除、重启及定位步骤 | 已实现·已验证 | PowerShell 操作步骤、preload bridge 名称和固定入口已与实现核对 |
 
-本地验证记录：`node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/managed-registry.test.ts` — 9/9 通过；`git diff --check` — 通过。`pnpm run typecheck` 未能启动：环境提供 pnpm 11.25.0，而 desktop 包要求 pnpm 12.x；本 checkout 也没有已安装的 TypeScript 编译器。该限制留给 CI typecheck 覆盖。本地结果不代表 Windows 真机、真实 MCP/FFmpeg 或完整视频链路验收。
+本地验证记录：`node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/managed-registry.test.ts` — 10/10 通过；`./node_modules/.bin/tsc --noEmit`（TypeScript 5.8.3）— 通过；`git diff --check` — 通过。`pnpm run typecheck` 包装命令因环境 pnpm 11.25.0 与项目要求 pnpm 12.x 不匹配而未启动；等效 TypeScript 编译器命令已直接通过。本地结果不代表 Windows 真机、真实 MCP/FFmpeg 或完整视频链路验收。

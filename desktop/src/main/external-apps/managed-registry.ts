@@ -68,6 +68,20 @@ export type ManagedComponentDeveloperOverrides = Partial<
   Record<"rea-video" | "capsule-cinema", ManagedComponentDeveloperOverride>
 >;
 
+type AbsolutePathApi = Pick<typeof nodePath, "isAbsolute" | "parse" | "sep">;
+
+/** Windows accepts rooted paths without a volume/share; these depend on cwd's drive. */
+export function isFullyQualifiedAbsolutePath(
+  value: string,
+  pathApi: AbsolutePathApi = nodePath,
+): boolean {
+  if (!pathApi.isAbsolute(value)) return false;
+  if (pathApi.sep !== "\\") return true;
+  return /^[A-Za-z]:[\\/]/.test(value)
+    || /^\\\\[^\\]+\\[^\\]+/.test(value)
+    || /^\\\\\?\\(?:[A-Za-z]:\\|UNC\\[^\\]+\\[^\\]+)/i.test(value);
+}
+
 /** Read developer-only overrides. Packaged applications always ignore them. */
 export function readManagedComponentDeveloperOverrides(
   env: NodeJS.ProcessEnv,
@@ -303,8 +317,10 @@ function resolveDeveloperOverride(
   const root = override.root?.trim() ?? "";
   const python = override.python?.trim() ?? "";
   if (!root) throw new Error("源码目录变量必须与 Python 变量一起配置");
-  if (!nodePath.isAbsolute(root)) throw new Error("源码目录必须是绝对路径");
-  if (python && !nodePath.isAbsolute(python)) throw new Error("Python 解释器必须是绝对路径");
+  if (!isFullyQualifiedAbsolutePath(root)) throw new Error("源码目录必须是完整的绝对路径");
+  if (python && !isFullyQualifiedAbsolutePath(python)) {
+    throw new Error("Python 解释器必须是完整的绝对路径");
+  }
   const componentDirectory = nodePath.resolve(root);
   const entryPath = nodePath.resolve(componentDirectory, manifest.entry);
   const runtimePath = python || nodePath.join(

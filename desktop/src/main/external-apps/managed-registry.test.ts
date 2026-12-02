@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, win32 as win32Path } from "node:path";
 import { test } from "node:test";
 
 import { ExternalAppManager } from "./manager";
 import {
   CAPSULE_CINEMA_COMPONENT_MANIFEST,
+  isFullyQualifiedAbsolutePath,
   ManagedComponentRegistry,
   readManagedComponentDeveloperOverrides,
   REA_VIDEO_COMPONENT_MANIFEST,
@@ -145,12 +146,13 @@ test("developer overrides resolve both checkouts independently, including Chines
   const appData = await mkdtemp(join(tmpdir(), "octop-managed-开发 数据-"));
   const reaRoot = join(appData, "rea 源码 中文");
   const capsuleRoot = join(appData, "capsule 源码 中文");
-  const python = join(appData, "Python Runtime", "python");
+  const python = join(appData, "Python Runtime", process.platform === "win32" ? "python.exe" : "python");
   try {
-    for (const [root, entry] of [
+    const componentFixtures: Array<[string, string]> = [
       [reaRoot, "scripts/rea_video_mcp.py"],
       [capsuleRoot, "scripts/run_concat.py"],
-    ]) {
+    ];
+    for (const [root, entry] of componentFixtures) {
       await mkdir(join(root, "scripts"), { recursive: true });
       await writeFile(join(root, entry), "# local entry\n", "utf8");
       const venvPython = join(root, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
@@ -213,6 +215,21 @@ test("packaged app ignores developer variables and optional interpreter requires
   assert.equal(result.entry, null);
 });
 
+test("Windows developer paths require a drive or UNC share root", () => {
+  for (const path of ["\\foo", "/foo", "C:relative\\foo"]) {
+    assert.equal(isFullyQualifiedAbsolutePath(path, win32Path), false, `${path} must be rejected`);
+  }
+  for (const path of [
+    "C:\\work\\rea-video",
+    "D:/work/capsule cinema",
+    "\\\\server\\share\\rea-video",
+    "\\\\?\\C:\\work\\python.exe",
+    "\\\\?\\UNC\\server\\share\\python.exe",
+  ]) {
+    assert.equal(isFullyQualifiedAbsolutePath(path, win32Path), true, `${path} must be accepted`);
+  }
+});
+
 test("missing developer source, fixed entry, and interpreter are reported without fallback", async () => {
   const appData = await mkdtemp(join(tmpdir(), "octop-managed-override-missing-"));
   const root = join(appData, "checkout with spaces");
@@ -256,13 +273,13 @@ test("invalid developer paths report diagnostics and manager never spawns them",
   try {
     const result = await manager.invoke("managed-rea-video", { tool: "tools/list" });
     assert.equal(result.code, "INVALID_CONFIG");
-    assert.match(result.message, /源码目录必须是绝对路径/);
+    assert.match(result.message, /源码目录必须是完整的绝对路径/);
     const capsuleResult = await manager.invoke("managed-capsule-cinema");
     assert.equal(capsuleResult.code, "INVALID_CONFIG");
     assert.match(capsuleResult.message, /源码目录变量必须与 Python 变量一起配置/);
     await assert.rejects(
       () => manager.listTools("managed-rea-video"),
-      (error: unknown) => error instanceof Error && /源码目录必须是绝对路径/.test(error.message),
+      (error: unknown) => error instanceof Error && /源码目录必须是完整的绝对路径/.test(error.message),
     );
   } finally {
     manager.dispose();
