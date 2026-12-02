@@ -12,7 +12,7 @@ test("maps rea-video shots to Capsule storyboard", () => {
     audioFiles: [],
   });
   const scene = (storyboard.scenes as Array<Record<string, unknown>>)[0];
-  if (scene.scene_id !== 2 || scene.duration !== 3 || scene.video_path !== "C:/materials/a.mp4") {
+  if (!scene || scene.scene_id !== 2 || scene.duration !== 3 || scene.video_path !== "C:/materials/a.mp4") {
     throw new Error("rea-video mapping failed");
   }
 });
