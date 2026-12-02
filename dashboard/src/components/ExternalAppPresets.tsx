@@ -57,9 +57,7 @@ export default function ExternalAppPresets({
         await refresh();
       } catch (error) {
         message.error(
-          error instanceof Error
-            ? error.message
-            : t("externalApps.saveFailed"),
+          error instanceof Error ? error.message : t("externalApps.saveFailed"),
         );
       } finally {
         setBusyId(null);

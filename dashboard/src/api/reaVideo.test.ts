@@ -1,9 +1,19 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
+import { buildExtraArgs } from "../components/VideoBreakdownModal";
 import {
+  cancelReaVideoJob,
+  deriveReaVideoStage,
   findReaVideoEntry,
+  getReaVideoBreakdown,
+  getReaVideoCapabilities,
   getReaVideoJob,
+  getReaVideoPackFile,
+  isLowConfidenceShot,
+  listReaVideoJobs,
+  listReaVideoPack,
   loadReaVideoEntry,
+  probeReaVideo,
   startReaVideoBreakdown,
   unwrapReaVideoResult,
 } from "./reaVideo";
@@ -173,5 +183,495 @@ describe("rea-video api", () => {
       "abc123",
     );
     expect(job).toBeNull();
+  });
+
+  it("derives a stage from artifacts without presenting a guessed percentage", () => {
+    const stage = (artifacts: Record<string, unknown>, logTail = "") =>
+      deriveReaVideoStage({ status: "running", artifacts, logTail });
+
+    const steps = [
+      stage({}),
+      stage({}, "INFO detected 6 shots"),
+      stage({ shots: "…" }),
+      stage({ shots: "…", stems: "…" }),
+      stage({ shots: "…", stems: "…", packaging: "…" }),
+      stage({ shots: "…", stems: "…", packaging: "…", "report.html": "…" }),
+    ];
+
+    expect(steps[0].stage).toBe("probing");
+    expect(steps[1].stage).toBe("scanning");
+    expect(steps[2].stage).toBe("shots");
+    expect(steps.at(-1)?.stage).toBe("report");
+    // Full only when the job says so, not when the report merely exists.
+    expect(steps.at(-1)?.progress).toBeLessThan(100);
+    expect(
+      deriveReaVideoStage({ status: "completed", artifacts: {}, logTail: "" }),
+    ).toEqual({ stage: "done", progress: 100 });
+  });
+
+  it("prefers the progress the tool reports over the artifact listing", async () => {
+    // The output directory is shared per video: when a video is broken down
+    // again it still holds the previous run's report, so counting artifacts
+    // would claim the new job is nearly done. The tool filters them by mtime
+    // and its number is the one to trust.
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue({
+        ok: true,
+        code: "",
+        message: "ok",
+        data: {
+          ok: true,
+          op: "get_job",
+          data: {
+            status: "running",
+            out: "D:\\rea-video\\out\\clip",
+            started: 1_796_135_096.1,
+            progress: 68,
+            artifacts: { "report.html": "…", stems: "…" },
+          },
+        },
+      }),
+    });
+
+    const job = await getReaVideoJob(
+      { id: "app-1", name: "rea-video", path: "D:\\rea-video" },
+      "abc123",
+    );
+    expect(job?.progress).toBe(68);
+    expect(job?.stage).toBe("stems");
+    expect(job?.startedAt).toBe(1_796_135_096_100);
+  });
+
+  it("keeps the stage for older jobs without inventing a percentage", async () => {
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue({
+        ok: true,
+        code: "",
+        message: "ok",
+        data: {
+          ok: true,
+          op: "get_job",
+          data: {
+            status: "running",
+            out: "C:\\videos\\out\\clip",
+            started: 1_796_135_096.1,
+            artifacts: { shots: "…" },
+          },
+        },
+      }),
+    });
+    const job = await getReaVideoJob(
+      { id: "app-1", name: "rea-video", path: "C:\\rea-video" },
+      "abc123",
+    );
+    expect(job?.stage).toBe("shots");
+    expect(job?.progress).toBeUndefined();
+  });
+
+  it("reports the stage of a job started from start_breakdown", async () => {
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue({
+        ok: true,
+        code: "",
+        message: "ok",
+        data: {
+          ok: true,
+          op: "start_breakdown",
+          data: {
+            job_id: "abc123",
+            out_dir: "C:\\out",
+            started: 1_796_135_096.1,
+          },
+        },
+      }),
+    });
+
+    const job = await startReaVideoBreakdown(
+      { id: "app-1", name: "rea-video", path: "C:\\rea-video" },
+      "C:\\clips\\a.mp4",
+    );
+    expect(job?.stage).toBe("probing");
+    expect(job?.progress).toBeUndefined();
+    expect(job?.startedAt).toBe(1_796_135_096_100);
+  });
+});
+
+/** A shell whose `invoke` always answers with one fixed envelope. */
+function stubInvoke(envelope: unknown) {
+  const invoke = vi.fn().mockResolvedValue({
+    ok: true,
+    code: "",
+    message: "ok",
+    stdout: "",
+    data: envelope,
+  });
+  window.octopDesktop = fakeBridge({ invoke });
+  return invoke;
+}
+
+const ENTRY = { id: "app-1", name: "rea-video", path: "D:\\rea-video" };
+
+describe("rea-video breakdown verdict", () => {
+  beforeEach(() => {
+    delete window.octopDesktop;
+  });
+
+  afterEach(() => {
+    delete window.octopDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("parses the verdict and the per-shot table", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "get_breakdown",
+      data: {
+        out_dir: "D:\\rea-video\\out\\clip",
+        summary: {
+          verdict: "混合制作：实拍还是 AI 待确认 81% + 3D 渲染 19%",
+          confidence: 0.371,
+          shots: 2,
+          duration: 15.067,
+          vlm: "未开 VLM；区分只靠像素统计",
+        },
+        shots: [
+          {
+            id: "shot_001",
+            index: 1,
+            start: 0,
+            end: 2.4,
+            duration: 2.4,
+            label: "ai_video",
+            label_zh: "AI 生成",
+            confidence: 0.69,
+            overlays: ["subtitle", "huazi"],
+          },
+          {
+            id: "shot_004",
+            index: 4,
+            start: 6.2,
+            end: 8.1,
+            label: "cg_3d",
+            label_zh: "",
+            confidence: 0.42,
+            uncertain: true,
+          },
+        ],
+        low_confidence_shots: ["shot_004"],
+        artifacts: { "report.html": "D:\\out\\report.html" },
+      },
+    });
+
+    const result = await getReaVideoBreakdown(
+      ENTRY,
+      "D:\\rea-video\\out\\clip",
+    );
+    expect(result?.ok).toBe(true);
+    expect(result?.data?.verdict).toContain("混合制作");
+    expect(result?.data?.shots).toHaveLength(2);
+    expect(result?.data?.shots[0].labelZh).toBe("AI 生成");
+    expect(result?.data?.shots[0].overlays).toEqual(["subtitle", "huazi"]);
+    // label_zh may be empty — the caller falls back to the enum.
+    expect(result?.data?.shots[1].labelZh).toBeUndefined();
+    expect(result?.data?.shots[1].label).toBe("cg_3d");
+    expect(result?.data?.lowConfidence).toEqual(["shot_004"]);
+    expect(result?.data?.artifacts["report.html"]).toBe("D:\\out\\report.html");
+    // A low-confidence shot is highlighted from either signal.
+    expect(isLowConfidenceShot(result!.data!.shots[1], ["shot_004"])).toBe(
+      true,
+    );
+    expect(isLowConfidenceShot(result!.data!.shots[0], ["shot_004"])).toBe(
+      false,
+    );
+
+    const [, options] = invoke.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(options).toMatchObject({
+      tool: "get_breakdown",
+      payload: { out_dir: "D:\\rea-video\\out\\clip" },
+    });
+  });
+
+  it("returns a coded failure instead of throwing when there is no breakdown.json", async () => {
+    stubInvoke({
+      ok: false,
+      op: "get_breakdown",
+      error: { code: "not_found", message: "breakdown.json not found" },
+    });
+    const result = await getReaVideoBreakdown(ENTRY, "D:\\out\\empty");
+    expect(result?.ok).toBe(false);
+    expect(result?.code).toBe("not_found");
+    expect(result?.data).toBeUndefined();
+  });
+
+  it("treats an unreachable shell as an empty result", async () => {
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue(null),
+    });
+    await expect(getReaVideoBreakdown(ENTRY, "D:\\out")).resolves.toBeNull();
+  });
+});
+
+describe("rea-video probe", () => {
+  afterEach(() => {
+    delete window.octopDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("maps the probe payload", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "probe_video",
+      data: {
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        duration: 15.067,
+        vcodec: "h264",
+        aspect_ratio: "9:16",
+      },
+    });
+    const result = await probeReaVideo(ENTRY, "D:\\clips\\a.mp4");
+    expect(result?.ok).toBe(true);
+    expect(result?.data).toMatchObject({ width: 1080, height: 1920, fps: 30 });
+    const [, options] = invoke.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(options).toMatchObject({
+      tool: "probe_video",
+      payload: { video_path: "D:\\clips\\a.mp4" },
+    });
+  });
+
+  it("recognises a missing file by its code, not its message", async () => {
+    // The message is localized by the tool (English under --lang en), so only
+    // the code may drive the branch.
+    stubInvoke({
+      ok: false,
+      op: "probe_video",
+      error: { code: "not_found", message: "no such file" },
+    });
+    const result = await probeReaVideo(ENTRY, "D:\\clips\\missing.mp4");
+    expect(result?.ok).toBe(false);
+    expect(result?.code).toBe("not_found");
+  });
+});
+
+describe("rea-video job management", () => {
+  afterEach(() => {
+    delete window.octopDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("maps a cancelled job to its own status", async () => {
+    stubInvoke({
+      ok: true,
+      op: "get_job",
+      data: { status: "cancelled", out: "D:\\out\\clip" },
+    });
+    const job = await getReaVideoJob(ENTRY, "abc123");
+    expect(job?.status).toBe("cancelled");
+    // A stopped job never claims progress or a completion stage.
+    expect(job?.stage).toBe("failed");
+  });
+
+  it("cancels a job", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "cancel_job",
+      data: { job_id: "abc123", status: "cancelled" },
+    });
+    const result = await cancelReaVideoJob(ENTRY, "abc123");
+    expect(result?.ok).toBe(true);
+    expect(result?.data).toEqual({ jobId: "abc123", status: "cancelled" });
+    const [, options] = invoke.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(options).toMatchObject({
+      tool: "cancel_job",
+      payload: { job_id: "abc123" },
+    });
+  });
+
+  it("lists jobs and skips rows without an id", async () => {
+    stubInvoke({
+      ok: true,
+      op: "list_jobs",
+      data: {
+        jobs: [
+          { job_id: "a", status: "running", out_dir: "D:\\out\\a" },
+          { job_id: "b", status: "cancelled", out: "D:\\out\\b" },
+          { status: "completed" },
+        ],
+      },
+    });
+    const jobs = await listReaVideoJobs(ENTRY);
+    expect(jobs).toHaveLength(2);
+    expect(jobs[1]).toMatchObject({
+      id: "b",
+      status: "cancelled",
+      outDir: "D:\\out\\b",
+    });
+  });
+
+  it("returns no jobs when the call fails", async () => {
+    stubInvoke({
+      ok: false,
+      op: "list_jobs",
+      error: { code: "failed", message: "boom" },
+    });
+    await expect(listReaVideoJobs(ENTRY)).resolves.toEqual([]);
+  });
+});
+
+describe("rea-video pack", () => {
+  afterEach(() => {
+    delete window.octopDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("lists the pack files with their token counts", async () => {
+    stubInvoke({
+      ok: true,
+      op: "list_pack",
+      data: {
+        entry: "D:\\out\\clip",
+        files: [
+          "VIDEO.md",
+          { topic: "video/timeline.md", tokens: 1200 },
+          { path: "video/sound.md", approx_tokens: 640 },
+        ],
+      },
+    });
+    const result = await listReaVideoPack(ENTRY, "D:\\out\\clip");
+    expect(result?.ok).toBe(true);
+    expect(result?.data).toEqual([
+      { topic: "VIDEO.md", tokens: undefined },
+      { topic: "video/timeline.md", tokens: 1200 },
+      { topic: "video/sound.md", tokens: 640 },
+    ]);
+  });
+
+  it("reads one topic and defaults to VIDEO.md", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "get_pack",
+      data: {
+        path: "D:\\out\\clip\\VIDEO.md",
+        content: "# 视频拆片包",
+        chars: 7,
+      },
+    });
+    const result = await getReaVideoPackFile(ENTRY, "D:\\out\\clip");
+    expect(result?.data?.content).toBe("# 视频拆片包");
+    expect(result?.data?.chars).toBe(7);
+    const [, options] = invoke.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(options).toMatchObject({
+      tool: "get_pack",
+      payload: { out_dir: "D:\\out\\clip", topic: "VIDEO.md" },
+    });
+  });
+});
+
+describe("rea-video capabilities", () => {
+  afterEach(() => {
+    delete window.octopDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("reports a machine without the asr extra", async () => {
+    stubInvoke({
+      ok: true,
+      op: "capabilities",
+      data: {
+        ffmpeg: true,
+        ffprobe: true,
+        media_tools: true,
+        ocr: true,
+        asr: false,
+        vlm: false,
+        vlm_model: null,
+        vlm_error: "GEMINI_API_KEY not set",
+        python: "3.13.1",
+      },
+    });
+    const caps = await getReaVideoCapabilities(ENTRY);
+    expect(caps).toMatchObject({ ocr: true, asr: false, vlm: false });
+    expect(caps?.vlmError).toBe("GEMINI_API_KEY not set");
+  });
+
+  it("returns null when the tool cannot be reached", async () => {
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue(null),
+    });
+    await expect(getReaVideoCapabilities(ENTRY)).resolves.toBeNull();
+  });
+});
+
+describe("rea-video extra args", () => {
+  it("forwards the enabled flags as decompose flags", () => {
+    expect(
+      buildExtraArgs({
+        flags: { noOcr: true, noPackaging: false, noStems: true, noAsr: false },
+        ocrLang: "en",
+        vlm: false,
+      }),
+    ).toEqual(["--no-ocr", "--no-stems", "--ocr-lang", "en"]);
+  });
+
+  it("sends nothing when no option is touched", () => {
+    expect(
+      buildExtraArgs({
+        flags: {
+          noOcr: false,
+          noPackaging: false,
+          noStems: false,
+          noAsr: false,
+        },
+        ocrLang: "",
+        vlm: false,
+      }),
+    ).toEqual([]);
+  });
+
+  it("passes extra_args through start_breakdown and omits empty slots", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "start_breakdown",
+      data: { job_id: "abc123", out_dir: "D:\\out" },
+    });
+    await startReaVideoBreakdown(ENTRY, "D:\\clips\\a.mp4", {
+      extraArgs: ["--no-ocr", "  ", "--ocr-lang", "en"],
+    });
+    const [, options] = invoke.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect((options.payload as Record<string, unknown>).extra_args).toEqual([
+      "--no-ocr",
+      "--ocr-lang",
+      "en",
+    ]);
+  });
+
+  it("leaves extra_args out entirely when none is given", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "start_breakdown",
+      data: { job_id: "abc123", out_dir: "D:\\out" },
+    });
+    await startReaVideoBreakdown(ENTRY, "D:\\clips\\a.mp4", { extraArgs: [] });
+    const [, options] = invoke.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect(options.payload).not.toHaveProperty("extra_args");
   });
 });

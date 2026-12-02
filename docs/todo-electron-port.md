@@ -40,8 +40,8 @@
 | `build-exe.ps1` | 本地 NSIS 完整版打包 | `-Check` `-DirOnly` `-Mirror` `-SkipZip` |
 | `pack-green.ps1` | 重建**真 1.0.3b8** 绿色目录（非安装器） | `-Check` `-SkipRuntimeCopy` `-Offline` `-RuntimeSource` `-BashPath` |
 | `build-remote-exe.ps1` | **远程薄壳**打包（本次交付物） | `-RemoteUrl` `-NodePath` `-SkipBuild` `-Mirror` `-Check` |
-| `dev-hot.ps1` / `dev-hot.cmd` | 热加载调试启动（Electron 直跑源码 + Vite HMR） | `-SyncBackend` `-RebuildShell` `-Port` |
-| `dev-hot.cmd` | 双击启动调试版 | — |
+| `utils/dev-hot.ps1` / `utils/dev-hot.cmd` | 热加载调试启动（Electron 直跑源码 + Vite HMR） | `-SyncBackend` `-RebuildShell` `-Port` `-Check` |
+| `utils/dev-hot.cmd` | 双击启动调试版 | — |
 
 ### 2.2 交付产物（当前有效）
 
@@ -235,7 +235,7 @@ src/octop/infra/{base_path,feature_deps}.py
 src/octop/infra/agents/middleware/llm_debug.py
 src/octop/infra/voice/mp3.py
 desktop/src/electron-builder.remote.config.ts
-build-exe.ps1  build-remote-exe.ps1  pack-once.ps1  pack-green.ps1  dev-hot.ps1  dev-hot.cmd
+build-exe.ps1  build-remote-exe.ps1  pack-once.ps1  pack-green.ps1  utils/dev-hot.ps1  utils/dev-hot.cmd
 tests/unit/auth/test_wechat_open_adapter.py
 ```
 

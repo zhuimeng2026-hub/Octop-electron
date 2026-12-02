@@ -135,7 +135,7 @@ renderer 只有 error.html/splash.html 属正常——主界面走远程 Dashboa
 | `desktop/package-release.sh` | runtime staging → `pnpm build` → `electron-builder`（参照 CI Electron job 的 target/arch 映射）；URL 烘焙改 `OCTOP_DESKTOP_URL` / `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` 环境变量 |
 | `desktop/package-dev.sh` / `package-dev-remote.sh` | wails3 依赖检查改 Electron 二进制/产物检查；启动改 `electron.exe .` + `OCTOP_DESKTOP_URL` |
 | `desktop/package-dev-remote.ps1` | 同上（PowerShell）；清理失效的 `OCTOP_DESKTOP_DEV` / `OCTOP_DESKTOP_AUTH_URL` |
-| `desktop/start-desktop.bat` | 改启动 `node_modules\electron\dist\electron.exe`，保留 Vite HMR 走根目录 `dev-hot.ps1` 的说明 |
+| `desktop/start-desktop.bat` | 改启动 `node_modules\electron\dist\electron.exe`，保留 Vite HMR 走 `utils/dev-hot.ps1` 的说明 |
 | `AGENTS.md` | 本地验证表 Desktop 行改 `pnpm typecheck` + 单文件 `node --test` |
 | `deploy/desktop/README.md` / `README_CN.md` | 顶部加 Electron 迁移说明（烘焙点改 `electron.vite.config.ts`、默认组件版本 1.4.4、验证查 `out/main/index.js`） |
 | `desktop/README.md` | 标题/入口表改 Electron，旧 Wails 段落标注为历史 |
@@ -143,7 +143,7 @@ renderer 只有 error.html/splash.html 属正常——主界面走远程 Dashboa
 
 **契约要点**：Electron 壳只读 `OCTOP_DESKTOP_URL`（`resolveRemoteDashboardUrl`，chrome.ts），
 不再读 Wails 的 `OCTOP_DESKTOP_DEV` / `OCTOP_DESKTOP_AUTH_URL`；本地 HMR 用
-`OCTOP_DASHBOARD_DEV=1` + `OCTOP_DASHBOARD_SOURCE`（见 `dev-hot.ps1`）。
+`OCTOP_DASHBOARD_DEV=1` + `OCTOP_DASHBOARD_SOURCE`（见 `utils/dev-hot.ps1`）。
 
 ### S7 合并后 runtime 补齐（2026-11-30）
 

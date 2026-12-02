@@ -1,7 +1,7 @@
 /** Video environment status/install bridge for the Electron shell. */
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { VideoBridgeAction, VideoBridgeInfo, VideoEnvironmentStatus } from "../../shared/ipc-contract";
@@ -18,6 +18,8 @@ import { VideoJobManager, readTargets } from "./job-manager";
 import { VideoJobError, type VideoTargetRequest } from "./job-types";
 import { ComponentNetwork } from "./network";
 import { firstNonEmpty } from "./urls";
+import { videoWorkerEnv } from "./worker-env";
+export { videoWorkerEnv } from "./worker-env";
 import { verifiedLibraryOwner } from "../library/owner-cache";
 import { LibraryError } from "../library/library-types";
 import {
@@ -37,11 +39,11 @@ interface RuntimeManifest {
   outputBatchVersion?: number;
 }
 
-interface WorkerMessage {
+export interface WorkerMessage {
   type?: string;
   state?: string;
-  stage?: string;
-  progress?: number;
+  stage?: string | null;
+  progress?: number | null;
   errorCode?: string;
   checkedAt?: number;
   requiresInstall?: boolean;
@@ -52,6 +54,7 @@ export interface VideoBridgeOptions {
   manifestURL: string;
   octopHome: string;
   runtimeDir: string;
+  greenTemp?: string;
   /** Base URL used only to validate the page token via /api/auth/me. */
   authBaseURL: () => string | null;
   requireHttps?: boolean;
@@ -96,12 +99,15 @@ function outputBatchSupported(runtimeDir: string): boolean {
   );
 }
 
-function sanitizeStatus(value: WorkerMessage): VideoEnvironmentStatus | null {
+export function sanitizeStatus(value: WorkerMessage): VideoEnvironmentStatus | null {
   const states = new Set(["unknown", "checking", "installing", "needs_setup", "verifying", "ready", "failed"]);
   const stages = new Set(["components", "browser", "render_test"]);
   if (!value.state || !states.has(value.state)) return null;
-  if (value.stage !== undefined && !stages.has(value.stage)) return null;
-  if (value.progress !== undefined && (value.progress < 0 || value.progress > 1)) return null;
+  // The worker emits explicit nulls for "no stage" / "no progress" on
+  // terminal states; treating null as an invalid stage discarded `ready`
+  // and surfaced a generic ENV_CHECK_FAILED after a successful render.
+  if (value.stage != null && !stages.has(value.stage)) return null;
+  if (value.progress != null && (value.progress < 0 || value.progress > 1)) return null;
   return {
     state: value.state as VideoEnvironmentStatus["state"],
     stage: (value.stage as VideoEnvironmentStatus["stage"]) ?? null,
@@ -120,6 +126,7 @@ export class VideoEnvironmentManager {
   private readonly manifestURL: string;
   private readonly octopHome: string;
   private readonly runtimeDir: string;
+  private readonly greenTemp?: string;
   private readonly authBaseURL: () => string | null;
   private readonly requireHttps: boolean;
   private readonly minimalMode: boolean;
@@ -135,6 +142,7 @@ export class VideoEnvironmentManager {
     this.manifestURL = options.manifestURL;
     this.octopHome = options.octopHome;
     this.runtimeDir = options.runtimeDir;
+    this.greenTemp = options.greenTemp;
     this.authBaseURL = options.authBaseURL;
     this.requireHttps = options.requireHttps ?? false;
     this.minimalMode = options.minimalMode ?? process.env.OCTOP_DESKTOP_MINIMAL !== "0";
@@ -252,7 +260,7 @@ export class VideoEnvironmentManager {
 
   private startEnvironment(mode: "check" | "verify"): VideoEnvironmentStatus {
     if (this.running) return this.snapshot();
-    if (!runtimeReady(this.runtimeDir)) {
+    if ((this.greenTemp && !greenRuntimeDirectory(this.runtimeDir)) || !runtimeReady(this.runtimeDir)) {
       const status = this.missingRuntime();
       this.setStatus(status);
       return this.snapshot();
@@ -289,7 +297,7 @@ export class VideoEnvironmentManager {
     const worker = join(this.runtimeDir, "desktop-worker.mjs");
     const child = spawn(nodePath, [worker, `--${mode}`, "--cache", cache], {
       cwd: cache,
-      env: { ...process.env, OCTOP_DESKTOP_VIDEO_CACHE: cache },
+      env: videoWorkerEnv(this.runtimeDir, cache, this.greenTemp),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -425,6 +433,10 @@ export class VideoEnvironmentManager {
         .filter((part) => part.required)
         .reduce((sum, part) => sum + (part.size ?? 0), 0);
       await fs.mkdir(this.runtimeDir, { recursive: true });
+      if (this.greenTemp && !greenRuntimeDirectory(this.runtimeDir)) {
+        this.finishInstall("PACKAGE_INVALID");
+        return;
+      }
       await runComponentInstall({
         root: this.runtimeDir,
         cacheDir: join(this.environmentCache(), "install"),
@@ -498,6 +510,14 @@ export class VideoEnvironmentManager {
   }
 }
 
+function greenRuntimeDirectory(dir: string): boolean {
+  try {
+    return lstatSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resolve the persistent runtime directory used by check and install.
  *
@@ -512,14 +532,29 @@ export function resolveVideoRuntimeDir(options: {
   /** The application data directory, next to the executable. */
   appDataDir?: string;
   userDataDir: string;
+  strictGreen?: boolean;
   exists?: (path: string) => boolean;
 }): string {
   const exists = options.exists ?? existsSync;
   const override = (options.env ?? "").trim();
-  if (override) return override;
+  if (override && !options.strictGreen) return override;
   const besideExe = join(options.executableDir, "video-runtime");
-  if (exists(besideExe)) return besideExe;
   const dataDir = (options.appDataDir ?? "").trim();
+  if (options.strictGreen) {
+    const dataRuntime = join(options.executableDir, "data", "video-runtime");
+    try {
+      if (!lstatSync(dataRuntime).isDirectory()) throw new Error("Green video runtime path is not a directory");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (runtimeReady(dataRuntime)) return dataRuntime;
+    if (greenRuntimeDirectory(besideExe) && runtimeReady(besideExe) && exists(join(
+      besideExe, "node_modules", ".remotion", "chrome-headless-shell",
+      "win64", "chrome-headless-shell-win64", "chrome-headless-shell.exe",
+    ))) return besideExe;
+    return dataRuntime;
+  }
+  if (exists(besideExe)) return besideExe;
   if (dataDir) return join(dataDir, "video-runtime");
   return join(options.userDataDir, "video-runtime");
 }

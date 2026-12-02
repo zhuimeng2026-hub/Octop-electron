@@ -47,7 +47,7 @@ window.octopDesktopVideo = {
 | `environment_check` | `{token}` | 环境状态 | 探测本机渲染运行时 |
 | `environment_verify` | `{token}` | 环境状态 | 复检已安装的运行时 |
 | `environment_status` | `{token}` | 环境状态 | 读取当前状态，不触发安装 |
-| `environment_install` | `{token}` | 环境状态 | **一键安装**：从 manifest 镜像列表拉取渲染引擎到 exe 同级 `video-runtime/` |
+| `environment_install` | `{token}` | 环境状态 | **一键安装**：从 manifest 镜像列表拉取渲染引擎到启动目录下的 `data/video-runtime/` |
 | `start` | `{token, projectId}` | `VideoJob` | 单目标渲染 |
 | `start_variants` | `{token, projectId, targets[]}` | `VideoJob` | 多目标渲染（多平台规格） |
 | `list` | `{token}` | `VideoJob[]` | 列出当前用户的任务 |
@@ -134,8 +134,9 @@ window.octopDesktopVideo = {
    **绝不执行 ZIP 内的脚本、启动器或渲染器目录**。
 2. **完成判定**：任务只有在**渲染进程成功退出**且**校验出非空 MP4** 之后才算完成，
    不是「帧数到 100%」就算完成。
-3. **可信运行时**：渲染只在 `video-runtime/`（exe 同级，开发可用 `OCTOP_DESKTOP_VIDEO_RUNTIME` 覆盖）
-   内运行固定模板；不拼用户提供的 shell 命令；worker 只用自带模板。
+3. **可信运行时**：Windows 正式包从启动目录内的便携运行时启动 worker。新装位置为
+   `data/video-runtime/`，已有兼容的同级运行时可以继续使用。worker 使用随组件分发的浏览器
+   和固定模板，开发态可用 `OCTOP_DESKTOP_VIDEO_RUNTIME` 覆盖。见[绿色版目录契约](../windows-green-directory.md)。
 4. **凭据不落盘**：token 不进任务文件、不进日志。
 5. **属主鉴权两处都做**：服务端判一次，壳侧再判一次。
 6. **组件安装按需**：运行环境探测与安装发生在**登录之后、用户主动触发**；未装运行时不影响其余功能。

@@ -4,8 +4,8 @@
 
 | 目录 | 作业 | 时间 | 入口 |
 |---|---|---|---|
+| `full-test/` | Python 后端、Dashboard、Electron 桌面壳检查 | 00:30 | `run-full-test.sh`（`run-full-test-parallel.sh` 为兼容入口） |
 | `upstream-scan/` | 上游增量巡检（只查不改） | 01:15 | `run-scan.sh` |
-| `full-test/` | Python 后端、Dashboard、Electron 桌面壳检查 | 02:00 | `run-full-test.sh`（`run-full-test-parallel.sh` 为兼容入口） |
 | `pypi-mirror-sync/` | PyPI 镜像缓存预热 | 02:30 | `sync-daily.sh` |
 
 `run-from-develop.sh` 是三条作业共用的**启动器**：它把 `cnb/develop` 的最新 SHA

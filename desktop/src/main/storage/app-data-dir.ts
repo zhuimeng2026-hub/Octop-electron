@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   statSync,
   unlinkSync,
@@ -33,6 +34,44 @@ import { join } from "node:path";
 
 /** Name of the data directory created beside the executable. */
 export const APP_DATA_DIR_NAME = "data";
+
+export interface WindowsGreenPaths {
+  root: string;
+  data: string;
+  sessionData: string;
+  temp: string;
+  logs: string;
+  crashDumps: string;
+}
+
+/** Resolve the strict packaged-Windows layout without consulting user paths. */
+export function windowsGreenPaths(executableDir: string): WindowsGreenPaths {
+  const data = join(executableDir, APP_DATA_DIR_NAME);
+  return {
+    root: executableDir,
+    data,
+    sessionData: data,
+    temp: join(data, "temp"),
+    logs: join(data, "logs"),
+    crashDumps: join(data, "crash-dumps"),
+  };
+}
+
+/** Create and write-probe every strict packaged-Windows directory. */
+export function prepareWindowsGreenPaths(paths: WindowsGreenPaths): string | null {
+  try {
+    for (const path of [paths.data, paths.temp, paths.logs, join(paths.logs, "desktop"), paths.crashDumps]) {
+      mkdirSync(path, { recursive: true });
+      if (!lstatSync(path).isDirectory()) return paths.root;
+      const probe = join(path, `.octop-write-probe-${process.pid}-${Date.now()}`);
+      writeFileSync(probe, "", { flag: "wx" });
+      unlinkSync(probe);
+    }
+    return null;
+  } catch {
+    return paths.root;
+  }
+}
 
 export interface AppDataDirOptions {
   /** Explicit override, usually from an environment variable. */

@@ -101,23 +101,24 @@ cherry-pick，记录每个提交撞到的文件。撞了就跳过继续试下一
 
 **待接 ≠ 必须马上接**。报告是输入，不是待办队列；要不要接、按什么顺序接由人决定。
 
-## 6. 与 02:00 全量测试作业的关系
+## 6. 与 00:30 全量测试作业的关系
 
 两条作业各管一头，互不重叠：
 
-| | 01:15 上游增量巡检 | 02:00 后端全量测试 + LLM 复核 |
+| | 01:15 上游增量巡检 | 00:30 后端全量测试 + LLM 复核 |
 |---|---|---|
 | 对象 | **上游**相对二开还差什么 | **二开 tip** 本身绿不绿 |
 | 动作 | 只查 | 跑全套门禁 |
 | 产物 | 待接清单 + 冲突面 | 测试结论 + 归因报告 |
 
-巡检报告里会带上最近一份 02:00 门禁结论作为上下文（`--gate-summary`），
-读不到就跳过，不影响巡检本身。
+巡检报告里会带上最近一份 00:30 门禁结论作为上下文（`--gate-summary`），
+读不到就跳过，不影响巡检本身。全量测试在 00:30 先跑完，所以巡检引用的是
+**当天**那份结论。
 
 ## 7. 相关
 
 - [upstream-sync.md](./upstream-sync.md) — 二开接上游的基线与固定流程（接的动作在这里定义）
-- [backend-nightly-repair.md](./backend-nightly-repair.md) — 02:00 那条作业的运行手册
+- [backend-nightly-repair.md](./backend-nightly-repair.md) — 00:30 那条作业的运行手册
 - `utils/nightly/upstream-scan/upstream_increment_scan.py` — 巡检逻辑
 - `tests/unit/test_upstream_increment_scan.py` — 判定口径的回归测试
 - `utils/nightly/run-from-develop.sh` — 启动器（把 cnb/develop 铺进工作树再调作业脚本）

@@ -16,13 +16,15 @@ permissions:
   contents: read
 
 jobs:
+  # 桌面客户端只做 Win10（平台冻结口径见 docs/RELEASE-MATRIX.md §7），
+  # macOS / Linux 客户端已冻结，不再分配 runner。
   desktop:
     name: Desktop compile / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v5

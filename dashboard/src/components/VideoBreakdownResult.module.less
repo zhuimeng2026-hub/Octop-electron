@@ -1,0 +1,9 @@
+/* Confidence below the tool's own threshold: the row must stand out without
+   shouting, so a warm tint plus a left border. */
+.lowRow > td {
+  background: color-mix(in srgb, var(--fn-warning, #faad14) 12%, transparent);
+}
+
+.lowRow > td:first-child {
+  box-shadow: inset 3px 0 0 var(--fn-warning, #faad14);
+}

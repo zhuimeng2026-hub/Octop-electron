@@ -9,6 +9,8 @@ export interface DesktopClientSettings {
   closeBehavior: "quit" | "tray";
   themeBackground: "system" | "light" | "dark";
   stableOnly: boolean;
+  /** Background check for a new Dashboard bundle (front-end only). */
+  dashboardAutoUpdate: boolean;
 }
 
 export interface DesktopUpdateCheckResult {
@@ -16,6 +18,20 @@ export interface DesktopUpdateCheckResult {
   currentVersion: string;
   latestVersion: string | null;
   error: string | null;
+}
+
+/**
+ * Outcome of one Dashboard-bundle (front-end only) update check.
+ *
+ * `contract-mismatch` is not a failure: the published bundle is fine, this
+ * client is too old to run it. The page has to say so, otherwise the feature
+ * just looks broken.
+ */
+export interface DesktopDashboardUpdateResult {
+  status: "updated" | "up-to-date" | "contract-mismatch" | "suspended" | "failed";
+  version: string | null;
+  current: string | null;
+  detail: string;
 }
 
 export interface DesktopPlatformInfo {
@@ -155,6 +171,29 @@ export interface ExternalAppEntry extends ExternalAppConfig {
 }
 
 /**
+ * A known application the shell can configure on this machine.
+ *
+ * The renderer has no filesystem access, so the shell resolves where each
+ * known application lives instead of the page naming a directory.
+ */
+export interface ExternalAppPresetInfo {
+  /** Stable id used as the external-application entry id. */
+  id: string;
+  /** Display name. */
+  name: string;
+  /** Where the application was found; empty when it is not installed. */
+  path: string;
+  /** The absolute interpreter that runs the server script. */
+  command: string;
+  /** The server script, relative to {@link path}. */
+  script: string;
+  /** What the application does. */
+  description: string;
+  /** False when the application is not installed on this machine. */
+  available: boolean;
+}
+
+/**
  * The external-application surface of the desktop bridge.
  *
  * Absent on an older shell and in a browser — feature detection gates every
@@ -172,11 +211,48 @@ export interface ExternalAppsBridge {
   ): Promise<ExternalAppInvokeResult>;
   /** Tools exposed by an MCP-backed entry. */
   tools(id: string): Promise<ExternalAppTool[]>;
+  /** Where the known applications live on this machine. */
+  presets?(): Promise<ExternalAppPresetInfo[]>;
 }
 
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
+  rerenderResult?: {
+    resolve(
+      appId: string,
+      workspaceDir: string,
+      outputPath: string | undefined,
+      startedAt: number,
+      checks?: {
+        baselineFingerprint?: string;
+        expectedFingerprint?: string;
+        baselineOnly?: boolean;
+      },
+    ): Promise<{
+      path: string;
+      filename: string;
+      size: number;
+      modifiedAt: number;
+      fingerprint: string;
+      playbackUrl: string;
+    } | null>;
+    open(
+      appId: string,
+      workspaceDir: string,
+      path: string,
+      action: "play" | "reveal",
+    ): Promise<boolean>;
+  };
+  reaVideoResult?: {
+    open(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      reportPath: string | undefined,
+      action: "report" | "folder",
+    ): Promise<{ path: string; filename: string } | boolean | null>;
+  };
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the
    * relay could not bind — both mean "derive the address from the page origin".
@@ -222,7 +298,19 @@ export interface OctopDesktopBridge {
     get(): Promise<DesktopClientSettings>;
     set(patch: Partial<DesktopClientSettings>): Promise<DesktopClientSettings>;
   };
+  /**
+   * Write a line into the shell's `desktop.log`.
+   *
+   * Absent on a shell from before this channel existed. Fire-and-forget: the
+   * page must not wait on the write, and a failure must not disturb it.
+   */
+  log?(level: "info" | "error", message: string): void;
   checkForUpdates(): Promise<DesktopUpdateCheckResult>;
+  /**
+   * Check for a new Dashboard bundle. Takes no arguments — the shell re-reads
+   * the manifest, so the page cannot point the download at another host.
+   */
+  checkDashboardUpdate(): Promise<DesktopDashboardUpdateResult>;
   /** Start the shell install. Takes no arguments; the page confirms first. */
   installUpdate(): Promise<void>;
 }

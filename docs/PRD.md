@@ -2,7 +2,7 @@
 标题: Octop 产品需求文档（PRD）
 类型: 需求
 状态: 活文档
-最新核实: 2026-11-30
+最新核实: 2026-12-02
 代码基线: /opt/Octop @ develop
 代码核对日期: 2026-11-30
 飞书文档: https://my.feishu.cn/docx/UEaUdKWvhogGGKxDdp6cjRYinoh
@@ -11,7 +11,7 @@
 # Octop 产品需求文档（PRD）
 
 > 文档类型：产品需求文档（Product Requirements Document）
-> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-11-30
+> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-12-02
 > 代码基线：分支 `develop`（版本口径见 [交付矩阵 §4](./RELEASE-MATRIX.md)）
 >
 > 本文回答「产品是什么、为谁服务、要做什么、做到什么程度算完成」。
@@ -21,13 +21,17 @@
 > 专题规格与步骤模型见 [视频生产工作台 PRD](./design/video-production-workbench/PRD.md)，
 > 桌面桥接动作与错误码见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)。
 
-**最近一次修订（2026-11-30）**：新增 **§4.1.1.2 登录身份来源与设备会话边界**（绿色执行版复用外部后台
+**最近一次修订（2026-12-01，2026-12-02 补充）**：新增 **§3.8 用户额度与用量体系（积分体系复核结论）**——记录「当前无积分体系、
+已有 Token 配额 + 用量账本且与 LLM 调用关联」的复核结论、代码落点与接积分所需补齐项；
+补充账号归属口径：额度绑在后台 `users.id`，微信扫码只是取得该 ID 的方式之一，并补入身份贯穿到 LLM 链路的代码落点。
+
+**上次修订（2026-11-30）**：新增 **§4.1.1.2 登录身份来源与设备会话边界**（绿色执行版复用外部后台
 微信 SSO；设备会话在外部后台下自动禁用）；新增 **§4.1 S7「一律使用外部后台、禁用本机后台」**（红线级，
 调试与正式部署同口径）与 **§4.1.1 执行口径**（含收口清单与判定命令）；新增 §3.2.1
 「PC 桌面端视频制作能力范围、入口与打包义务」（远程 thin 壳显示「本机视频制作仅在桌面客户端中可用」
 属**预期行为**，不改壳、不补桥）；新增踩坑 D5。
 
-**上次修订（2026-11-26）**：按「一个主题一份文档」瘦身本文——删除与 [交付矩阵](./RELEASE-MATRIX.md)、
+**更早修订（2026-11-26）**：按「一个主题一份文档」瘦身本文——删除与 [交付矩阵](./RELEASE-MATRIX.md)、
 [README 路线图](../README.md#-roadmap)、[docs/README.md 索引](./README.md) 重复的 §7/§9/§10，
 把 §6 的执行细节指向 [后端夜间全量测试运行手册](./backend-nightly-repair.md)，把 §4.1 的打包事实
 指向 [桌面 Windows 构建](./desktop-windows-build.md)；补入多平台规格导出能力、
@@ -44,6 +48,8 @@
 | 2026-11-30 | 新增 §4.1 S7「一律使用外部后台、禁用本机后台」红线与 §3.2.1 桌面端视频制作能力范围 | §4.1 / §4.1.1 / §3.2.1 |
 | 2026-11-30 | 补回 §4.3 微信登录调试开关（D7）——上游有完整原文但二开线迁移时未随迁，导致文档与 DSK-003~006 引用断链 | §4.3 |
 | 2026-11-30 | 新增 §4.1.1.2 登录身份来源与设备会话边界：绿色执行版复用外部后台微信 SSO，`DeviceSessionClient` 在非回环后端（S7 外部后台）下自动禁用，不产生 `/api/auth/device/*` 请求 | §4.1.1.2 |
+| 2026-12-01 | 复核用户积分体系：确认无积分/余额体系，已有 Token 配额与用量账本并已关联 LLM 调用；记录补齐积分所需的账户、流水、预扣与旁路覆盖 | §3.8 |
+| 2026-12-02 | 补充 §3.8 账号归属口径：额度绑后台 `users.id`，微信扫码建号/绑定与 JWT→configurable.user 链路，明确跨设备共享、换 openid 独立、非微信专属 | §3.8 |
 
 ---
 
@@ -187,7 +193,7 @@
 
 | 入口 | 所在分组 | 行为 |
 |---|---|---|
-| **重新渲染视频** | 视频 | 调用胶囊影棚 MCP 的 `reassemble_workspace`，重跑配音/字幕/合成，**不重生成画面** |
+| **重新渲染视频** | 视频 | 调用胶囊影棚 MCP 的 `reassemble_workspace`，重跑配音、字幕与合成。成片交互见[重新渲染成片预览](./design/video-production-workbench/rerender-result-preview.md)。 |
 
 **与 §3.2.1 的关系**：§3.2.1 管「哪种壳承担本机出片」；本节管「侧栏动作行怎么加、
 外部应用怎么配、为什么入口可能看不见」。两者共享同一条**打包纪律**（见下方 D6）。
@@ -212,6 +218,20 @@
   「grep 新功能特征串 <exe 内嵌 dashboard>/assets/*.js」的实检（手册 §5.3）。
 - 打包版加载的是**内嵌**前端（`resolveRemoteDashboardUrl` 在 packaged 时返回 `null`），
   内嵌资源是否更新直接决定用户能否看到新入口。
+
+#### 3.2.2 对话修改拆解结果并渲染新版
+
+从「拆解完成」窗口点击「用对话修改视频」，复用桌面对话页面并自动带入本次拆解结果。对话顶部始终显示正在编辑的视频及版本。用户可以用自然语言指定修改，例如「把第一个镜头的字幕改成『登机箱也能装下一周行李』，把结尾配音改成『点击查看尺寸』」。
+
+Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。用户可以「继续调整」，也可以点击「应用并渲染」。确认后保存独立版本并发起本机渲染。完成后沿用现有成片预览，标明实际渲染版本，提供播放、打开文件位置和继续修改。渲染失败时保留已保存的版本，允许重试该版本。
+
+- **文件与版本**：保留原始拆解产物（如 `report.html`、`VIDEO.md`）供回看。首次编辑时由客户端将已支持的拆解字段转换为可编辑的制作工作区。AI 提议针对镜头标识和允许字段的改动，客户端在用户确认后校验项目、基准版本及字段，将变更写入新版本的分镜与实际渲染输入。渲染任务绑定该版本，读取该版本的输入并输出独立成片。
+- **首版范围**：支持按镜头修改字幕和配音文案，必要时重新生成配音。支持从本地素材库选择一张已有图片，替换指定镜头的画面。还支持用已有本机短片替换指定镜头，或将选中的本地图片交给已接入的后台生成短片。镜头重排安排在后续迭代。
+- **从本地素材库选图**：用户可以说「把第 2 个镜头换成素材库里的黑色登机箱正面图」。客户端使用素材库现有的名称、标签和识别摘要检索，在改动卡展示候选缩略图。多张匹配时由用户点选，也可打开素材库手动挑选。确认后由客户端校验素材可用性，将所选图片引用写入对应镜头的新版本分镜及实际渲染输入。素材缺失时提示重新选择。
+- **数据边界**：素材搜索、选取、文件读取和工作区写入均在本机完成。远程 AI 只接收当前修改所需的文本和分镜摘要，可以提取搜索条件。素材库、缩略图、本机路径及已有本机短片留在客户端。只有用户在改动卡确认用于图生视频的选中图片，才随任务上传到现有后台。
+- **一次确认出片**：改动卡按镜头列出使用本地图、使用已有视频或生成短片，并显示所选素材、目标时长和生成要求。后台提供费用或积分估算时，在确认前展示。包含生成任务时，主按钮为「生成并渲染」。确认后自动生成短片、下载到本机项目、回填新版分镜、由胶囊影棚合成并展示完整 MP4。进度区区分镜头生成、合成和完成。
+- **后台接入**：Octop 负责协调任务，现有后台提供图生视频，胶囊影棚负责本机合成。首版先验证并接通一条模型路线，核对已部署的任务提交、状态查询、视频取回以及规格与计费信息。通用对话接口提供制作指令，实际视频生成以后台已部署的专用接口为准。片段按项目、分镜版本和镜头绑定，成功片段可复用。某个镜头失败时仅重试失败镜头，或由用户明确选择静态图替代后继续合成。
+- **验收**：从实际拆解结果进入对话，修改字幕和配音，从本地素材库选图替换镜头，并在同一版加入一个后台图生视频镜头和一个已有本机视频镜头。用户确认一次后，在完整 MP4 中看见并听见对应改动。原始拆解和旧版成片可回看，失败时可按同一版本重试并复用已成功的片段。
 
 ### 3.3 连接与自动化
 - IM 通道：飞书、钉钉、QQ、微信、企业微信、Telegram、Discord 等
@@ -348,6 +368,63 @@
 
 ---
 
+### 3.8 用户额度与用量体系（积分体系复核结论，2026-12-01）
+
+> 状态：**已核实的产品现状**（代码核对日期 2026-12-01，账号归属部分 2026-12-02 补充核对，工作区 `C:/Octop-electron`）。
+> 本节只回答「有没有积分、现在靠什么限制 LLM 用量、要接积分还缺什么」；
+> 技术实现细节以本节列出的代码落点为准，不在其他文档另立第二套判定。
+
+**结论一句话**：**当前没有用户积分（points / credits）体系**；已有的是**「Token 配额（quota）+ 用量账本（usage_log）」**，
+它已经与 LLM 调用关联，但属于「上限拦截 + 事后统计」，**不是**可充值、可扣减、可结转的积分账户。
+
+| 能力 | 现状 | 用户可感知结果 |
+|---|---|---|
+| 积分 / 余额账户 | ❌ 不存在（无 credit / points / balance / recharge 表或字段，无收发流水） | 用户看不到「剩余积分」，也没有充值/赠送入口 |
+| Token 配额 | ✅ 已有：按用户设置 `token_quota`，可选窗口 `all`（默认）/`today`/`last_7d`/`last_30d`/`month`/`day` | 达到上限后该账号的 agent 回合被拒绝，提示「已达到 token 配额上限」；窗口滚动后自动恢复 |
+| 用量账本 | ✅ 已有：按回合记录 user / agent / thread / model / input+output tokens / source，并区分缓存命中与推理 token | 管理员可查汇总、按天/专家/模型/用户分组、导出 Excel；普通用户查本人用量 |
+| 积分计价与扣减 | ❌ 不存在：没有 token→积分换算、按模型/缓存差异定价、预扣与结算 | 无法做「不同模型扣不同积分」或余额消费 |
+
+**账号归属（额度绑在谁身上）**：**绑在后台 `users.id` 上**，不是绑在微信 openid、设备或会话上。
+微信扫码登录只是取得这个 ID 的方式之一：`wechat_open` 扫码回调拿到 openid 作为 `subject`，
+`resolve_or_create_sso_user()` 按 `(provider_id, subject)` 查不到就新建一条本地 `users` 记录并写
+`user_sso_identities` 映射；同一 openid 再登录复用同一 `user.id`，「绑定已有账号」流程则直接沿用原 `user.id`。
+登录后 JWT 的 `sub = user.id`，API 侧 `current_user` 解析回用户；LLM 回合把 `user=str(user_id)` 交给 harness，
+由 `ChatRequest.to_runnable_config()` 注入 `configurable.user`，配额校验和 `usage_log.user_id` 都取这个值。
+由此产生三条产品口径：**同一用户跨设备、跨会话共享额度**；**换一个微信 openid 登录就是另一个后台用户、额度独立**；
+**本地建号 / 邀请 / LDAP / 其他 OIDC 用户同样受配额约束**（不是微信专属）。
+首次 SSO 建号会按种子角色策略写入初始 `user_policies`（可能含 `token_quota`），没有配就是不限额。
+取不到 `user_id` 的匿名或系统调用会跳过中间件检查，不属于闭环。
+
+**与真正积分体系的关键差距（要做积分必须补齐）**：
+
+1. **账户与流水**：需新增积分账户表 + 收支流水表（充值/赠送/消费/退款，带业务单号做幂等），不能用 `user_policies.value` 存余额；
+2. **计价规则**：需定义 token→积分换算（区分模型、输入/输出、缓存命中/写入、推理 token）；
+3. **预扣与结算**：当前是「回合开始前检查配额、回合结束后记用量」，单回合内多次模型调用只在开头校验一次，
+   存在单回合超额与并发超额；积分必须改成**预扣 + 结算 + 幂等**；
+4. **覆盖边界**：agent 会话与定时任务走 usage 链路；**直连模型的旁路**（如 `product_library/vision.py` 的 `model.invoke`）
+   既不记 `usage_log` 也不过配额，接积分时需统一补上带 user_id 的上报；
+5. **可见性与维度**：前端只暴露「配额数字」，**没有** `token_quota_window` 的 UI（窗口只能走 API/CLI）；
+   统计只按 user 维度，没有按用户组 / 按专家的独立或共享积分池（用户组表已存在但未接入配额）。
+
+**代码回查落点（复核时按此查，避免重复全库搜索）**：
+
+| 主题 | 位置 |
+|---|---|
+| 用量表 | `src/octop/infra/db/migrations/001_initial.sql` 的 `usage_log`；后续迁移补 cache/reasoning 列 |
+| 策略表 | `src/octop/infra/db/migrations/014_user_policy.sql` 的 `user_policies`（通用 KV，存 `token_quota` / `token_quota_window`） |
+| 配额校验 | `src/octop/infra/users/resource_policy.py` 的 `assert_token_quota_available()`、`TOKEN_QUOTA_WINDOWS` |
+| LLM 调用挂点 | `src/octop/infra/agents/middleware/token_quota.py`（`before_agent` / `abefore_agent`），挂载于 `src/octop/infra/agents/manager.py` |
+| 用量采集 | `src/octop/infra/gateway/process/usage_record.py` 的 `UsageTracker` / `record_turn_usage()`；调用方为 gateway `processor.py` 与 `infra/cron/delivery.py` |
+| 管理接口与界面 | `src/octop/api/routers/users.py`、`user_roles.py`、`usage.py`；`dashboard/src/pages/Admin/Users/UsersListPanel.tsx` |
+| 错误文案 | `src/octop/i18n/{zh,en}.json` 的 `TOKEN_QUOTA_EXCEEDED` |
+| 微信扫码建号/绑定 | `src/octop/infra/auth/sso/providers/wechat_open.py`；`src/octop/infra/auth/sso/service.py` 的 `resolve_or_create_sso_user()` / `bind_sso_identity()`；`src/octop/infra/users/manager.py` 的 `resolve_or_create_sso_user()`（建 `users` + `user_sso_identities`） |
+| 身份贯穿到 LLM 链路 | `src/octop/api/deps.py` 的 `resolve_user_from_token()`（`sub=user.id`）；`src/octop/infra/gateway/process/harness_request.py` 的 `build_harness_request()`；octop-harness `request.py` 的 `ChatRequest.to_runnable_config()` |
+
+**若要接入积分，建议挂点**：前置预扣放在 `TokenQuotaMiddleware` 旁的新中间件（复用 `configurable.user`），
+结算放在 `record_turn_usage()` 之后按 usage 折算积分写流水；账户与流水独立建表，旁路模型调用统一补 usage 上报。
+
+---
+
 ## 4. 当前迭代需求：桌面端「直接对话框」
 
 > 状态：**R1–R4 已实现并通过相关测试**（2026-11-19）；**R6 口径已定·实现待做**
@@ -370,6 +447,8 @@
 **验证结论**：TypeScript 类型检查、Prettier、相关单文件测试（15 用例）全绿；
 前端已部署（`index.CHp8F5BD.js` 远程版 / `index.CDwXqQhe.js` 内嵌版），后端 R1 已补丁部署。
 
+桌面对话支持从拆解结果带入视频上下文，交互、文件版本和验收要求见 §3.2.2「对话修改拆解结果并渲染新版」。
+
 ### 4.1 桌面壳启动、登录、形态与功能的硬约束（红线）
 
 > 状态：**产品硬约束，2026-11-20 补入（S1–S4 同日扩充 S5–S6；2026-11-30 补入 S7）**。
@@ -382,8 +461,8 @@
 | **S2** | **固定后端 + 微信开放平台登录**：桌面壳固定连接 **`https://ocbot.aixifs.com/videogen`**，登录复用该后端**已实现的微信开放平台网站应用 SSO**（`wechat_open` provider，`open.weixin.qq.com/connect/qrconnect`，scope `snsapi_login`，回调域 `ocbot.aixifs.com`） | 打开即跳到微信官方授权页并签发 JWT；无需用户配置服务器地址、无需本地账号密码登录；**不新造登录**（主干已实现，见下方说明） | 让用户手填后端地址、弹本地注册/密码登录、连非 `ocbot.aixifs.com` 的实例、把后端地址做成可选项、**自绘二维码或另做一套本地登录 UI** |
 | **S3** | **无首启引导/无 onboarding 界面**：从打开到进入对话，不出现任何用户引导、安装向导、初始化配置页 | 登录后直达可输入对话框（R5）；缺能力时给的是「功能内提示 + 主动触发入口」，不是全屏引导流程 | 首次启动弹「欢迎使用」多步向导、强制先装环境才能继续、把环境探测做成进界面的必经步骤 |
 | **S4** | **依赖环境登录后按需探测/安装**：本机依赖环境（视频渲染 `video-runtime`、便携 Python、可选组件）的探测与安装，**发生在登录之后**，由用户在对应功能里**主动选择触发** | 未登录不探测、不下载；登录后用户点「检测环境/制作视频」等入口才触发探测；探测结果给出可操作的安装引导（如 `environment_install`），失败不阻塞其它功能 | 启动即后台下载 ~290MB 运行时/分片、首启强装 WebView2 之外的组件、缺环境时直接把用户挡在安装页、把下载器/进度面板作为启动第一屏 |
-| **S5** | **绿色版交付、免安装、双击即跑**：桌面客户端的默认交付物是**绿色版目录/压缩包**——一个文件夹内含 `Octop.exe`（可另含轻量的同级 `video-runtime/` 骨架），**双击 exe 直接运行**，不需要 NSIS/安装向导、不写 Program Files、不写注册表、不改系统 PATH | 解压/拷贝到任意目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；搬移/删除整个目录不留系统残留；`video-runtime`（若存在）位于 exe 同级并被 `videoRuntimeInstallDir()` 原生识别 | 产出 NSIS 安装器（`*-setup.exe` / `Octop-desktop-windows-*.exe`）、要求「下一步下一步」安装、装到 Program Files、写注册表卸载项；**把渲染引擎（Chromium + Remotion，约 550MB）打进绿色版**导致附件超限 |
-| **S6** | **双击即跑 = 界面可开、登录可用；不要求功能完整**：绿色版的「即跑」底线是**能显示界面、能正常登录、其余依赖按需联网下载**。渲染引擎等重依赖**默认剥离**，不随包分发 | 双击 exe 后数秒内出现登录页并完成微信开放平台登录；进入产品库、素材库、方案编辑等**服务端 UI 功能**均可正常使用；「视频环境」页显示「需要安装」，点「一键安装」从 manifest URL 拉取渲染引擎到 exe 同级 `video-runtime/` 后本机出片 | 把「双击即跑」误解为「全部功能离线可用」、为了「功能完整」把 550MB 渲染引擎塞进安装包导致超 Gitee 100MB 附件上限、或因渲染引擎缺失而让客户端启动即报错/挡住界面 |
+| **S5** | **绿色版交付、免安装、双击即跑**：桌面客户端的默认交付物是**绿色版目录/压缩包**——一个文件夹内含 `Octop.exe`，**双击 exe 直接运行**，不需要 NSIS/安装向导、不写 Program Files、不写注册表、不改系统 PATH | 解压/拷贝到任意可写目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；应用管理的状态随目录搬移；新装渲染环境位于 `data/video-runtime/`，可兼容旧版 EXE 同级环境 | 产出 NSIS 安装器（`*-setup.exe` / `Octop-desktop-windows-*.exe`）、要求「下一步下一步」安装、装到 Program Files、写注册表卸载项；**把渲染引擎（Chromium + Remotion，约 550MB）打进绿色版**导致附件超限 |
+| **S6** | **双击即跑 = 界面可开、登录可用；不要求功能完整**：绿色版的「即跑」底线是**能显示界面、能正常登录、其余依赖按需联网下载**。渲染引擎等重依赖**默认剥离**，不随包分发 | 双击 exe 后数秒内出现登录页并完成微信开放平台登录；进入产品库、素材库、方案编辑等**服务端 UI 功能**均可正常使用；「视频环境」页显示「需要安装」，点「一键安装」从 manifest URL 拉取渲染引擎到启动目录下 `data/video-runtime/` 后本机出片 | 把「双击即跑」误解为「全部功能离线可用」、为了「功能完整」把 550MB 渲染引擎塞进安装包导致超 Gitee 100MB 附件上限、或因渲染引擎缺失而让客户端启动即报错/挡住界面 |
 | **S7** | **一律使用外部后台，禁用本机后台**：桌面壳**在任何形态下都不启动本机 Python 后台**（无论调试还是正式部署）。业务 API / WebSocket / 认证一律指向**外部已部署后台**（正式为 `https://ocbot.aixifs.com/videogen`）；本机只保留**渲染工作进程**这类与后台无关的本机依赖 | 进程列表里**没有** `python.exe`/`octop run`/sidecar；壳日志无 `starting sidecar on 127.0.0.1:<port>`；本机只监听回环端口给渲染 worker，不监听后台 API 端口 | 调试时用 `OCTOP_PORTABLE_DIR`/`.dev-runtime` 起本机 `octop run`（`run-dev.sh`、`package-dev.sh`）；壳内起 sidecar 并把 API 指向 `127.0.0.1:<port>`；把本机后台当数据/账号来源；**未配置外部后台时静默回落到本机后台** |
 
 > **S7 的边界（不要连本机渲染一起禁掉）**：S7 禁的是**本机后台（Python sidecar / `octop run`）**。
@@ -408,7 +487,7 @@
 > `AGENTS.md` §12.2 DoR 下的「实现状态」落点。
 
 **S5/S6 的事实补充（防止把交付形态做偏）**：
-- **绿色版是目录，不是安装器**：`videoRuntimeInstallDir()` 优先级为 `OCTOP_DESKTOP_VIDEO_RUNTIME` > `<exe 同级>/video-runtime` > 用户缓存，exe 同级布局是代码原生支持的绿色形态。Wails 时代的 `package*` / `create:nsis:installer` 三条路径**全部产出 NSIS 安装器**，不满足 S5；Electron 壳改走 `electron-builder.config.ts` 的 `win.target: ["zip"]`——打包整个应用目录成压缩包（`nsis` 配置块与 `installer.nsh` 已于 2026-12-01 删除），解压双击 `Octop.exe` 即用。
+- **绿色版以应用目录交付**：正式包的设置、日志、缓存与新装渲染组件使用 `Octop.exe` 同级的 `data/`。Electron 壳改走 `electron-builder.config.ts` 的 `win.target: ["zip"]`——打包整个应用目录成压缩包（`nsis` 配置块与 `installer.nsh` 已于 2026-12-01 删除），解压双击 `Octop.exe` 即用。
 - **★「双击即跑」不等于「功能完整」**：绿色版的底线是**能显示界面、能正常登录**；渲染引擎（Remotion + Chromium + node_modules，约 550 MB）**默认剥离**，随包分发即违背 S6。用户未装渲染引擎时「视频环境」页显示「需要安装」，点「一键安装」即从 manifest URL 拉取——这是**正常状态**，不是缺陷，不得因此把渲染引擎塞回安装包。
 - **★ manifest URL 必须烘焙多节点**：`dw.mengxa.com` 的 DNS 轮询节点中有一个 HTTPS 握手失败、一个证书过期；只烘焙单个 HTTPS URL 时「一键安装」约 1/3 概率取不到 manifest。客户端的 `componentsDownloadClient` 会逐 IP 探测并避开坏节点，因此 URL 列表必须含可达节点。
 - **`VIDEO_COMPONENTS_URL` 必须是 manifest.json，不是安装包 exe**：该值交给 `bootstrap.LoadManifest` 解析 `parts[]` 逐块下载，填 `.exe` URL 会解析失败。旧格式链接见 [桌面 Windows 构建](./desktop-windows-build.md)，勿用。
@@ -425,11 +504,13 @@
 双击即跑只需界面可开+登录可用，重依赖（渲染引擎）剥离出包、登录后按需下载」。
 
 **与 §5 形态的关系**：满足 S1–S7 的默认分发形态是 **thin 内核的绿色版**——UI 走 ocbot 服务端
-（满足 S1/S2/S3/S7），壳以「exe + 同级 video-runtime」目录/压缩包交付（满足 S5），
+（满足 S1/S2/S3/S7），壳以包含 `Octop.exe` 的应用目录 ZIP 交付（满足 S5），
 烘焙 manifest URL 使环境下载安装可用（满足 S4/S6）。`full` 内嵌运行时、`slim` 首启下载分片，
 二者若把解压/下载放到界面之前即违反 S1/S3/S4，只能作为**离线/内网备选**，且同样必须以绿色版
 形态交付（S5）、不得走 NSIS 安装器；**但只要形态是「连外部后台」，S7 同样适用——
 只有「完全离线自建后台」的内网私有部署才允许本机后台，且那是服务端部署，不是桌面壳的事**。
+
+Windows 正式绿色包的目录隔离、按需组件位置及验收口径见 [Windows 绿色版目录隔离](./windows-green-directory.md)。新装组件以该文档规定的路径为准。
 
 ### 4.1.1 禁用本机后台（S7）的执行口径
 
@@ -469,7 +550,7 @@ MVP 只推进**绿色执行版**（`octop://app` 内嵌页面 + 完整 preload �
 | 业务后台 | **外部后台**（`https://ocbot.aixifs.com/videogen`），壳**不 spawn** 本机 Python |
 | 本机视频渲染 | **本机执行**（`video-runtime/` 渲染引擎，按需下载）——本轮**只做本机视频渲染** |
 | 本机素材库 | 本机存储（§3.7），经 `octopDesktopLibrary` 桥 |
-| 交付物 | 绿色目录/压缩包（`Octop.exe` + 可选同级 `video-runtime/`），免安装（S5） |
+| 交付物 | 绿色目录 ZIP（包含 `Octop.exe`），免安装（S5） |
 
 **为什么这样切**：S7 要求「壳只做客户端」，远程壳天然满足，但其 preload 按设计只注入视频桥，
 本机素材库与本机出片不可用（§3.2.1）。绿色版注入**完整桥**（`octopDesktop` /
@@ -803,7 +884,7 @@ Octop 以多种形态交付，选择逻辑与渠道详见 [交付矩阵](./RELEA
 
 ### 后端全量测试验收口径
 
-本节记录 Octop 服务端的产品验收门槛。夜间失败归因与候选修复见[后端修复手册](./backend-nightly-repair.md)。Octop-electron 的 02:00 三组件检查见[夜间作业说明](./nightly-jobs.md)。
+本节记录 Octop 服务端的产品验收门槛。夜间失败归因与候选修复见[后端修复手册](./backend-nightly-repair.md)。Octop-electron 的 00:30 三组件检查见[夜间作业说明](./nightly-jobs.md)，验收范围与运行证据要求见[夜间全量测试评估](./nightly-full-test-review.md)。日常功能分支合入、高风险候选全量测试与失败交接见[develop 集成与夜间测试流程](./develop-integration-and-nightly-test-workflow.md)。
 
 后端无人值守全量测试沿用现有唯一的 systemd 计划：每天 **02:10（Asia/Shanghai）**
 触发 `octop-backend-full-test.timer`。验收报告必须记录实际测试 checkout 的分支与完整

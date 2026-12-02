@@ -2,15 +2,18 @@ import type {
   ExternalAppConfig,
   ExternalAppEntry,
   ExternalAppInvokeResult,
+  ExternalAppPresetInfo,
   ExternalAppTool,
 } from "../../shared/ipc-contract";
 import {
+  McpSession,
   McpSessionError,
   callMcpTool,
   listMcpTools,
   startMcpSession,
 } from "./mcp-client";
 import { spawnExternal } from "./spawn";
+import { PRESET_APPS, resolvePreset } from "./preset-paths";
 import { ExternalAppStore } from "./store";
 import { resolveCommand, resolveCwd, validateEntry } from "./validate";
 
@@ -46,11 +49,37 @@ export class ExternalAppManager {
   private readonly store: ExternalAppStore;
   private readonly logger: ExternalAppLogger;
   private readonly cliTimeoutMs: number;
+  /**
+   * Live MCP sessions, one per entry.
+   *
+   * A session is kept alive between calls on purpose. The MCP server may
+   * own background work that only it can supervise — a session that is torn
+   * down after every call kills that work with it. Reusing the session also
+   * avoids paying the server's start-up cost (seconds) on every poll.
+   */
+  private readonly sessions = new Map<string, McpSession>();
 
   constructor(options: ExternalAppManagerOptions) {
     this.store = options.store;
     this.logger = options.logger ?? silentLogger;
     this.cliTimeoutMs = options.cliTimeoutMs ?? 120_000;
+  }
+
+  /**
+   * Close every live MCP session.
+   *
+   * The shell calls this when it shuts down, so no server process outlives
+   * the application.
+   */
+  dispose(): void {
+    for (const session of this.sessions.values()) {
+      try {
+        session.close();
+      } catch {
+        // The process may already have exited.
+      }
+    }
+    this.sessions.clear();
   }
 
   /** Every configured entry, each with its live validation state. */
@@ -83,6 +112,28 @@ export class ExternalAppManager {
   /** The stored entry with the given id, or null. */
   find(id: string): ExternalAppConfig | null {
     return this.store.load().find((entry) => entry.id === id) ?? null;
+  }
+
+  /**
+   * Where the known applications live on this machine.
+   *
+   * The renderer has no filesystem access, so it cannot name a directory
+   * itself. The shell resolves the candidates and reports what it found, so a
+   * preset that lives on another drive still works.
+   */
+  listPresets(): ExternalAppPresetInfo[] {
+    return PRESET_APPS.map((app) => {
+      const resolved = resolvePreset(app);
+      return {
+        id: app.id,
+        name: app.name,
+        path: resolved?.path ?? "",
+        command: resolved?.command ?? "",
+        script: app.script,
+        description: app.description,
+        available: resolved !== null,
+      };
+    });
   }
 
   /**
@@ -150,22 +201,15 @@ export class ExternalAppManager {
       );
     }
 
-    const started = await startMcpSession(entry);
-    if ("error" in started) {
-      this.logger.warn(
-        `[external-apps] mcp tools failed entry=${id} code=${started.error.code}`,
-      );
-      throw started.error;
+    const session = await this.sessionFor(entry);
+    if (!session) {
+      throw new McpSessionError("MCP_HANDSHAKE_FAILED", "MCP 服务启动失败");
     }
-    try {
-      const tools = await listMcpTools(started.session);
-      this.logger.info(
-        `[external-apps] mcp tools entry=${id} count=${tools.length}`,
-      );
-      return tools;
-    } finally {
-      started.session.close();
-    }
+    const tools = await listMcpTools(session);
+    this.logger.info(
+      `[external-apps] mcp tools entry=${id} count=${tools.length}`,
+    );
+    return tools;
   }
 
   /** Start a CLI entry and capture its output. */
@@ -261,33 +305,54 @@ export class ExternalAppManager {
         message: "未指定要调用的 MCP 工具",
       };
     }
+    const session = await this.sessionFor(entry);
+    if (!session) {
+      return {
+        ok: false,
+        code: "MCP_HANDSHAKE_FAILED",
+        message: "MCP 服务启动失败",
+      };
+    }
+    const result = await callMcpTool(session, tool, payload, timeoutMs);
+    if (!result.ok) {
+      this.logger.warn(
+        `[external-apps] mcp tool failed entry=${entry.id} tool=${tool}`,
+      );
+      // A dead session cannot serve the next call — drop it so the next
+      // invocation starts a fresh one.
+      if (!session.alive) {
+        this.sessions.delete(entry.id);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * The live session for an entry, started on first use.
+   *
+   * A cached session is reused so the server keeps running between calls.
+   * That matters for tools whose background work is supervised by the
+   * server: killing the server after every call would strand that work.
+   */
+  private async sessionFor(
+    entry: ExternalAppConfig,
+  ): Promise<McpSession | null> {
+    const cached = this.sessions.get(entry.id);
+    if (cached?.alive) return cached;
+    if (cached) this.sessions.delete(entry.id);
+
     const started = await startMcpSession(entry);
     if ("error" in started) {
       this.logger.warn(
         `[external-apps] mcp handshake failed entry=${entry.id} code=${started.error.code}`,
       );
-      return {
-        ok: false,
-        code: started.error.code,
-        message: started.error.message,
-      };
+      return null;
     }
-    try {
-      const result = await callMcpTool(
-        started.session,
-        tool,
-        payload,
-        timeoutMs,
-      );
-      if (!result.ok) {
-        this.logger.warn(
-          `[external-apps] mcp tool failed entry=${entry.id} tool=${tool}`,
-        );
-      }
-      return result;
-    } finally {
-      started.session.close();
-    }
+    this.sessions.set(entry.id, started.session);
+    this.logger.info(
+      `[external-apps] mcp session opened entry=${entry.id}`,
+    );
+    return started.session;
   }
 }
 

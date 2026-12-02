@@ -10,6 +10,14 @@
 > 下一段可推进的是 G3，但它需要 manifest URL / 平台命名 / 进度 UI 等决策输入；
 > G4（dev SSO 去留）、G5（逐项能力取舍）同理需产品决策；D1–D5 仍被 G1–G5 闸门阻断。
 
+> **Git 架构更新（2026-12-01，优先级高于下文所有旧状态描述）**：本机 remote 已改为
+> **GitHub 为唯一可写源** —— `origin = git@github.com:zhuimeng2026-hub/Octop-electron.git`，
+> `cnb` 降级为只读镜像且直推被哨兵 URL 拦截；所有本地分支 upstream 已改到 `origin/*`。
+> **日常 `git push` 只推 GitHub，CNB 由流水线同步，不要再建双向流水线。**
+> 配置细节、例外恢复规则、两端引用证据见 [`cnb-mirror.md`](./cnb-mirror.md) §7.2。
+> 当前 `main` / `develop` 显示 behind 90 / 62 是长期未 fetch GitHub 的历史快照，不是远端异常；
+> 推送前先 `git fetch && git rebase origin/<branch>`。
+
 ---
 
 ## 一、当前状态速览

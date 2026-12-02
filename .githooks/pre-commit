@@ -67,25 +67,12 @@ make test-smoke
 # The gate above runs `uv run`, which rewrites uv.lock's registry URLs to
 # whatever index this host is configured to use (see scripts/sync-deps.sh).
 # That leaves the worktree dirty and — worse — would stage the host's private
-# index URL into the commit. Restore it here, before the re-stage below.
+# index URL into the commit. Restore it here, before the re-stage at the end
+# of this script.
 #
 # Not `|| true`: if the restore fails, the next `git add` would stage the
 # polluted lock. A failed restore must stop the commit.
 make restore-lock
-
-# If format rewrote files that were already staged, refresh the index so the
-# commit includes the formatted content (worktree vs index drift).
-if ((${#STAGED_FILES[@]} > 0)); then
-  existing=()
-  for f in "${STAGED_FILES[@]}"; do
-    if [[ -e "$f" || -L "$f" ]]; then
-      existing+=("$f")
-    fi
-  done
-  if ((${#existing[@]} > 0)); then
-    git add -- "${existing[@]}"
-  fi
-fi
 
 if [[ "${SKIP_FRONTEND:-}" == "1" ]]; then
   echo "[pre-commit] SKIP_FRONTEND=1 — skipping dashboard format and build"
@@ -99,6 +86,30 @@ elif [[ "$FRONTEND_CHANGED" == "1" ]]; then
   )
 else
   echo "[pre-commit] no dashboard changes — skipping dashboard format and build"
+fi
+
+# Re-stage last, on purpose.
+#
+# Both formatters rewrite the worktree: `make format` (ruff) rewrites backend
+# sources, `make format-frontend` (prettier) rewrites dashboard sources. If
+# the index were refreshed before the frontend formatter ran, prettier's
+# rewrite would stay in the worktree only — the commit would keep the
+# pre-prettier shape, HEAD would never be prettier-clean, and the next commit
+# touching those files would be reformatted again ("formatting treadmill").
+#
+# So the re-stage has to be the last thing that runs. It only re-adds the
+# paths that were already staged (ACMR, still existing) — never `git add -A`
+# — so unrelated worktree changes are not swept into the commit.
+if ((${#STAGED_FILES[@]} > 0)); then
+  existing=()
+  for f in "${STAGED_FILES[@]}"; do
+    if [[ -e "$f" || -L "$f" ]]; then
+      existing+=("$f")
+    fi
+  done
+  if ((${#existing[@]} > 0)); then
+    git add -- "${existing[@]}"
+  fi
 fi
 
 echo "[pre-commit] all checks passed"

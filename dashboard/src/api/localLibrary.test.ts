@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("./request", () => ({ request: vi.fn(), getAuthToken: () => "token" }));
 
 import { request } from "./request";
-import { buildLocalTemplatePlan, groupPlan, localLibrary, planLocal } from "./localLibrary";
+import {
+  buildLocalTemplatePlan,
+  groupPlan,
+  localLibrary,
+  planLocal,
+} from "./localLibrary";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -18,13 +23,18 @@ describe("local library API", () => {
     });
     const input = {
       product: { name: "Demo", selling_points: ["Lightweight"] },
-      assets: [{ id: "a1", filename: "front photo.png", media_type: "image/png" }],
+      assets: [
+        { id: "a1", filename: "front photo.png", media_type: "image/png" },
+      ],
       request: { format: "square" as const, seconds_per_asset: 6 },
     };
     const result = await planLocal(input);
     expect(result).toEqual(buildLocalTemplatePlan(input));
     expect(result.script.scenes.map((scene) => scene.id)).toEqual([
-      "product-title", "selling-points", "asset-1", "endcard",
+      "product-title",
+      "selling-points",
+      "asset-1",
+      "endcard",
     ]);
     expect(request).not.toHaveBeenCalled();
   });
@@ -32,13 +42,21 @@ describe("local library API", () => {
   it("keeps long asset export names within a portable component length and preserves extensions", () => {
     const result = buildLocalTemplatePlan({
       product: { name: "Demo" },
-      assets: [{ id: "asset", filename: `${"very-long-".repeat(40)}photo.png`, media_type: "image/png" }],
+      assets: [
+        {
+          id: "asset",
+          filename: `${"very-long-".repeat(40)}photo.png`,
+          media_type: "image/png",
+        },
+      ],
     });
     expect(result.assets[0].export_name.length).toBeLessThanOrEqual(220);
     expect(result.assets[0].export_name.endsWith(".png")).toBe(true);
     const chineseName = buildLocalTemplatePlan({
       product: { name: "Demo" },
-      assets: [{ id: "asset-cn", filename: "箱包.png", media_type: "image/png" }],
+      assets: [
+        { id: "asset-cn", filename: "箱包.png", media_type: "image/png" },
+      ],
     });
     expect(chineseName.assets[0].export_name).toBe("asset-cn-asset-0.png");
   });

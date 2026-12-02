@@ -6,7 +6,7 @@
 
 ## nightly/ —— 三条夜间定时作业
 
-01:15 上游增量巡检、02:00 后端、Dashboard 和 Electron 三组件检查、02:30 PyPI 镜像预热。
+00:30 后端、Dashboard 和 Electron 三组件检查、01:15 上游增量巡检、02:30 PyPI 镜像预热。
 脚本住在仓库里（**唯一出处**），crond 经启动器 `utils/nightly/run-from-develop.sh`
 从 `cnb/develop` 的工作树调起——被测版本永远是最新的 develop，且不受主工作区分支影响。
 设计原理与运维口径见 [docs/nightly-jobs.md](../docs/nightly-jobs.md)。
@@ -34,6 +34,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 
 ③ 把所有缓存（npm/uv/Electron/electron-builder/Playwright）重定向到应用目录；
 ④ 复用根目录 `setup-local-deps.ps1` 完成安装，最后用 `build-green.ps1 -Check` 验证。
 只准备依赖，不打包不启动。
+
+## dev-hot.ps1 / dev-hot.cmd —— 热加载调试启动器
+
+启动**未打包**的 Electron 直跑 `desktop/src` 源码，Dashboard 走本地 Vite HMR：
+改 dashboard 源码浏览器即时更新，无需 build / 重新打包。日志落在 `<repo>\logs\desktop.log`。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -Check  # 只查前置，不启动
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1         # 启动
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -SyncBackend -RebuildShell
+# 或直接双击 utils\dev-hot.cmd
+```
+
+可选参数：`-SyncBackend`（改了 `src/octop` 后同步到绿色 runtime）、`-RebuildShell`
+（改了 `desktop/src/main` 后先 `electron-vite build`）、`-Port 5174`（换 Vite 端口，默认 5173）。
+
+> **必须是未打包模式**：壳里写死了 `app.isPackaged ? null : readDashboardDev(...)`，
+> Vite HMR 只在未打包的 Electron 里生效。
+> **后台仍是远程**：壳不自托 Python 后台，`https://ocbot.aixifs.com/videogen` 在构建时
+> 烘焙进 `BACKEND_URL`，Vite dev server 的 `VITE_API_TARGET` 也指向同一地址。
+> 脚本路径按自身位置推导（`$repo` = 脚本目录的上一级），不依赖当前工作目录。
+> 日志说明见 [docs/desktop-login-logging.md](../docs/desktop-login-logging.md) §7。
 
 ## build-green.ps1 —— 打绿色版的唯一入口
 
@@ -71,6 +93,33 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 
 > 边界：`build-remote-exe.ps1`（远程 thin 壳，冻结）与 `pack-green.ps1`（绿色服务端包，
 > 含 Python runtime 起本机后台）**不是**本脚本产物，不要拿它们的验收标准要求绿色执行版。
+
+## publish-green-release.ps1 —— 最新生产代码 → portable exe → CNB Release
+
+一键发布 Windows 绿色执行版：fetch 并快进到 `origin/main`（默认自动 stash 当前工作区），
+临时把 `win.target` 改成 `portable`，调 `build-exe.ps1` 产出**单文件可直接运行的 exe**
+（非 zip、非 NSIS 安装器），验收后经 CNB OpenAPI 建/复用 Release 并上传附件；
+`finally` 里还原配置、切回原分支、恢复 stash。
+
+```powershell
+.\utils\publish-green-release.ps1              # 拉最新 main → 构建 → 发布，零参数一条命令
+.\utils\publish-green-release.ps1 -DryRun      # 只读预演，不构建、不发请求
+.\utils\publish-green-release.ps1 -SkipBuild   # 复用已有同版本 exe，只补发布
+.\utils\publish-green-release.ps1 -CheckToken  # 只读自检令牌
+```
+
+直接以相对路径执行即可，不需要再套 `powershell -NoProfile -ExecutionPolicy Bypass -File`：
+本机 CurrentUser 执行策略为 RemoteSigned，仓库内本地脚本可直接运行；脚本路径按自身位置推导，
+不依赖当前目录，也已在开头 `Set-StrictMode -Off` 以免 profile 设置影响。
+
+产物：`desktop/src/release/Octop-desktop-windows-amd64-<version>.exe`。
+token 候选顺序：`-Token` → `CNB_TOKEN` → `~/.git-credentials` → `~/.cnb_token`；
+逐个用只读接口探测，自动跳过失效/跨仓库的令牌（本机 `~/.cnb_token` 就是失效的那个，
+git 凭据实测可用），需 `repo-release:r/rw`；接口约定见 [docs/cnb-openapi.md](../docs/cnb-openapi.md)。
+后台地址通过 `OCTOP_DESKTOP_BACKEND_URL` 烘焙（`-BackendUrl` 只是它的便捷入口）。
+全程日志追加到 `utils/logs/publish-green-release.log`（含 git/构建/CNB 响应原文），
+出错时直接回传该文件即可复盘。日志目录已被 `.gitignore` 忽略。
+本地只跑 `-DryRun` 冒烟，真实构建与发布在 Windows 打包机上执行。
 
 ## linux_full_test_llm_review.py
 

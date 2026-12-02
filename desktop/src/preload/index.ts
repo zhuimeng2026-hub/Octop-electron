@@ -2,10 +2,12 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
   type ClientSettings,
+  type DashboardUpdateResult,
   type ExternalAppConfig,
   type ExternalAppEntry,
   type ExternalAppInvokeOptions,
   type ExternalAppInvokeResult,
+  type ExternalAppPresetInfo,
   type ExternalAppTool,
   type ExternalAppValidation,
   type IssuedSession,
@@ -44,6 +46,19 @@ const bridge = {
   },
   openFilePicker(): Promise<string | null> {
     return ipcRenderer.invoke(IPC_CHANNELS.openFilePicker);
+  },
+  rerenderResult: {
+    resolve(appId: string, workspaceDir: string, outputPath: string | undefined, startedAt: number, checks?: { baselineFingerprint?: string; expectedFingerprint?: string; baselineOnly?: boolean }): Promise<{ path: string; filename: string; size: number; modifiedAt: number; fingerprint: string; playbackUrl: string } | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultResolve, { appId, workspaceDir, outputPath, startedAt, ...checks });
+    },
+    open(appId: string, workspaceDir: string, path: string, action: "play" | "reveal"): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultOpen, { appId, workspaceDir, path, action });
+    },
+  },
+  reaVideoResult: {
+    open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoResultOpen, { appId, jobId, outDir, reportPath, action });
+    },
   },
   onBackendReady(callback: (ready: { ok: boolean }) => void): () => void {
     return subscribe(IPC_CHANNELS.onBackendReady, callback);
@@ -108,6 +123,17 @@ const bridge = {
     },
   },
   /**
+   * Write a line into the shell's `desktop.log`.
+   *
+   * The renderer cannot write that file itself, and its console output dies
+   * with the window — so the login chain reports its steps here and one file
+   * then holds the whole sign-in. Fire-and-forget: a failed write must never
+   * disturb the page.
+   */
+  log(level: "info" | "error", message: string): void {
+    void ipcRenderer.invoke(IPC_CHANNELS.logWrite, level, message);
+  },
+  /**
    * Where to dial WebSockets (§5.2). ``null`` when the shell has no relay, in
    * which case the Dashboard keeps deriving the address from the page origin.
    */
@@ -119,6 +145,15 @@ const bridge = {
   },
   checkForUpdates(): Promise<UpdateCheckResult> {
     return ipcRenderer.invoke(IPC_CHANNELS.checkForUpdates);
+  },
+  /**
+   * Check for a new Dashboard bundle (front-end only, §13 M4).
+   *
+   * Takes no arguments on purpose: the shell re-reads the manifest itself, so
+   * the page cannot point the download at another host.
+   */
+  checkDashboardUpdate(): Promise<DashboardUpdateResult> {
+    return ipcRenderer.invoke(IPC_CHANNELS.dashboardUpdateCheck);
   },
   installUpdate(): Promise<void> {
     return ipcRenderer.invoke(IPC_CHANNELS.installUpdate);
@@ -154,6 +189,10 @@ const bridge = {
     tools(id: string): Promise<ExternalAppTool[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
     },
+    /** Where the known applications live on this machine. */
+    presets(): Promise<ExternalAppPresetInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsPresets);
+    },
   },
   /**
    * Device session (§7 accounts). The renderer can ask for a JWT, but the
@@ -170,9 +209,12 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.sessionRevoke, accessToken);
     },
   },
+  // WeChat SSO (S7). This must be the ONLY exposeInMainWorld("octopDevSso")
+  // call: Electron throws on a duplicate key and keeps the FIRST API bound,
+  // so a later "fixed" bridge would never reach the renderer.
   octopDevSso: {
     request(kind: string): Promise<string> {
-      return ipcRenderer.invoke(IPC_CHANNELS.devSsoRequest, kind);
+      return ipcRenderer.invoke(IPC_CHANNELS.ssoRequest, kind);
     },
   },
 } as const;
@@ -233,12 +275,3 @@ contextBridge.exposeInMainWorld("octopShell", {
   },
 });
 
-// WeChat SSO bridge (S7). The Dashboard reads `window.octopDevSso.request(kind)`
-// and expects a one-time exchange code; keeping this shape means the renderer
-// needs no change. The shell owns the OAuth window so no cross-origin
-// postMessage is involved — see main/sso/desktop-sso.ts.
-contextBridge.exposeInMainWorld("octopDevSso", {
-  request(kind: string): Promise<string> {
-    return ipcRenderer.invoke(IPC_CHANNELS.ssoRequest, kind);
-  },
-});

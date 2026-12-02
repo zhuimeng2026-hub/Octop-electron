@@ -25,14 +25,26 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -DirOnly
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
+
+    构建前默认强杀仍在运行的 Octop 进程：绿色版打完会自动启动，上次启动的实例
+    仍持有 win-unpacked 下的文件锁，electron-builder 覆盖时会失败。调试期统一
+    先杀干净再构建；只匹配 Octop* 或本仓库内的 electron dev 壳，不误伤其他程序。
+    -Check 只读模式不杀进程。
+
+    进 electron-builder 前还会再精确清理一次本产物 Octop.exe：按 ExecutablePath
+    匹配并轮询到句柄真正释放（独占打开验证），避免残留进程在打包最后一步才炸。
+    -NoKill 一并关闭这两处清理。
 #>
 [CmdletBinding()]
 param(
     [string]$NodePath,
     [switch]$SkipDashboardSync,
+    [switch]$NoDashboard,  # 跳过前端重建（npm run build），复用现有 src\octop\dashboard 产物
     [switch]$DirOnly,
     [switch]$Mirror,
-    [switch]$Check
+    [switch]$Check,
+    [switch]$NoKill       # 跳过构建前的残留进程清理（默认强杀，避免文件占用导致构建失败）
 )
 
 $ErrorActionPreference = "Stop"
@@ -49,6 +61,58 @@ function Good([string]$m) {
 function Fail([string]$m) {
     Write-Host "[build] ERROR: $m" -ForegroundColor Red
     exit 1
+}
+
+# Electron-builder empties release\win-unpacked before packaging. On a
+# developer machine that directory is often still running, and Windows keeps
+# Octop.exe locked, so the build dies in safe-delete. Kill only processes whose
+# executable is THIS build's output — never every Octop.exe on the machine.
+function Stop-RunningBuildOutput([string]$ExePath) {
+    $target = [IO.Path]::GetFullPath($ExePath)
+    $filter = @(Get-CimInstance Win32_Process -Filter "Name = 'Octop.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            if (-not $_.ExecutablePath) { return $false }
+            try { ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $target) }
+            catch { $false }
+        })
+    if ($filter.Count -eq 0) { return }
+
+    Info "强制结束当前产物进程（$($filter.Count) 个）：$target"
+    foreach ($proc in $filter) {
+        try {
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop
+        }
+        catch {
+            Write-Host ("[build] 结束 PID {0} 失败：{1}" -f $proc.ProcessId, $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        $alive = @(Get-CimInstance Win32_Process -Filter "Name = 'Octop.exe'" -ErrorAction SilentlyContinue |
+            Where-Object {
+                if (-not $_.ExecutablePath) { return $false }
+                try { ([IO.Path]::GetFullPath($_.ExecutablePath) -ieq $target) }
+                catch { $false }
+            })
+        # A child process can appear after the first sweep; keep sweeping.
+        foreach ($proc in $alive) {
+            try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue } catch { }
+        }
+        $released = $false
+        try {
+            $stream = [IO.File]::Open($target, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            $stream.Dispose()
+            $released = $true
+        }
+        catch { }
+        if ($alive.Count -eq 0 -and $released) {
+            Good "当前产物进程已清理，文件锁已释放"
+            return
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Fail "当前产物进程仍在运行或文件仍被占用：$target（可用 -NoKill 手动处理）"
 }
 
 # Run a native command and stream its output verbatim.
@@ -77,6 +141,7 @@ $dashboardSrc  = Join-Path $repo "src\octop\dashboard"
 # src\octop\dashboard 是唯一的 Dashboard 来源（由 make build-frontend 构建）。
 $stage         = Join-Path $shellDir "resources\portable"
 $releaseDir    = Join-Path $shellDir "release"
+$outExe        = Join-Path $releaseDir "win-unpacked\Octop.exe"
 $ebCli         = Join-Path $shellDir "node_modules\electron-builder\cli.js"
 $shellOut      = Join-Path $shellDir "out\main\index.js"
 $electronExe   = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
@@ -128,7 +193,8 @@ Info "version   = $appVersion"
 
 # ---------------------------------------------------------------- 2. 前置检查
 $checks = @(
-    @{ p = (Join-Path $dashboardSrc "index.html");        l = "Dashboard 构建产物" },
+    # Dashboard 产物由本脚本第 4 步重建，不作为前置条件：全新 clone 不该因为
+    # 产物尚未生成而误报，更不能让陈旧产物混过前置检查。
     @{ p = $shellOut;                                     l = "Electron 壳构建产物" },
     @{ p = $electronExe;                                  l = "Electron 二进制" },
     @{ p = $ebCli;                                        l = "electron-builder" },
@@ -140,11 +206,45 @@ foreach ($c in $checks) {
     Write-Host ("  [{0}] {1}" -f $(if ($ok) { "OK" } else { "--" }), $c.l)
     if (-not $ok) { $bad = $true }
 }
-if ($bad) { Fail "缺少前置文件。先跑 setup-local-deps.ps1 并确认 npm run build 已完成。" }
+if ($bad) { Fail "缺少前置文件。先跑 setup-local-deps.ps1；Dashboard 前端会在打包时自动重建。" }
 
 if ($Check) {
     Good "check-only 通过：工具链与运行时齐全，未执行打包。"
     exit 0
+}
+
+# ---------------------------------------------------------------- 2.1 构建前强杀残留进程
+# 绿色版默认「打完直接启动」（utils\build-green.ps1），上次启动的 Octop.exe 仍持有
+# win-unpacked 下的文件锁，electron-builder 覆盖时会失败。调试期统一先杀干净再构建。
+# 只匹配 Octop* 或本仓库内的 electron dev 壳，不误伤其他程序；-Check 只读不走这里。
+if ($NoKill) {
+    Info "已跳过进程清理（-NoKill）；若有 Octop 进程在跑，构建可能因文件占用失败"
+} else {
+    $killTargets = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+        $n = $_.Name
+        $p = $_.ExecutablePath
+        if ($n -like 'Octop*') { $true }
+        elseif ($n -like 'electron*' -and $p -and $p.StartsWith($repo, [System.StringComparison]::OrdinalIgnoreCase)) { $true }
+        else { $false }
+    })
+    if ($killTargets.Count -eq 0) {
+        Info "构建前进程检查：无 Octop / 本仓库 electron 进程存活"
+    } else {
+        Info "构建前强杀残留进程（$($killTargets.Count) 个）："
+        foreach ($proc in $killTargets) {
+            Info ("  PID {0}  {1}  {2}" -f $proc.ProcessId, $proc.Name, $proc.ExecutablePath)
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        # Stop-Process 是异步的，立刻覆盖仍可能撞锁；等句柄释放再继续。
+        Start-Sleep -Milliseconds 900
+        $survivors = @($killTargets | Where-Object {
+            Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+        })
+        if ($survivors.Count -gt 0) {
+            Fail "以下进程未能终止，构建会因文件占用失败：PID $($survivors.ProcessId -join ', ')"
+        }
+        Good "残留进程已清空，开始构建"
+    }
 }
 
 # ---------------------------------------------------------------- 2.5 重建壳产物
@@ -181,7 +281,7 @@ $staleManifest = Join-Path $stage "portable-version.json"
 $staleSidecar = Join-Path $shellDir "resources\sidecar"
 foreach ($stale in @($staleZip, $staleManifest)) {
     Get-ChildItem -LiteralPath $stage -Filter (Split-Path -Leaf $stale) -ErrorAction SilentlyContinue |
-        Remove-Item -Force -ErrorAction SilentlyContinue
+        ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 }
 if (Test-Path -LiteralPath $staleSidecar) {
     Info "清理旧 sidecar（Python runtime 解压目录）..."
@@ -195,6 +295,52 @@ if (Test-Path -LiteralPath $staleSidecar) {
 $dashboardDest = Join-Path $stage "packages\octop\dashboard"
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 if (-not $SkipDashboardSync) {
+    # 源码与部署产物是两个单元：壳只 robocopy src\octop\dashboard，若这里先
+    # 不重建，打出来的包就会静默带着上一次的前端（账号卡片等新界面全部消失）。
+    $dashboardDir = Join-Path $repo "dashboard"
+    $npmCmd = Join-Path (Split-Path -Parent $node) "npm.cmd"
+    $npmArgs = @("--prefix", $dashboardDir, "run", "build")
+    $savedEnv = @{}
+    foreach ($key in @("NODE_ENV", "NODE_OPTIONS", "BASE_URL")) {
+        $savedEnv[$key] = [Environment]::GetEnvironmentVariable($key)
+    }
+    if ($NoDashboard) {
+        Info "-NoDashboard：跳过前端重建，复用现有 src\octop\dashboard 产物"
+        if (-not (Test-Path -LiteralPath (Join-Path $dashboardSrc "index.html"))) {
+            Fail "-NoDashboard 需要已有 Dashboard 产物，但找不到：$dashboardSrc"
+        }
+    }
+    else {
+        Info "重建 Dashboard 前端（npm run build）..."
+        try {
+            $env:NODE_ENV = "production"
+            $env:NODE_OPTIONS = "--max-old-space-size=4096"
+            $env:BASE_URL = ""
+            if (Test-Path -LiteralPath $npmCmd) {
+                $buildRc = Invoke-Native $npmCmd $npmArgs
+            }
+            else {
+                $npmCli = Join-Path $shellDir ".dev-runtime\node\npm\bin\npm-cli.js"
+                if (-not (Test-Path -LiteralPath $npmCli)) {
+                    Fail "找不到 npm（node 同目录与 dev-runtime 均缺失）：$npmCmd"
+                }
+                $buildRc = Invoke-Native $node (@($npmCli) + $npmArgs)
+            }
+        }
+        finally {
+            foreach ($key in $savedEnv.Keys) {
+                # .NET API instead of Remove-Item env:*: the shell's safe-delete
+                # guard throws on a missing env var even with ErrorAction SilentlyContinue.
+                [Environment]::SetEnvironmentVariable($key, $savedEnv[$key])
+            }
+        }
+        if ($buildRc -ne 0) { Fail "Dashboard 前端构建失败（npm run build exit $buildRc）" }
+        if (-not (Test-Path -LiteralPath (Join-Path $dashboardSrc "index.html"))) {
+            Fail "npm run build 未产出 Dashboard index.html：$dashboardSrc"
+        }
+        Good "Dashboard 前端已重建"
+    }
+
     Info "同步 Dashboard -> $dashboardDest"
     # 先清空目标，避免上次构建的文件残留（robocopy /MIR 会处理，但目标目录
     # 若被手工塞入 python 文件，/MIR 也会删除——这正是我们要的收敛效果）。
@@ -252,18 +398,27 @@ if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
 # once cached the builder never reaches for the mirror.
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "prefetch-builder-tools.ps1")
 if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
-Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+[Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null)
 
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete
 # guard aborts electron-builder's cleanup of 50+ unused locale packs. Drop it
 # for the packaging subprocess only (mirrors build-remote-exe.ps1).
 $savedNodeOptions = $env:NODE_OPTIONS
-Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+[Environment]::SetEnvironmentVariable('NODE_OPTIONS', $null)
 # Duplicate proxy vars (upper/lower case) make Start-Process throw
 # "已添加项。字典中的关键字: HTTPS_PROXY". Keep only the upper-case set.
 $savedLowerProxy = @{ http = $env:http_proxy; https = $env:https_proxy }
-Remove-Item Env:http_proxy -ErrorAction SilentlyContinue
-Remove-Item Env:https_proxy -ErrorAction SilentlyContinue
+[Environment]::SetEnvironmentVariable('http_proxy', $null)
+[Environment]::SetEnvironmentVariable('https_proxy', $null)
+
+# Only developer builds reach here (-Check already exited). Release packaging
+# must not be blocked by a stale Octop.exe from the same output directory.
+if ($NoKill) {
+    Info "跳过强制清理当前产物进程（-NoKill）"
+}
+else {
+    Stop-RunningBuildOutput -ExePath $outExe
+}
 
 Push-Location $shellDir
 try {

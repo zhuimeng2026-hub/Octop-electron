@@ -114,6 +114,7 @@ export class DeviceSessionClient {
       desktopLog().warn(`[desktop] device registration returned ${res.status}`);
       return false;
     }
+    desktopLog().info("[login] device session registered");
     return true;
   }
 
@@ -129,6 +130,7 @@ export class DeviceSessionClient {
     }
     const body = res.data as Partial<IssuedSession> | null;
     if (!body || typeof body.access_token !== "string" || !body.access_token) return null;
+    desktopLog().info("[login] device session renewed");
     return {
       access_token: body.access_token,
       expires_in: typeof body.expires_in === "number" ? body.expires_in : 0,

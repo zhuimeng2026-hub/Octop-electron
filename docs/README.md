@@ -93,6 +93,8 @@
 | [product-image-batch-import.md](./product-image-batch-import.md) | 目录图片批量识别与归档（M1 已实现、M3 桌面端目录对话框已实现，M2 任务持久化未实现）+ 大图体积处理（§11 已实现） |
 | [product-video-multi-category-materials.md](./product-video-multi-category-materials.md) | 跨产品分类选素材：使用说明（第一部分，面向创作者）+ 工程侧需求与验收（第二部分，**该主题需求与验收的唯一权威**） |
 | [rea-video-step-cache.md](./rea-video-step-cache.md) | rea-video 拆解分步缓存需求（stems / ASR / OCR 各自落盘、按指纹跳过；含 `.cache/` 布局、失效矩阵、`state.json` 进度改造与验收用例） |
+| [rea-video-integration-parameters.md](./rea-video-integration-parameters.md) | **rea-video 调用参数完整手册**（17 个 MCP 操作全参数面、`decompose` 完整参数与影响范围、Octop 已接/未接清单、已知坑位速查） |
+| [rea-video-feature-tasks.md](./rea-video-feature-tasks.md) | **rea-video 功能实施规格**（F1–F8：分步缓存 + 进度适配 + Octop 侧调用补齐；含实测基线、验收用例、里程碑、工作量估计；交 CNB 侧实施） |
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
@@ -121,6 +123,8 @@
 | [desktop-runtime-layered-download-report-pr35.md](./desktop-runtime-layered-download-report-pr35.md) | PR-3/PR-5 设计与最小实现报告 |
 | [desktop-single-instance.md](./desktop-single-instance.md) | 桌面端进程互斥（单实例）复核（权威） |
 | [desktop-external-apps-mcp.md](./desktop-external-apps-mcp.md) | 桌面端侧栏动作行 + 外部应用 MCP 接入手册（**面向 AI Agent / LLM 的排障手册**：症状→根因判定表、外部应用配置格式与落点、MCP 调用要点、**打包不构建前端的坑**） |
+| [desktop-dashboard-hot-update.md](./desktop-dashboard-hot-update.md) | 桌面端 Dashboard 热更新需求（**只换前端静态资源，不重下整包**；含当前不支持的证据、与 PRD §4.1.1 冻结项的区别、目录布局与状态机、清单协议、**契约版本**、失败回退矩阵、安全约束与 A1–A12 验收） |
+| [desktop-login-logging.md](./desktop-login-logging.md) | 桌面端**登录全链路日志**（跨进程链路：渲染进程 → IPC → 壳 `desktop.log`；净化三条防日志注入、埋点清单、**打包版会清除 `OCTOP_LOG_DIR` 的约束**、一键热更启动方式） |
 | [concat-editor-integration.md](./concat-editor-integration.md) | Concat 视频编辑器接入 PC 客户端的可行性结论（原生 Slint 界面**不能同窗嵌入**；推荐双窗口路径 A；AGPL 独立进程边界；Win10 绿色免安装可行性与分发口径三候选） |
 
 ## 8. 部署与运维
@@ -134,6 +138,7 @@
 | [cluster_CN.md](./cluster_CN.md) | 多副本 / Helm 部署（中文） |
 | [cnb-mirror.md](./cnb-mirror.md) | CNB 镜像链路（GitHub → CNB） |
 | [cnb-openapi.md](./cnb-openapi.md) | CNB Open API 调用方法与踩坑 |
+| [cnb-issue-bot-workflow.md](./cnb-issue-bot-workflow.md) | **向 CNB 提需求、让 Bot 承接开发的完整流程**（令牌来源 `~/.cnb_token`、Issue 正文固定骨架、`@npc/CodeBuddy` 触发、**「请开好权限」段**、复核回帖分级、9 条踩坑；配 `scripts/cnb-issue.sh`） |
 | [cnb-branch-analysis.md](./cnb-branch-analysis.md) | CNB 分支情况每日分析机制（每日 01:30 自动出带日期的快照，活文档） |
 | [gitee-release.md](./gitee-release.md) | Gitee 发布通道（**Go/Wails 时代历史记录**；当前规则见 `scripts/gitee/assets.py` 与 [RELEASE-MATRIX.md](./RELEASE-MATRIX.md)） |
 | [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
@@ -177,6 +182,7 @@
 | [archive/product-library-agent-scope-fix.md](./archive/product-library-agent-scope-fix.md) | 产品库页 agent 下拉 403 的一次性修复说明（已修复） |
 | [archive/design-qa-2026-10.md](./archive/design-qa-2026-10.md) | Web 五步向导 2026-10 的一次性设计验收记录（该主题验收见 [跨产品分类选材](./product-video-multi-category-materials.md)） |
 | [archive/desktop-auto-video-2026-10/](./archive/desktop-auto-video-2026-10/) | 2026-10 桌面端自动制作视频方案（分发方式与桥接动作均已被代码推翻；现行契约见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)） |
+| [archive/desktop-dashboard-hot-update-review.md](./archive/desktop-dashboard-hot-update-review.md) | 桌面端 Dashboard 热更新的复核报告与实测数据（端到端闭环、产物扩展名分布、子路径验证）；缺陷已全部修复，规格以 [热更新需求](./desktop-dashboard-hot-update.md) 为准 |
 
 ---
 

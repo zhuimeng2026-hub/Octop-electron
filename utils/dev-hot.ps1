@@ -14,13 +14,16 @@
       OCTOP_DASHBOARD_DEV      = 1
       OCTOP_DASHBOARD_SOURCE   = <repo>\dashboard （Vite 从这里读源码）
       OCTOP_DASHBOARD_DEV_PORT = 5173
+      OCTOP_LOG_DIR            = <repo>\logs   （壳日志 → logs\desktop.log）
       ELECTRON_RUN_AS_NODE     = 清除（否则 Electron 退化成 node）
 
     用法（仓库根目录）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\dev-hot.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\dev-hot.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\dev-hot.ps1 -SyncBackend -RebuildShell
-      或直接双击 dev-hot.cmd
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -SyncBackend -RebuildShell
+      或直接双击 utils\dev-hot.cmd
+
+    脚本路径按自身位置推导（$repo = 脚本目录的上一级），不依赖当前工作目录。
 
     可选：
       -SyncBackend   改了 src/octop 下的 Python 后，先同步到绿色运行时包
@@ -36,7 +39,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本住在 utils/ 下，仓库根是它的上一级（与 utils/bootstrap-local.ps1 同一约定）。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
 function Info([string]$m) {
     Write-Host "[dev-hot] " -ForegroundColor Cyan -NoNewline
@@ -145,12 +150,17 @@ $env:OCTOP_DASHBOARD_DIR         = (Join-Path $repo "src\octop\dashboard")
 $env:OCTOP_DASHBOARD_DEV         = "1"
 $env:OCTOP_DASHBOARD_SOURCE      = $dashboardSrc
 $env:OCTOP_DASHBOARD_DEV_PORT    = [string]$Port
+# 壳日志钉在仓库里，而不是 .octop 下：一次诊断要的就是「当前目录里那一份」。
+# 未打包模式才会尊重这个变量 —— 打包的 Windows 绿色版会强制清除它
+# （见 desktop/src/main/index.ts 的 green 分支），日志固定写到应用目录旁。
+$env:OCTOP_LOG_DIR               = (Join-Path $repo "logs")
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 
 Info "启动热加载调试壳（未打包模式，Dashboard 走 Vite HMR）"
 Info "  Vite    : http://127.0.0.1:$Port"
 Info "  runtime : $portableDir"
 Info "  home    : $octopHome"
+Info "  日志    : $(Join-Path $repo 'logs\desktop.log')"
 Info "  关掉窗口即退出；改 dashboard 源码后浏览器自动热更新"
 & $electronExe $shellDir
 $rc = $LASTEXITCODE
