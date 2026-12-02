@@ -16,6 +16,10 @@ import { spawnExternal } from "./spawn";
 import { PRESET_APPS, resolvePreset } from "./preset-paths";
 import { ExternalAppStore } from "./store";
 import { resolveCommand, resolveCwd, validateEntry } from "./validate";
+import {
+  type ManagedComponentRegistration,
+  ManagedComponentRegistry,
+} from "./managed-registry";
 
 /** Minimal logger shape — the desktop log satisfies it. */
 export interface ExternalAppLogger {
@@ -36,6 +40,8 @@ export interface ExternalAppManagerOptions {
   logger?: ExternalAppLogger;
   /** How long a CLI invocation may run before it is terminated. */
   cliTimeoutMs?: number;
+  /** Optional manifest registry; independent from saved user external-app entries. */
+  managedComponentRegistry?: ManagedComponentRegistry;
 }
 
 /**
@@ -49,6 +55,7 @@ export class ExternalAppManager {
   private readonly store: ExternalAppStore;
   private readonly logger: ExternalAppLogger;
   private readonly cliTimeoutMs: number;
+  private readonly managedComponentRegistry?: ManagedComponentRegistry;
   /**
    * Live MCP sessions, one per entry.
    *
@@ -63,6 +70,7 @@ export class ExternalAppManager {
     this.store = options.store;
     this.logger = options.logger ?? silentLogger;
     this.cliTimeoutMs = options.cliTimeoutMs ?? 120_000;
+    this.managedComponentRegistry = options.managedComponentRegistry;
   }
 
   /**
@@ -112,6 +120,14 @@ export class ExternalAppManager {
   /** The stored entry with the given id, or null. */
   find(id: string): ExternalAppConfig | null {
     return this.store.load().find((entry) => entry.id === id) ?? null;
+  }
+
+  /**
+   * Resolve manifest-backed components without mutating user configuration or
+   * reusing legacy filesystem presets.
+   */
+  listManagedComponents(): ManagedComponentRegistration[] {
+    return this.managedComponentRegistry?.list() ?? [];
   }
 
   /**
