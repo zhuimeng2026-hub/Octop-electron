@@ -68,3 +68,18 @@ test("maps MCP failures and unknown tasks to failures", async () => {
   );
   await assert.rejects(() => client.status("missing"), /找不到/);
 });
+
+test("maps cancel_job to the same task and output contract", async () => {
+  const client = new ReaVideoClient({
+    invoke: async (_id, args) => {
+      if (args?.tool === "start_breakdown") return ok({ job_id: "job-2", status: "running" });
+      assert.equal(args?.tool, "cancel_job");
+      assert.deepEqual(args?.payload, { job_id: "job-2" });
+      return ok({ status: "cancelled" });
+    },
+  });
+  await client.start({ taskId: "task-2", workspaceDir: "C:\\\\project", videoPath: "C:\\\\input.mp4" });
+  const result = await client.cancel("task-2");
+  assert.equal(result.status, "cancelled");
+  assert.equal(result.breakdownPath.endsWith("\\\\breakdown.json"), true);
+});
