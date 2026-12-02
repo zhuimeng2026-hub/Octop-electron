@@ -65,8 +65,8 @@ function isPortableAbsolute(value: string): boolean {
   return isAbsolute(value) || win32.isAbsolute(value);
 }
 
-function joinPortable(base: string, child: string): string {
-  return win32.isAbsolute(base) ? win32.join(base, child) : join(base, child);
+function joinPortable(base: string, ...children: string[]): string {
+  return win32.isAbsolute(base) ? win32.join(base, ...children) : join(base, ...children);
 }
 
 function requireAbsolute(name: string, value: string): string {
