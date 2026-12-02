@@ -149,13 +149,15 @@ describe("video dialogs", () => {
     let release: (() => void) | null = null;
     const invoke = vi.fn(
       () =>
-        new Promise<{ ok: boolean; data: Record<string, unknown> }>((resolve) => {
-          release = () =>
-            resolve({
-              ok: true,
-              data: { job_id: "job-1", out_dir: "C:\\out" },
-            });
-        }),
+        new Promise<{ ok: boolean; data: Record<string, unknown> }>(
+          (resolve) => {
+            release = () =>
+              resolve({
+                ok: true,
+                data: { job_id: "job-1", out_dir: "C:\\out" },
+              });
+          },
+        ),
     );
     const { presets, openFilePicker } = installBridge();
     installBridge({
@@ -183,7 +185,9 @@ describe("video dialogs", () => {
       expect(screen.getByText("videoBreakdown.start")).toBeTruthy();
     });
 
-    const startButton = screen.getByText("videoBreakdown.start").closest("button");
+    const startButton = screen
+      .getByText("videoBreakdown.start")
+      .closest("button");
     expect(startButton?.className).not.toContain("ant-btn-loading");
 
     fireEvent.click(screen.getByText("videoBreakdown.pickFile"));

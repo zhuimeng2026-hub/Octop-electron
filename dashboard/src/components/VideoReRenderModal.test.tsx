@@ -190,7 +190,9 @@ describe("VideoReRenderModal", () => {
     await startRender();
 
     await waitFor(() =>
-      expect(screen.getByText("videoReRender.previewUnavailable")).toBeVisible(),
+      expect(
+        screen.getByText("videoReRender.previewUnavailable"),
+      ).toBeVisible(),
     );
     expect(mocks.render).toHaveBeenCalledOnce();
     expect(mocks.resolve).not.toHaveBeenCalled();

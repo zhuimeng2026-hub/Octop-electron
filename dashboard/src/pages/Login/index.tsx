@@ -1,5 +1,11 @@
 import { withBase } from "../../utils/basePath";
-import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  type ReactNode,
+} from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button, Checkbox } from "antd";
 import { message } from "@/utils/antdMessage";
@@ -92,7 +98,9 @@ export default function LoginPage() {
     void applyGuestLocale();
   }, []);
 
-  const [authQuery, setAuthQuery] = useState<"loading" | "failed" | "ready">("loading");
+  const [authQuery, setAuthQuery] = useState<"loading" | "failed" | "ready">(
+    "loading",
+  );
   const authRequestId = useRef(0);
 
   const loadAuthOptions = useCallback(async () => {
@@ -113,7 +121,8 @@ export default function LoginPage() {
       const desktopSso = desktopSsoBridge();
       setProviders(
         oauth.providers.filter(
-          (item) => item.enabled && (!desktopSso || item.kind === "wechat_open"),
+          (item) =>
+            item.enabled && (!desktopSso || item.kind === "wechat_open"),
         ),
       );
       setAuthQuery("ready");
@@ -198,7 +207,11 @@ export default function LoginPage() {
         const ssoCode = /SsoError:\s*([A-Za-z]+)/.exec(raw)?.[1] ?? "";
         if (ssoCode !== "cancelled" && raw !== "cancelled") {
           const key =
-            ssoCode === "timeout" ? "state" : ssoCode === "start" ? "generic" : ssoCode || "generic";
+            ssoCode === "timeout"
+              ? "state"
+              : ssoCode === "start"
+              ? "generic"
+              : ssoCode || "generic";
           message.error(
             t(`login.oidcError.${key}`, {
               defaultValue: apiErrorMessage(err, t("login.oidcStartFailed"), t),
@@ -320,14 +333,19 @@ export default function LoginPage() {
         )}
 
         {authQuery === "loading" && (
-          <p role="status" style={{ margin: 0, color: "var(--fn-text-tertiary)" }}>
+          <p
+            role="status"
+            style={{ margin: 0, color: "var(--fn-text-tertiary)" }}
+          >
             {t("login.authStatusLoading")}
           </p>
         )}
         {authQuery === "failed" && (
           <div role="alert" style={{ width: "100%", textAlign: "center" }}>
             <p>{t("login.authStatusFailed")}</p>
-            <Button onClick={() => void loadAuthOptions()}>{t("common.retry")}</Button>
+            <Button onClick={() => void loadAuthOptions()}>
+              {t("common.retry")}
+            </Button>
           </div>
         )}
 

@@ -14,7 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * `../../vite.config.ts` to the project root config.
  */
 
-type ConfigEnv = { command: "serve" | "build"; mode: string; isPreview?: boolean };
+type ConfigEnv = {
+  command: "serve" | "build";
+  mode: string;
+  isPreview?: boolean;
+};
 
 interface ResolvedConfig {
   define: Record<string, string>;
@@ -51,9 +55,7 @@ async function loadConfig(
   try {
     vi.resetModules();
     const mod = (await import("../../vite.config.ts")) as unknown as {
-      default:
-        | ResolvedConfig
-        | ((env: ConfigEnv) => ResolvedConfig);
+      default: ResolvedConfig | ((env: ConfigEnv) => ResolvedConfig);
     };
     const resolved =
       typeof mod.default === "function" ? mod.default(configEnv) : mod.default;

@@ -82,15 +82,25 @@ describe("DesktopMinimalNav", () => {
     ["/video-environment", "nav.videoEnvironment"],
   ])("marks only the %s route active", (path, label) => {
     setup(path);
-    expect(screen.getByText(label).closest("button")?.getAttribute("aria-current")).toBe("page");
-    expect(screen.getAllByRole("button").filter((button) => button.getAttribute("aria-current") === "page")).toHaveLength(1);
+    expect(
+      screen.getByText(label).closest("button")?.getAttribute("aria-current"),
+    ).toBe("page");
+    expect(
+      screen
+        .getAllByRole("button")
+        .filter((button) => button.getAttribute("aria-current") === "page"),
+    ).toHaveLength(1);
   });
 
   it("places the video environment route in Tools", () => {
     setup();
     const tools = screen.getByRole("region", { name: "nav.minimalTools" });
     expect(within(tools).getByText("nav.videoEnvironment")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "nav.minimalStart" })).queryByText("nav.videoEnvironment")).toBeNull();
+    expect(
+      within(
+        screen.getByRole("region", { name: "nav.minimalStart" }),
+      ).queryByText("nav.videoEnvironment"),
+    ).toBeNull();
   });
 
   it("navigates for each route entry", () => {

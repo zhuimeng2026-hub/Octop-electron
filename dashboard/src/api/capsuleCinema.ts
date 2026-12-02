@@ -77,12 +77,8 @@ export function findCapsuleCinemaEntry(
     candidates.find((entry) =>
       entry.path.toLowerCase().includes("capsule-cinema"),
     ) ??
-    candidates.find((entry) =>
-      entry.name.toLowerCase().includes("capsule"),
-    ) ??
-    candidates.find((entry) =>
-      entry.name.toLowerCase().includes("胶囊"),
-    );
+    candidates.find((entry) => entry.name.toLowerCase().includes("capsule")) ??
+    candidates.find((entry) => entry.name.toLowerCase().includes("胶囊"));
   if (!match) return null;
   return { id: match.id, name: match.name, path: match.path };
 }
@@ -164,7 +160,10 @@ export function resolveWorkspaceDir(
   }
   const root = entry.path.replace(/\\/g, "/").replace(/\/+$/, "");
   const relative = normalized.replace(/^\/+/, "");
-  if (relative === WORKSPACE_DIR_NAME || relative.startsWith(`${WORKSPACE_DIR_NAME}/`)) {
+  if (
+    relative === WORKSPACE_DIR_NAME ||
+    relative.startsWith(`${WORKSPACE_DIR_NAME}/`)
+  ) {
     return `${root}/${relative}`;
   }
   return `${root}/${WORKSPACE_DIR_NAME}/${relative}`;

@@ -18,8 +18,17 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock("../../layouts/PageShell", () => ({
-  default: ({ children, actions }: { children: import("react").ReactNode; actions: import("react").ReactNode }) => (
-    <div>{actions}{children}</div>
+  default: ({
+    children,
+    actions,
+  }: {
+    children: import("react").ReactNode;
+    actions: import("react").ReactNode;
+  }) => (
+    <div>
+      {actions}
+      {children}
+    </div>
   ),
 }));
 vi.mock("../../context/DesktopVideoJobsContext", () => ({
@@ -34,7 +43,9 @@ vi.mock("../../context/DesktopVideoJobsContext", () => ({
 vi.mock("../../hooks/useDesktopMinimalMode", () => ({
   useDesktopMinimalMode: () => false,
 }));
-vi.mock("../../utils/copyText", () => ({ copyText: vi.fn().mockResolvedValue(true) }));
+vi.mock("../../utils/copyText", () => ({
+  copyText: vi.fn().mockResolvedValue(true),
+}));
 
 describe("Video environment return actions", () => {
   beforeEach(() => {
@@ -46,7 +57,9 @@ describe("Video environment return actions", () => {
     render(<VideoEnvironmentPage onReturn={returnCb} />);
 
     await userEvent.click(
-      screen.getByRole("button", { name: "videoEnvironment.returnToProduction" }),
+      screen.getByRole("button", {
+        name: "videoEnvironment.returnToProduction",
+      }),
     );
     expect(returnCb).toHaveBeenCalledOnce();
     expect(readyCb).not.toHaveBeenCalled();
@@ -58,7 +71,9 @@ describe("Video environment return actions", () => {
     render(<VideoEnvironmentPage onReady={readyCb} />);
 
     await userEvent.click(
-      screen.getByRole("button", { name: "videoEnvironment.returnAndGenerate" }),
+      screen.getByRole("button", {
+        name: "videoEnvironment.returnAndGenerate",
+      }),
     );
     expect(readyCb).toHaveBeenCalledOnce();
     expect(returnCb).not.toHaveBeenCalled();

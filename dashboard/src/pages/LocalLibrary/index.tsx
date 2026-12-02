@@ -365,8 +365,8 @@ export default function LocalLibraryPage() {
       if (!available) {
         const picked = ids
           .map((id) => ({ id, file: webFilesRef.current[id] }))
-          .filter(
-            (entry): entry is { id: string; file: File } => Boolean(entry.file),
+          .filter((entry): entry is { id: string; file: File } =>
+            Boolean(entry.file),
           );
         if (!picked.length) throw new Error("no local files to retry");
         const result = await recognizeFiles(picked.map((entry) => entry.file));
@@ -563,7 +563,9 @@ export default function LocalLibraryPage() {
                   })
                 }
               >
-                {t("localLibrary.makeSelectedVideo", { count: selectedAssets.length })}
+                {t("localLibrary.makeSelectedVideo", {
+                  count: selectedAssets.length,
+                })}
               </Button>
             )}
           </Space>
@@ -769,7 +771,9 @@ export default function LocalLibraryPage() {
                   })
                 }
               >
-                {t("localLibrary.makeSelectedVideo", { count: selectedAssets.length })}
+                {t("localLibrary.makeSelectedVideo", {
+                  count: selectedAssets.length,
+                })}
               </Button>
             </Space>
           }

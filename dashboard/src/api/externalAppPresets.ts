@@ -96,5 +96,7 @@ export async function listUnconfiguredPresets(): Promise<ExternalAppPreset[]> {
 
 /** The bridge, when the shell exposes it. */
 function getBridge() {
-  return typeof window === "undefined" ? null : window.octopDesktop?.externalApps ?? null;
+  return typeof window === "undefined"
+    ? null
+    : window.octopDesktop?.externalApps ?? null;
 }
