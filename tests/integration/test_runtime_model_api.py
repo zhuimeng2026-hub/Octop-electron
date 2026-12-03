@@ -19,9 +19,7 @@ async def test_runtime_model_hands_out_the_active_providers_credentials(env):
             "kind": "openai",
             "base_url": "https://api.openai.com/v1",
             "api_key": "sk-secret",
-            "models": [
-                {"id": "gpt-4o", "name": "GPT-4o", "enabled": True, "input": ["text"]}
-            ],
+            "models": [{"id": "gpt-4o", "name": "GPT-4o", "enabled": True, "input": ["text"]}],
         },
     )
     assert created.status_code == 201
@@ -56,9 +54,7 @@ async def test_runtime_model_refuses_a_provider_without_a_key(env):
             "name": "keyless",
             "kind": "openai",
             "base_url": "https://api.openai.com/v1",
-            "models": [
-                {"id": "gpt-4o", "name": "GPT-4o", "enabled": True, "input": ["text"]}
-            ],
+            "models": [{"id": "gpt-4o", "name": "GPT-4o", "enabled": True, "input": ["text"]}],
         },
     )
     assert created.status_code == 201

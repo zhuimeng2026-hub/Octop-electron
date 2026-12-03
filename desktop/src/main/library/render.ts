@@ -16,7 +16,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 
 import AdmZip from "adm-zip";
 
@@ -219,10 +219,13 @@ async function handleEvent(
     case "target-complete": {
       if (!event.targetId || !event.output) return "";
       const target = record.targets?.find((item) => item.id === event.targetId);
-      if (!target || event.output !== join(outDir, target.filename)) return "";
-      const info = await stat(event.output).catch(() => null);
+      if (!target || !isAbsolute(event.output)) return "";
+      const expected = join(outDir, target.filename);
+      // The worker can normalize the drive letter or directory case on Windows.
+      if (relative(expected, event.output) !== "") return "";
+      const info = await stat(expected).catch(() => null);
       if (!info?.isFile() || info.size === 0) return "";
-      completedTargets[event.targetId] = event.output;
+      completedTargets[event.targetId] = expected;
       return "";
     }
     case "error":

@@ -88,7 +88,10 @@ if (!targets) {
   for (const target of targets) {
     const destination = join(root, target.filename);
     writeFileSync(destination, Buffer.alloc(16, 1));
-    const item = { targetId: target.id, output: destination, bytes: 16 };
+    const reported = process.platform === "win32"
+      ? destination.replace(/^[a-z]:/i, (drive) => drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase())
+      : destination;
+    const item = { targetId: target.id, output: reported, bytes: 16 };
     outputs.push(item);
     emit({ type: "target-complete", ...item });
   }

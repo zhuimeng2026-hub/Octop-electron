@@ -271,6 +271,14 @@ MCP 层与 CLI 层用**同一套 envelope**（`ok` / `status` / `data` / `issues
 
 ---
 
+### 4.6 从拆解结果创建复刻项目
+
+拆解完成页通过 `octopDesktop.reaVideoResult.remakeProject` 创建和打开复刻项目。Electron 根据 rea-video `get_job` 确认任务已完成、结果目录一致，并检查 `VIDEO.md` 和 `breakdown.json`。Capsule Cinema 的 `remake_reference.py start` 读取拆解包并生成复刻简报、配方选项和镜头参考表，此步骤无付费生成调用。
+
+项目保存在 Capsule Cinema `output/remake-<id>` 下。重复提交同一个拆解任务返回同一项目。渲染进程仅传递任务 ID 和拆解结果目录，由主进程选择本地规划入口和项目路径。
+
+复刻编辑器通过 `octopDesktop.reaVideoResult.localRemake` 载入及保存 `local-draft.json`、选择本机素材和渲染。草稿包含镜头顺序、时长、字幕、画幅、分辨率和适配方式。镜头可以使用原片对应片段或本机导入的素材。每个镜头可编辑对白台词并独立选择对白音轨，整片单独选择背景配乐。拆解包有分离产物时，编辑器提供人声 `stems/vocals.wav` 和伴奏 `stems/music.wav`，保持参考时间轴。用户也可导入自己的对白音频和配乐。编辑台词只保存文本，音频由所选音轨提供。提交后由本机 FFmpeg 生成 `release/local-remake.mp4`，校验非空成片后提供桌面预览。原片复用由用户选择，渲染无需付费模型。
+
 ## 5. 打包：最容易踩的坑（务必读）
 
 ### 5.1 ⚠️ `build-exe.ps1` **不构建前端**

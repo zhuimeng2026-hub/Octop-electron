@@ -50,10 +50,8 @@ export async function isCapsuleWorkspace(
 /**
  * List the workspaces of a Capsule Cinema install that can be re-rendered.
  *
- * The scan only descends into directories that carry a `storyboard.json`,
- * because that is what `reassemble_workspace` needs. Anything else is skipped
- * rather than reported: the point of this list is to give the user a choice
- * that will work, not to enumerate every folder the studio ever wrote.
+ * Offer production workspaces and Octop remake planning projects. The latter
+ * open in the local editor and can be used before they contain a render.
  */
 export async function listCapsuleWorkspaces(
   outputRoot: string,
@@ -74,7 +72,10 @@ export async function listCapsuleWorkspaces(
       const storyboard = await fs
         .stat(join(child, STORYBOARD_FILE))
         .catch(() => null);
-      if (!storyboard?.isFile()) {
+      const remake = /^remake-[a-f0-9]{20}$/.test(entry.name) &&
+        (await fs.stat(join(child, "inputs", "reference_sheet.json")).catch(() => null))?.isFile() &&
+        (await fs.stat(join(child, "remake_brief.json")).catch(() => null))?.isFile();
+      if (!storyboard?.isFile() && !remake) {
         // Not a workspace. Descend anyway: the studio nests run folders under
         // dated parents, and a workspace may sit one level deeper.
         await walk(child, depth + 1);
@@ -82,12 +83,12 @@ export async function listCapsuleWorkspaces(
       }
       const stat = await fs.stat(child).catch(() => null);
       const release = await fs
-        .stat(join(child, RELEASE_DIR))
+        .stat(remake ? join(child, RELEASE_DIR, "local-remake.mp4") : join(child, RELEASE_DIR))
         .catch(() => null);
       found.push({
         path: child,
         name: entry.name,
-        hasVideo: Boolean(release?.isDirectory()),
+        hasVideo: Boolean(remake ? release?.isFile() : release?.isDirectory()),
         modifiedAt: stat?.mtimeMs ?? 0,
       });
     }
