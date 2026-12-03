@@ -7,9 +7,37 @@ import type {
   LocalRemakeDraft,
   LocalRemakeEditorState,
 } from "../../shared/ipc-contract";
+import { needsCommandInterpreter } from "./spawn";
 import { findOnPath } from "./validate";
 
-const run = promisify(execFile);
+const execFileAsync = promisify(execFile);
+
+/**
+ * Run a media tool and capture its output.
+ *
+ * `ffmpeg` is often on PATH as a `.bat` or `.cmd` shim — a toolchain wrapper
+ * that forwards to the real binary. Windows refuses to spawn those directly
+ * (`EINVAL`), so they go through the command interpreter instead. Every other
+ * executable is spawned as-is, which keeps the argument list free of shell
+ * quoting surprises.
+ */
+async function run(
+  command: string,
+  args: string[],
+  options: { cwd?: string; timeout?: number },
+): Promise<{ stdout: string; stderr: string }> {
+  const spawnOptions = {
+    ...(options.cwd ? { cwd: options.cwd } : {}),
+    timeout: options.timeout,
+    windowsHide: true,
+  };
+  if (needsCommandInterpreter(command)) {
+    const interpreter = process.env.ComSpec ?? "cmd.exe";
+    return execFileAsync(interpreter, ["/c", command, ...args], spawnOptions);
+  }
+  return execFileAsync(command, args, spawnOptions);
+}
+
 type Shot = LocalRemakeDraft["shots"][number];
 type ReferenceShot = { shot: number; start: number; end: number };
 type ReferenceSheet = {
@@ -270,6 +298,40 @@ function dimensions(draft: LocalRemakeDraft): [number, number] {
     : [short, short];
 }
 
+/**
+ * The filters the render relies on.
+ *
+ * `ffmpeg` on PATH is not always a full build: a toolchain shim may point at
+ * a trimmed binary (Remotion's bundled compositor, for one) that ships
+ * without the video filters. The render would then fail deep inside ffmpeg
+ * with a filter-parse error, so the capability is checked up front and
+ * reported as a missing runtime instead.
+ */
+const REQUIRED_FFMPEG_FILTERS = ["pad", "scale", "drawtext", "tpad", "apad", "amix"];
+
+/**
+ * Check that the ffmpeg on PATH can run the filters the render needs.
+ *
+ * Throws `missingRuntime` when the binary is unusable or too limited.
+ */
+async function assertFfmpegFilters(ffmpeg: string): Promise<void> {
+  let listing: string;
+  try {
+    const { stdout, stderr } = await run(
+      ffmpeg,
+      ["-hide_banner", "-filters"],
+      { timeout: 20_000 },
+    );
+    listing = `${stdout}\n${stderr}`;
+  } catch {
+    throw new LocalRemakeError("missingRuntime");
+  }
+  const missing = REQUIRED_FFMPEG_FILTERS.filter(
+    (name) => !new RegExp(`\\b${name}\\b`).test(listing),
+  );
+  if (missing.length) throw new LocalRemakeError("missingRuntime");
+}
+
 async function hasAudio(probe: string, path: string): Promise<boolean> {
   const { stdout } = await run(
     probe,
@@ -284,7 +346,7 @@ async function hasAudio(probe: string, path: string): Promise<boolean> {
       "csv=p=0",
       path,
     ],
-    { timeout: 20_000, windowsHide: true },
+    { timeout: 20_000 },
   );
   return Boolean(stdout.trim());
 }
@@ -319,6 +381,7 @@ export async function renderLocalRemake(
   const ffmpeg = findOnPath("ffmpeg");
   const ffprobe = findOnPath("ffprobe");
   if (!ffmpeg || !ffprobe) throw new LocalRemakeError("missingRuntime");
+  await assertFfmpegFilters(ffmpeg);
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
   activeRenders.add(project);
   let staging: string | undefined;
@@ -331,7 +394,6 @@ export async function renderLocalRemake(
       run(ffmpeg, ["-nostdin", "-v", "error", "-y", ...args], {
         cwd,
         timeout: 180_000,
-        windowsHide: true,
       });
     const [width, height] = dimensions(draft);
     const fit = draft.fit === "crop" ? "increase" : "decrease";

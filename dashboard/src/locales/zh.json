@@ -9457,7 +9457,7 @@
       "missingMedia": "缺少可用的分镜素材",
       "missingProject": "找不到复刻项目，请从已完成的拆解结果重新打开。",
       "invalidDraft": "草稿参数无效，请检查镜头时长、字幕和输出设置。",
-      "missingRuntime": "找不到本机 FFmpeg 或 FFprobe，请安装后重试。",
+      "missingRuntime": "本机 FFmpeg 不可用或功能不全（缺少 pad / drawtext 等滤镜），请安装完整版 FFmpeg 后重试。",
       "busy": "项目正在渲染，请稍候。",
       "failed": "本地操作失败。请检查所选素材能否正常播放，再重试。"
     },
@@ -9493,6 +9493,12 @@
     "appMissing": "未找到 rea-video 外部应用",
     "appMissingHint": "请先在「外部应用」中配置 rea-video 的 MCP 服务（路径指向 rea-video 目录）。",
     "desktopOnly": "当前环境不支持外部应用调用，请在桌面客户端中使用该功能。",
+    "history": {
+      "title": "拆解历史（{{count}}）",
+      "current": "当前",
+      "loading": "正在读取拆解历史…",
+      "unavailable": "读不到任务 {{id}} 的结果，它可能已被清理。"
+    },
     "failed": "视频拆解失败。",
     "timedOut": "拆解任务（{{id}}）长时间没有返回结果，请稍后重新查询。",
     "stageProbing": "正在读取视频信息…",

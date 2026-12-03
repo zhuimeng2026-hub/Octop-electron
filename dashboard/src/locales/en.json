@@ -9457,7 +9457,7 @@
       "missingMedia": "Usable shot media is missing",
       "missingProject": "Remake project unavailable. Reopen it from the completed breakdown.",
       "invalidDraft": "Invalid draft. Check shot durations, subtitles and output settings.",
-      "missingRuntime": "Local FFmpeg or FFprobe is missing. Install it and try again.",
+      "missingRuntime": "Local FFmpeg is missing or incomplete (no pad / drawtext filters). Install a full FFmpeg build and try again.",
       "busy": "This project is already rendering.",
       "failed": "Local operation failed. Check whether the selected media plays, then try again."
     },
@@ -9493,6 +9493,12 @@
     "appMissing": "rea-video external app not found",
     "appMissingHint": "Add the rea-video MCP server under External Apps first (point it at the rea-video folder).",
     "desktopOnly": "External app calls are not available here. Please use the desktop client.",
+    "history": {
+      "title": "Breakdown history ({{count}})",
+      "current": "current",
+      "loading": "Loading breakdown history…",
+      "unavailable": "Job {{id}} no longer reports a result — it may have been cleaned up."
+    },
     "failed": "Video breakdown failed.",
     "timedOut": "Breakdown job {{id}} did not report a result in time. Please check it again later.",
     "stageProbing": "Reading the video…",
