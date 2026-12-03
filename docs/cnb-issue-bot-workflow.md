@@ -203,6 +203,17 @@ curl -s -H "accept: application/json" -H "Authorization: Bearer $TOK" \
 **判据：发完帖看 activities 里有没有 `mentioned`。没有就是没 @ 对。**
 补发一条正确 @ 的帖子后，Bot 38 秒内就回了。
 
+### ★ 新建 Issue 也可能不触发 —— 别只看正文写了 @
+
+2026-12-03 实测（Issue #24）：正文首行严格按格式写了
+`@npc/CodeBuddy(deepseek-v4.1-flash)`，创建后活动流却**只有 `opened`、`mentioned=0`**，
+Bot 一动不动。补发一条首行同样正确 @ 的评论后，activities 才出现 `mentioned`，
+Bot 随后正常交付（分支 + 提交号齐全）。
+
+结论：**唯一判据是 activities，不是「正文里写了 @」**。建完 Issue 立刻查一次
+activities；若只有 `opened` 没有 `mentioned`，直接补发一条正确 @ 的评论触发，
+不要原地等。评论触发比新建 Issue 更可靠，见 §3 边界。
+
 > Bot 回复时首行写的是 `@cnb.dQ1kL4C0gHA(爱美食)`（@ 回你）—— 那是 Bot 在跟你说话，
 > 不是你在 @ Bot。**两个方向别搞混**：你 → Bot 用 `@npc/CodeBuddy(...)`。
 
@@ -485,6 +496,9 @@ cmd //c mklink /J "D:\Octop-electron\desktop\src\node_modules" "D:\Octop-electro
 10. **回帖忘了 @ Bot → Bot 不响应，且没有任何报错**。首行写 `@npc/CodeBuddy(...)`
     才会触发；写 `@人类` 只会发一条普通评论。查 activities 有没有 `mentioned` 可自证。
     详见 §2「回帖也必须 @ Bot」。
+11. **新建 Issue 正文写了 @ 也可能不触发**（2026-12-03，Issue #24）。创建后 activities
+    只有 `opened`、`mentioned=0`，Bot 不动；补发一条正确 @ 的评论才触发。
+    **建完立刻查 activities，没有 `mentioned` 就补发评论，不要等。** 详见 §2 末节。
 
 ---
 
