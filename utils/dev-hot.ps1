@@ -219,9 +219,14 @@ if ($SyncBackend) {
 function Rebuild-Shell {
     Info "重建 Electron 壳（electron-vite build）"
     Push-Location $shellDir
-    try { & $node $eviteJs build; $buildRc = $LASTEXITCODE }
+    # `| Out-Host` 是必须的：electron-vite 的 stdout 会被 PowerShell 当成
+    # **函数输出**收集，和 $buildRc 一起变成一个数组。返回数组时
+    # `$rc -ne 0` 走的是数组比较语义（过滤掉等于 0 的元素后非空即为真），
+    # 于是构建成功也会被判成失败。Out-Host 把 stdout 写回控制台、
+    # 不进管道，函数就只返回退出码这一个值。
+    try { & $node $eviteJs build | Out-Host; $buildRc = $LASTEXITCODE }
     finally { Pop-Location }
-    return $buildRc
+    return [int]$buildRc
 }
 
 # ---------------------------------------------------------------- 4. 重建壳（有变化就重建）
@@ -267,6 +272,11 @@ Info "  监听    : $(if ($watchEnabled) { "开（debounce ${DebounceMs}ms）" }
 $script:electron = $null
 
 function Start-Shell {
+    # 把启动器自己的 PID 交给壳。壳每秒确认一次父进程是否还在，不在就自己走
+    # 正常关闭流程退出（desktop/src/main/dev/parent-watch.ts）。
+    # 这样即使启动器被强杀、来不及执行 finally，也不会留下"没有 watcher 的孤儿窗口"。
+    # 判断存活用 node 的 process.kill(pid, 0)，不需要 Job Object / P/Invoke。
+    $env:OCTOP_PARENT_PID = [string]$PID
     return (Start-Process -FilePath $electronExe -ArgumentList @($shellDir) -WorkingDirectory $repo -PassThru)
 }
 
@@ -343,25 +353,18 @@ function Test-IgnoredHotPath([string]$fullPath) {
     return $false
 }
 
-# 事件的回调跑在后台线程，不在脚本作用域里：那里用 $script: 既读不到也写不到状态，
-# 更不能在里面等子进程。所以只做「判定 + 入队」，状态改动一律回主线程。
-$script:OnFileChanged = {
-    param($sender, $eventArgs)
-    try {
-        $full = $eventArgs.FullPath
-        if ([string]::IsNullOrEmpty($full)) { return }
-        if (Test-IgnoredHotPath $full) { return }
-        if (-not (Test-RestartSource $full)) { return }
-        $script:ChangeQueue.Enqueue($full)
-    }
-    catch {
-        # 事件线程里抛异常会静默带走 watcher；记录一行，不中断监听。
-        Write-Host "[dev-hot] watcher 事件处理异常：$($_.Exception.Message)" -ForegroundColor Yellow
-    }
-}
-
-# 变更一律经这条队列回到主线程再处理（后台线程碰不到 $script: 状态）。
-$script:ChangeQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+# 为什么用 Register-ObjectEvent 而不是 $watcher.add_Changed({...})：
+#
+# FileSystemWatcher 的回调跑在 .NET 线程池线程上，那里没有 PowerShell 的
+# Runspace。把 ScriptBlock 直接挂给 add_Changed 时，PowerShell 会去
+# ScriptBlock.GetContextFromTLS 找上下文，找不到就抛 PSInvalidOperationException；
+# 这个异常在线程池线程上无人捕获，**整个启动器进程直接崩掉**（Windows 事件日志
+# 里的 PowerShellX / GetContextFromTLS 就是它）。崩了以后 finally 不执行，
+# Electron 变成没有 watcher 的孤儿——表现就是「前端热更、主进程永远旧」。
+#
+# Register-ObjectEvent 不执行任何用户代码：它只把事件记录塞进 PowerShell 自己的
+# 事件队列，由主循环显式取走。后台线程上再没有 ScriptBlock，也就没有这个崩溃。
+$script:EventSubscriptions = @()
 
 function Invoke-SourceRestart {
     $relative = $script:LastChange
@@ -401,10 +404,13 @@ function Start-SourceWatcher {
         $watcher.NotifyFilter = [System.IO.NotifyFilters]::LastWrite -bor [System.IO.NotifyFilters]::FileName -bor [System.IO.NotifyFilters]::DirectoryName
         # 默认 8KB 缓冲，一次 electron-vite build 的写入量就能把它撑爆（溢出即丢事件）。
         $watcher.InternalBufferSize = 64KB
-        $watcher.add_Changed($script:OnFileChanged)
-        $watcher.add_Created($script:OnFileChanged)
-        $watcher.add_Deleted($script:OnFileChanged)
-        $watcher.add_Renamed($script:OnFileChanged)
+        # 只订阅、不执行：事件进 PowerShell 事件队列，判定留到主线程做（见上文注释）。
+        $slug = ($rootPath -replace '[^A-Za-z0-9]', '_')
+        foreach ($eventName in @("Changed", "Created", "Deleted", "Renamed")) {
+            $sourceId = "octop-hot-$slug-$eventName"
+            Register-ObjectEvent -InputObject $watcher -EventName $eventName -SourceIdentifier $sourceId | Out-Null
+            $script:EventSubscriptions += $sourceId
+        }
         $watcher.EnableRaisingEvents = $true
         $script:Watchers += $watcher
         Info "监听源码：$rootPath"
@@ -432,9 +438,22 @@ try {
 
         # --- debounce：队列里每来一条就把截止时间往后推，安静 $DebounceMs 才动作
         if ($watchEnabled) {
+            # 事件由后台线程投递、在这里消费：判定与状态改动全部留在主线程。
             $changed = ""
-            $drained = ""
-            while ($script:ChangeQueue.TryDequeue([ref]$drained)) { $changed = $drained }
+            $pendingEvents = @(Get-Event -ErrorAction SilentlyContinue |
+                Where-Object { $_.SourceIdentifier -like "octop-hot-*" })
+            foreach ($pendingEvent in $pendingEvents) {
+                $full = [string]$pendingEvent.SourceEventArgs.FullPath
+                if ([string]::IsNullOrEmpty($full)) { continue }
+                if (Test-IgnoredHotPath $full) { continue }
+                if (-not (Test-RestartSource $full)) { continue }
+                $changed = $full
+            }
+            if ($pendingEvents.Count -gt 0) {
+                foreach ($sourceId in $script:EventSubscriptions) {
+                    Remove-Event -SourceIdentifier $sourceId -ErrorAction SilentlyContinue
+                }
+            }
             if ($changed -ne "") {
                 $script:LastChange = $changed
                 $script:PendingDeadline = [DateTime]::UtcNow.AddMilliseconds($DebounceMs)
@@ -464,6 +483,8 @@ finally {
         }
     }
     Remove-Item -LiteralPath $devRestartMarker -Force -ErrorAction SilentlyContinue
+    # 正常退出路径：主动杀掉当前这一份，让壳立即走关闭流程（销毁托盘、释放单实例锁）。
+    # 强杀/关窗口导致的异常退出走不到这里，由壳自己的父进程看门狗兜底。
     if ($null -ne $script:electron -and -not $script:electron.HasExited) {
         try { $script:electron.Kill() } catch { }
     }

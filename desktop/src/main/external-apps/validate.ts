@@ -39,27 +39,45 @@ export function resolveCommand(entry: ExternalAppConfig): string {
 
 /** Look a bare executable name up in `PATH`. */
 export function findOnPath(command: string): string | null {
+  return findAllOnPath(command)[0] ?? null;
+}
+
+/**
+ * Every `PATH` entry that could be this executable, in lookup order.
+ *
+ * `findOnPath` returns the first hit, which is not always the one that works:
+ * a toolchain shim (`ffmpeg.bat`) can sit in front of a full build further
+ * down the `PATH`, and the shim may point at a binary that lacks the features
+ * the caller needs. Callers that can tell a good candidate from a bad one
+ * iterate over this list instead.
+ */
+export function findAllOnPath(command: string): string[] {
   const pathVar = process.env.PATH ?? "";
-  if (!pathVar) return null;
+  if (!pathVar) return [];
   const isWindows = process.platform === "win32";
   const extensions = isWindows
     ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";")
     : [""];
 
+  const found: string[] = [];
+  const seen = new Set<string>();
   for (const dir of pathVar.split(isWindows ? ";" : ":")) {
     if (!dir) continue;
     for (const ext of extensions) {
       const candidate = join(dir, `${command}${ext}`);
+      const key = candidate.toLowerCase();
+      if (seen.has(key)) continue;
       try {
         if (existsSync(candidate) && statSync(candidate).isFile()) {
-          return candidate;
+          seen.add(key);
+          found.push(candidate);
         }
       } catch {
         // An unreadable PATH entry must not abort the lookup.
       }
     }
   }
-  return null;
+  return found;
 }
 
 /**

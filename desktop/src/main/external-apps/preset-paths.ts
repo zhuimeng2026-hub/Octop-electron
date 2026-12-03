@@ -66,8 +66,22 @@ export interface ResolvedPreset {
  * This resolver is intentionally separate from managed-components.ts. It only
  * checks legacy user clone locations and must not be used for portable component
  * manifests. Returns null when no candidate directory exists.
+ *
+ * `applicationDirectory` is searched first: a green build keeps its components
+ * inside the application folder, and a preset that resolves to `D:\...` on a
+ * machine where nothing was installed there is exactly the machine-wide
+ * dependency the green layout is meant to avoid. The legacy candidates stay
+ * as a development-machine fallback.
  */
-export function resolvePreset(app: PresetApp): ResolvedPreset | null {
+export function resolvePreset(
+  app: PresetApp,
+  applicationDirectory = "",
+): ResolvedPreset | null {
+  const root = applicationDirectory.trim();
+  if (root) {
+    const shipped = resolveInsideApplication(app, root);
+    if (shipped) return shipped;
+  }
   for (const candidate of app.candidates) {
     if (!statSync(join(candidate, app.script), { throwIfNoEntry: false })?.isFile()) continue;
     const command = pickInterpreter(candidate, app.interpreters);
@@ -75,6 +89,25 @@ export function resolvePreset(app: PresetApp): ResolvedPreset | null {
     return { path: candidate, command, script: app.script };
   }
   return null;
+}
+
+/**
+ * Look for the preset inside the application directory.
+ *
+ * The layout mirrors the managed-component one: the component lives under
+ * `components/<id>/`, and the shared interpreter under `runtime/python/`.
+ * Both are inside the application folder, so the whole thing travels with it.
+ */
+function resolveInsideApplication(
+  app: PresetApp,
+  applicationDirectory: string,
+): ResolvedPreset | null {
+  const componentDirectory = join(applicationDirectory, "components", app.id);
+  const entry = join(componentDirectory, app.script);
+  if (!statSync(entry, { throwIfNoEntry: false })?.isFile()) return null;
+  const interpreter = join(applicationDirectory, "runtime", "python", "python.exe");
+  if (!existsSync(interpreter)) return null;
+  return { path: componentDirectory, command: interpreter, script: app.script };
 }
 
 /**

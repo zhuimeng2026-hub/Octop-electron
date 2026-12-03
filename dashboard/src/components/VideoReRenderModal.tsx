@@ -178,13 +178,28 @@ export default function VideoReRenderModal({
     [workspaceKey],
   );
 
+  /**
+   * Apply a workspace choice only when the studio can actually use it.
+   *
+   * The old flow accepted any path here and refused it only when the user
+   * pressed "start", so picking a breakdown folder from another tool looked
+   * like a render failure. Validate at the point of choice instead: a path
+   * outside `<studio>/output/` never becomes the current selection or a
+   * remembered one.
+   */
   const selectWorkspace = useCallback(
     (value: string) => {
+      if (value && entry && !isWorkspaceInsideStudio(entry, value)) {
+        setNotice("");
+        setError(t("videoReRender.workspaceOutsideOutput"));
+        return;
+      }
       setWorkspaceDir(value);
       rememberWorkspace(value);
       setError("");
+      setNotice("");
     },
-    [rememberWorkspace],
+    [entry, rememberWorkspace, t],
   );
 
   /**
@@ -194,6 +209,10 @@ export default function VideoReRenderModal({
    * offered, so a pick always works. A remembered path that is not in the
    * list stays selectable — the studio may have been moved since — but it
    * is marked, so it is never silently treated as a fresh choice.
+   *
+   * The picker is only shown when the shell found workspaces. Including the
+   * current text as an option while the user types would swap the free-text
+   * field for a select mid-keystroke, so validation on blur would never fire.
    */
   const workspaceOptions = useMemo(() => {
     const options = workspaces.map((item) => ({
@@ -500,16 +519,12 @@ export default function VideoReRenderModal({
         "error",
         new Error(`[video-re-render] folder picked=${picked ?? "<cancelled>"}`),
       );
-      if (picked) {
-        setWorkspaceDir(picked);
-        rememberWorkspace(picked);
-        setError("");
-      }
+      if (picked) selectWorkspace(picked);
     } catch (err) {
       reportRendererError("error", err);
       message.error(t("videoReRender.failed"));
     }
-  }, [shell, t, workspaceKey]);
+  }, [selectWorkspace, shell, t]);
 
   const doResultAction = async (action: "play" | "reveal") => {
     if (!checkedResult || !shell?.rerenderResult) return;
@@ -627,7 +642,7 @@ export default function VideoReRenderModal({
           <div style={{ marginBottom: 6, fontSize: 13 }}>
             {t("videoReRender.workspaceLabel")}
           </div>
-          {workspaceOptions.length > 0 ? (
+          {workspaces.length > 0 ? (
             <Select
               value={workspaceDir || undefined}
               onChange={(value) => selectWorkspace(value)}
@@ -643,11 +658,8 @@ export default function VideoReRenderModal({
           ) : (
             <Input
               value={workspaceDir}
-              onChange={(e) => {
-                setWorkspaceDir(e.target.value);
-                rememberWorkspace(e.target.value);
-                setError("");
-              }}
+              onChange={(e) => setWorkspaceDir(e.target.value)}
+              onBlur={(e) => selectWorkspace(e.target.value)}
               placeholder={t("videoReRender.workspacePlaceholder")}
               disabled={running}
               addonAfter={
@@ -664,7 +676,7 @@ export default function VideoReRenderModal({
               }
             />
           )}
-          {workspaceOptions.length > 0 && (
+          {workspaces.length > 0 && (
             <div style={{ marginTop: 6 }}>
               <Button
                 type="link"

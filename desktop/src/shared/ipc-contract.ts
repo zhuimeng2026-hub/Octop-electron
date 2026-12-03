@@ -440,8 +440,11 @@ export interface LocalRemakeDraft {
   aspect: "9:16" | "16:9" | "1:1";
   resolution: 720 | 1080;
   fit: "crop" | "pad";
+  /** Dialogue loudness for the whole video, 0–1. */
+  dialogueVolume: number;
+  /** Background-sound loudness for the whole video, 0–1. */
   musicVolume: number;
-  musicSource: "none" | "reference" | "local";
+  musicSource: "none" | "original" | "reference" | "local";
   shots: Array<{
     id: number;
     duration: number;
@@ -471,4 +474,15 @@ export interface LocalRemakeEditorState {
 
 export type LocalRemakeEditorResult =
   | { status: "ready"; state: LocalRemakeEditorState; picked?: true }
-  | { status: "missingProject" | "invalidDraft" | "missingMedia" | "missingRuntime" | "busy" | "failed" };
+  | {
+      status: "missingProject" | "invalidDraft" | "missingMedia" | "missingRuntime" | "busy" | "failed";
+      /**
+       * Diagnostic detail for a failure.
+       *
+       * A runtime problem is only actionable when the user knows *which* tool
+       * was missing and *where* the shell looked — "FFmpeg 不可用" alone reads
+       * as "this machine has no FFmpeg", even when the shell simply looked in
+       * the wrong place.
+       */
+      detail?: string;
+    };

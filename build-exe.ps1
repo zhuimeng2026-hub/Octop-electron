@@ -44,7 +44,8 @@ param(
     [switch]$DirOnly,
     [switch]$Mirror,
     [switch]$Check,
-    [switch]$NoKill       # 跳过构建前的残留进程清理（默认强杀，避免文件占用导致构建失败）
+    [switch]$NoKill,      # 跳过构建前的残留进程清理（默认强杀，避免文件占用导致构建失败）
+    [switch]$WithMediaTools  # 把 ffmpeg/ffprobe/字体一并打进包（约 336MB，默认关；正式绿色版应走按需下载）
 )
 
 $ErrorActionPreference = "Stop"
@@ -357,6 +358,53 @@ else {
     if (-not (Test-Path -LiteralPath $dashboardDest)) {
         Fail "SkipDashboardSync 但找不到 $dashboardDest"
     }
+}
+
+# ---------------------------------------------------------------- 4.1 随包媒体工具
+# 绿色版要在「没装过 FFmpeg 的机器」上也能出片（S5/S6/S8：不依赖系统环境）。
+# ffmpeg / ffprobe 与中文字体必须从**应用目录内**取到。
+#
+# 体积是硬约束：完整版 ffmpeg.exe + ffprobe.exe 合计约 320MB，随包分发会直接把
+# 绿色包撑到附件上限之外，违背 S6（重依赖默认剥离出包）。因此这里**不做随包分发**，
+# 工具按 S4 的既有机制「登录后、用户主动、按需下载」落到 <data>/tools/：
+#   - 壳在应用目录（data/tools、tools）里先找 ffmpeg/ffprobe，找不到才退回系统 PATH；
+#   - 下载落点由运行时分片安装器决定，root = 应用数据目录（见 main/runtime/manager.ts）；
+#   - 缺工具时界面报出「缺哪个、在哪找过」，而不是笼统的「FFmpeg 不可用」。
+#
+# 随包只保留「复制一份到 resources/tools」的**可选**动作，供离线内网包使用；
+# 默认关闭，避免绿色包体积失控。
+$toolsStage = Join-Path $shellDir "resources\tools"
+$toolSources = @(
+    @{ name = "ffmpeg.exe";  candidate = @("C:\tools\ffmpeg\ffmpeg.exe") },
+    @{ name = "ffprobe.exe"; candidate = @("C:\tools\ffmpeg\ffprobe.exe") },
+    @{ name = "msyh.ttc";     candidate = @("$env:WINDIR\Fonts\msyh.ttc", "C:\Windows\Fonts\msyh.ttc") }
+)
+if (Test-Path -LiteralPath $toolsStage) {
+    Remove-Item -LiteralPath $toolsStage -Recurse -Force
+}
+if ($WithMediaTools) {
+    New-Item -ItemType Directory -Force -Path $toolsStage | Out-Null
+    foreach ($tool in $toolSources) {
+        $found = $null
+        foreach ($candidate in $tool.candidate) {
+            if ($candidate -and (Test-Path -LiteralPath $candidate)) { $found = $candidate; break }
+        }
+        if (-not $found) {
+            # 工具缺失不阻断打包：壳会退回 PATH，并在报错里说明「应用目录内没有」。
+            Info "未找到随包工具 $($tool.name)（壳将退回系统 PATH）"
+            continue
+        }
+        Copy-Item -LiteralPath $found -Destination (Join-Path $toolsStage $tool.name) -Force
+        Info "随包工具：$($tool.name) <- $found"
+    }
+    $shippedTools = @(Get-ChildItem -LiteralPath $toolsStage -File -ErrorAction SilentlyContinue)
+    if ($shippedTools.Count -gt 0) {
+        $toolSize = [math]::Round((($shippedTools | Measure-Object Length -Sum).Sum / 1MB), 1)
+        Good "随包工具就绪：$($shippedTools.Name -join ', ')（$toolSize MB）"
+    }
+}
+else {
+    Info "不随包分发媒体工具（默认）：ffmpeg / ffprobe 走按需下载，落到 <应用目录>\data\tools"
 }
 
 # 断言：内嵌树不得含 Python runtime / 后台启动脚本（S7 硬约束）。

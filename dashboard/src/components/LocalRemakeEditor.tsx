@@ -37,6 +37,7 @@ export default function LocalRemakeEditor({
     "load",
   );
   const [error, setError] = useState("");
+  const [errorDetail, setErrorDetail] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
@@ -92,16 +93,23 @@ export default function LocalRemakeEditor({
         (shot.dialogueSource !== "reference" || state.hasReferenceDialogue),
     );
   const missing = draft?.shots.filter((shot) => !complete(shot)).length ?? 0;
+  const dialogueSources = new Set(draft?.shots.map((shot) => shot.dialogueSource));
+  const sharedDialogueSource =
+    dialogueSources.size === 1 ? [...dialogueSources][0] : "mixed";
 
   const submit = async (action: LocalRemakeEditorAction) => {
     if (busy) return;
     setBusy(action.action);
     setNotice("");
     setError("");
+    setErrorDetail("");
     try {
       const result = await request(action);
       if (result.status !== "ready") {
         setError(result.status);
+        // The shell names the tool and the place it looked; showing it turns
+        // "FFmpeg 不可用" into something the user can act on.
+        setErrorDetail(result.detail ?? "");
         return;
       }
       if (action.action === "pick" || action.action === "open") {
@@ -183,7 +191,12 @@ export default function LocalRemakeEditor({
         }}
       >
         {error && (
-          <Alert type="error" showIcon message={t(`${key}.${error}`)} />
+          <Alert
+            type="error"
+            showIcon
+            message={t(`${key}.${error}`)}
+            description={errorDetail || undefined}
+          />
         )}
         {notice && (
           <Alert type="success" showIcon message={t(`${key}.${notice}`)} />
@@ -251,51 +264,132 @@ export default function LocalRemakeEditor({
                   onChange={(fit) => update({ fit })}
                 />
               </label>
-              <Button
-                disabled={Boolean(busy)}
-                onClick={() => void submit({ action: "pick", kind: "music" })}
-              >
-                {t(`${key}.${state.hasMusic ? "replaceMusic" : "pickMusic"}`)}
-              </Button>
-              <label>
-                {t(`${key}.musicTrack`)}{" "}
-                <Select
-                  aria-label={t(`${key}.musicTrack`)}
-                  disabled={Boolean(busy)}
-                  value={draft.musicSource}
-                  options={[
-                    { value: "none", label: t(`${key}.noTrack`) },
-                    ...(state.hasReferenceMusic
-                      ? [
-                          {
-                            value: "reference",
-                            label: t(`${key}.referenceMusic`),
-                          },
-                        ]
-                      : []),
-                    ...(state.hasMusic
-                      ? [{ value: "local", label: t(`${key}.importedMusic`) }]
-                      : []),
-                  ]}
-                  onChange={(musicSource) => update({ musicSource })}
-                />
-              </label>
-              {draft.musicSource !== "none" && (
+            </Space>
+            <Card size="small" title={t(`${key}.dialogueGroup`)}>
+              <Space wrap>
                 <label>
-                  {t(`${key}.musicVolume`)}{" "}
+                  {t(`${key}.dialogueSourceAll`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.dialogueSourceAll`)}
+                    disabled={Boolean(busy)}
+                    value={sharedDialogueSource}
+                    options={[
+                      ...(sharedDialogueSource === "mixed"
+                        ? [
+                            {
+                              value: "mixed",
+                              label: t(`${key}.mixedSources`),
+                              disabled: true,
+                            },
+                          ]
+                        : []),
+                      { value: "none", label: t(`${key}.noTrack`) },
+                      { value: "original", label: t(`${key}.originalAudio`) },
+                      ...(state.hasReferenceDialogue
+                        ? [
+                            {
+                              value: "reference",
+                              label: t(`${key}.referenceDialogue`),
+                            },
+                          ]
+                        : []),
+                      ...(state.voiceIds.length
+                        ? [
+                            {
+                              value: "local",
+                              label: t(`${key}.importedDialogue`),
+                            },
+                          ]
+                        : []),
+                    ]}
+                    onChange={(value) => {
+                      if (value === "mixed") return;
+                      const dialogueSource = value as Shot["dialogueSource"];
+                      update({
+                        shots: draft.shots.map((shot) => ({
+                          ...shot,
+                          dialogueSource,
+                        })),
+                      });
+                    }}
+                  />
+                </label>
+                <label>
+                  {t(`${key}.dialogueVolume`)}{" "}
                   <InputNumber
-                    aria-label={t(`${key}.musicVolume`)}
+                    aria-label={t(`${key}.dialogueVolume`)}
                     disabled={Boolean(busy)}
                     min={0}
                     max={100}
-                    value={Math.round(draft.musicVolume * 100)}
+                    value={Math.round(draft.dialogueVolume * 100)}
                     onChange={(value) =>
-                      value !== null && update({ musicVolume: value / 100 })
+                      value !== null && update({ dialogueVolume: value / 100 })
                     }
                   />
                 </label>
-              )}
-            </Space>
+              </Space>
+            </Card>
+            <Card size="small" title={t(`${key}.backgroundGroup`)}>
+              <Space wrap>
+                <Button
+                  disabled={Boolean(busy)}
+                  onClick={() => void submit({ action: "pick", kind: "music" })}
+                >
+                  {t(`${key}.${state.hasMusic ? "replaceMusic" : "pickMusic"}`)}
+                </Button>
+                <label>
+                  {t(`${key}.backgroundSource`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.backgroundSource`)}
+                    disabled={Boolean(busy)}
+                    value={draft.musicSource}
+                    options={[
+                      { value: "none", label: t(`${key}.noTrack`) },
+                      ...(state.sourceAvailable
+                        ? [
+                            {
+                              value: "original",
+                              label: t(`${key}.originalAmbience`),
+                            },
+                          ]
+                        : []),
+                      ...(state.hasReferenceMusic
+                        ? [
+                            {
+                              value: "reference",
+                              label: t(`${key}.referenceMusic`),
+                            },
+                          ]
+                        : []),
+                      ...(state.hasMusic
+                        ? [
+                            {
+                              value: "local",
+                              label: t(`${key}.importedMusic`),
+                            },
+                          ]
+                        : []),
+                    ]}
+                    onChange={(musicSource) => update({ musicSource })}
+                  />
+                </label>
+                {draft.musicSource !== "none" && (
+                  <label>
+                    {t(`${key}.musicVolume`)}{" "}
+                    <InputNumber
+                      aria-label={t(`${key}.musicVolume`)}
+                      disabled={Boolean(busy)}
+                      min={0}
+                      max={100}
+                      value={Math.round(draft.musicVolume * 100)}
+                      onChange={(value) =>
+                        value !== null && update({ musicVolume: value / 100 })
+                      }
+                    />
+                  </label>
+                )}
+              </Space>
+            </Card>
             {missing > 0 && (
               <Alert
                 type="info"
@@ -303,23 +397,6 @@ export default function LocalRemakeEditor({
                 message={t(`${key}.missingCount`, { count: missing })}
               />
             )}
-            {state.sourceAvailable &&
-              draft.shots.some((shot) => shot.video === "none") && (
-                <Button
-                  disabled={Boolean(busy)}
-                  onClick={() =>
-                    update({
-                      shots: draft.shots.map((shot) =>
-                        shot.video === "none"
-                          ? { ...shot, video: "source" }
-                          : shot,
-                      ),
-                    })
-                  }
-                >
-                  {t(`${key}.fillSource`)}
-                </Button>
-              )}
             {draft.shots.map((shot, index) => (
               <Card
                 key={shot.id}

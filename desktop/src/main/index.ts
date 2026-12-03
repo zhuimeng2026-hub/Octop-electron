@@ -33,6 +33,7 @@ import {
   type UpdateCheckResult,
 } from "../shared/ipc-contract";
 import { resolveAppVersion } from "./app-version";
+import { DEV_PARENT_PID_ENV, isProcessAlive, watchParentProcess } from "./dev/parent-watch";
 import { DEV_RELAUNCH_EXIT_CODE, DEV_RESTART_MARKER_ENV, watchDevRestart } from "./dev/dev-restart";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
 import { sanitizeRendererLog } from "./log/renderer-log";
@@ -916,7 +917,18 @@ function registerExternalAppsIpc(): void {
         }
       }
       if (action === "save") await saveLocalRemake(project, state.draft);
-      if (action === "render") await renderLocalRemake(project, source.video, state, shots, source.outDir);
+      if (action === "render") {
+        await renderLocalRemake(
+          project,
+          source.video,
+          state,
+          shots,
+          source.outDir,
+          // The render must work on a machine that has no FFmpeg installed:
+          // the tools are looked up in the application directory first.
+          strictGreen?.root ?? dirname(process.execPath),
+        );
+      }
       const outputRoot = await fs.realpath(join(runner.root, "output"));
       const result = await resolveRerenderResult(outputRoot, project, localRemakeOutput(project));
       if (result) {
@@ -927,7 +939,12 @@ function registerExternalAppsIpc(): void {
       }
       return { status: "ready", state, picked };
     } catch (error) {
-      if (error instanceof LocalRemakeError) return { status: error.status };
+      if (error instanceof LocalRemakeError) {
+        // The detail names the tool and the place that was searched, so the
+        // user can act on it instead of guessing what "FFmpeg 不可用" means.
+        if (error.detail) desktopLog().warn(`[local-remake] ${error.status}: ${error.detail}`);
+        return error.detail ? { status: error.status, detail: error.detail } : { status: error.status };
+      }
       desktopLog().warn(`[local-remake] ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
       return { status: "failed" };
     }
@@ -1302,7 +1319,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.runtimeRequest,
     async (_event, action: unknown, payload: unknown): Promise<unknown> => {
-      const manager = getRuntimeManager() ?? runtimeInstallManager;
+      // The shards go into the application data directory, so a green build
+      // keeps them inside the application folder.
+      const manager = getRuntimeManager(appDataDir) ?? runtimeInstallManager;
       const args = (payload ?? {}) as Record<string, unknown>;
       const fail = (code: RuntimeErrorCode): never => {
         throw new RuntimeInstallError(code);
@@ -1749,6 +1768,7 @@ function destroySystemTray(): void {
 let devRestartWatcher: { stop: () => void } | null = null;
 /** True only when the launcher asked for a restart; a user close stays exit 0. */
 let devRestartRequested = false;
+let devParentWatcher: { stop: () => void } | null = null;
 
 /**
  * Dev-only: quit with {@link DEV_RELAUNCH_EXIT_CODE} once the launcher leaves
@@ -1776,6 +1796,30 @@ function armDevRestartHandshake(): void {
   desktopLog().info(`[dev] watching ${markerPath} for a rebuild restart`);
 }
 
+/**
+ * Dev-only: quit when the launcher that spawned us is gone.
+ *
+ * Without this, killing the launcher (closed console, Ctrl+C, Task Manager)
+ * leaves an orphan shell holding port 5173 and the single-instance lock with no
+ * watcher behind it — the UI looks fine while main stays on an old bundle
+ * forever. Polling `process.kill(pid, 0)` is enough; no job object needed.
+ */
+function armParentWatch(): void {
+  if (app.isPackaged) return;
+  const parentPid = (process.env[DEV_PARENT_PID_ENV] ?? "").trim();
+  if (!parentPid) return;
+  devParentWatcher = watchParentProcess({
+    parentPid,
+    isAlive: isProcessAlive,
+    quit: () => {
+      desktopLog().info(`[dev] launcher pid ${parentPid} is gone, quitting`);
+      app.quit();
+    },
+  });
+  if (!devParentWatcher) return;
+  desktopLog().info(`[dev] watching launcher pid ${parentPid}`);
+}
+
 async function boot(): Promise<void> {
   if (strictGreenStartupFailure) return;
   const gotLock = app.requestSingleInstanceLock();
@@ -1790,6 +1834,9 @@ async function boot(): Promise<void> {
   // spawning a second instance or losing the tray icon. Packaged runs and the
   // POSIX supervisor never set the marker variable, so they are untouched.
   armDevRestartHandshake();
+  // Same launcher contract, opposite direction: if it dies, we follow it down
+  // rather than lingering as a watcher-less orphan.
+  armParentWatch();
 
   if (process.platform === "win32") {
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
@@ -1863,6 +1910,10 @@ async function boot(): Promise<void> {
   externalApps = new ExternalAppManager({
     store: externalAppStore,
     logger: desktopLog(),
+    // Presets are looked up in the application directory first: a green build
+    // keeps its components inside the application folder, so it must not fall
+    // back to a machine-wide path to find them.
+    applicationDirectory: strictGreen?.root ?? dirname(process.execPath),
     // Manifest resolution uses the same appDataDir as the portable component
     // layout; this does not rewrite or migrate user-managed external-app entries.
     managedComponentRegistry: new ManagedComponentRegistry(appDataDir, [
@@ -2233,6 +2284,7 @@ app.on("second-instance", () => {
 // restarted; only a marker-driven quit carries the relaunch code.
 app.on("will-quit", () => {
   devRestartWatcher?.stop();
+  devParentWatcher?.stop();
   if (devRestartRequested) app.exit(DEV_RELAUNCH_EXIT_CODE);
 });
 

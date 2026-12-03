@@ -54,6 +54,14 @@ export interface ExternalAppManagerOptions {
     entry: ExternalAppConfig,
     token: string,
   ) => Promise<Record<string, string> | undefined>;
+  /**
+   * The directory that holds the application executable.
+   *
+   * Presets are looked up here before the machine-wide legacy locations, so a
+   * green build finds the components it ships with on a machine that never
+   * installed anything.
+   */
+  applicationDirectory?: string;
 }
 
 /**
@@ -72,6 +80,8 @@ export class ExternalAppManager {
     entry: ExternalAppConfig,
     token: string,
   ) => Promise<Record<string, string> | undefined>;
+  /** The directory that holds the application executable. */
+  private readonly applicationDirectory: string;
   /**
    * Live MCP sessions, one per entry.
    *
@@ -95,6 +105,7 @@ export class ExternalAppManager {
     this.cliTimeoutMs = options.cliTimeoutMs ?? 120_000;
     this.managedComponentRegistry = options.managedComponentRegistry;
     this.envForEntry = options.envForEntry;
+    this.applicationDirectory = options.applicationDirectory ?? "";
   }
 
   /**
@@ -194,10 +205,14 @@ export class ExternalAppManager {
    * The renderer has no filesystem access, so it cannot name a directory
    * itself. The shell resolves the candidates and reports what it found, so a
    * preset that lives on another drive still works.
+   *
+   * The application directory is consulted first (see resolvePreset): a green
+   * build keeps its components inside the application folder, so a machine
+   * without a manual clone still finds them.
    */
   listPresets(): ExternalAppPresetInfo[] {
     return PRESET_APPS.map((app) => {
-      const resolved = resolvePreset(app);
+      const resolved = resolvePreset(app, this.applicationDirectory);
       return {
         id: app.id,
         name: app.name,

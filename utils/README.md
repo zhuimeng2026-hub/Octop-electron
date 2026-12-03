@@ -52,6 +52,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 
 marker，壳轮询到就以退出码 3 走正常关闭路径），单实例锁随之释放，再拉起新进程；
 所以不会出现第二个实例或第二个托盘图标。
 
+> **构建退出码的坑（已修）**：`electron-vite build` 会往 stdout 写一堆 vite 日志。
+> 在 PowerShell 里，函数体内的原生命令输出会被当成**函数返回值**收集，和退出码
+> 一起变成数组；此时 `$rc -ne 0` 走的是数组比较语义（非空即真），于是**构建成功
+> 也会被判成失败**，报出一大段 vite 日志后 `exit 1`。`Rebuild-Shell` 现在把 stdout
+> 接到 `| Out-Host`（写回控制台、不进管道），函数只返回退出码这一个值。
+> 改这个函数时别把 `| Out-Host` 去掉。
+
 监听范围只有源码目录：`desktop/src/out`、`node_modules`、`logs/`、`.octop/`、`release/`
 一律不监听——写产物/写日志若被监听，就会「重建→写 out→再重建」无限重启。
 判定规则（触发/忽略/debounce）在 `desktop/src/scripts/dev-watch-rules.mjs`，

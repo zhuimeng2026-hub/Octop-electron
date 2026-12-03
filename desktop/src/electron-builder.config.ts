@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { macPrivacyExtendInfo, writeMacPrivacyLocalizations } from "./mac-privacy-plist";
@@ -48,6 +48,16 @@ export default {
     { from: "resources/icon.ico", to: "icon.ico" },
     { from: "resources/icon.png", to: "icon.png" },
     { from: "resources/portable", to: "portable" },
+    // The media tools the local render pipeline needs, when the build asked
+    // for them (-WithMediaTools). They live in the application folder, not on
+    // the machine: a green build must render on a machine that never
+    // installed FFmpeg. The shell looks here first and only then falls back
+    // to PATH (see main/external-apps/tool-paths.ts). The default build does
+    // not ship them — 320MB of ffmpeg would break the package-size budget —
+    // so the directory is usually absent and this entry is skipped.
+    ...(existsSync(join(__dirname, "resources", "tools", "ffmpeg.exe"))
+      ? [{ from: "resources/tools", to: "tools" }]
+      : []),
     // deb postinst sources this after files are unpacked. postrm inlines a copy
     // because dpkg deletes the install tree first.
     { from: "build/linux-desktop-shortcut.sh", to: "linux-desktop-shortcut.sh" },

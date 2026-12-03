@@ -197,9 +197,23 @@ export class RuntimeManager {
 
 let activeManager: RuntimeManager | null = null;
 
-function defaultOctopHome(): string {
+/**
+ * Where the runtime shards are installed.
+ *
+ * A green build keeps every byte it manages inside the application folder, so
+ * the install root follows the application data directory — the same place the
+ * logs and the caches live. Falling back to the user's home directory would
+ * put the shards outside the application, and a copied folder would stop
+ * finding the runtime it already downloaded.
+ *
+ * `OCTOP_HOME` still wins when it is set: that is the explicit override for
+ * development and for deployments that want the data elsewhere.
+ */
+function defaultOctopHome(applicationDataDirectory = ""): string {
   const configured = (process.env.OCTOP_HOME ?? "").trim();
   if (configured) return configured;
+  const dataDirectory = applicationDataDirectory.trim();
+  if (dataDirectory) return dataDirectory;
   const home = process.env.USERPROFILE || process.env.HOME || "";
   return home ? join(home, ".octop") : ".octop";
 }
@@ -216,12 +230,17 @@ function bakedManifestURL(): string {
  * The process-wide manager, read by the IPC bridge. Lazily creates a default
  * instance from the baked manifest URL so `install_part` works even when
  * bootstrap did not explicitly install one (e.g. remote thin shell).
+ *
+ * `applicationDataDirectory` is the application data directory of the running
+ * build. It is where the shards go in a green build; without it the manager
+ * would fall back to the user's home directory, which is outside the
+ * application folder.
  */
-export function getRuntimeManager(): RuntimeManager | null {
+export function getRuntimeManager(applicationDataDirectory = ""): RuntimeManager | null {
   if (activeManager) return activeManager;
   const manifestURL = bakedManifestURL();
   if (!manifestURL) return null;
-  const home = defaultOctopHome();
+  const home = defaultOctopHome(applicationDataDirectory);
   activeManager = new RuntimeManager({
     root: runtimeInstallRoot(home),
     cacheDir: runtimeCacheDir(home),

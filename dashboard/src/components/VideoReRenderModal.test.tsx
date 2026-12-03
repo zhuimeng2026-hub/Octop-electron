@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   checkWorkspace: vi.fn(),
   open: vi.fn(),
   listWorkspaces: vi.fn(),
+  pickDirectory: vi.fn(),
   findRemakeWorkspace: vi.fn(),
   localRemake: vi.fn(),
   remakeShell: false,
@@ -33,6 +34,7 @@ vi.mock("../utils/desktopBridge", () => {
   const bridge = {
     externalApps: {},
     capsuleWorkspaces: { list: mocks.listWorkspaces },
+    openDirectoryPicker: mocks.pickDirectory,
     rerenderResult: {
       checkWorkspace: mocks.checkWorkspace,
       resolve: mocks.resolve,
@@ -391,6 +393,71 @@ describe("VideoReRenderModal", () => {
     expect(
       (await screen.findByRole("dialog")).querySelector("input"),
     ).not.toBeNull();
+  });
+
+  it("refuses a picked folder outside the studio as soon as it is picked", async () => {
+    mocks.pickDirectory.mockResolvedValue("D:/rea-video/out");
+    const view = openDialog();
+    const dialog = await screen.findByRole("dialog");
+    await screen.findByText("videoReRender.studioFound");
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "videoReRender.pickFolder",
+      }),
+    );
+
+    expect(
+      await screen.findByText("videoReRender.workspaceOutsideOutput"),
+    ).toBeInTheDocument();
+    // The rejected path never becomes the selection or a remembered one.
+    expect(dialog.querySelector("input")?.value).toBe("run1");
+    expect(
+      localStorage.getItem("octop:capsule-cinema:workspace-dir:42"),
+    ).toBeNull();
+    view.unmount();
+  });
+
+  it("accepts a picked folder inside the studio and remembers it", async () => {
+    mocks.pickDirectory.mockResolvedValue("/studio/output/run2");
+    openDialog();
+    await screen.findByText("videoReRender.studioFound");
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "videoReRender.pickFolder",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(
+        localStorage.getItem("octop:capsule-cinema:workspace-dir:42"),
+      ).toBe("/studio/output/run2"),
+    );
+    expect(
+      screen.queryByText("videoReRender.workspaceOutsideOutput"),
+    ).toBeNull();
+  });
+
+  it("rejects a typed path outside the studio when the field loses focus", async () => {
+    // No remembered path means the free-text field is rendered instead of
+    // the workspace picker.
+    localStorage.clear();
+    openDialog();
+    await screen.findByText("videoReRender.studioFound");
+    const dialog = await screen.findByRole("dialog");
+    const input = dialog.querySelector("input");
+    expect(input).not.toBeNull();
+
+    fireEvent.change(input!, { target: { value: "D:/rea-video/out" } });
+    fireEvent.blur(input!);
+
+    expect(
+      await screen.findByText("videoReRender.workspaceOutsideOutput"),
+    ).toBeInTheDocument();
+    expect(
+      localStorage.getItem("octop:capsule-cinema:workspace-dir:42"),
+    ).toBeNull();
   });
 
   it("reports the studio's own failure instead of looking for a missing video", async () => {

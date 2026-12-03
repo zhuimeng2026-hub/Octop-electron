@@ -1,0 +1,97 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import LocalRemakeEditor from "./LocalRemakeEditor";
+import type {
+  LocalRemakeEditorResult,
+  LocalRemakeEditorState,
+} from "../utils/desktopBridge";
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
+const key = "videoBreakdown.localRemake";
+
+function state(): LocalRemakeEditorState {
+  return {
+    draft: {
+      aspect: "9:16",
+      resolution: 720,
+      fit: "pad",
+      dialogueVolume: 1,
+      musicVolume: 0.2,
+      musicSource: "reference",
+      shots: [1, 2].map((id) => ({
+        id,
+        duration: 2,
+        caption: "",
+        video: "source",
+        dialogue: "",
+        dialogueSource: "reference",
+      })),
+    },
+    sourceAvailable: true,
+    videoIds: [],
+    voiceIds: [],
+    hasMusic: false,
+    hasReferenceDialogue: true,
+    hasReferenceMusic: true,
+  };
+}
+
+function open(request: ReturnType<typeof vi.fn>) {
+  return render(<LocalRemakeEditor onClose={vi.fn()} request={request} />);
+}
+
+afterEach(cleanup);
+
+describe("LocalRemakeEditor audio controls", () => {
+  it("shows dialogue and background as separate adjustable groups", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: state(),
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+    expect(screen.getAllByText(`${key}.dialogueGroup`).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(`${key}.backgroundGroup`).length).toBeGreaterThan(0);
+    expect(screen.getByLabelText(`${key}.dialogueVolume`)).toHaveValue("100");
+    expect(screen.getByLabelText(`${key}.musicVolume`)).toHaveValue("20");
+    const backgroundInput = screen
+      .getAllByLabelText(`${key}.backgroundSource`)
+      .find((element) => element.tagName === "INPUT");
+    expect(backgroundInput).toBeDefined();
+    fireEvent.mouseDown(backgroundInput!);
+    await waitFor(() =>
+      expect(
+        screen.getAllByText(`${key}.originalAmbience`).length,
+      ).toBeGreaterThan(0),
+    );
+    expect(screen.queryByText(`${key}.missingCount`)).toBeNull();
+  });
+
+  it("saves dialogue and background volumes independently", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: state(),
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    fireEvent.change(screen.getByLabelText(`${key}.dialogueVolume`), {
+      target: { value: "30" },
+    });
+    fireEvent.blur(screen.getByLabelText(`${key}.dialogueVolume`));
+    fireEvent.click(screen.getByText(`${key}.save`));
+
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "save",
+          draft: expect.objectContaining({ dialogueVolume: 0.3 }),
+        }),
+      ),
+    );
+  });
+});

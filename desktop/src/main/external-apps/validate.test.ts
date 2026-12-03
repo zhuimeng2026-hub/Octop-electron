@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import type { ExternalAppConfig } from "../../shared/ipc-contract";
-import { resolveCommand, resolveCwd, validateEntry, validatePath } from "./validate";
+import { resolveCommand, resolveCwd, validateEntry, validatePath, findAllOnPath, findOnPath } from "./validate";
 
 function entry(overrides: Partial<ExternalAppConfig> = {}): ExternalAppConfig {
   return {
@@ -171,6 +171,28 @@ test("resolveCwd prefers an absolute configured cwd", () => {
 test("resolveCwd ignores a relative cwd", () => {
   const path = resolve("apps", "example");
   assert.equal(resolveCwd(entry({ path, cwd: "relative" })), path);
+});
+
+// --- PATH lookup ----------------------------------------------------------
+
+test("findOnPath returns the first hit", () => {
+  const first = findOnPath("definitely-not-a-real-tool-xyz");
+  // Nothing on PATH may match; the point is that the call does not throw and
+  // that the first-hit helper agrees with the full list.
+  const all = findAllOnPath("definitely-not-a-real-tool-xyz");
+  assert.equal(first, all[0] ?? null);
+});
+
+test("findAllOnPath lists every candidate and keeps the PATH order", () => {
+  const all = findAllOnPath("node");
+  assert.ok(all.length >= 1, "node is on PATH in a development machine");
+  // No duplicates: the same file must not be offered twice.
+  const lowered = all.map((path) => path.toLowerCase());
+  assert.equal(new Set(lowered).size, lowered.length);
+});
+
+test("findAllOnPath returns an empty list for an unknown command", () => {
+  assert.deepEqual(findAllOnPath("definitely-not-a-real-tool-xyz"), []);
 });
 
 test("validatePath checks a picked directory without an id", async () => {

@@ -5,5 +5,9 @@ release-remote/
 # Runtime tree staged for packaging: the Dashboard bundle plus the portable
 # runtime. Never committed — CI and desktop/package-release.sh fill it in.
 resources/portable/
+# Media tools staged for packaging: ffmpeg / ffprobe and the caption font.
+# build-exe.ps1 copies them from the build machine; they are binaries and are
+# never committed.
+resources/tools/
 # Locally installed video renderer, next to the executable in a green build.
 video-runtime/

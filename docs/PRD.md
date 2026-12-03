@@ -21,7 +21,14 @@
 > 专题规格与步骤模型见 [视频生产工作台 PRD](./design/video-production-workbench/PRD.md)，
 > 桌面桥接动作与错误码见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)。
 
-**最近一次修订（2026-12-01，2026-12-02 补充）**：新增 **§3.8 用户额度与用量体系（积分体系复核结论）**——记录「当前无积分体系、
+**最近一次修订（2026-12-03）**：新增 **§4.1 S8「只引用当前目录内的资源，不依赖机器环境」**（红线级）——
+绿色版运行时只允许引用应用目录内的资源，外部工具（ffmpeg / ffprobe）、字体、组件、运行时、
+缓存与日志一律取自或落在应用目录内，不得依赖系统 `PATH`、注册表、全局安装工具或用户目录。
+同批完成代码侧修复：ffmpeg / ffprobe 改为**应用目录优先**（新增 `main/external-apps/tool-paths.ts`，
+随包落在 `resources/tools/`）、中文字体同理（包内 `msyh.ttc` 优先）、预设组件解析先查应用目录、
+运行时分片安装根从 `%USERPROFILE%\.octop` 改为应用数据目录。
+
+**上次修订（2026-12-01，2026-12-02 补充）**：新增 **§3.8 用户额度与用量体系（积分体系复核结论）**——记录「当前无积分体系、
 已有 Token 配额 + 用量账本且与 LLM 调用关联」的复核结论、代码落点与接积分所需补齐项；
 补充账号归属口径：额度绑在后台 `users.id`，微信扫码只是取得该 ID 的方式之一，并补入身份贯穿到 LLM 链路的代码落点。
 
@@ -50,6 +57,7 @@
 | 2026-11-30 | 新增 §4.1.1.2 登录身份来源与设备会话边界：绿色执行版复用外部后台微信 SSO，`DeviceSessionClient` 在非回环后端（S7 外部后台）下自动禁用，不产生 `/api/auth/device/*` 请求 | §4.1.1.2 |
 | 2026-12-01 | 复核用户积分体系：确认无积分/余额体系，已有 Token 配额与用量账本并已关联 LLM 调用；记录补齐积分所需的账户、流水、预扣与旁路覆盖 | §3.8 |
 | 2026-12-02 | 补充 §3.8 账号归属口径：额度绑后台 `users.id`，微信扫码建号/绑定与 JWT→configurable.user 链路，明确跨设备共享、换 openid 独立、非微信专属 | §3.8 |
+| 2026-12-03 | 新增 §4.1 S8「只引用当前目录内的资源，不依赖机器环境」红线：绿色版只用应用目录内资源（工具/字体/组件/运行时/缓存/日志），并记录同批代码修复 | §4.1 |
 
 ---
 
@@ -465,7 +473,7 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 
 ### 4.1 桌面壳启动、登录、形态与功能的硬约束（红线）
 
-> 状态：**产品硬约束，2026-11-20 补入（S1–S4 同日扩充 S5–S6；2026-11-30 补入 S7）**。
+> 状态：**产品硬约束，2026-11-20 补入（S1–S4 同日扩充 S5–S6；2026-11-30 补入 S7；2026-12-03 补入 S8）**。
 > 这些是桌面客户端「打开即可用、免安装、功能完整」体验的最低标准，任何实现/构建路径都不得违反。
 > 历史上多次「跑偏」均因未显式声明本节，故在此固化。判定一个桌面壳是否合格，逐条对照下表。
 
@@ -478,12 +486,28 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 | **S5** | **绿色版交付、免安装、双击即跑**：桌面客户端的默认交付物是**绿色版目录/压缩包**——一个文件夹内含 `Octop.exe`，**双击 exe 直接运行**，不需要 NSIS/安装向导、不写 Program Files、不写注册表、不改系统 PATH | 解压/拷贝到任意可写目录（含 U 盘）后双击 `Octop.exe` 即可打开界面；应用管理的状态随目录搬移；新装渲染环境位于 `data/video-runtime/`，可兼容旧版 EXE 同级环境 | 产出 NSIS 安装器（`*-setup.exe` / `Octop-desktop-windows-*.exe`）、要求「下一步下一步」安装、装到 Program Files、写注册表卸载项；**把渲染引擎（Chromium + Remotion，约 550MB）打进绿色版**导致附件超限 |
 | **S6** | **双击即跑 = 界面可开、登录可用；不要求功能完整**：绿色版的「即跑」底线是**能显示界面、能正常登录、其余依赖按需联网下载**。渲染引擎等重依赖**默认剥离**，不随包分发 | 双击 exe 后数秒内出现登录页并完成微信开放平台登录；进入产品库、素材库、方案编辑等**服务端 UI 功能**均可正常使用；「视频环境」页显示「需要安装」，点「一键安装」从 manifest URL 拉取渲染引擎到启动目录下 `data/video-runtime/` 后本机出片 | 把「双击即跑」误解为「全部功能离线可用」、为了「功能完整」把 550MB 渲染引擎塞进安装包导致超 Gitee 100MB 附件上限、或因渲染引擎缺失而让客户端启动即报错/挡住界面 |
 | **S7** | **一律使用外部后台，禁用本机后台**：桌面壳**在任何形态下都不启动本机 Python 后台**（无论调试还是正式部署）。业务 API / WebSocket / 认证一律指向**外部已部署后台**（正式为 `https://ocbot.aixifs.com/videogen`）；本机只保留**渲染工作进程**这类与后台无关的本机依赖 | 进程列表里**没有** `python.exe`/`octop run`/sidecar；壳日志无 `starting sidecar on 127.0.0.1:<port>`；本机只监听回环端口给渲染 worker，不监听后台 API 端口 | 调试时用 `OCTOP_PORTABLE_DIR`/`.dev-runtime` 起本机 `octop run`（`run-dev.sh`、`package-dev.sh`）；壳内起 sidecar 并把 API 指向 `127.0.0.1:<port>`；把本机后台当数据/账号来源；**未配置外部后台时静默回落到本机后台** |
+| **S8** | **只引用当前目录内的资源，不依赖机器环境**：绿色版运行时**只允许引用应用目录（`Octop.exe` 所在目录）内的资源**。外部工具（ffmpeg / ffprobe）、字体、组件、运行时、缓存、日志与临时文件**一律取自或落在应用目录内**；**不得**依赖系统 `PATH`、注册表、全局安装的工具、`%USERPROFILE%`/`%APPDATA%` 等用户目录或当前目录之外的任何绝对路径 | 把绿色包复制到**一台没装过 FFmpeg、没配过任何环境变量、换了用户名的机器**，解压双击即用：渲染功能能找到包内的 ffmpeg/ffprobe 与中文字体；日志、缓存、组件、临时文件全部落在 `data/`；`PATH` 上没有任何本项目依赖的工具时，行为与有工具时一致 | 从系统 `PATH` 找 ffmpeg/ffprobe、从 `C:\Windows\Fonts` 取字体、把组件/运行时装到 `%USERPROFILE%\.octop`、把日志写到用户目录、硬编码 `D:\xxx` 这类机器特定绝对路径——**这类引用在别的机器上必然失效**，且故障表现为「FFmpeg 不可用」这类难以定位的报错 |
 
 > **S7 的边界（不要连本机渲染一起禁掉）**：S7 禁的是**本机后台（Python sidecar / `octop run`）**。
 > **本机视频渲染 worker 不属于本机后台**——它是按需下载的渲染引擎（Node + Remotion + Chromium，
 > 落在 `video-runtime/`），负责在本机把成片渲染出来，与后台 API 无关，仍然保留。
 > 二者的判据是「是否提供 `/api/*`、WebSocket、认证与业务数据」：**是后台 → 必须外部；
 > 是渲染执行 → 仍是本机按需安装**。
+
+> **S8 的边界（三类东西不算「依赖系统环境」）**：
+> 1. **操作系统自身**——Windows 的 `System32`（Worker 需要它调起系统工具）、系统字体的**兜底**分支、
+>    `%TEMP%` 等 OS 提供的临时目录。绿色版会把 `TEMP`/`TMP` 重写到 `data/temp`（见
+>    `main/index.ts` 的 `prepareWindowsGreenPaths`），但保留 `System32` 在 worker 的 PATH 里，
+>    因为 Node/Chromium 启动离不开它。这不是「第三方依赖」，OS 换了整包自然也不成立。
+> 2. **用户数据目录**——绿色版下**不使用** `%USERPROFILE%\.octop` / `%APPDATA%`；
+>    只有当应用目录不可写时才回退（此时给出明确提示，见 `resolveAppDataDir`）。
+> 3. **远程资源**——外部后台、组件 manifest、渲染引擎分片是**联网下载**（S4/S6），
+>    落在应用目录内，不是「读取机器上已有的东西」。
+>
+> **S8 与 S6 的关系**：S6 规定「重依赖默认剥离出包、按需下载」，S8 规定「凡是用到的东西，
+> 落地位置必须在应用目录内」。两者不冲突：**剥离的是体积，不是「可以在机器上找」这件事**——
+> 被剥离的 Chromium + Remotion（550MB）按需下载到 `data/video-runtime/`，同样落在应用目录内；
+> ffmpeg / ffprobe（约 320MB）同理，落到 `data/tools/`。二者都不许从系统 `PATH` 取。
 
 #### 实现状态（2026-11-30 核实）
 
@@ -496,8 +520,9 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 | S5 绿色版免安装 | 已实现·已验证 | 桌面客户端绿色包 = `desktop/src/release/Octop-desktop-<platform>-<version>.zip`（`desktop/package-release.sh` / `desktop/src/electron-builder.config.ts`）；Windows 交付形态收敛为应用目录 zip，不再产出 NSIS 安装器（2026-12-01） |
 | S6 双击即跑只要求界面可开 + 登录可用 | 已实现·已验证 | 渲染引擎剥离出包，缺失时「视频环境」页按需从 manifest 安装（见 [桌面引导安装器设计](./desktop-bootstrap-installer.md)） |
 | S7 一律外部后台、禁用本机后台 | **已实现·已验证**（2026-11-30 收口） | 壳内已无本机后台启动点：`main/index.ts` 删除 `startBackend()`/`SidecarSupervisor` 与 portable 解包起后台的整段流程，未配置外部后台地址时**报错退出**；`protocol/stream-proxy.ts` 的 `toBackendUrl()` 改为转发到外部后台（无配置则 fail-closed 503）；`protocol/ws-relay.ts` 改为转发到外部后台的 WS 上游（支持 TLS）；调试入口 `run-dev.sh` / `package-dev.sh` / `start-local.ps1 -Mode electron` 均改为指向外部后台。打包侧 `build-exe.ps1` 已剥离绿色包 Python runtime（详见 §4.1.1）。验证：desktop typecheck 0 错；282 测试 0 失败；`win-unpacked` 产物中无 `python.exe` / `launch.py` / `sidecar`，`resources/portable` 仅含静态前端，`BACKEND_URL` 已固化 |
+| S8 只引用当前目录内的资源 | **部分实现·待真机验收**（2026-12-03 补入） | **已达标**：应用数据/会话/日志/缓存/临时文件/崩溃转储全部收在 `data/`（`main/storage/app-data-dir.ts` 的 `windowsGreenPaths`）；视频渲染引擎与 Node 取自 `data/video-runtime/` 或 EXE 同级（`main/video/environment.ts` 的 `resolveVideoRuntimeDir` 在 `strictGreen` 下忽略环境变量覆盖）；受管组件（rea-video / 胶囊影棚）落在 `data/components/<id>/<version>` + `data/runtime/python/`（`main/external-apps/managed-components.ts` 的 `resolveWithin` 强制在根内）；渲染 worker 的 PATH 被重写为 `[runtimeDir, System32]`（`main/video/worker-env.ts`）。**2026-12-03 修复**：ffmpeg / ffprobe 原先只走系统 `PATH`（`findOnPath`），现改为**应用目录优先**（新增 `main/external-apps/tool-paths.ts`，落点 `data/tools/` 与 `tools/`），中文字体同理（`local-remake.ts` 的 `findCaptionFont`，包内 `msyh.ttc` 优先于 `C:\Windows\Fonts`）；预设组件解析也先查应用目录（`preset-paths.ts` 的 `resolveInsideApplication`）；运行时分片安装根原会落到 `%USERPROFILE%\.octop`，现改为应用数据目录（`main/runtime/manager.ts` 的 `defaultOctopHome`）。**工具不随包分发**：完整版 ffmpeg + ffprobe 约 320MB，会撑破绿色包体积预算（违背 S6），正式包按 S4 走「登录后按需下载」落到 `data/tools/`；离线内网包可用 `build-exe.ps1 -WithMediaTools` 随包放一份。**待办**：真机验收——把绿色包复制到一台未装 FFmpeg 的机器，确认渲染与字幕烧录可用 |
 
-> 状态词表见 [docs/README.md §文档维护规范](./README.md) 第 7 条；本表是 §4.1 七条红线在
+> 状态词表见 [docs/README.md §文档维护规范](./README.md) 第 7 条；本表是 §4.1 八条红线在
 > `AGENTS.md` §12.2 DoR 下的「实现状态」落点。
 
 **S5/S6 的事实补充（防止把交付形态做偏）**：
@@ -512,14 +537,16 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 - Octop 侧**只有一条入口**：登录按钮 → 开 SSO popup → 跳微信官方 `qrconnect` 授权页 → 微信带 `code` 回调 → 后端换 `openid` 签发 JWT。
 - 所谓「扫码登录 / 直接登录」两种状态，是**微信官方授权页**按当前设备的微信登录态自行呈现的（本机微信已登录可快捷授权，否则手机微信扫码）。**Octop 不自绘二维码、不做两套登录 UI、不判断用户用哪种方式**——只消费回调 `code`。详见 [微信开放平台登录](./wechat-open-login.md)。
 
-七条约束的优先级：**S1 > S2 > S3 > S4 > S7，且 S5、S6 为交付形态与「即跑底线」的强制基线**；
+八条约束的优先级：**S1 > S2 > S3 > S4 > S7 > S8，且 S5、S6 为交付形态与「即跑底线」的强制基线**；
 相互冲突时以上位约束为准。即「先能打开界面 → 再固定走指定后端登录 → 全程无引导 →
-环境按需、登录后、用户主动 → **一律外部后台、不起本机后台** → 以绿色版免安装交付 →
+环境按需、登录后、用户主动 → **一律外部后台、不起本机后台** → **只用应用目录内的资源、
+不依赖机器环境** → 以绿色版免安装交付 →
 双击即跑只需界面可开+登录可用，重依赖（渲染引擎）剥离出包、登录后按需下载」。
 
-**与 §5 形态的关系**：满足 S1–S7 的默认分发形态是 **thin 内核的绿色版**——UI 走 ocbot 服务端
+**与 §5 形态的关系**：满足 S1–S8 的默认分发形态是 **thin 内核的绿色版**——UI 走 ocbot 服务端
 （满足 S1/S2/S3/S7），壳以包含 `Octop.exe` 的应用目录 ZIP 交付（满足 S5），
-烘焙 manifest URL 使环境下载安装可用（满足 S4/S6）。`full` 内嵌运行时、`slim` 首启下载分片，
+烘焙 manifest URL 使环境下载安装可用（满足 S4/S6），全部资源取自应用目录（满足 S8）。
+`full` 内嵌运行时、`slim` 首启下载分片，
 二者若把解压/下载放到界面之前即违反 S1/S3/S4，只能作为**离线/内网备选**，且同样必须以绿色版
 形态交付（S5）、不得走 NSIS 安装器；**但只要形态是「连外部后台」，S7 同样适用——
 只有「完全离线自建后台」的内网私有部署才允许本机后台，且那是服务端部署，不是桌面壳的事**。
@@ -688,7 +715,7 @@ Windows 只交付免安装绿色包，不再有安装向导与 sidecar 解压逻
 
 ### 4.2 桌面端开发模式（Developer Mode）
 
-> 状态：**已实现**（2026-11-24）。需求面向**开发者/内部调试**，不改变 §4.1 S1–S7 面向
+> 状态：**已实现**（2026-11-24）。需求面向**开发者/内部调试**，不改变 §4.1 S1–S8 面向
 > 最终用户的交付形态。
 
 **要解决的问题**：桌面壳平时对着**已部署的远程后台**跑（§4.1 S2 固定 `ocbot.aixifs.com`）。

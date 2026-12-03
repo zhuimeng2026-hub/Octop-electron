@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -8,7 +9,7 @@ import type {
   LocalRemakeEditorState,
 } from "../../shared/ipc-contract";
 import { needsCommandInterpreter } from "./spawn";
-import { findOnPath } from "./validate";
+import { listMediaToolCandidates, resolveMediaTool } from "./tool-paths";
 
 const execFileAsync = promisify(execFile);
 
@@ -50,10 +51,20 @@ type Media = "video" | "voice" | "music";
 
 export class LocalRemakeError extends Error {
   readonly status: "invalidDraft" | "missingMedia" | "missingRuntime" | "busy";
+  /**
+   * Machine-readable detail about a runtime problem.
+   *
+   * The renderer turns this into a message the user can act on, so it has to
+   * say *which* tool was missing and *where* the shell looked. Without it the
+   * only thing the user sees is "FFmpeg 不可用", which reads as "the machine
+   * has no FFmpeg" even when the shell simply looked in the wrong place.
+   */
+  readonly detail?: string;
 
-  constructor(status: LocalRemakeError["status"]) {
+  constructor(status: LocalRemakeError["status"], detail?: string) {
     super(status);
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -112,15 +123,24 @@ function normalizeDraft(
       })
     | null;
   const musicSource = draft?.musicSource ?? legacyMusic;
+  // Drafts saved before dialogue volume existed fall back to full loudness.
+  const dialogueVolume =
+    typeof draft?.dialogueVolume === "number" &&
+    Number.isFinite(draft.dialogueVolume)
+      ? draft.dialogueVolume
+      : 1;
   if (
     !draft ||
     !isAspect(draft.aspect) ||
     (draft.resolution !== 720 && draft.resolution !== 1080) ||
     (draft.fit !== "crop" && draft.fit !== "pad") ||
+    !Number.isFinite(dialogueVolume) ||
+    dialogueVolume < 0 ||
+    dialogueVolume > 1 ||
     !Number.isFinite(draft.musicVolume) ||
     draft.musicVolume < 0 ||
     draft.musicVolume > 1 ||
-    !["none", "reference", "local"].includes(musicSource) ||
+    !["none", "original", "reference", "local"].includes(musicSource) ||
     !Array.isArray(draft.shots) ||
     draft.shots.length !== reference.length
   ) {
@@ -153,6 +173,7 @@ function normalizeDraft(
     aspect: draft.aspect,
     resolution: draft.resolution,
     fit: draft.fit,
+    dialogueVolume,
     musicVolume: draft.musicVolume,
     musicSource,
     shots,
@@ -178,6 +199,11 @@ export async function readLocalRemake(
     await fs.readFile(join(project, "inputs", "reference_sheet.json"), "utf8"),
   ) as ReferenceSheet;
   const shots = sheet.shots;
+  // The breakdown package never contains per-shot MP4s. When the original
+  // video is still on disk we can reconstruct every shot from its start/end
+  // times, so the editor should open with usable footage already filled in
+  // instead of asking the user to confirm 24 "missing" shots.
+  const sourceAvailable = await isFile(source);
   if (
     !Array.isArray(shots) ||
     shots.length === 0 ||
@@ -213,6 +239,7 @@ export async function readLocalRemake(
             aspect: isAspect(sheet.aspect) ? sheet.aspect : "9:16",
             resolution: 720,
             fit: "pad",
+            dialogueVolume: 1,
             musicVolume: 0.2,
             musicSource: separated ? "reference" : "none",
             shots: shots.map((shot) => ({
@@ -229,7 +256,7 @@ export async function readLocalRemake(
                 .map((caption) => caption.text)
                 .join("\n")
                 .slice(0, 300),
-              video: "none",
+              video: sourceAvailable ? "source" : "none",
               dialogue: (sheet.transcript ?? [])
                 .filter(
                   (line) => line.start >= shot.start && line.start < shot.end,
@@ -244,8 +271,12 @@ export async function readLocalRemake(
     shots,
     hasMusic ? "local" : "none",
   );
-  const [sourceAvailable, videoIds, voiceIds] = await Promise.all([
-    isFile(source),
+  if (sourceAvailable && draft.shots.some((shot) => shot.video === "none")) {
+    draft.shots = draft.shots.map((shot) =>
+      shot.video === "none" ? { ...shot, video: "source" as const } : shot,
+    );
+  }
+  const [videoIds, voiceIds] = await Promise.all([
     Promise.all(
       draft.shots.map(async ({ id }) =>
         (await isFile(localRemakeAsset(project, "video", id))) ? id : 0,
@@ -310,11 +341,13 @@ function dimensions(draft: LocalRemakeDraft): [number, number] {
 const REQUIRED_FFMPEG_FILTERS = ["pad", "scale", "drawtext", "tpad", "apad", "amix"];
 
 /**
- * Check that the ffmpeg on PATH can run the filters the render needs.
+ * Check that the ffmpeg can run the filters the render needs.
  *
- * Throws `missingRuntime` when the binary is unusable or too limited.
+ * Throws `missingRuntime` when the binary is unusable or too limited. The
+ * detail names the binary and the filters that were missing, so the user is
+ * told which tool to replace instead of guessing.
  */
-async function assertFfmpegFilters(ffmpeg: string): Promise<void> {
+async function missingFfmpegFilters(ffmpeg: string): Promise<string[] | null> {
   let listing: string;
   try {
     const { stdout, stderr } = await run(
@@ -324,12 +357,103 @@ async function assertFfmpegFilters(ffmpeg: string): Promise<void> {
     );
     listing = `${stdout}\n${stderr}`;
   } catch {
-    throw new LocalRemakeError("missingRuntime");
+    // The binary does not run at all — unusable, but not "missing filters".
+    return null;
   }
-  const missing = REQUIRED_FFMPEG_FILTERS.filter(
+  return REQUIRED_FFMPEG_FILTERS.filter(
     (name) => !new RegExp(`\\b${name}\\b`).test(listing),
   );
-  if (missing.length) throw new LocalRemakeError("missingRuntime");
+}
+
+/**
+ * Find the font used to burn the captions in.
+ *
+ * A green build must not depend on the fonts installed on the machine: a
+ * colleague's Windows may be a Server core image without the Chinese UI
+ * fonts, and the render would then produce boxes instead of captions. The
+ * application directory wins — a font shipped next to the application is the
+ * one the release was tested with — and the system font is only a fallback
+ * for development machines.
+ *
+ * The candidates are the ones that carry the Chinese glyphs the captions
+ * need. `msyh.ttc` (Microsoft YaHei) is the default; the others cover the
+ * cases where only a simplified-Chinese or traditional-Chinese face is
+ * installed.
+ */
+const CAPTION_FONT_FILES = ["msyh.ttc", "simhei.ttf", "simsun.ttc"];
+
+export function findCaptionFont(
+  applicationDirectory: string,
+  platform: NodeJS.Platform = process.platform,
+  windir: string = process.env.WINDIR ?? "C:/Windows",
+): string {
+  const root = applicationDirectory.trim();
+  if (root) {
+    for (const dir of ["data/tools", "tools"]) {
+      for (const name of CAPTION_FONT_FILES) {
+        const candidate = join(root, dir, name);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  }
+  if (platform !== "win32") return "";
+  for (const name of CAPTION_FONT_FILES) {
+    const candidate = join(windir, "Fonts", name);
+    if (existsSync(candidate)) return candidate;
+  }
+  return "";
+}
+
+/**
+ * Resolve the render tools, skipping the ones that cannot do the job.
+ *
+ * Every ffmpeg candidate is tried until one has the required filters. A
+ * toolchain shim on `PATH` (`ffmpeg.bat`) often points at a trimmed build
+ * without `pad` / `drawtext`; stopping at the first `PATH` hit would report
+ * "this machine has no FFmpeg" while a complete build sits further down the
+ * same `PATH`.
+ *
+ * When nothing qualifies, the error names every candidate it rejected and why,
+ * so the user can see that the machine *does* have FFmpeg — just not one this
+ * render can use.
+ */
+async function resolveRenderToolsChecked(
+  applicationDirectory: string,
+): Promise<{ ffmpeg: string; ffprobe: string }> {
+  const candidates = listMediaToolCandidates("ffmpeg", applicationDirectory);
+  const rejected: string[] = [];
+  for (const candidate of candidates) {
+    const missing = await missingFfmpegFilters(candidate.path);
+    if (missing === null) {
+      rejected.push(`${candidate.path}（无法运行）`);
+      continue;
+    }
+    if (missing.length === 0) {
+      const ffprobe = await resolveMediaTool("ffprobe", applicationDirectory);
+      if (!ffprobe) {
+        throw new LocalRemakeError(
+          "missingRuntime",
+          `未找到 ffprobe（已查找应用目录 ${applicationDirectory} 与系统 PATH）`,
+        );
+      }
+      return { ffmpeg: candidate.path, ffprobe: ffprobe.path };
+    }
+    rejected.push(`${candidate.path}（缺少滤镜：${missing.join("、")}）`);
+  }
+
+  const searched = applicationDirectory.trim()
+    ? `应用目录 ${applicationDirectory} 与系统 PATH`
+    : "系统 PATH";
+  if (rejected.length === 0) {
+    throw new LocalRemakeError(
+      "missingRuntime",
+      `未找到 ffmpeg（已查找${searched}）`,
+    );
+  }
+  throw new LocalRemakeError(
+    "missingRuntime",
+    `已找到 ffmpeg，但没有一份具备所需滤镜（已查找${searched}）：${rejected.join("；")}`,
+  );
 }
 
 async function hasAudio(probe: string, path: string): Promise<boolean> {
@@ -357,6 +481,7 @@ export async function renderLocalRemake(
   state: LocalRemakeEditorState,
   reference: ReferenceShot[],
   packageDir = "",
+  applicationDirectory = "",
 ) {
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
   const { draft } = state;
@@ -375,13 +500,11 @@ export async function renderLocalRemake(
         (shot.dialogueSource === "reference" && !vocals),
     ) ||
     (draft.musicSource === "reference" && !music) ||
+    (draft.musicSource === "original" && !state.sourceAvailable) ||
     (draft.musicSource === "local" && !state.hasMusic)
   )
     throw new LocalRemakeError("missingMedia");
-  const ffmpeg = findOnPath("ffmpeg");
-  const ffprobe = findOnPath("ffprobe");
-  if (!ffmpeg || !ffprobe) throw new LocalRemakeError("missingRuntime");
-  await assertFfmpegFilters(ffmpeg);
+  const { ffmpeg, ffprobe } = await resolveRenderToolsChecked(applicationDirectory);
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
   activeRenders.add(project);
   let staging: string | undefined;
@@ -402,10 +525,7 @@ export async function renderLocalRemake(
         ? `crop=${width}:${height}`
         : `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
     const hasCaptions = draft.shots.some((shot) => shot.caption.trim());
-    const font =
-      process.platform === "win32" && hasCaptions
-        ? join(process.env.WINDIR ?? "C:/Windows", "Fonts", "msyh.ttc")
-        : "";
+    const font = hasCaptions ? findCaptionFont(applicationDirectory) : "";
     if (font && (await isFile(font)))
       await fs.copyFile(font, join(cwd, "caption-font.ttc"));
     const fontOption = (await isFile(join(cwd, "caption-font.ttc")))
@@ -458,19 +578,37 @@ export async function renderLocalRemake(
             audio,
           ]
         : ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"];
-      const mixReference =
-        draft.musicSource === "reference" &&
+      // Dialogue and background are independent tracks. Reference ambience
+      // comes from the separated stem; "original" reopens the clip as a
+      // second input so its room tone can be kept while replacing the voice.
+      // When the chosen picture already carries the mixed audio, adding it
+      // again would double the sound, so that combination is skipped.
+      const clipCarriesMixedAudio =
+        shot.dialogueSource === "original" && shot.video === "source";
+      const perShotAmbience =
         draft.musicVolume > 0 &&
-        !(shot.dialogueSource === "original" && shot.video === "source");
-      const musicInput = mixReference ? [...referenceOffset, "-i", music] : [];
-      const audioOutput = mixReference
+        ((draft.musicSource === "reference" && !clipCarriesMixedAudio) ||
+          (draft.musicSource === "original" && !clipCarriesMixedAudio));
+      const ambienceAvailable =
+        perShotAmbience &&
+        (draft.musicSource === "reference"
+          ? Boolean(music)
+          : await hasAudio(ffprobe, clip));
+      const musicInput = ambienceAvailable
+        ? [
+            ...referenceOffset,
+            "-i",
+            draft.musicSource === "original" ? clip : music,
+          ]
+        : [];
+      const audioOutput = ambienceAvailable
         ? [
             "-filter_complex",
-            `[1:a]apad[voice];[2:a]volume=${draft.musicVolume}[music];[voice][music]amix=inputs=2:duration=first:normalize=0[a]`,
+            `[1:a]volume=${draft.dialogueVolume},apad[voice];[2:a]volume=${draft.musicVolume}[music];[voice][music]amix=inputs=2:duration=first:normalize=0[a]`,
             "-map",
             "[a]",
           ]
-        : ["-map", "1:a:0", "-af", "apad"];
+        : ["-map", "1:a:0", "-af", `volume=${draft.dialogueVolume},apad`];
       let filter = `scale=${width}:${height}:force_original_aspect_ratio=${fit}:force_divisible_by=2,${resize},setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=${shot.duration}`;
       if (shot.caption.trim()) {
         await fs.writeFile(join(cwd, "caption.txt"), shot.caption, "utf8");
