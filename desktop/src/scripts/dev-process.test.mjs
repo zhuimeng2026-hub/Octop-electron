@@ -397,9 +397,28 @@ test("run-dev.sh 无参数时仍进入监督器", { skip: process.platform === "
   // A trimmed PATH keeps this from reaching a real build: pnpm is absent, so
   // the supervised shell exits right after argument parsing.
   await Promise.all([
-    symlink(process.execPath, join(bin, "node")),
+    // `node` here is a stub: the supervisor (dev-process.mjs) must be the real
+    // one, but the work run-dev.sh hands to dev-watch.mjs has to fail fast.
+    // The real dev-watch.mjs would build the Electron shell and launch it —
+    // minutes of work in a unit test. The old script's `pnpm not found`
+    // precheck is gone since the hot-reload refactor, so the stub stands in
+    // for the missing tool.
+    writeFile(
+      join(bin, "node"),
+      `#!/bin/sh
+case "$*" in
+  *dev-process.mjs*) exec ${JSON.stringify(process.execPath)} "$@" ;;
+  *) echo "[dev] pnpm not found" >&2; exit 1 ;;
+esac
+`,
+      { mode: 0o755 },
+    ),
     symlink("/bin/bash", join(bin, "bash")),
     symlink("/usr/bin/dirname", join(bin, "dirname")),
+    // run-dev.sh passes the Dashboard env through `exec env … node …`, so env
+    // has to be on PATH as well — otherwise the supervised child dies with
+    // 127 (command not found) instead of the delegated failure.
+    symlink("/usr/bin/env", join(bin, "env")),
     // Startup inspection must pass even on hosts that deny the real `ps`.
     writeFile(join(bin, "ps"), "#!/bin/sh\nexit 0\n", { mode: 0o755 }),
   ]);
