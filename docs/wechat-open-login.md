@@ -2,7 +2,7 @@
 
 > 类型：参考
 > 状态：活文档
-> 最新核实：2026-12-01
+> 最新核实：2026-12-03
 
 Octop 的 Dashboard 可以用**微信开放平台网站应用**的扫码登录代替账号密码登录：
 浏览器打开微信官方的扫码页 → 用微信扫 → 授权后微信带 `code` 回调 Octop →
@@ -113,3 +113,35 @@ Windows 适配的源码证据见 [授权窗口](../desktop/src/main/sso/desktop-
 框架依据见 [Electron contextBridge 同名覆盖行为](https://github.com/electron/electron/issues/33460)、[Session 权限回调说明](https://www.electronjs.org/docs/latest/api/session) 和 [Electron 安全指南](https://www.electronjs.org/docs/latest/tutorial/security)。
 
 续做从本表两项 P0 开始。真机验证记录统一落在 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验)。在同一候选包确认免扫码和扫码都能进入 Octop 后，再以该候选 SHA 作为快登交付依据。
+
+## 2026-12-03 Windows 真机调试断点
+
+目标是在电脑微信已登录且未锁定时，点击「使用微信继续」，在电脑上确认后进入 Octop。当前仅复核 Windows 客户端、前端和本机微信探测，未检查后端。待完成的候选包验收见 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验)。
+
+### 已验证的现象
+
+| 项目 | 证据与结果 |
+|---|---|
+| 调试基线 | 新版 `C:\Octop-electron` 为 `develop@f5b054b8`，Electron 45.0.0 / Chromium 156。旧版 `C:\Octop` 为 `main@0a30abfc`，对照使用已有的 Wails / WebView2 `desktop\src\bin\Octop.exe`。电脑微信版本为 4.2.0.13。 |
+| 新版热加载启动慢 | `utils\dev-hot.ps1 -RebuildShell` 的 `logs\desktop.log`（北京时间 07:22:00 至 07:23:27）显示，Vite 报就绪后约 81 秒才开始 Dashboard 鉴权，之后约 6 秒进入登录页。窗口实际显示「使用微信继续」。本机 Vite 首页和入口脚本复测返回 200。具体耗时模块尚未定位。 |
+| 新版授权与扫码 | 当前 preload 命中 `ssoRequest`，已调用隔离授权窗和微信 `wxLogin.js`，日志记录了 `fast_login=1` 和微信 iframe。上节两项历史 P0 所指的同名桥覆盖和请求方 URL 优先级，在本基线已分别改为单一桥和优先使用 `details.requestingUrl`。本次扫码取得兑换码并进入已登录状态。 |
+| 快登失败位置 | 微信进程在 `127.0.0.1:14013` 和 `:14016` 监听，系统解析 `localhost.weixin.qq.com` 为 `127.0.0.1`。微信组件实际探测了 `14013`，未探测 `14016`。Chromium 网络日志显示 `14013` TCP 连接成功，两次各发送 1805 字节的 TLS 握手后都收到 0 字节，连接关闭并报 `ERR_CONNECTION_CLOSED`。同次 OPTIONS 预检失败，未获得可用探测响应。原始网络日志已删除，诊断实例的普通桌面日志仍在 Windows 临时目录 `octop-sso-net-trace\desktop.log`。 |
+| 已排除的改动 | 在独立 Electron 验证实例中仅限制授权会话 TLS 上限为 1.2，仍复现同样的断连。系统 TLS 客户端默认设置可协商到 TLS 1.2，单独加大 ClientHello 至 1805 字节也能收到握手响应。具体不兼容的握手参数或客户端行为尚未确认。临时改动已撤回并重新构建。 |
+| 旧壳对照进度 | 旧日志确认此前用本机 Vite 加远程授权地址。2026-12-03 08:02:59 启动的 PID `7728` 没读到远程目标，进入内置运行时分支。08:04:54 旧壳导航到了 `127.0.0.1:8088`，页面返回 JSON `Not Found`，本次尚未进入微信授权。旧版 `5183` 的 Vite 已启动，`/videogen/` 返回 200。自动启动旧 EXE 的命令曾被执行环境拦截，旧壳需要在用户的 PowerShell 中启动。 |
+
+### 从这里继续
+
+1. 从旧窗口的菜单退出误启动的旧壳。确认 `http://127.0.0.1:5183/videogen/` 仍可打开。如果 Vite 已退出，使用 [旧版开发启动文档 §6.1](./develop-desktop-debug-env.md#61-直接启动已构建-exe推荐绕开-wails3-dev-的-build-阶段) 的前端环境变量启动 Vite，将 `VITE_DEV_PORT` 改为 `5183`，再从同一个管理员 PowerShell 启动已有旧壳。
+
+   ```powershell
+   $env:OCTOP_DESKTOP_DEV = '1'
+   $env:OCTOP_DESKTOP_DEVTOOLS = '0'
+   $env:OCTOP_DESKTOP_URL = 'http://127.0.0.1:5183/videogen/'
+   $env:OCTOP_DESKTOP_AUTH_URL = 'https://ocbot.aixifs.com/videogen'
+   & 'C:\Octop\desktop\src\bin\Octop.exe'
+   ```
+
+2. 查看 `C:\Octop\desktop\src\bin\desktop-nav.log`。新会话须出现 `boot: remote target http://127.0.0.1:5183/videogen/` 才进入对照条件。使用同一电脑微信会话，点一次「使用微信继续」，记录旧壳显示电脑微信确认还是二维码。如果旧壳能快登，对比 WebView2 与 Electron 的本机握手。如果旧壳也显示二维码，复核微信客户端在当前登录状态下的快登行为。
+3. 修复候选经同机验证后，使用隔离账号按 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验) 核对免扫码、扫码回退和取消重试。
+
+本次 `desktop/src` 的 `node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/sso/desktop-sso.test.ts` 通过 23 项。撤回 TLS 试验后 `pnpm run build` 通过。旧壳同机结果和新版免扫码仍待验证。
