@@ -1,0 +1,499 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { promises as fs } from "node:fs";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
+import type {
+  LocalRemakeDraft,
+  LocalRemakeEditorState,
+} from "../../shared/ipc-contract";
+import { findOnPath } from "./validate";
+
+const run = promisify(execFile);
+type Shot = LocalRemakeDraft["shots"][number];
+type ReferenceShot = { shot: number; start: number; end: number };
+type ReferenceSheet = {
+  shots: ReferenceShot[];
+  captions?: Array<{ start: number; end: number; text: string }>;
+  transcript?: Array<{ start: number; end: number; text: string }>;
+  aspect?: string;
+};
+type Media = "video" | "voice" | "music";
+
+export class LocalRemakeError extends Error {
+  readonly status: "invalidDraft" | "missingMedia" | "missingRuntime" | "busy";
+
+  constructor(status: LocalRemakeError["status"]) {
+    super(status);
+    this.status = status;
+  }
+}
+
+export const localRemakeOutput = (project: string) =>
+  join(project, "release", "local-remake.mp4");
+const draftPath = (project: string) => join(project, "local-draft.json");
+const activeRenders = new Set<string>();
+
+export function localRemakeAsset(project: string, kind: Media, id = 0): string {
+  return join(project, "local-assets", `${id}-${kind}.media`);
+}
+
+async function isFile(path: string): Promise<boolean> {
+  if (!path) return false;
+  const stat = await fs.stat(path).catch(() => null);
+  return Boolean(stat?.isFile() && stat.size > 0);
+}
+
+async function writableDirectory(path: string): Promise<void> {
+  await fs.mkdir(path, { recursive: true });
+  if ((await fs.realpath(path)) !== path)
+    throw new Error("Invalid project directory");
+}
+
+export async function importLocalRemakeAsset(
+  project: string,
+  kind: Media,
+  shotId: number,
+  path: string,
+) {
+  const target = localRemakeAsset(project, kind, shotId);
+  if (!(await isFile(path))) throw new LocalRemakeError("missingMedia");
+  if (activeRenders.has(project)) throw new LocalRemakeError("busy");
+  await writableDirectory(dirname(target));
+  const temp = `${target}.${randomUUID()}.tmp`;
+  try {
+    await fs.copyFile(path, temp);
+    await fs.rename(temp, target);
+  } finally {
+    await fs.rm(temp, { force: true });
+  }
+}
+
+function isAspect(value: unknown): value is LocalRemakeDraft["aspect"] {
+  return value === "9:16" || value === "16:9" || value === "1:1";
+}
+
+function normalizeDraft(
+  input: unknown,
+  reference: ReferenceShot[],
+  legacyMusic: LocalRemakeDraft["musicSource"],
+): LocalRemakeDraft {
+  const draft = input as
+    | (Omit<LocalRemakeDraft, "shots"> & {
+        shots: Array<Shot & { voice?: boolean }>;
+      })
+    | null;
+  const musicSource = draft?.musicSource ?? legacyMusic;
+  if (
+    !draft ||
+    !isAspect(draft.aspect) ||
+    (draft.resolution !== 720 && draft.resolution !== 1080) ||
+    (draft.fit !== "crop" && draft.fit !== "pad") ||
+    !Number.isFinite(draft.musicVolume) ||
+    draft.musicVolume < 0 ||
+    draft.musicVolume > 1 ||
+    !["none", "reference", "local"].includes(musicSource) ||
+    !Array.isArray(draft.shots) ||
+    draft.shots.length !== reference.length
+  ) {
+    throw new LocalRemakeError("invalidDraft");
+  }
+  const ids = new Set(reference.map((shot) => shot.shot));
+  const shots = draft.shots.map((shot): Shot => {
+    const dialogue = shot?.dialogue ?? "";
+    const dialogueSource =
+      shot?.dialogueSource ?? (shot?.voice === true ? "local" : "original");
+    if (
+      !shot ||
+      !ids.delete(shot.id) ||
+      !Number.isFinite(shot.duration) ||
+      shot.duration < 0.1 ||
+      shot.duration > 120 ||
+      typeof shot.caption !== "string" ||
+      shot.caption.length > 300 ||
+      !["none", "source", "local"].includes(shot.video) ||
+      typeof dialogue !== "string" ||
+      dialogue.length > 1000 ||
+      !["original", "reference", "local", "none"].includes(dialogueSource)
+    ) {
+      throw new LocalRemakeError("invalidDraft");
+    }
+    const { id, duration, caption, video } = shot;
+    return { id, duration, caption, video, dialogue, dialogueSource };
+  });
+  return {
+    aspect: draft.aspect,
+    resolution: draft.resolution,
+    fit: draft.fit,
+    musicVolume: draft.musicVolume,
+    musicSource,
+    shots,
+  };
+}
+
+async function referenceStem(packageDir: string, name: "vocals" | "music") {
+  if (!packageDir) return "";
+  const path = join(packageDir, "stems", `${name}.wav`);
+  return (await fs.realpath(path).catch(() => "")) === path &&
+    (await isFile(path))
+    ? path
+    : "";
+}
+
+export async function readLocalRemake(
+  project: string,
+  source: string,
+  input?: unknown,
+  packageDir = "",
+) {
+  const sheet = JSON.parse(
+    await fs.readFile(join(project, "inputs", "reference_sheet.json"), "utf8"),
+  ) as ReferenceSheet;
+  const shots = sheet.shots;
+  if (
+    !Array.isArray(shots) ||
+    shots.length === 0 ||
+    shots.length > 300 ||
+    shots.some(
+      (shot) =>
+        !Number.isSafeInteger(shot?.shot) ||
+        shot.shot < 1 ||
+        !Number.isFinite(shot.start) ||
+        !Number.isFinite(shot.end) ||
+        shot.start < 0 ||
+        shot.end <= shot.start,
+    )
+  ) {
+    throw new LocalRemakeError("invalidDraft");
+  }
+  const saved = await fs
+    .readFile(draftPath(project), "utf8")
+    .catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+  const [hasMusic, vocals, music] = await Promise.all([
+    isFile(localRemakeAsset(project, "music")),
+    referenceStem(packageDir, "vocals"),
+    referenceStem(packageDir, "music"),
+  ]);
+  const separated = Boolean(vocals && music);
+  const draft = normalizeDraft(
+    input ??
+      (saved === null
+        ? {
+            aspect: isAspect(sheet.aspect) ? sheet.aspect : "9:16",
+            resolution: 720,
+            fit: "pad",
+            musicVolume: 0.2,
+            musicSource: separated ? "reference" : "none",
+            shots: shots.map((shot) => ({
+              id: shot.shot,
+              duration:
+                Math.round(
+                  Math.min(120, Math.max(0.1, shot.end - shot.start)) * 1000,
+                ) / 1000,
+              caption: (sheet.captions ?? [])
+                .filter(
+                  (caption) =>
+                    caption.start >= shot.start && caption.start < shot.end,
+                )
+                .map((caption) => caption.text)
+                .join("\n")
+                .slice(0, 300),
+              video: "none",
+              dialogue: (sheet.transcript ?? [])
+                .filter(
+                  (line) => line.start >= shot.start && line.start < shot.end,
+                )
+                .map((line) => line.text)
+                .join("\n")
+                .slice(0, 1000),
+              dialogueSource: separated ? "reference" : "original",
+            })),
+          }
+        : JSON.parse(saved)),
+    shots,
+    hasMusic ? "local" : "none",
+  );
+  const [sourceAvailable, videoIds, voiceIds] = await Promise.all([
+    isFile(source),
+    Promise.all(
+      draft.shots.map(async ({ id }) =>
+        (await isFile(localRemakeAsset(project, "video", id))) ? id : 0,
+      ),
+    ),
+    Promise.all(
+      draft.shots.map(async ({ id }) =>
+        (await isFile(localRemakeAsset(project, "voice", id))) ? id : 0,
+      ),
+    ),
+  ]);
+  const state: LocalRemakeEditorState = {
+    draft,
+    sourceAvailable,
+    hasMusic,
+    hasReferenceDialogue: Boolean(vocals),
+    hasReferenceMusic: Boolean(music),
+    videoIds: videoIds.filter(Boolean),
+    voiceIds: voiceIds.filter(Boolean),
+  };
+  return { state, shots };
+}
+
+async function writeLocalDraft(project: string, draft: LocalRemakeDraft) {
+  const target = draftPath(project);
+  const temp = `${target}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temp, JSON.stringify(draft, null, 2), { flag: "wx" });
+    await fs.rename(temp, target);
+  } finally {
+    await fs.rm(temp, { force: true });
+  }
+}
+
+export async function saveLocalRemake(
+  project: string,
+  draft: LocalRemakeDraft,
+) {
+  if (activeRenders.has(project)) throw new LocalRemakeError("busy");
+  await writeLocalDraft(project, draft);
+}
+
+function dimensions(draft: LocalRemakeDraft): [number, number] {
+  const short = draft.resolution;
+  const long = (short * 16) / 9;
+  return draft.aspect === "9:16"
+    ? [short, long]
+    : draft.aspect === "16:9"
+    ? [long, short]
+    : [short, short];
+}
+
+async function hasAudio(probe: string, path: string): Promise<boolean> {
+  const { stdout } = await run(
+    probe,
+    [
+      "-v",
+      "error",
+      "-select_streams",
+      "a:0",
+      "-show_entries",
+      "stream=index",
+      "-of",
+      "csv=p=0",
+      path,
+    ],
+    { timeout: 20_000, windowsHide: true },
+  );
+  return Boolean(stdout.trim());
+}
+
+export async function renderLocalRemake(
+  project: string,
+  source: string,
+  state: LocalRemakeEditorState,
+  reference: ReferenceShot[],
+  packageDir = "",
+) {
+  if (activeRenders.has(project)) throw new LocalRemakeError("busy");
+  const { draft } = state;
+  const [vocals, music] = await Promise.all([
+    referenceStem(packageDir, "vocals"),
+    referenceStem(packageDir, "music"),
+  ]);
+  if (
+    draft.shots.some(
+      (shot) =>
+        shot.video === "none" ||
+        (shot.video === "source" && !state.sourceAvailable) ||
+        (shot.video === "local" && !state.videoIds.includes(shot.id)) ||
+        (shot.dialogueSource === "local" &&
+          !state.voiceIds.includes(shot.id)) ||
+        (shot.dialogueSource === "reference" && !vocals),
+    ) ||
+    (draft.musicSource === "reference" && !music) ||
+    (draft.musicSource === "local" && !state.hasMusic)
+  )
+    throw new LocalRemakeError("missingMedia");
+  const ffmpeg = findOnPath("ffmpeg");
+  const ffprobe = findOnPath("ffprobe");
+  if (!ffmpeg || !ffprobe) throw new LocalRemakeError("missingRuntime");
+  if (activeRenders.has(project)) throw new LocalRemakeError("busy");
+  activeRenders.add(project);
+  let staging: string | undefined;
+  try {
+    await writeLocalDraft(project, draft);
+    const output = localRemakeOutput(project);
+    await writableDirectory(dirname(output));
+    const cwd = (staging = await fs.mkdtemp(join(project, ".local-render-")));
+    const ff = (args: string[]) =>
+      run(ffmpeg, ["-nostdin", "-v", "error", "-y", ...args], {
+        cwd,
+        timeout: 180_000,
+        windowsHide: true,
+      });
+    const [width, height] = dimensions(draft);
+    const fit = draft.fit === "crop" ? "increase" : "decrease";
+    const resize =
+      draft.fit === "crop"
+        ? `crop=${width}:${height}`
+        : `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
+    const hasCaptions = draft.shots.some((shot) => shot.caption.trim());
+    const font =
+      process.platform === "win32" && hasCaptions
+        ? join(process.env.WINDIR ?? "C:/Windows", "Fonts", "msyh.ttc")
+        : "";
+    if (font && (await isFile(font)))
+      await fs.copyFile(font, join(cwd, "caption-font.ttc"));
+    const fontOption = (await isFile(join(cwd, "caption-font.ttc")))
+      ? "fontfile=caption-font.ttc:"
+      : "";
+    const segments: string[] = [];
+    for (const [index, shot] of draft.shots.entries()) {
+      const ref = reference.find((item) => item.shot === shot.id)!;
+      const clip =
+        shot.video === "source"
+          ? source
+          : localRemakeAsset(project, "video", shot.id);
+      const offset = shot.video === "source" ? ["-ss", String(ref.start)] : [];
+      const sourceDuration =
+        shot.video === "source"
+          ? Math.min(shot.duration, ref.end - ref.start)
+          : shot.duration;
+      const audio =
+        shot.dialogueSource === "local"
+          ? localRemakeAsset(project, "voice", shot.id)
+          : shot.dialogueSource === "reference"
+          ? vocals
+          : shot.dialogueSource === "original"
+          ? clip
+          : "";
+      const audioAvailable = Boolean(audio && (await hasAudio(ffprobe, audio)));
+      if (shot.dialogueSource === "local" && !audioAvailable)
+        throw new LocalRemakeError("missingMedia");
+      const referenceDuration = Math.min(shot.duration, ref.end - ref.start);
+      const referenceOffset = [
+        "-ss",
+        String(ref.start),
+        "-t",
+        String(referenceDuration),
+      ];
+      const audioInput = audioAvailable
+        ? [
+            ...(shot.dialogueSource === "reference"
+              ? referenceOffset
+              : [
+                  ...(shot.dialogueSource === "original" ? offset : []),
+                  "-t",
+                  String(
+                    shot.dialogueSource === "original"
+                      ? sourceDuration
+                      : shot.duration,
+                  ),
+                ]),
+            "-i",
+            audio,
+          ]
+        : ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"];
+      const mixReference =
+        draft.musicSource === "reference" &&
+        draft.musicVolume > 0 &&
+        !(shot.dialogueSource === "original" && shot.video === "source");
+      const musicInput = mixReference ? [...referenceOffset, "-i", music] : [];
+      const audioOutput = mixReference
+        ? [
+            "-filter_complex",
+            `[1:a]apad[voice];[2:a]volume=${draft.musicVolume}[music];[voice][music]amix=inputs=2:duration=first:normalize=0[a]`,
+            "-map",
+            "[a]",
+          ]
+        : ["-map", "1:a:0", "-af", "apad"];
+      let filter = `scale=${width}:${height}:force_original_aspect_ratio=${fit}:force_divisible_by=2,${resize},setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=${shot.duration}`;
+      if (shot.caption.trim()) {
+        await fs.writeFile(join(cwd, "caption.txt"), shot.caption, "utf8");
+        filter += `,drawtext=${fontOption}textfile=caption.txt:expansion=none:fontsize=h/23:fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=8:x=(w-tw)/2:y=h-th-h/12`;
+      }
+      const segment = `shot-${index}.mp4`;
+      await ff([
+        ...offset,
+        "-t",
+        String(sourceDuration),
+        "-i",
+        clip,
+        ...audioInput,
+        ...musicInput,
+        "-map",
+        "0:v:0",
+        ...audioOutput,
+        "-vf",
+        filter,
+        "-t",
+        String(shot.duration),
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        segment,
+      ]);
+      segments.push(segment);
+    }
+    await fs.writeFile(
+      join(cwd, "concat.txt"),
+      segments.map((file) => `file '${file}'`).join("\n"),
+      "utf8",
+    );
+    await ff([
+      "-f",
+      "concat",
+      "-safe",
+      "1",
+      "-i",
+      "concat.txt",
+      "-c",
+      "copy",
+      "-movflags",
+      "+faststart",
+      "joined.mp4",
+    ]);
+    const mixMusic = draft.musicSource === "local" && draft.musicVolume > 0;
+    if (mixMusic) {
+      await ff([
+        "-i",
+        "joined.mp4",
+        "-stream_loop",
+        "-1",
+        "-i",
+        localRemakeAsset(project, "music"),
+        "-filter_complex",
+        `[1:a:0]volume=${draft.musicVolume}[music];[0:a:0][music]amix=inputs=2:duration=first:normalize=0[a]`,
+        "-map",
+        "0:v:0",
+        "-map",
+        "[a]",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        "-movflags",
+        "+faststart",
+        "mixed.mp4",
+      ]);
+    }
+    const finished = join(cwd, mixMusic ? "mixed.mp4" : "joined.mp4");
+    if (!(await isFile(finished))) throw new Error("FFmpeg produced no video");
+    await fs.rename(finished, output);
+    return output;
+  } finally {
+    activeRenders.delete(project);
+    if (staging) await fs.rm(staging, { recursive: true, force: true });
+  }
+}

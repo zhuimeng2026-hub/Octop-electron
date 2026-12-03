@@ -28,6 +28,7 @@ import {
   type ExternalAppConfig,
   type ExternalAppEntry,
   type IssuedSession,
+  type LocalRemakeEditorResult,
   type PlatformInfo,
   type UpdateCheckResult,
 } from "../shared/ipc-contract";
@@ -46,6 +47,8 @@ import {
   windowsGreenPaths,
 } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
+import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
+import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
 import {
   CAPSULE_CINEMA_COMPONENT_MANIFEST,
@@ -92,7 +95,7 @@ import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
-import { resolveRerenderResult } from "./video/rerender-result";
+import { checkRerenderWorkspace, resolveRerenderResult } from "./video/rerender-result";
 import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
@@ -660,6 +663,15 @@ async function runShellUpdate(
  * stable error code so the sidebar can show a readable message.
  */
 function registerExternalAppsIpc(): void {
+  ipcMain.handle(IPC_CHANNELS.rerenderWorkspaceCheck, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const entry = externalApps.find(appId);
+    const outputRoot = await capsuleOutputRoot(appId);
+    if (!entry || !outputRoot || !isAbsolute(workspace)) return "missingWorkspace";
+    return checkRerenderWorkspace(outputRoot, workspace, entry.path);
+  });
   ipcMain.handle(IPC_CHANNELS.externalAppsList, () => {
     const entries = externalApps.list();
     // The "应用未找到" dialog is shown when no entry matches, and the user
@@ -774,12 +786,7 @@ function registerExternalAppsIpc(): void {
     });
     if (!result) return null;
     if (baselineOnly) return { ...result, playbackUrl: "" };
-    const capability = randomBytes(32).toString("hex");
-    rerenderVideoCapabilities.set(capability, {
-      path: result.path, fileName: result.filename, size: result.size,
-      modifiedAt: result.modifiedAt, expiresAt: Date.now() + 12 * 60 * 60 * 1000,
-    });
-    return { ...result, playbackUrl: `octop://app/video/rerender/${capability}` };
+    return { ...result, playbackUrl: issueRerenderPlayback(result) };
   });
 
   ipcMain.handle(IPC_CHANNELS.rerenderResultOpen, async (_event, args: unknown) => {
@@ -799,34 +806,13 @@ function registerExternalAppsIpc(): void {
   });
   ipcMain.handle(IPC_CHANNELS.reaVideoResultOpen, async (_event, args: unknown) => {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
-    const appId = typeof input.appId === "string" ? input.appId : "";
-    const jobId = typeof input.jobId === "string" ? input.jobId : "";
-    const output = typeof input.outDir === "string" ? input.outDir.trim() : "";
     const requestedReport = typeof input.reportPath === "string" ? input.reportPath.trim() : "";
     const action = input.action === "folder" ? "folder" : "report";
-    const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
-    if (!entry || !(entry.path.toLowerCase().includes("rea-video") || entry.name.toLowerCase().includes("rea-video") || entry.name.includes("视频拆解")) || !jobId || !isAbsolute(output)) throw new Error("INVALID_CONFIG");
-    // Trust the output path only after the configured MCP confirms it for this
-    // exact job id. This supports the tool's caller-selected output directories
-    // without allowing the renderer to ask the shell to open an arbitrary path.
-    const status = await externalApps.invoke(appId, { tool: "get_job", payload: { job_id: jobId }, timeoutMs: 120_000 });
-    if (!status.ok || !status.data || typeof status.data !== "object") throw new Error("NOT_FOUND");
-    const statusData = status.data as Record<string, unknown>;
-    if (statusData.ok === false) throw new Error("NOT_FOUND");
-    const reported = statusData.data && typeof statusData.data === "object" ? statusData.data as Record<string, unknown> : statusData;
-    // Opening the artifacts of a stopped job is legitimate: cancelling keeps
-    // whatever already finished. A still-running job is refused — its report
-    // is not written yet and the paths would be guesses.
-    if (reported.status !== "completed" && reported.status !== "cancelled") throw new Error("NOT_FOUND");
-    const confirmedOutput = typeof reported.out_dir === "string" ? reported.out_dir : typeof reported.out === "string" ? reported.out : "";
-    if (!isAbsolute(confirmedOutput)) throw new Error("NOT_FOUND");
-    const outDir = await fs.realpath(output).catch(() => null);
-    const confirmedDir = await fs.realpath(confirmedOutput).catch(() => null);
+    const { outDir } = await confirmReaVideoOutput(input, true);
     const isInside = (base: string, target: string) => {
       const rel = relative(base, target);
       return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
     };
-    if (!outDir || !confirmedDir || outDir !== confirmedDir || !(await fs.stat(outDir)).isDirectory()) throw new Error("NOT_FOUND");
     if (action === "folder") {
       const failure = await shell.openPath(outDir);
       if (failure) throw new Error("OPEN_FAILED");
@@ -845,6 +831,95 @@ function registerExternalAppsIpc(): void {
     const failure = await shell.openPath(reportPath);
     if (failure) throw new Error("OPEN_FAILED");
     return { path: reportPath, filename: reportPath.slice(reportPath.lastIndexOf(sep) + 1) };
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoRemakeProject, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const action = input.action;
+    if (action !== "create" && action !== "open") throw new Error("INVALID_CONFIG");
+    const source = await confirmReaVideoOutput(input, false).catch(() => null);
+    if (!source) return { status: "packageMissing" };
+    try {
+      const runner = await resolveCapsuleRemakeRunner();
+      if (!runner) return { status: "capsuleMissing" };
+      if (action === "create") {
+        const files = await Promise.all(["VIDEO.md", "breakdown.json"].map((name) => fs.stat(join(source.outDir, name)).catch(() => null)));
+        if (!files.every((file) => file?.isFile())) return { status: "packageMissing" };
+      }
+      const directory = await capsuleRemakeProject(runner, source.outDir, source.jobId, action);
+      if (!directory || (action === "open" && await shell.openPath(directory))) return { status: "failed" };
+      return { status: "ready", directory };
+    } catch (error) {
+      desktopLog().warn(`[capsule-remake] ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return { status: "failed" };
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoFindRemakeWorkspace, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    if (!isAbsolute(workspace)) return null;
+    const entries = externalApps.list();
+    const runner = appId ? await resolveCapsuleRemakeRunner(appId) : null;
+    if (!runner) return null;
+    for (const entry of entries.filter((item) => item.validation.ok && isReaVideoApp(item))) {
+      const result = await externalApps.invoke(entry.id, { tool: "list_jobs" });
+      const payload = result.data as { ok?: boolean; jobs?: unknown; data?: { jobs?: unknown } } | undefined;
+      const jobs = payload?.data?.jobs ?? payload?.jobs;
+      if (!result.ok || payload?.ok === false || !Array.isArray(jobs)) continue;
+      const match = await findCapsuleRemakeWorkspaceJob(runner, workspace, jobs);
+      if (match) return { appId: entry.id, ...match };
+    }
+    return null;
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoLocalRemake, async (event, args: unknown): Promise<LocalRemakeEditorResult> => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const request = input.request && typeof input.request === "object" ? input.request as Record<string, unknown> : {};
+    const { action } = request;
+    if (action !== "load" && action !== "open" && action !== "pick" && action !== "save" && action !== "render") return { status: "invalidDraft" };
+    try {
+      const capsuleAppId = typeof input.capsuleAppId === "string" ? input.capsuleAppId : undefined;
+      const [source, runner] = await Promise.all([confirmReaVideoOutput(input, false).catch(() => null), resolveCapsuleRemakeRunner(capsuleAppId)]);
+      if (!source || !runner) return { status: "missingProject" };
+      const project = await capsuleRemakeProject(runner, source.outDir, source.jobId, "open");
+      if (!project) return { status: "missingProject" };
+
+      const changingDraft = action === "save" || action === "render";
+      if (changingDraft && (!request.draft || typeof request.draft !== "object")) return { status: "invalidDraft" };
+      let { state, shots } = await readLocalRemake(project, source.video, changingDraft ? request.draft : undefined, source.outDir);
+      let picked: true | undefined;
+      if (action === "pick") {
+        const { kind, shotId } = request;
+        if (kind !== "music" && ((kind !== "video" && kind !== "voice") || !shots.some((shot) => shot.shot === shotId))) return { status: "invalidDraft" };
+        const options = {
+          properties: ["openFile"] as "openFile"[],
+          filters: kind === "video"
+            ? [{ name: "Video", extensions: ["mp4", "mov", "mkv", "webm", "m4v", "avi"] }]
+            : [{ name: "Audio", extensions: ["wav", "mp3", "aac", "m4a", "flac", "ogg", "opus"] }],
+        };
+        const win = BrowserWindow.fromWebContents(event.sender);
+        const chosen = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+        if (!chosen.canceled && chosen.filePaths[0]) {
+          await importLocalRemakeAsset(project, kind, kind === "music" ? 0 : Number(shotId), chosen.filePaths[0]);
+          picked = true;
+          ({ state } = await readLocalRemake(project, source.video, undefined, source.outDir));
+        }
+      }
+      if (action === "save") await saveLocalRemake(project, state.draft);
+      if (action === "render") await renderLocalRemake(project, source.video, state, shots, source.outDir);
+      const outputRoot = await fs.realpath(join(runner.root, "output"));
+      const result = await resolveRerenderResult(outputRoot, project, localRemakeOutput(project));
+      if (result) {
+        if (action === "open" && await shell.openPath(result.path)) return { status: "failed" };
+        state.preview = { playbackUrl: issueRerenderPlayback(result), filename: result.filename };
+      } else if (action === "open" || action === "render") {
+        return { status: "failed" };
+      }
+      return { status: "ready", state, picked };
+    } catch (error) {
+      if (error instanceof LocalRemakeError) return { status: error.status };
+      desktopLog().warn(`[local-remake] ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return { status: "failed" };
+    }
   });
   ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
   ipcMain.handle(IPC_CHANNELS.externalAppsManaged, () => {
@@ -876,9 +951,56 @@ function registerExternalAppsIpc(): void {
 
 }
 
+async function confirmReaVideoOutput(input: Record<string, unknown>, allowCancelled: boolean) {
+  const appId = typeof input.appId === "string" ? input.appId : "";
+  const jobId = typeof input.jobId === "string" ? input.jobId : "";
+  const output = typeof input.outDir === "string" ? input.outDir.trim() : "";
+  const entry = externalApps.find(appId);
+  if (!entry || !isReaVideoApp(entry) || !jobId || !isAbsolute(output)) throw new Error("INVALID_CONFIG");
+  // Trust the path only after the configured MCP confirms it for this job.
+  const status = await externalApps.invoke(appId, { tool: "get_job", payload: { job_id: jobId }, timeoutMs: 120_000 });
+  if (!status.ok || !status.data || typeof status.data !== "object") throw new Error("NOT_FOUND");
+  const statusData = status.data as Record<string, unknown>;
+  if (statusData.ok === false) throw new Error("NOT_FOUND");
+  const reported = statusData.data && typeof statusData.data === "object" ? statusData.data as Record<string, unknown> : statusData;
+  if (reported.status !== "completed" && !(allowCancelled && reported.status === "cancelled")) throw new Error("NOT_FOUND");
+  const confirmedOutput = typeof reported.out_dir === "string" ? reported.out_dir : typeof reported.out === "string" ? reported.out : "";
+  if (!isAbsolute(confirmedOutput)) throw new Error("NOT_FOUND");
+  const [outDir, confirmedDir] = await Promise.all([fs.realpath(output), fs.realpath(confirmedOutput)]);
+  if (outDir !== confirmedDir || !(await fs.stat(outDir)).isDirectory()) throw new Error("NOT_FOUND");
+  const video = typeof reported.video === "string" && isAbsolute(reported.video) ? reported.video : "";
+  return { outDir, jobId, video };
+}
+
+function isReaVideoApp(entry: ExternalAppConfig): boolean {
+  return entry.enabled && entry.kind === "mcp" &&
+    (entry.path.toLowerCase().includes("rea-video") || entry.name.toLowerCase().includes("rea-video") || entry.name.includes("视频拆解"));
+}
+
+function issueRerenderPlayback(result: NonNullable<Awaited<ReturnType<typeof resolveRerenderResult>>>): string {
+  const capability = randomBytes(32).toString("hex");
+  rerenderVideoCapabilities.set(capability, {
+    path: result.path, fileName: result.filename, size: result.size,
+    modifiedAt: result.modifiedAt, expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+  });
+  return `octop://app/video/rerender/${capability}`;
+}
+
+function resolveCapsuleRemakeRunner(appId?: string) {
+  const configured = externalApps.list().filter((entry) =>
+    entry.enabled && entry.kind === "mcp" && entry.validation.ok && isCapsuleApp(entry));
+  const managed = externalApps.listManagedComponents().find((item) => item.id === "capsule-cinema" && item.state === "ready")?.entry;
+  const entries = managed ? [...configured, managed] : configured;
+  return findCapsuleRemakeRunner(appId ? entries.filter((entry) => entry.id === appId) : entries);
+}
+
+function isCapsuleApp(entry: ExternalAppConfig): boolean {
+  return entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊");
+}
+
 async function capsuleOutputRoot(appId: string): Promise<string | null> {
   const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
-  if (!entry || !(entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊"))) return null;
+  if (!entry || !isCapsuleApp(entry)) return null;
   return fs.realpath(join(entry.path, "output")).catch(() => null);
 }
 

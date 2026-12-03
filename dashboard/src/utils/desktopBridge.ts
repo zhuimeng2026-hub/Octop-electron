@@ -28,7 +28,12 @@ export interface DesktopUpdateCheckResult {
  * just looks broken.
  */
 export interface DesktopDashboardUpdateResult {
-  status: "updated" | "up-to-date" | "contract-mismatch" | "suspended" | "failed";
+  status:
+    | "updated"
+    | "up-to-date"
+    | "contract-mismatch"
+    | "suspended"
+    | "failed";
   version: string | null;
   current: string | null;
   detail: string;
@@ -237,6 +242,16 @@ export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
   rerenderResult?: {
+    checkWorkspace?(
+      appId: string,
+      workspaceDir: string,
+    ): Promise<
+      | "ready"
+      | "missingWorkspace"
+      | "planningOnly"
+      | "missingStoryboard"
+      | "missingClips"
+    >;
     resolve(
       appId: string,
       workspaceDir: string,
@@ -263,6 +278,17 @@ export interface OctopDesktopBridge {
     ): Promise<boolean>;
   };
   reaVideoResult?: {
+    findRemakeWorkspace?(
+      appId: string,
+      workspaceDir: string,
+    ): Promise<{ appId: string; jobId: string; outDir: string } | null>;
+    localRemake?(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      request: LocalRemakeEditorAction,
+      capsuleAppId?: string,
+    ): Promise<LocalRemakeEditorResult>;
     open(
       appId: string,
       jobId: string,
@@ -270,6 +296,15 @@ export interface OctopDesktopBridge {
       reportPath: string | undefined,
       action: "report" | "folder",
     ): Promise<{ path: string; filename: string } | boolean | null>;
+    remakeProject?(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      action: "create" | "open",
+    ): Promise<
+      | { status: "ready"; directory: string }
+      | { status: "capsuleMissing" | "packageMissing" | "failed" }
+    >;
   };
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the
@@ -360,3 +395,47 @@ export function isLinuxDesktopShell(
 export function getDesktopBridge(): OctopDesktopBridge | null {
   return isDesktopShell() ? window.octopDesktop! : null;
 }
+export interface LocalRemakeDraft {
+  aspect: "9:16" | "16:9" | "1:1";
+  resolution: 720 | 1080;
+  fit: "crop" | "pad";
+  musicVolume: number;
+  musicSource: "none" | "reference" | "local";
+  shots: Array<{
+    id: number;
+    duration: number;
+    caption: string;
+    video: "none" | "source" | "local";
+    dialogue: string;
+    dialogueSource: "original" | "reference" | "local" | "none";
+  }>;
+}
+
+export type LocalRemakeEditorAction =
+  | { action: "load" | "open" }
+  | { action: "save" | "render"; draft: LocalRemakeDraft }
+  | { action: "pick"; kind: "video" | "voice"; shotId: number }
+  | { action: "pick"; kind: "music" };
+
+export interface LocalRemakeEditorState {
+  draft: LocalRemakeDraft;
+  sourceAvailable: boolean;
+  videoIds: number[];
+  voiceIds: number[];
+  hasMusic: boolean;
+  hasReferenceDialogue: boolean;
+  hasReferenceMusic: boolean;
+  preview?: { playbackUrl: string; filename: string };
+}
+
+export type LocalRemakeEditorResult =
+  | { status: "ready"; state: LocalRemakeEditorState; picked?: true }
+  | {
+      status:
+        | "missingProject"
+        | "invalidDraft"
+        | "missingMedia"
+        | "missingRuntime"
+        | "busy"
+        | "failed";
+    };

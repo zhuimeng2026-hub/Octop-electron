@@ -29,8 +29,12 @@ import {
   type ReaVideoStage,
 } from "../api/reaVideo";
 import { message } from "../utils/antdMessage";
-import { getDesktopBridge } from "../utils/desktopBridge";
+import {
+  getDesktopBridge,
+  type LocalRemakeEditorAction,
+} from "../utils/desktopBridge";
 import ExternalAppPresets from "./ExternalAppPresets";
+import LocalRemakeEditor from "./LocalRemakeEditor";
 import VideoBreakdownResult from "./VideoBreakdownResult";
 
 const POLL_INTERVAL_MS = 5_000;
@@ -143,6 +147,12 @@ export default function VideoBreakdownModal({
   const [saved, setSaved] = useState<SavedJob | null>(null);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
+  const [remakeBusy, setRemakeBusy] = useState(false);
+  const [editingRemake, setEditingRemake] = useState(false);
+  const [remakeProject, setRemakeProject] = useState<{
+    jobId: string;
+    directory: string;
+  } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [report, setReport] = useState<{
     path: string;
@@ -198,6 +208,7 @@ export default function VideoBreakdownModal({
     setResolving(true);
     setError("");
     setReport(null);
+    setEditingRemake(false);
     setVideoPath(storageGet(videoKey));
     const restored = readJob(jobKey);
     persist(restored);
@@ -415,6 +426,52 @@ export default function VideoBreakdownModal({
     }
   };
 
+  const handleRemakeProject = async (action: "create" | "open") => {
+    const bridge = shell?.reaVideoResult;
+    if (
+      !saved ||
+      saved.job.status !== "completed" ||
+      !bridge?.remakeProject ||
+      remakeBusy
+    )
+      return;
+    setRemakeBusy(true);
+    setError("");
+    try {
+      const result = await bridge.remakeProject(
+        saved.entry.id,
+        saved.job.id,
+        saved.job.outDir,
+        action,
+      );
+      if (result.status === "ready") {
+        setRemakeProject({ jobId: saved.job.id, directory: result.directory });
+        if (action === "create" && bridge.localRemake) setEditingRemake(true);
+      } else {
+        setError(t(`videoBreakdown.remake.${result.status}`));
+      }
+    } catch {
+      setError(t("videoBreakdown.remake.failed"));
+    } finally {
+      setRemakeBusy(false);
+    }
+  };
+
+  const requestLocalRemake = useCallback(
+    async (request: LocalRemakeEditorAction) => {
+      const bridge = shell?.reaVideoResult;
+      if (!saved || !bridge?.localRemake)
+        return { status: "missingProject" } as const;
+      return bridge.localRemake(
+        saved.entry.id,
+        saved.job.id,
+        saved.job.outDir,
+        request,
+      );
+    },
+    [saved, shell],
+  );
+
   const cancelJob = useCallback(async () => {
     if (!saved || cancelling) return;
     setCancelling(true);
@@ -456,6 +513,7 @@ export default function VideoBreakdownModal({
   const stageText = job ? t(`videoBreakdown.${STAGE_LABEL[job.stage]}`) : "";
   const percent = job?.status === "completed" ? 100 : job?.progress;
   const summary = job?.summary?.trim();
+  const currentRemake = remakeProject?.jobId === job?.id ? remakeProject : null;
 
   return (
     <Modal
@@ -531,6 +589,53 @@ export default function VideoBreakdownModal({
               </>
             ) : (
               <>
+                {saved.job.outDir &&
+                  shell?.reaVideoResult?.remakeProject &&
+                  (currentRemake ? (
+                    <Alert
+                      type="success"
+                      showIcon
+                      message={t("videoBreakdown.remake.ready")}
+                      description={
+                        <Typography.Text copyable>
+                          {currentRemake.directory}
+                        </Typography.Text>
+                      }
+                      action={
+                        <Space wrap>
+                          {shell.reaVideoResult.localRemake && (
+                            <Button
+                              type="primary"
+                              onClick={() => setEditingRemake(true)}
+                            >
+                              {t("videoBreakdown.localRemake.title")}
+                            </Button>
+                          )}
+                          <Button
+                            loading={remakeBusy}
+                            onClick={() => void handleRemakeProject("open")}
+                          >
+                            {t("videoBreakdown.remake.open")}
+                          </Button>
+                        </Space>
+                      }
+                    />
+                  ) : (
+                    <Button
+                      type="primary"
+                      loading={remakeBusy}
+                      onClick={() => void handleRemakeProject("create")}
+                    >
+                      {t("videoBreakdown.remake.create")}
+                    </Button>
+                  ))}
+                {open && editingRemake && (
+                  <LocalRemakeEditor
+                    key={saved.job.id}
+                    request={requestLocalRemake}
+                    onClose={() => setEditingRemake(false)}
+                  />
+                )}
                 {summary && !job?.outDir && (
                   <Typography.Paragraph
                     style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}

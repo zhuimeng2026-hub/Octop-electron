@@ -17,7 +17,11 @@
  * See {@link REASSEMBLE_TIMEOUT_MS} for why the call budget is large.
  */
 
-import { invokeExternalApp, listExternalApps, listManagedComponents } from "./externalApps";
+import {
+  invokeExternalApp,
+  listExternalApps,
+  listManagedComponents,
+} from "./externalApps";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import type {
   ExternalAppEntry,
@@ -157,11 +161,30 @@ export async function reassembleWorkspace(
   entry: CapsuleCinemaEntry,
   workspaceDir: string,
 ): Promise<ExternalAppInvokeResult | null> {
-  return invokeExternalApp(entry.id, {
+  const result = await invokeExternalApp(entry.id, {
     tool: REASSEMBLE_TOOL,
     payload: { workspace_dir: workspaceDir },
     timeoutMs: REASSEMBLE_TIMEOUT_MS,
   });
+  if (!result?.ok || !result.data || typeof result.data !== "object") {
+    return result;
+  }
+  // MCP delivery can succeed while the Capsule Cinema command fails.
+  const envelope = result.data as Record<string, unknown>;
+  const data =
+    envelope.data && typeof envelope.data === "object"
+      ? (envelope.data as Record<string, unknown>)
+      : null;
+  if (envelope.ok === false || data?.status === "failed") {
+    const error = envelope.ok === false ? envelope.error : data?.message;
+    return {
+      ...result,
+      ok: false,
+      code: "MCP_TOOL_FAILED",
+      message: typeof error === "string" ? error : "",
+    };
+  }
+  return envelope.ok === true && data ? { ...result, data } : result;
 }
 
 /** Regenerate one scene of a run directory. */
@@ -209,4 +232,24 @@ export function resolveWorkspaceDir(
     return `${root}/${relative}`;
   }
   return `${root}/${WORKSPACE_DIR_NAME}/${relative}`;
+}
+
+/** Check the configured studio's output path before sending a render request. */
+export function isCapsuleWorkspacePath(
+  entry: CapsuleCinemaEntry,
+  workspace: string,
+): boolean {
+  if (!entry.path) return true;
+  const normalize = (path: string) => {
+    const parts: string[] = [];
+    for (const part of path.replace(/\\/g, "/").split("/")) {
+      if (part === "..") parts.pop();
+      else if (part && part !== ".") parts.push(part);
+    }
+    const normalized = parts.join("/");
+    const windowsPath = /^[a-z]:/i.test(normalized) || /^[\\/]{2}/.test(path);
+    return windowsPath ? normalized.toLowerCase() : normalized;
+  };
+  const output = normalize(`${entry.path}/${WORKSPACE_DIR_NAME}`);
+  return normalize(workspace).startsWith(`${output}/`);
 }
