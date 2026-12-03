@@ -130,6 +130,7 @@ function normalizeDraft(
     Number.isFinite(draft.dialogueVolume)
       ? draft.dialogueVolume
       : 1;
+  const musicVolume = draft?.musicVolume ?? 0.2;
   if (
     !draft ||
     !isAspect(draft.aspect) ||
@@ -138,9 +139,9 @@ function normalizeDraft(
     !Number.isFinite(dialogueVolume) ||
     dialogueVolume < 0 ||
     dialogueVolume > 1 ||
-    !Number.isFinite(draft.musicVolume) ||
-    draft.musicVolume < 0 ||
-    draft.musicVolume > 1 ||
+    !Number.isFinite(musicVolume) ||
+    musicVolume < 0 ||
+    musicVolume > 1 ||
     !["none", "original", "reference", "local"].includes(musicSource) ||
     !Array.isArray(draft.shots) ||
     draft.shots.length !== reference.length
@@ -152,6 +153,12 @@ function normalizeDraft(
     const dialogue = shot?.dialogue ?? "";
     const dialogueSource =
       shot?.dialogueSource ?? (shot?.voice === true ? "local" : "original");
+    // Older drafts only had whole-video audio settings. Filling the per-shot
+    // values here means the editor always shows a real default and the
+    // renderer never has to guess which volume a shot should use.
+    const shotDialogueVolume = shot?.dialogueVolume ?? dialogueVolume;
+    const shotMusicSource = shot?.musicSource ?? musicSource;
+    const shotMusicVolume = shot?.musicVolume ?? musicVolume;
     if (
       !shot ||
       !ids.delete(shot.id) ||
@@ -163,19 +170,36 @@ function normalizeDraft(
       !["none", "source", "local"].includes(shot.video) ||
       typeof dialogue !== "string" ||
       dialogue.length > 1000 ||
-      !["original", "reference", "local", "none"].includes(dialogueSource)
+      !["original", "reference", "local", "none"].includes(dialogueSource) ||
+      !Number.isFinite(shotDialogueVolume) ||
+      shotDialogueVolume < 0 ||
+      shotDialogueVolume > 1 ||
+      !["none", "original", "reference", "local"].includes(shotMusicSource) ||
+      !Number.isFinite(shotMusicVolume) ||
+      shotMusicVolume < 0 ||
+      shotMusicVolume > 1
     ) {
       throw new LocalRemakeError("invalidDraft");
     }
     const { id, duration, caption, video } = shot;
-    return { id, duration, caption, video, dialogue, dialogueSource };
+    return {
+      id,
+      duration,
+      caption,
+      video,
+      dialogue,
+      dialogueSource,
+      dialogueVolume: shotDialogueVolume,
+      musicSource: shotMusicSource,
+      musicVolume: shotMusicVolume,
+    };
   });
   return {
     aspect: draft.aspect,
     resolution: draft.resolution,
     fit: draft.fit,
     dialogueVolume,
-    musicVolume: draft.musicVolume,
+    musicVolume,
     musicSource,
     shots,
   };
@@ -266,6 +290,9 @@ export async function readLocalRemake(
                 .join("\n")
                 .slice(0, 1000),
               dialogueSource: separated ? "reference" : "original",
+              dialogueVolume: 1,
+              musicSource: separated ? "reference" : "none",
+              musicVolume: 0.2,
             })),
           }
         : JSON.parse(saved)),
@@ -504,7 +531,10 @@ export async function renderLocalRemake(
         (shot.video === "local" && !state.videoIds.includes(shot.id)) ||
         (shot.dialogueSource === "local" &&
           !state.voiceIds.includes(shot.id)) ||
-        (shot.dialogueSource === "reference" && !vocals),
+        (shot.dialogueSource === "reference" && !vocals) ||
+        (shot.musicSource === "reference" && !music) ||
+        (shot.musicSource === "local" && !state.hasMusic) ||
+        (shot.musicSource === "original" && !state.sourceAvailable),
     ) ||
     (draft.musicSource === "reference" && !music) ||
     (draft.musicSource === "original" && !state.sourceAvailable) ||
@@ -541,8 +571,14 @@ export async function renderLocalRemake(
     if (hasFont) await fs.copyFile(font, join(cwd, "caption-font.ttc"));
     const fontOption = hasFont ? "fontfile=caption-font.ttc:" : "";
     const segments: string[] = [];
+    // Imported music is one continuous file: each shot picks up where the
+    // previous one stopped instead of restarting from the beginning.
+    let musicOffset = 0;
     for (const [index, shot] of draft.shots.entries()) {
       const ref = reference.find((item) => item.shot === shot.id)!;
+      const shotDialogueVolume = shot.dialogueVolume ?? draft.dialogueVolume;
+      const shotMusicSource = shot.musicSource ?? draft.musicSource;
+      const shotMusicVolume = shot.musicVolume ?? draft.musicVolume;
       const clip =
         shot.video === "source"
           ? source
@@ -594,30 +630,46 @@ export async function renderLocalRemake(
       // again would double the sound, so that combination is skipped.
       const clipCarriesMixedAudio =
         shot.dialogueSource === "original" && shot.video === "source";
+      // An imported track can always be layered on top. Separated/original
+      // ambience is skipped when the picture already carries the same sound,
+      // otherwise the room tone would be doubled.
       const perShotAmbience =
-        draft.musicVolume > 0 &&
-        ((draft.musicSource === "reference" && !clipCarriesMixedAudio) ||
-          (draft.musicSource === "original" && !clipCarriesMixedAudio));
+        shotMusicVolume > 0 &&
+        (shotMusicSource === "local" ||
+          (!clipCarriesMixedAudio &&
+            (shotMusicSource === "reference" ||
+              shotMusicSource === "original")));
       const ambienceAvailable =
         perShotAmbience &&
-        (draft.musicSource === "reference"
+        (shotMusicSource === "local"
+          ? state.hasMusic
+          : shotMusicSource === "reference"
           ? Boolean(music)
           : await hasAudio(ffprobe, clip));
       const musicInput = ambienceAvailable
-        ? [
-            ...referenceOffset,
-            "-i",
-            draft.musicSource === "original" ? clip : music,
-          ]
+        ? shotMusicSource === "local"
+          ? [
+              "-stream_loop",
+              "-1",
+              "-ss",
+              String(musicOffset),
+              "-i",
+              localRemakeAsset(project, "music"),
+            ]
+          : [
+              ...referenceOffset,
+              "-i",
+              shotMusicSource === "original" ? clip : music,
+            ]
         : [];
       const audioOutput = ambienceAvailable
         ? [
             "-filter_complex",
-            `[1:a]volume=${draft.dialogueVolume},apad[voice];[2:a]volume=${draft.musicVolume}[music];[voice][music]amix=inputs=2:duration=first:normalize=0[a]`,
+            `[1:a]volume=${shotDialogueVolume},apad[voice];[2:a]volume=${shotMusicVolume}[music];[voice][music]amix=inputs=2:duration=first:normalize=0[a]`,
             "-map",
             "[a]",
           ]
-        : ["-map", "1:a:0", "-af", `volume=${draft.dialogueVolume},apad`];
+        : ["-map", "1:a:0", "-af", `volume=${shotDialogueVolume},apad`];
       let filter = `scale=${width}:${height}:force_original_aspect_ratio=${fit}:force_divisible_by=2,${resize},setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=${shot.duration}`;
       if (shot.caption.trim()) {
         await fs.writeFile(join(cwd, "caption.txt"), shot.caption, "utf8");
@@ -654,6 +706,7 @@ export async function renderLocalRemake(
         segment,
       ]);
       segments.push(segment);
+      musicOffset += shot.duration;
     }
     await fs.writeFile(
       join(cwd, "concat.txt"),
@@ -673,31 +726,9 @@ export async function renderLocalRemake(
       "+faststart",
       "joined.mp4",
     ]);
-    const mixMusic = draft.musicSource === "local" && draft.musicVolume > 0;
-    if (mixMusic) {
-      await ff([
-        "-i",
-        "joined.mp4",
-        "-stream_loop",
-        "-1",
-        "-i",
-        localRemakeAsset(project, "music"),
-        "-filter_complex",
-        `[1:a:0]volume=${draft.musicVolume}[music];[0:a:0][music]amix=inputs=2:duration=first:normalize=0[a]`,
-        "-map",
-        "0:v:0",
-        "-map",
-        "[a]",
-        "-c:v",
-        "copy",
-        "-c:a",
-        "aac",
-        "-movflags",
-        "+faststart",
-        "mixed.mp4",
-      ]);
-    }
-    const finished = join(cwd, mixMusic ? "mixed.mp4" : "joined.mp4");
+    // Imported music is already mixed per shot, which also lets a single
+    // shot mute or replace it without a second pass over the whole video.
+    const finished = join(cwd, "joined.mp4");
     if (!(await isFile(finished))) throw new Error("FFmpeg produced no video");
     await fs.rename(finished, output);
     return output;

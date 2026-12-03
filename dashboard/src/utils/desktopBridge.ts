@@ -452,6 +452,12 @@ export interface LocalRemakeDraft {
     video: "none" | "source" | "local";
     dialogue: string;
     dialogueSource: "original" | "reference" | "local" | "none";
+    /** Per-shot dialogue loudness, 0–1. Missing values inherit dialogueVolume. */
+    dialogueVolume?: number;
+    /** Per-shot background source. Missing values inherit musicSource. */
+    musicSource?: "none" | "original" | "reference" | "local";
+    /** Per-shot background loudness, 0–1. Missing values inherit musicVolume. */
+    musicVolume?: number;
   }>;
 }
 

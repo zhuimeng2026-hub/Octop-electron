@@ -1,4 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import LocalRemakeEditor from "./LocalRemakeEditor";
 import type {
@@ -54,8 +60,12 @@ describe("LocalRemakeEditor audio controls", () => {
     open(request);
 
     await screen.findByLabelText(`${key}.dialogueVolume`);
-    expect(screen.getAllByText(`${key}.dialogueGroup`).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(`${key}.backgroundGroup`).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(`${key}.dialogueGroup`).length).toBeGreaterThan(
+      0,
+    );
+    expect(
+      screen.getAllByText(`${key}.backgroundGroup`).length,
+    ).toBeGreaterThan(0);
     expect(screen.getByLabelText(`${key}.dialogueVolume`)).toHaveValue("100");
     expect(screen.getByLabelText(`${key}.musicVolume`)).toHaveValue("20");
     const backgroundInput = screen
@@ -90,6 +100,75 @@ describe("LocalRemakeEditor audio controls", () => {
         expect.objectContaining({
           action: "save",
           draft: expect.objectContaining({ dialogueVolume: 0.3 }),
+        }),
+      ),
+    );
+  });
+
+  it("fills the window and exposes every editable group with defaults", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: state(),
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    expect(await screen.findByRole("dialog")).toHaveStyle({ width: "100vw" });
+    expect(screen.getAllByLabelText(`${key}.aspect`).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByLabelText(`${key}.resolution`).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText(`${key}.fit`).length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByLabelText(`${key}.dialogueSourceAll`).length,
+    ).toBeGreaterThan(0);
+    expect(
+      screen.getAllByLabelText(`${key}.backgroundSource`).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText(`${key}.shotDialogueVolume`)).toHaveLength(
+      2,
+    );
+    expect(
+      screen
+        .getAllByLabelText(`${key}.shotMusicSource`)
+        .filter((element) => element.tagName === "DIV"),
+    ).toHaveLength(2);
+    expect(screen.getAllByLabelText(`${key}.shotMusicVolume`)).toHaveLength(2);
+    expect(
+      screen.getAllByLabelText(`${key}.shotDialogueVolume`)[0],
+    ).toHaveValue("100");
+    expect(screen.getAllByLabelText(`${key}.shotMusicVolume`)[0]).toHaveValue(
+      "20",
+    );
+  });
+
+  it("saves per-shot sound and music settings", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: state(),
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+    const volumes = await screen.findAllByLabelText(
+      `${key}.shotDialogueVolume`,
+    );
+
+    fireEvent.change(volumes[0], { target: { value: "45" } });
+    fireEvent.blur(volumes[0]);
+    const musicVolumes = screen.getAllByLabelText(`${key}.shotMusicVolume`);
+    fireEvent.change(musicVolumes[1], { target: { value: "8" } });
+    fireEvent.blur(musicVolumes[1]);
+    fireEvent.click(screen.getByText(`${key}.save`));
+
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "save",
+          draft: expect.objectContaining({
+            shots: [
+              expect.objectContaining({ dialogueVolume: 0.45 }),
+              expect.objectContaining({ musicVolume: 0.08 }),
+            ],
+          }),
         }),
       ),
     );
