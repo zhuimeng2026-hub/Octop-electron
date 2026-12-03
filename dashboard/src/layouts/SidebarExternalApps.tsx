@@ -6,6 +6,7 @@ import { Boxes, Settings2, Terminal } from "lucide-react";
 import { useExternalApps } from "../hooks/useExternalApps";
 import { message } from "../utils/antdMessage";
 import { typeSize } from "../utils/mobileTypeScale";
+import { dedupeExternalApps } from "../utils/externalAppPath";
 import type { ExternalAppEntry } from "../utils/desktopBridge";
 import ExternalAppsDrawer from "../components/ExternalAppsDrawer";
 import styles from "./Sidebar.module.less";
@@ -16,6 +17,13 @@ import styles from "./Sidebar.module.less";
  * Every configured application becomes one row. Clicking the row runs the
  * application: a CLI entry is started, an MCP entry opens its tool list.
  * The gear button opens the configuration drawer.
+ *
+ * The video tools that used to sit here are reachable through the "re-render
+ * video" and "video breakdown" action rows as well, which resolve the very
+ * same external applications on their own. A hand-added entry next to a
+ * preset one showed the same tool twice, so the group stays as a plain
+ * configuration surface: the action rows restore an application they cannot
+ * find, and this drawer is where that is configured.
  */
 export default function SidebarExternalApps({
   isMobile,
@@ -34,11 +42,16 @@ export default function SidebarExternalApps({
     Record<string, { name: string; description?: string | null }[]>
   >({});
 
-  /** Only enabled entries show in the sidebar. */
-  const visible = useMemo(
-    () => entries.filter((entry) => entry.enabled),
-    [entries],
-  );
+  /**
+   * The entries the sidebar shows: one row per application.
+   *
+   * Two entries can point at the same application — a hand-added one and the
+   * preset one carry different ids but the same directory. Listing both meant
+   * the same MCP server appeared twice under two names, which reads as a
+   * duplicate rather than as two ways to reach one tool. The directory is the
+   * identity of an application, so the first entry for a directory wins.
+   */
+  const visible = useMemo(() => dedupeExternalApps(entries), [entries]);
 
   const handleRun = useCallback(
     async (entry: ExternalAppEntry) => {

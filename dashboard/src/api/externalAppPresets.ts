@@ -17,6 +17,7 @@
  */
 
 import { listExternalApps, saveExternalApp } from "./externalApps";
+import { normalizeExternalAppDir } from "../utils/externalAppPath";
 import type {
   ExternalAppConfig,
   ExternalAppEntry,
@@ -89,8 +90,21 @@ export async function listUnconfiguredPresets(): Promise<ExternalAppPreset[]> {
     listExternalApps().catch(() => [] as ExternalAppEntry[]),
   ]);
   const configured = new Set(entries.map((entry) => entry.id));
+  // The id alone does not identify an application: a hand-added entry carries
+  // its own id, so a preset for the very same directory would still look
+  // unconfigured and "auto configure" would add a second copy of it. The
+  // directory is the stable identity — two entries pointing at it are the same
+  // application configured twice.
+  const configuredPaths = new Set(
+    entries
+      .filter((entry) => entry.kind === "mcp" && entry.enabled)
+      .map((entry) => normalizeExternalAppDir(entry.path)),
+  );
   return presets.filter(
-    (preset) => preset.available && !configured.has(preset.id),
+    (preset) =>
+      preset.available &&
+      !configured.has(preset.id) &&
+      !configuredPaths.has(normalizeExternalAppDir(preset.path)),
   );
 }
 
