@@ -23,6 +23,25 @@ import (
 //go:embed auth.js
 var authScript string
 
+// Shown while the WeChat bridge is unreachable. The host keeps the window
+// open and continues on its own once the client answers.
+const bridgeWaitingPage = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Octop</title>
+<style>
+  body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; color: #191919; text-align: center; padding: 140px 32px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 12px; }
+  p { font-size: 14px; color: #7f7f7f; margin: 0; }
+</style>
+</head>
+<body>
+<h1>请先打开并登录 PC 微信客户端</h1>
+<p>检测到本机微信桥未就绪，窗口会在微信启动后自动继续，无需重新点击。</p>
+</body>
+</html>`
+
 type result struct {
 	Type  string `json:"type"`
 	Code  string `json:"code,omitempty"`
@@ -104,8 +123,10 @@ func runWindow(base *url.URL, profile string) int {
 	var app *application.App
 	var once sync.Once
 	exitCode := 2
+	stopBridgeWatch := make(chan struct{})
 	finish := func(value result, diagnostic string) {
 		once.Do(func() {
+			close(stopBridgeWatch)
 			if diagnostic != "" {
 				diagnostics.Print(diagnostic)
 			}
@@ -214,21 +235,62 @@ func runWindow(base *url.URL, profile string) int {
 	}
 	diagnostics.Printf("WebView2 version %s", version)
 
+	// Probe the local bridge before opening the window. Without the client
+	// running the authorization page would probe once, fail, and silently
+	// degrade to a QR code.
+	bridge := probeBridgePort(bridgePorts)
+	switch {
+	case bridge == 0:
+		diagnostics.Print("bridge_14013=DOWN")
+	case bridge == bridgePorts[0]:
+		diagnostics.Print("bridge_14013=UP")
+	default:
+		diagnostics.Printf("bridge_14013=DOWN bridge_port=%d", bridge)
+	}
+
+	page := "<!doctype html><title>Octop</title>"
+	if bridge == 0 {
+		page = bridgeWaitingPage
+	}
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:  "Octop 微信登录",
 		Width:  520,
 		Height: 720,
 		// Wails registers JS at document start on its initial HTML path.
-		HTML: "<!doctype html><title>Octop</title>",
+		HTML: page,
 		JS:   authScript + "\nrunSso(..." + string(config) + ");",
 	})
 	var firstNavigation sync.Once
 	window.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(_ *application.WindowEvent) {
 		firstNavigation.Do(func() {
-			diagnostics.Print("navigation -> backend login page")
-			window.SetURL(base.String() + "/login?desktop=1")
+			if bridge != 0 {
+				diagnostics.Print("navigation -> backend login page")
+				window.SetURL(base.String() + "/login?desktop=1")
+			}
 		})
 	})
+	if bridge == 0 {
+		// Keep the window open and continue on our own once the client
+		// answers - the user should not have to click a second time.
+		go func() {
+			ticker := time.NewTicker(2 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopBridgeWatch:
+					return
+				case <-ticker.C:
+					if probeBridgePort(bridgePorts) == 0 {
+						continue
+					}
+					diagnostics.Print("bridge_14013=UP")
+					diagnostics.Print("navigation -> backend login page")
+					window.SetURL(base.String() + "/login?desktop=1")
+					return
+				}
+			}
+		}()
+	}
 	window.RegisterHook(events.Common.WindowClosing, func(_ *application.WindowEvent) {
 		finish(failure("cancelled"), "window closed by user")
 	})
