@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import {
   isWorkspaceInsideStudio,
   listCapsuleWorkspaces,
+  isCapsuleWorkspacePath,
   loadCapsuleCinemaEntry,
   reassembleWorkspace,
   resolveWorkspaceDir,
@@ -22,11 +23,15 @@ import {
   type CapsuleCinemaEntry,
 } from "../api/capsuleCinema";
 import { message } from "../utils/antdMessage";
-import { getDesktopBridge } from "../utils/desktopBridge";
+import {
+  getDesktopBridge,
+  type LocalRemakeEditorAction,
+} from "../utils/desktopBridge";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import type { CapsuleWorkspaceInfo } from "../utils/desktopBridge";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
+import LocalRemakeEditor from "./LocalRemakeEditor";
 
 const RESULT_KEY = "octop:capsule-cinema:last-result";
 const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
@@ -127,6 +132,13 @@ export default function VideoReRenderModal({
   const [entry, setEntry] = useState<CapsuleCinemaEntry | null>(null);
   const [workspaceDir, setWorkspaceDir] = useState("");
   const [workspaces, setWorkspaces] = useState<CapsuleWorkspaceInfo[]>([]);
+  const [remakeWorkspace, setRemakeWorkspace] = useState("");
+  const [editorTarget, setEditorTarget] = useState<{
+    appId: string;
+    jobId: string;
+    outDir: string;
+    capsuleAppId: string;
+  } | null>(null);
   const [resolving, setResolving] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
@@ -200,13 +212,18 @@ export default function VideoReRenderModal({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setEditorTarget(null);
+    setRemakeWorkspace("");
     setResolving(true);
     const saved = readSavedResult(resultKey);
     setSavedResult(saved);
     // A workspace the breakdown dialog handed over wins over the remembered
     // one: it is the fresh result of the work the user just finished.
     const handedOver = storageGet(HANDOFF_WORKSPACE_KEY);
-    const remembered = handedOver || storageGet(workspaceKey) || storageGet(LEGACY_WORKSPACE_KEY);
+    const remembered =
+      handedOver ||
+      storageGet(workspaceKey) ||
+      storageGet(LEGACY_WORKSPACE_KEY);
     setWorkspaceDir(remembered);
     setCheckedResult(null);
     setIsPrevious(Boolean(saved));
@@ -229,7 +246,11 @@ export default function VideoReRenderModal({
         // A remembered path that the studio could never work with — a
         // breakdown folder left behind by another tool — is dropped here
         // instead of being offered and then refused.
-        if (remembered && found && !isWorkspaceInsideStudio(found, remembered)) {
+        if (
+          remembered &&
+          found &&
+          !isWorkspaceInsideStudio(found, remembered)
+        ) {
           storageRemove(workspaceKey);
           storageRemove(LEGACY_WORKSPACE_KEY);
           if (!cancelled) {
@@ -237,7 +258,9 @@ export default function VideoReRenderModal({
             setNotice(
               t("videoReRender.workspaceDropped", {
                 path: remembered,
-                root: `${found.path.replace(/\\/g, "/").replace(/\/+$/, "")}/output`,
+                root: `${found.path
+                  .replace(/\\/g, "/")
+                  .replace(/\/+$/, "")}/output`,
               }),
             );
           }
@@ -266,6 +289,52 @@ export default function VideoReRenderModal({
     };
   }, [open, resultKey, shell, workspaceKey]);
 
+  const workspace = entry ? resolveWorkspaceDir(entry, workspaceDir) : "";
+  const remakeAvailable = Boolean(
+    shell?.reaVideoResult?.findRemakeWorkspace &&
+      shell.reaVideoResult.localRemake,
+  );
+  const isRemake =
+    remakeAvailable && Boolean(workspace && remakeWorkspace === workspace);
+
+  useEffect(() => {
+    if (
+      !open ||
+      !entry ||
+      !workspace ||
+      !remakeAvailable ||
+      !isCapsuleWorkspacePath(entry, workspace)
+    )
+      return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void shell?.rerenderResult
+        ?.checkWorkspace?.(entry.id, workspace)
+        .then((status) => {
+          if (active)
+            setRemakeWorkspace(status === "planningOnly" ? workspace : "");
+        })
+        .catch(() => {
+          if (active) setRemakeWorkspace("");
+        });
+    }, 150);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, entry, workspace, shell, remakeAvailable]);
+
+  const requestLocalRemake = useCallback(
+    async (request: LocalRemakeEditorAction) => {
+      const bridge = shell?.reaVideoResult;
+      if (!editorTarget || !bridge?.localRemake)
+        return { status: "missingProject" } as const;
+      const { appId, jobId, outDir, capsuleAppId } = editorTarget;
+      return bridge.localRemake(appId, jobId, outDir, request, capsuleAppId);
+    },
+    [editorTarget, shell],
+  );
+
   const run = useCallback(async () => {
     if (!entry || running) return;
     const workspace = resolveWorkspaceDir(entry, workspaceDir);
@@ -273,15 +342,9 @@ export default function VideoReRenderModal({
       setError(t("videoReRender.workspaceRequired"));
       return;
     }
-    // The studio only renders inside its own output tree. A directory from
-    // another tool would be refused by the studio, so it is caught here
-    // with a message that names the real reason.
-    if (!isWorkspaceInsideStudio(entry, workspaceDir)) {
-      setError(
-        t("videoReRender.workspaceOutsideStudio", {
-          root: `${entry.path.replace(/\\/g, "/").replace(/\/+$/, "")}/output`,
-        }),
-      );
+    if (!isCapsuleWorkspacePath(entry, workspace)) {
+      setNotice("");
+      setError(t("videoReRender.workspaceOutsideOutput"));
       return;
     }
     const resultBridge = getDesktopBridge()?.rerenderResult;
@@ -306,9 +369,28 @@ export default function VideoReRenderModal({
       setCheckedResult(stillValid ? { ...checkedResult, ...stillValid } : null);
     };
     try {
+      const workspaceStatus = await resultBridge?.checkWorkspace?.(
+        entry.id,
+        workspace,
+      );
+      if (workspaceStatus === "planningOnly" && remakeAvailable) {
+        const target = await shell?.reaVideoResult?.findRemakeWorkspace?.(
+          entry.id,
+          workspace,
+        );
+        if (target) setEditorTarget({ ...target, capsuleAppId: entry.id });
+        else setError(t("videoBreakdown.localRemake.missingProject"));
+        return;
+      }
+      if (workspaceStatus && workspaceStatus !== "ready") {
+        setError(t(`videoReRender.workspace.${workspaceStatus}`));
+        return;
+      }
       reportRendererError(
         "error",
-        new Error(`[video-re-render] run start entry=${entry.id} workspace=${workspace}`),
+        new Error(
+          `[video-re-render] run start entry=${entry.id} workspace=${workspace}`,
+        ),
       );
       const baseline = await resultBridge?.resolve(
         entry.id,
@@ -321,7 +403,9 @@ export default function VideoReRenderModal({
       if (!result) {
         reportRendererError(
           "error",
-          new Error(`[video-re-render] reassemble returned no result entry=${entry.id}`),
+          new Error(
+            `[video-re-render] reassemble returned no result entry=${entry.id}`,
+          ),
         );
         await refreshPrevious();
         setError(t("videoReRender.notSupported"));
@@ -330,7 +414,11 @@ export default function VideoReRenderModal({
       if (!result.ok) {
         reportRendererError(
           "error",
-          new Error(`[video-re-render] reassemble failed entry=${entry.id} message=${result.message ?? ""}`),
+          new Error(
+            `[video-re-render] reassemble failed entry=${entry.id} message=${
+              result.message ?? ""
+            }`,
+          ),
         );
         await refreshPrevious();
         setError(result.message || t("videoReRender.failed"));
@@ -389,7 +477,17 @@ export default function VideoReRenderModal({
     } finally {
       setRunning(false);
     }
-  }, [checkedResult, entry, resultKey, running, t, workspaceDir, workspaceKey]);
+  }, [
+    checkedResult,
+    entry,
+    remakeAvailable,
+    resultKey,
+    running,
+    shell,
+    t,
+    workspaceDir,
+    workspaceKey,
+  ]);
 
   const handlePickFolder = useCallback(async () => {
     if (!shell) {
@@ -436,6 +534,10 @@ export default function VideoReRenderModal({
     }
   };
 
+  if (open && editorTarget) {
+    return <LocalRemakeEditor request={requestLocalRemake} onClose={onClose} />;
+  }
+
   return (
     <Modal
       open={open}
@@ -453,7 +555,9 @@ export default function VideoReRenderModal({
             loading={running}
             disabled={!entry || !workspaceDir || resolving}
           >
-            {checkedResult
+            {isRemake
+              ? t("videoBreakdown.localRemake.title")
+              : checkedResult
               ? t("videoReRender.again")
               : t("videoReRender.start")}
           </Button>
@@ -616,7 +720,7 @@ export default function VideoReRenderModal({
             style={{ verticalAlign: "-2px", marginRight: 4 }}
             aria-hidden
           />
-          {t("videoReRender.hint")}
+          {t(isRemake ? "videoReRender.remakeHint" : "videoReRender.hint")}
         </div>
       </Space>
     </Modal>

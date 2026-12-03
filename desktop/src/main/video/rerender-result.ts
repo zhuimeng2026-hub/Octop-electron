@@ -26,6 +26,53 @@ export function isPathInside(root: string, candidate: string): boolean {
   );
 }
 
+export type RerenderWorkspaceStatus =
+  | "ready"
+  | "missingWorkspace"
+  | "planningOnly"
+  | "missingStoryboard"
+  | "missingClips";
+
+export async function checkRerenderWorkspace(
+  outputRoot: string,
+  workspacePath: string,
+  studioCwd: string,
+): Promise<RerenderWorkspaceStatus> {
+  const workspace = await fs.realpath(workspacePath).catch(() => "");
+  if (
+    !workspace ||
+    workspace === outputRoot ||
+    !isPathInside(outputRoot, workspace) ||
+    !(await fs.stat(workspace).catch(() => null))?.isDirectory()
+  ) {
+    return "missingWorkspace";
+  }
+
+  const storyboardPath = join(workspace, "storyboard.json");
+  let raw: string;
+  try {
+    raw = await fs.readFile(storyboardPath, "utf8");
+  } catch {
+    const brief = await fs.stat(join(workspace, "remake_brief.json")).catch(() => null);
+    return brief?.isFile() ? "planningOnly" : "missingStoryboard";
+  }
+  let storyboard: unknown;
+  try {
+    storyboard = (JSON.parse(raw) as { storyboard?: unknown } | null)?.storyboard;
+  } catch {
+    return "missingStoryboard";
+  }
+  if (!Array.isArray(storyboard)) return "missingStoryboard";
+  for (const shot of storyboard) {
+    const clip: unknown = shot?.video_path;
+    if (typeof clip !== "string" || !clip.trim()) continue;
+    // run_concat.py resolves relative media paths from the studio root.
+    const stat = await fs.stat(resolve(studioCwd, clip)).catch(() => null);
+    if (stat?.isFile() && stat.size > 0) return "ready";
+  }
+  return "missingClips";
+}
+
 /** Resolve only non-empty MP4 results inside a selected Capsule Cinema output workspace. */
 export async function resolveRerenderResult(
   outputRootPath: string,

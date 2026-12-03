@@ -13,6 +13,8 @@ import {
   type ManagedComponentInfo,
   type ExternalAppValidation,
   type IssuedSession,
+  type LocalRemakeEditorAction,
+  type LocalRemakeEditorResult,
   type PlatformInfo,
   type UpdateCheckResult,
   type VideoBridgeAction,
@@ -50,6 +52,9 @@ const bridge = {
     return ipcRenderer.invoke(IPC_CHANNELS.openFilePicker);
   },
   rerenderResult: {
+    checkWorkspace(appId: string, workspaceDir: string) {
+      return ipcRenderer.invoke(IPC_CHANNELS.rerenderWorkspaceCheck, { appId, workspaceDir });
+    },
     resolve(appId: string, workspaceDir: string, outputPath: string | undefined, startedAt: number, checks?: { baselineFingerprint?: string; expectedFingerprint?: string; baselineOnly?: boolean }): Promise<{ path: string; filename: string; size: number; modifiedAt: number; fingerprint: string; playbackUrl: string } | null> {
       return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultResolve, { appId, workspaceDir, outputPath, startedAt, ...checks });
     },
@@ -78,8 +83,17 @@ const bridge = {
     },
   },
   reaVideoResult: {
+    findRemakeWorkspace(appId: string, workspaceDir: string): Promise<{ appId: string; jobId: string; outDir: string } | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoFindRemakeWorkspace, { appId, workspaceDir });
+    },
     open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null> {
       return ipcRenderer.invoke(IPC_CHANNELS.reaVideoResultOpen, { appId, jobId, outDir, reportPath, action });
+    },
+    remakeProject(appId: string, jobId: string, outDir: string, action: "create" | "open") {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoRemakeProject, { appId, jobId, outDir, action });
+    },
+    localRemake(appId: string, jobId: string, outDir: string, request: LocalRemakeEditorAction, capsuleAppId?: string): Promise<LocalRemakeEditorResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoLocalRemake, { appId, jobId, outDir, request, capsuleAppId });
     },
   },
   onBackendReady(callback: (ready: { ok: boolean }) => void): () => void {

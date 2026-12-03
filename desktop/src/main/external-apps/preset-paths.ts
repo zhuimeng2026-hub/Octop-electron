@@ -1,11 +1,11 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /**
  * Legacy filesystem discovery for manually installed external applications.
  *
- * These candidates are only a compatibility fallback for users who cloned
- * rea-video themselves into the old C:/D: locations. They are not the
+ * These candidates are a compatibility fallback for users who cloned the
+ * applications themselves into the old C:/D: locations. They are not the
  * portable/green component layout. Managed components must be resolved from
  * their injected manifest by managed-components.ts, rooted at Octop's app
  * data directory.
@@ -26,13 +26,6 @@ export interface PresetApp {
   description: string;
 }
 
-/**
- * Only rea-video has a legacy manual-install MCP preset.
- *
- * Capsule Cinema has no `scripts/mcp_server.py` MCP server. Add a Capsule
- * preset only after an Octop-side adapter with a verified invocation contract
- * exists. User-defined external-app entries remain supported independently.
- */
 export const PRESET_APPS: readonly PresetApp[] = [
   {
     // Keep this id stable for existing UI references. The candidates below
@@ -46,6 +39,14 @@ export const PRESET_APPS: readonly PresetApp[] = [
     script: "scripts/rea_video_mcp.py",
     interpreters: [".venv\\Scripts\\python.exe"],
     description: "逐镜头视频拆解（legacy 手工安装回退；非绿色版受管组件）",
+  },
+  {
+    id: "preset-capsule-cinema",
+    name: "胶囊影棚",
+    candidates: ["D:\\capsule-cinema", "C:\\capsule-cinema"],
+    script: "scripts/mcp_server.py",
+    interpreters: [".venv\\Scripts\\python.exe"],
+    description: "使用本机胶囊影棚重新渲染视频",
   },
 ];
 
@@ -68,7 +69,7 @@ export interface ResolvedPreset {
  */
 export function resolvePreset(app: PresetApp): ResolvedPreset | null {
   for (const candidate of app.candidates) {
-    if (!existsSync(candidate)) continue;
+    if (!statSync(join(candidate, app.script), { throwIfNoEntry: false })?.isFile()) continue;
     const command = pickInterpreter(candidate, app.interpreters);
     if (!command) continue;
     return { path: candidate, command, script: app.script };
