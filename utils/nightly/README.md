@@ -8,16 +8,17 @@
 | `upstream-scan/` | 上游增量巡检（只查不改） | 01:15 | `run-scan.sh` |
 | `pypi-mirror-sync/` | PyPI 镜像缓存预热 | 02:30 | `sync-daily.sh` |
 
-`run-from-develop.sh` 是三条作业共用的**启动器**：它把 `cnb/develop` 的最新 SHA
+`run-from-develop.sh` 是三条作业共用的**启动器**：它把 `origin/develop`（GitHub，
+develop 的合并入口；CNB 只是镜像）的最新 SHA
 铺到一个专用工作树，再从那里 `exec` 作业脚本——这样 crond 调的路径不受主工作区
-当前分支影响，而「跑的是哪一版」永远等于 `cnb/develop` 的最新。
+当前分支影响，而「跑的是哪一版」永远等于 `origin/develop` 的最新。
 
 设计原理、口径、产物位置、安装与坑：**[docs/nightly-jobs.md](../../docs/nightly-jobs.md)**。
 
 ## 手动跑
 
 ```bash
-# 经启动器（会先 fetch cnb/develop 并铺工作树）
+# 经启动器（会先 fetch origin/develop 并铺工作树）
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan \
     utils/nightly/upstream-scan/run-scan.sh --dry-run
 
@@ -34,8 +35,8 @@
 只有改了 `run-from-develop.sh` 才要重装启动器：
 
 ```bash
-# 从 cnb/develop 取源（主工作区当前分支未必含 utils/nightly/）
-git -C /opt/Octop-electron show cnb/develop:utils/nightly/run-from-develop.sh \
+# 从 origin/develop 取源（主工作区当前分支未必含 utils/nightly/）
+git -C /opt/Octop-electron show origin/develop:utils/nightly/run-from-develop.sh \
     > /opt/octop-nightly/run-from-develop.sh
 chmod 755 /opt/octop-nightly/run-from-develop.sh
 ```

@@ -537,7 +537,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description="上游增量巡检：算出二开还没接的上游提交，并量出冲突面。只读，不改代码。",
     )
     parser.add_argument("--repo", default=str(repo_default), help="二开仓库路径")
-    parser.add_argument("--base", default="cnb/develop", help="二开基线 ref")
+    parser.add_argument("--base", default="origin/develop", help="二开基线 ref")
     parser.add_argument("--upstream", default="upstream/develop", help="上游 ref")
     parser.add_argument(
         "--probe-dir",

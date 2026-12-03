@@ -126,7 +126,7 @@ def test_launcher_exports_resolved_remote_and_ref() -> None:
 @pytest.mark.parametrize(
     ("env", "expected_remote", "expected_ref"),
     [
-        ({}, "cnb", "cnb/develop"),
+        ({}, "origin", "origin/develop"),
         ({"OCTOP_JOB_REF": "origin/develop"}, "origin", "origin/develop"),
         ({"OCTOP_JOB_REF": "origin/main"}, "origin", "origin/main"),
     ],
