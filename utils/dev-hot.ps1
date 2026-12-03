@@ -6,11 +6,15 @@
     重要约束：壳代码写死了 `app.isPackaged ? null : readDashboardDev(...)`，
     热加载（Vite HMR）只在【未打包】的 Electron 里生效。因此这个脚本启动的是
     node_modules 里的 electron.exe + desktop/src 源码目录，不是打出来的 exe。
-    改 dashboard 源码 → 浏览器即时热更新；无需 npm run build / 重新打包。
+    热加载两条链路（保存即生效，不用手动停止再启动）：
+      改 dashboard/ 源码           → Vite HMR，浏览器即时热更新，不重启 Electron
+      改 desktop/src/**            → 1.5s debounce 后 electron-vite build，然后自动重启 Electron
+                                     （main / preload / shared / renderer 都在此列）
 
-    壳代码（desktop/src/main 等）没有热更新：Electron 启动时就把 out/ 读进内存了。
-    所以脚本启动前会比对壳源码与 out/ 产物的时间戳，源码更新就自动重建一次
-    （约 10 秒）。这样「改了壳代码 → 重启就生效」，不用手动记得加 -RebuildShell。
+    「已生效」的判据是 **Electron 进程 PID 换了**，不是原地热替换：
+    壳的 main 代码没法在不重启进程的情况下换掉，所以观测量就是 PID。
+    重启前会先等旧实例退出（单实例锁 requestSingleInstanceLock 随之释放），
+    再拉起新进程；否则会出现第二个实例 / 第二个托盘图标。
 
     已固化的环境变量：
       OCTOP_HOME               = <repo>\.octop
@@ -31,9 +35,16 @@
 
     可选：
       -SyncBackend   改了 src/octop 下的 Python 后，先同步到绿色运行时包
-      -RebuildShell  强制重新 electron-vite build（默认会按时间戳自动判断，一般不用传）
-      -NoRebuild     跳过壳重建（即使检测到壳源码有更新）
+      -RebuildShell  强制重新 electron-vite build（默认会按时间戳自动判断）
+      -NoRebuild     跳过启动前的时间戳自动重建
       -Port 5174     换 Vite 端口
+      -Watch         启动后监听源码，改动自动重建并重启（默认开启，保留此开关便于显式书写）
+      -NoWatch       只启动，不监听（等价于改造前的行为）
+      -DebounceMs N  debounce 窗口，默认 1500，允许 1000-2000
+
+    不变式：只监听源码目录；desktop/src/out、desktop/src/node_modules、dashboard/node_modules、
+    logs/、.octop/ 等产物/日志/运行时目录一律不监听（否则写产物会触发下一次重启，形成死循环）。
+    判定规则与单测在 desktop/src/scripts/dev-watch-rules.mjs（node --test 覆盖）。
 #>
 [CmdletBinding()]
 param(
@@ -41,6 +52,9 @@ param(
     [switch]$SyncBackend,
     [switch]$RebuildShell,
     [switch]$NoRebuild,
+    [switch]$Watch,
+    [switch]$NoWatch,
+    [int]$DebounceMs = 1500,
     [switch]$Check
 )
 
@@ -73,6 +87,8 @@ $electronExe    = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
 $eviteJs        = Join-Path $shellDir "node_modules\electron-vite\bin\electron-vite.js"
 $viteJs         = Join-Path $dashboardSrc "node_modules\vite\bin\vite.js"
 $shellOut       = Join-Path $shellDir "out\main\index.js"
+$shellLogDir    = Join-Path $repo "logs"
+$watchRules     = Join-Path $shellDir "scripts\dev-watch-rules.mjs"
 
 # 壳源码目录：这些变了就要重建 out/ 产物。
 # renderer/ 也在其中 —— 它是壳自己的 splash / error 页，不是 Dashboard。
@@ -119,6 +135,12 @@ function Test-ShellOutdated {
     return $false
 }
 
+# watcher 默认开；-NoWatch 显式关掉（等价于改造前「启动后不管了」的行为）。
+$watchEnabled = -not $NoWatch
+if ($DebounceMs -lt 1000 -or $DebounceMs -gt 2000) {
+    Write-Host "[dev-hot] ERROR: -DebounceMs 必须在 1000-2000 之间（收到 $DebounceMs）" -ForegroundColor Red
+    exit 1
+}
 
 # ---------------------------------------------------------------- 1. Node（仅重建壳/启动 Vite 需要）
 function Get-NodeVersion([string]$path) {
@@ -158,7 +180,8 @@ $checks = @(
     @{ p = (Join-Path $portableDir "packages\octop\__init__.py");      l = "绿色 octop 包" },
     @{ p = (Join-Path $dashboardSrc "index.html");                    l = "Dashboard 源码入口" },
     @{ p = (Join-Path $shellDir "package.json");                      l = "Electron 壳源码" },
-    @{ p = $eviteJs;                                                  l = "electron-vite（重建壳用）" }
+    @{ p = $eviteJs;                                                  l = "electron-vite（重建壳用）" },
+    @{ p = $watchRules;                                               l = "热加载监听规则（dev-watch-rules.mjs）" }
 )
 
 $bad = $false
@@ -188,9 +211,17 @@ if ($Check) {
 if ($SyncBackend) {
     Info "同步后端源码 $backendSrc -> $backendDst"
     & robocopy.exe $backendSrc $backendDst /MIR /XD __pycache__ /XF *.pyc /NFL /NDL /NJH /NJS /NP | Out-Null
-    $rc = $LASTEXITCODE
-    if ($rc -ge 8) { Fail "robocopy 后端同步失败（exit $rc）" }
-    Good "后端源码已同步（robocopy exit $rc）"
+    $syncRc = $LASTEXITCODE
+    if ($syncRc -ge 8) { Fail "robocopy 后端同步失败（exit $syncRc）" }
+    Good "后端源码已同步（robocopy exit $syncRc）"
+}
+
+function Rebuild-Shell {
+    Info "重建 Electron 壳（electron-vite build）"
+    Push-Location $shellDir
+    try { & $node $eviteJs build; $buildRc = $LASTEXITCODE }
+    finally { Pop-Location }
+    return $buildRc
 }
 
 # ---------------------------------------------------------------- 4. 重建壳（有变化就重建）
@@ -199,11 +230,9 @@ if ($SyncBackend) {
 # 一次重建约 10 秒，换来「改了壳代码，重启就一定生效」，值得。
 $shouldRebuild = ($shellOutdated -or $RebuildShell) -and (-not $NoRebuild)
 if ($shouldRebuild) {
-    Info "重建 Electron 壳（electron-vite build）"
-    Push-Location $shellDir
-    try { & $node $eviteJs build; $rc = $LASTEXITCODE }
-    finally { Pop-Location }
-    if ($rc -ne 0) { Fail "electron-vite build 失败（exit $rc）" }
+    # 复用 Rebuild-Shell（与 watcher 触发的重建同一条路径），不另写一份 build 调用。
+    $rebuildRc = Rebuild-Shell
+    if ($rebuildRc -ne 0) { Fail "electron-vite build 失败（exit $rebuildRc）" }
     Good "壳已重建"
 }
 
@@ -217,16 +246,225 @@ $env:OCTOP_DASHBOARD_DEV_PORT    = [string]$Port
 # 壳日志钉在仓库里，而不是 .octop 下：一次诊断要的就是「当前目录里那一份」。
 # 未打包模式才会尊重这个变量 —— 打包的 Windows 绿色版会强制清除它
 # （见 desktop/src/main/index.ts 的 green 分支），日志固定写到应用目录旁。
-$env:OCTOP_LOG_DIR               = (Join-Path $repo "logs")
+$env:OCTOP_LOG_DIR               = $shellLogDir
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+# 重启握手：启动器写这个 marker，壳看到就以退出码 3 自己退出，然后由启动器以新 PID 重拉。
+# 壳里对应 desktop/src/main/dev/dev-restart.ts（DEV_RESTART_MARKER_ENV / DEV_RELAUNCH_EXIT_CODE）。
+$devRestartMarker = Join-Path $shellLogDir ".dev-restart"
+$env:OCTOP_DEV_RESTART_MARKER    = $devRestartMarker
+Remove-Item -LiteralPath $devRestartMarker -Force -ErrorAction SilentlyContinue
 
 Info "启动热加载调试壳（未打包模式，Dashboard 走 Vite HMR）"
 Info "  Vite    : http://127.0.0.1:$Port"
 Info "  runtime : $portableDir"
 Info "  home    : $octopHome"
-Info "  日志    : $(Join-Path $repo 'logs\desktop.log')"
-Info "  改 dashboard 源码 → 浏览器自动热更新；改壳源码 → 下次启动自动重建"
-& $electronExe $shellDir
-$rc = $LASTEXITCODE
-if ($rc -ne 0) { Write-Host "[dev-hot] Electron 退出码 $rc" -ForegroundColor Yellow }
-exit $rc
+Info "  日志    : $(Join-Path $shellLogDir 'desktop.log')"
+Info "  监听    : $(if ($watchEnabled) { "开（debounce ${DebounceMs}ms）" } else { "关（-NoWatch）" })"
+
+# ---------------------------------------------------------------- 6. 壳进程托管（重启 = 换 PID）
+# 记录当前 Electron 的 PID，重启即「旧 PID 退出 → 新 PID 启动」。
+# 判据就是 PID 变化，不做原地替换：main 代码没法在不重启进程时换掉。
+$script:electron = $null
+
+function Start-Shell {
+    return (Start-Process -FilePath $electronExe -ArgumentList @($shellDir) -WorkingDirectory $repo -PassThru)
+}
+
+function Restart-Shell {
+    param([string]$Reason)
+
+    if ($null -ne $script:electron -and -not $script:electron.HasExited) {
+        $oldPid = $script:electron.Id
+        Info "重启 Electron（$Reason）：请 pid=$oldPid 自己退出"
+        # 先落 marker：壳轮询到就以退出码 3 走正常关闭路径（销毁托盘、释放单实例锁）。
+        # 这样新进程拉起来时锁一定已经空出来，不会出现第二实例/第二托盘。
+        Set-Content -LiteralPath $devRestartMarker -Value $Reason -Encoding UTF8
+        if (-not $script:electron.WaitForExit(15000)) {
+            Info "  pid=$oldPid 15 秒未退出，强杀（单实例锁随进程结束释放）"
+            try { $script:electron.Kill() } catch { }
+            $null = $script:electron.WaitForExit(5000)
+        }
+        Remove-Item -LiteralPath $devRestartMarker -Force -ErrorAction SilentlyContinue
+        # WaitForExit 返回即代表进程已终止；置空后由下面统一拉起新 PID。
+        $script:electron = $null
+    }
+    else {
+        $oldPid = 0
+    }
+
+    $script:electron = Start-Shell
+    if ($null -eq $script:electron) { Fail "重启失败：Electron 未启动（$Reason）" }
+    Good "Electron 已重启：pid $oldPid -> $($script:electron.Id)（$Reason）"
+}
+
+# ---------------------------------------------------------------- 7. 首次启动
+$script:electron = Start-Shell
+if ($null -eq $script:electron) { Fail "Electron 启动失败" }
+Good "Electron 已启动：pid $($script:electron.Id)"
+
+# ---------------------------------------------------------------- 8. 源码监听（保存即生效）
+# 监听范围、排除清单、debounce 语义的**判定规则**只有一份出处：
+#   desktop/src/scripts/dev-watch-rules.mjs（node --test 覆盖：dev-watch-rules.test.mjs）
+# 这里只做两件事：挂哪些目录（与 watchRoots() 同一份清单）、判完类目后做什么动作。
+# 规则表用纯数据镜像一份（Test-RestartSource），不依赖 node 才能在 .cmd 双击下也稳。
+
+$script:Watchers = @()
+
+# 与 dev-watch-rules.mjs 的 RESTART_ROOTS / HMR_ROOT / SOURCE_EXTENSIONS 对齐。
+$script:RestartRoots = @("main", "preload", "shared", "renderer")
+$script:SourceExt = @(".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json",
+                      ".css", ".less", ".scss", ".sass", ".svg", ".html")
+# 与 IGNORED_SEGMENTS 对齐：产物 / 依赖 / 运行时状态 / 日志，命中即不看。
+$script:IgnoredSegments = @("node_modules", "out", "dist", "build", ".octop", "logs", "release", ".git")
+
+function Test-RestartSource([string]$fullPath) {
+    # 判据：仓库相对路径下，desktop/src/{main,preload,shared,renderer}/** + 源码扩展名。
+    $root = $repo.TrimEnd('\', '/') + '\'
+    if (-not $fullPath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) { return $false }
+    $relative = $fullPath.Substring($root.Length) -replace '/', '\'
+    $segments = @($relative.Split('\') | Where-Object { $_ -ne "" -and $_ -ne "." })
+    if ($segments.Count -lt 4) { return $false }
+    foreach ($segment in $segments) {
+        if ($script:IgnoredSegments -contains $segment.ToLowerInvariant()) { return $false }
+    }
+    if ($segments[0].ToLowerInvariant() -ne "desktop" -or $segments[1].ToLowerInvariant() -ne "src") { return $false }
+    if ($script:RestartRoots -notcontains $segments[2].ToLowerInvariant()) { return $false }
+    $extension = [System.IO.Path]::GetExtension($relative).ToLowerInvariant()
+    if ($extension -eq "") { return $false }
+    return ($script:SourceExt -contains $extension)
+}
+
+function Test-IgnoredHotPath([string]$fullPath) {
+    # 热路径上的快速否决：日志与 out/ 是本次改造要防的死循环源头，先判掉再谈其它。
+    $lower = $fullPath.ToLowerInvariant()
+    foreach ($noise in @("\logs\", "\out\", "\node_modules\", "\.octop\", "\release\")) {
+        if ($lower.Contains($noise)) { return $true }
+    }
+    return $false
+}
+
+# 事件的回调跑在后台线程，不在脚本作用域里：那里用 $script: 既读不到也写不到状态，
+# 更不能在里面等子进程。所以只做「判定 + 入队」，状态改动一律回主线程。
+$script:OnFileChanged = {
+    param($sender, $eventArgs)
+    try {
+        $full = $eventArgs.FullPath
+        if ([string]::IsNullOrEmpty($full)) { return }
+        if (Test-IgnoredHotPath $full) { return }
+        if (-not (Test-RestartSource $full)) { return }
+        $script:ChangeQueue.Enqueue($full)
+    }
+    catch {
+        # 事件线程里抛异常会静默带走 watcher；记录一行，不中断监听。
+        Write-Host "[dev-hot] watcher 事件处理异常：$($_.Exception.Message)" -ForegroundColor Yellow
+    }
+}
+
+# 变更一律经这条队列回到主线程再处理（后台线程碰不到 $script: 状态）。
+$script:ChangeQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+
+function Invoke-SourceRestart {
+    $relative = $script:LastChange
+    if ($relative.StartsWith((($repo.TrimEnd('\', '/')) + '\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+        $relative = $relative.Substring(($repo.TrimEnd('\', '/')).Length + 1)
+    }
+    Info "检测到壳源码变更（debounce ${DebounceMs}ms 后合并）：$relative"
+
+    $rc = Rebuild-Shell
+    if ($rc -ne 0) {
+        # 构建失败保留旧进程：编译错误不该把正在调试的窗口杀掉。
+        Write-Host "[dev-hot] ERROR: 重建失败（exit $rc），保留当前 Electron pid=$($script:electron.Id)" -ForegroundColor Red
+        return
+    }
+    Good "壳已重建（electron-vite build exit 0）"
+    Restart-Shell "源码变更：$relative"
+}
+
+function Start-SourceWatcher {
+    # 与 dev-watch-rules.mjs 的 watchRoots() 同一份清单：四个壳源码树 + dashboard。
+    $roots = @(
+        (Join-Path $shellDir "main"),
+        (Join-Path $shellDir "preload"),
+        (Join-Path $shellDir "shared"),
+        (Join-Path $shellDir "renderer"),
+        $dashboardSrc
+    )
+    foreach ($rootPath in $roots) {
+        if (-not (Test-Path -LiteralPath $rootPath)) {
+            Info "跳过不存在的监听根：$rootPath"
+            continue
+        }
+        $watcher = New-Object System.IO.FileSystemWatcher
+        $watcher.Path = $rootPath
+        $watcher.IncludeSubdirectories = $true
+        $watcher.Filter = "*"
+        $watcher.NotifyFilter = [System.IO.NotifyFilters]::LastWrite -bor [System.IO.NotifyFilters]::FileName -bor [System.IO.NotifyFilters]::DirectoryName
+        # 默认 8KB 缓冲，一次 electron-vite build 的写入量就能把它撑爆（溢出即丢事件）。
+        $watcher.InternalBufferSize = 64KB
+        $watcher.add_Changed($script:OnFileChanged)
+        $watcher.add_Created($script:OnFileChanged)
+        $watcher.add_Deleted($script:OnFileChanged)
+        $watcher.add_Renamed($script:OnFileChanged)
+        $watcher.EnableRaisingEvents = $true
+        $script:Watchers += $watcher
+        Info "监听源码：$rootPath"
+    }
+}
+
+if ($watchEnabled) {
+    Start-SourceWatcher
+    Good "热加载就绪：改 desktop/src/{main,preload,shared,renderer} → 重建并重启（换 PID）；改 dashboard/ → Vite HMR 不重启"
+}
+else {
+    Info "-NoWatch：只启动不监听（改造前行为）"
+}
+Info "关掉窗口即退出"
+
+# ---------------------------------------------------------------- 9. 主循环（debounce + 托管）
+# 主线程做的三件事：攒队列里的变更（debounce）、安静够久就重建+重启、Electron 退出就跟着退出。
+# 重启一律走 marker 握手（旧进程退出 → 新 PID 拉起），这里不判断「为什么要重启」。
+$script:LastChange = ""
+$script:PendingDeadline = $null
+
+try {
+    while ($true) {
+        Start-Sleep -Milliseconds 100
+
+        # --- debounce：队列里每来一条就把截止时间往后推，安静 $DebounceMs 才动作
+        if ($watchEnabled) {
+            $changed = ""
+            $drained = ""
+            while ($script:ChangeQueue.TryDequeue([ref]$drained)) { $changed = $drained }
+            if ($changed -ne "") {
+                $script:LastChange = $changed
+                $script:PendingDeadline = [DateTime]::UtcNow.AddMilliseconds($DebounceMs)
+            }
+        }
+
+        if ($null -ne $script:PendingDeadline -and [DateTime]::UtcNow -ge $script:PendingDeadline) {
+            $script:PendingDeadline = $null
+            Invoke-SourceRestart
+        }
+
+        # --- 托管：用户关掉窗口（或壳自己放弃）就退出，不再拉起
+        if ($null -ne $script:electron -and $script:electron.HasExited) {
+            $exitedCode = $script:electron.ExitCode
+            $script:electron = $null
+            if ($exitedCode -ne 0) { Write-Host "[dev-hot] Electron 退出码 $exitedCode" -ForegroundColor Yellow }
+            $global:LASTEXITCODE = $exitedCode
+            exit $exitedCode
+        }
+    }
+}
+finally {
+    foreach ($watcher in $script:Watchers) {
+        if ($null -ne $watcher) {
+            $watcher.EnableRaisingEvents = $false
+            $watcher.Dispose()
+        }
+    }
+    Remove-Item -LiteralPath $devRestartMarker -Force -ErrorAction SilentlyContinue
+    if ($null -ne $script:electron -and -not $script:electron.HasExited) {
+        try { $script:electron.Kill() } catch { }
+    }
+}

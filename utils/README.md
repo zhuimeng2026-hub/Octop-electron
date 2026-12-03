@@ -40,6 +40,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 
 启动**未打包**的 Electron 直跑 `desktop/src` 源码，Dashboard 走本地 Vite HMR：
 改 dashboard 源码浏览器即时更新，无需 build / 重新打包。日志落在 `<repo>\logs\desktop.log`。
 
+**保存即生效，不用再手动停止再启动**，两条链路各管一段：
+
+| 改哪里 | 会发生什么 | 要等多久 |
+|--------|-----------|----------|
+| `dashboard/` 源码 | Vite HMR 原地热更新，**不**重启 Electron | 浏览器即时 |
+| `desktop/src/{main,preload,shared,renderer}` | `electron-vite build` 重建 → 自动重启 Electron（PID 变化） | 1.5 s debounce 后 |
+
+「已生效」的判据是 **Electron 进程 PID 换了**——main 代码没法在不重启进程时换掉，所以
+不做原地替换。重启前启动器先让旧实例自己退出（`utils/dev-hot.ps1` 落 `logs\.dev-restart`
+marker，壳轮询到就以退出码 3 走正常关闭路径），单实例锁随之释放，再拉起新进程；
+所以不会出现第二个实例或第二个托盘图标。
+
+监听范围只有源码目录：`desktop/src/out`、`node_modules`、`logs/`、`.octop/`、`release/`
+一律不监听——写产物/写日志若被监听，就会「重建→写 out→再重建」无限重启。
+判定规则（触发/忽略/debounce）在 `desktop/src/scripts/dev-watch-rules.mjs`，
+单测 `node --test scripts/dev-watch-rules.test.mjs`。
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -Check  # 只查前置，不启动
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1         # 启动
@@ -48,7 +65,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -SyncBac
 ```
 
 可选参数：`-SyncBackend`（改了 `src/octop` 后同步到绿色 runtime）、`-RebuildShell`
-（改了 `desktop/src/main` 后先 `electron-vite build`）、`-Port 5174`（换 Vite 端口，默认 5173）。
+（改了 `desktop/src/main` 后先 `electron-vite build`）、`-Port 5174`（换 Vite 端口，默认 5173）、
+`-NoWatch`（只启动不监听，等价于改造前的行为）、`-DebounceMs 1500`（debounce 窗口，允许 1000–2000）。
 
 > **必须是未打包模式**：壳里写死了 `app.isPackaged ? null : readDashboardDev(...)`，
 > Vite HMR 只在未打包的 Electron 里生效。

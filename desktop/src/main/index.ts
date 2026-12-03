@@ -33,6 +33,7 @@ import {
   type UpdateCheckResult,
 } from "../shared/ipc-contract";
 import { resolveAppVersion } from "./app-version";
+import { DEV_RELAUNCH_EXIT_CODE, DEV_RESTART_MARKER_ENV, watchDevRestart } from "./dev/dev-restart";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
 import { sanitizeRendererLog } from "./log/renderer-log";
 import { DeviceCredentialStore } from "./session/device-credential";
@@ -1745,6 +1746,36 @@ function destroySystemTray(): void {
   trayIcon = null;
 }
 
+let devRestartWatcher: { stop: () => void } | null = null;
+/** True only when the launcher asked for a restart; a user close stays exit 0. */
+let devRestartRequested = false;
+
+/**
+ * Dev-only: quit with {@link DEV_RELAUNCH_EXIT_CODE} once the launcher leaves
+ * its marker file, so the launcher can rebuild and start a fresh process.
+ *
+ * `app.quit()` runs the normal close path (tray destroyed, single-instance
+ * lock released) instead of `app.exit(0)`, which would tear the process down
+ * with the lock still held. The exit code is pinned in `before-quit` because
+ * `app.quit()` exits 0 on its own.
+ */
+function armDevRestartHandshake(): void {
+  if (app.isPackaged) return;
+  const markerPath = (process.env[DEV_RESTART_MARKER_ENV] ?? "").trim();
+  if (!markerPath) return;
+  devRestartWatcher = watchDevRestart({
+    markerPath,
+    markerExists: existsSync,
+    quit: () => {
+      desktopLog().info(`[dev] restart requested by ${markerPath}`);
+      devRestartRequested = true;
+      app.quit();
+    },
+  });
+  if (!devRestartWatcher) return;
+  desktopLog().info(`[dev] watching ${markerPath} for a rebuild restart`);
+}
+
 async function boot(): Promise<void> {
   if (strictGreenStartupFailure) return;
   const gotLock = app.requestSingleInstanceLock();
@@ -1752,6 +1783,13 @@ async function boot(): Promise<void> {
     app.quit();
     return;
   }
+
+  // Unpackaged dev on Windows: `utils/dev-hot.ps1` rebuilds the shell on a
+  // source edit and needs this process to step aside on its own. Exiting here
+  // — before the successor asks for the lock — is what keeps a restart from
+  // spawning a second instance or losing the tray icon. Packaged runs and the
+  // POSIX supervisor never set the marker variable, so they are untouched.
+  armDevRestartHandshake();
 
   if (process.platform === "win32") {
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
@@ -2186,6 +2224,16 @@ app.whenReady().then(boot).catch((err) => {
 
 app.on("second-instance", () => {
   revealAppWindow();
+});
+
+// Dev relaunch: report the restart request to the launcher through the exit
+// code, which is the only channel it has. Fires after the normal quit path has
+// destroyed the tray and dropped the single-instance lock, so the successor
+// starts against a clean slate. A user closing the window exits 0 and is not
+// restarted; only a marker-driven quit carries the relaunch code.
+app.on("will-quit", () => {
+  devRestartWatcher?.stop();
+  if (devRestartRequested) app.exit(DEV_RELAUNCH_EXIT_CODE);
 });
 
 // macOS emits this for a Dock click. With no listener the process stays in the
