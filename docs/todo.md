@@ -20,6 +20,7 @@
 | T-004 | 清理 WIP 分支 `wip/product-library-batch-import`（三处 ref + 文档回写） | 生产服务器 + GitHub/CNB 仓库权限 | ✅ 已完成 | [wip-branch-workflow.md §5/§7](./wip-branch-workflow.md) |
 | T-005 | 修复 fork 的 Actions「Mirror to CNB」令牌过期，并复核镜像链路 | CNB 访问令牌 + fork 仓库设置权限 | 🚧 进行中（人处理令牌） | [cnb-openapi.md](./cnb-openapi.md) |
 | T-006 | 前端产物重建：替换线上「手工改前缀」的产物 | 前端构建环境（Windows / Node） | ✅ 已完成 | [deployment-pitfalls.md §1.1](./deployment-pitfalls.md) |
+| T-007 | 后端 Docker 发布与桌面包 COS 分发（冻结，不阻塞 Windows 前端发包） | GitHub Actions + 发布渠道配置权限 | ⏳ 待安排（冻结） | [PRD.md §5](./PRD.md#5-交付形态产品视角)、[发布矩阵](./RELEASE-MATRIX.md) |
 
 ---
 
@@ -470,3 +471,20 @@ bash scripts/deploy-dashboard.sh
 
 - [deployment-pitfalls.md §1.1](./deployment-pitfalls.md)：本条对应的实录与应急修法
 - [deployment-boundary.md](./deployment-boundary.md)：前端/后端部署边界
+
+---
+
+## T-007 · 后端 Docker 发布与桌面包 COS 分发（冻结）
+
+**状态**：⏳ 待安排（冻结）。等产品负责人明确重启相关渠道再处理。不纳入夜间执行或当前发版门槛。
+
+**范围**：当前 Windows 发包只交付桌面前端，使用现有远程后台。后台 Docker 镜像是独立部署产物；COS 是桌面包的可选分发渠道。两项都不影响 v1.5.5 已上传至 [GitHub Release](https://github.com/zhuimeng2026-hub/Octop-electron/releases/tag/v1.5.5) 的 Windows 包。本条只留档，不改代码、配置，不重跑发布。
+
+### 重启时分别复核
+
+- **后台 Docker 发布**：先复核候选版本。`v1.5.5` 的 [Docker 构建](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/46974950442) 没有把 Dashboard 构建读取的 `desktop/src/shared/ipc-contract.ts` 放进容器构建环境。若仍复现，补齐构建输入；验收以目标架构镜像及其发布结果为准。
+- **桌面包 COS 分发**：仅在恢复此渠道时处理。由有发布权限的维护者确认并配置 `RELEASE_COS_BUCKET`、`RELEASE_COS_REGION` 和 `RELEASE_COS_ENDPOINT`；复核测试版本上传且能下载正确产物。参见 [v1.5.5 上传日志](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/46974950396/job/143808447920)。
+
+### 完成后回写
+
+- 分别记录两个渠道的启用决定及验收链接；如交付口径改变，回写 [发布矩阵](./RELEASE-MATRIX.md)。
