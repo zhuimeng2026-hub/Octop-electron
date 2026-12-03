@@ -2,7 +2,7 @@
 
 > 类型：参考
 > 状态：活文档
-> 最新核实：2026-12-01
+> 最新核实：2026-12-03
 
 Octop 的 Dashboard 可以用**微信开放平台网站应用**的扫码登录代替账号密码登录：
 浏览器打开微信官方的扫码页 → 用微信扫 → 授权后微信带 `code` 回调 Octop →
@@ -113,3 +113,67 @@ Windows 适配的源码证据见 [授权窗口](../desktop/src/main/sso/desktop-
 框架依据见 [Electron contextBridge 同名覆盖行为](https://github.com/electron/electron/issues/33460)、[Session 权限回调说明](https://www.electronjs.org/docs/latest/api/session) 和 [Electron 安全指南](https://www.electronjs.org/docs/latest/tutorial/security)。
 
 续做从本表两项 P0 开始。真机验证记录统一落在 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验)。在同一候选包确认免扫码和扫码都能进入 Octop 后，再以该候选 SHA 作为快登交付依据。
+
+## 2026-12-03 Windows 真机调试断点
+
+目标是在电脑微信已登录且未锁定时，点击「使用微信继续」，在电脑上确认后进入 Octop。当前仅复核 Windows 客户端、前端和本机微信探测，未检查后端。待完成的候选包验收见 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验)。
+
+### 已验证的现象
+
+| 项目 | 证据与结果 |
+|---|---|
+| 调试基线 | 新版 `C:\Octop-electron` 为 `develop@f5b054b8`，Electron 45.0.0 / Chromium 156。旧版 `C:\Octop` 为 `main@0a30abfc`，对照使用已有的 Wails / WebView2 `desktop\src\bin\Octop.exe`。电脑微信版本为 4.2.0.13。 |
+| 新版热加载启动慢 | `utils\dev-hot.ps1 -RebuildShell` 的 `logs\desktop.log`（北京时间 07:22:00 至 07:23:27）显示，Vite 报就绪后约 81 秒才开始 Dashboard 鉴权，之后约 6 秒进入登录页。窗口实际显示「使用微信继续」。本机 Vite 首页和入口脚本复测返回 200。具体耗时模块尚未定位。 |
+| 新版授权与扫码 | 当前 preload 命中 `ssoRequest`，已调用隔离授权窗和微信 `wxLogin.js`，日志记录了 `fast_login=1` 和微信 iframe。上节两项历史 P0 所指的同名桥覆盖和请求方 URL 优先级，在本基线已分别改为单一桥和优先使用 `details.requestingUrl`。本次扫码取得兑换码并进入已登录状态。 |
+| 快登失败位置 | 微信进程在 `127.0.0.1:14013` 和 `:14016` 监听，系统解析 `localhost.weixin.qq.com` 为 `127.0.0.1`。微信组件实际探测了 `14013`，未探测 `14016`。Chromium 网络日志显示 `14013` TCP 连接成功，两次各发送 1805 字节的 TLS 握手后都收到 0 字节，连接关闭并报 `ERR_CONNECTION_CLOSED`。同次 OPTIONS 预检失败，未获得可用探测响应。原始网络日志已删除，诊断实例的普通桌面日志仍在 Windows 临时目录 `octop-sso-net-trace\desktop.log`。 |
+| 已排除的改动 | 在独立 Electron 验证实例中仅限制授权会话 TLS 上限为 1.2，仍复现同样的断连。系统 TLS 客户端默认设置可协商到 TLS 1.2，单独加大 ClientHello 至 1805 字节也能收到握手响应。具体不兼容的握手参数或客户端行为尚未确认。临时改动已撤回并重新构建。 |
+| 旧壳对照进度 | 旧日志确认此前用本机 Vite 加远程授权地址。2026-12-03 08:02:59 启动的 PID `7728` 没读到远程目标，进入内置运行时分支。08:04:54 旧壳导航到了 `127.0.0.1:8088`，页面返回 JSON `Not Found`，本次尚未进入微信授权。旧版 `5183` 的 Vite 已启动，`/videogen/` 返回 200。自动启动旧 EXE 的命令曾被执行环境拦截，旧壳需要在用户的 PowerShell 中启动。 |
+| **旧壳免扫码机制** | 旧壳（`C:\Octop`，Wails/WebView2）在开发模式给浏览器加一条 Chromium 参数：`--host-resolver-rules="MAP localhost.weixin.qq.com 127.0.0.1"`，把本机微信桥域名钉回回环——见 `desktop/src/dev_mode.go:86-94`，引入自提交 `7cd27884`（*fix(desktop): repair dev-mode blank screen and WeChat quick login*）。注释写明：解析不到 `127.0.0.1`（fake-IP 代理把该名字答成 `198.18.x.x`）时探测全失败，登录页只剩二维码。 |
+| **旧壳真机成功记录** | `C:\Octop\desktop\src\bin\desktop-nav.log`：2026-12-03 10:16:35 以开发模式连 `http://127.0.0.1:5183/videogen/`（`:3680`），10:18:54 走通 `/api/auth/oauth/oidc/exchange`（`:3699`），10:19:00 进入 `/videogen/chat`（`:3701`）——**免扫码路径在旧壳上当天确实走通**。同刻本机系统代理为关闭态（`ProxyEnable=0`，`127.0.0.1:7897` 无监听），故该成功**不经过任何代理**。 |
+| **本机微信桥现状** | 微信进程（`Weixin.exe`）同时监听 `127.0.0.1:14013` 与 `127.0.0.1:14016`。桥的证书是 DigiCert OV 真证（`CN=localhost.weixin.qq.com`，2026-11-18 至 2027-06-04），Node 校验 `authorized: true`。桥当前健康：Node 直连 `POST https://localhost.weixin.qq.com:14013/api/check-login` 返回 **HTTP 200**（响应体 `errcode 10057` 属业务层，非传输失败）。 |
+
+### 2026-12-03 新壳直连失败：已排除项与决定性对照
+
+新版 Electron 壳（`C:\Octop-electron`，Electron 45 / Chromium 156）在授权窗内**直连** `14013` 失败，表现为
+`ERR_CONNECTION_ABORTED` / `ERR_CONNECTION_CLOSED`。以下均已用实测排除，**不要再重复**：
+
+| 假设 | 实测 | 结论 |
+|---|---|---|
+| ALPN 协商 | Node 无 ALPN / `http/1.1` / `h2` 全部握手成功 | 排除 |
+| 密钥交换组 | `X25519` / `P-256` / `X25519MLKEM768` 强制 TLS1.3 全部 `ECONNRESET`；强制 TLS1.2 全部成功 | **桥的 TLS1.3 握手是坏的**；OpenSSL 默认会协商到 1.2 所以不受影响 |
+| ClientHello 内容 | 抓到 Chromium 的 CH 原样重放 → 桥回 5655 字节 | 排除 |
+| TLS 记录分片 | 拆成 2 条记录 / 拆成 2 次 TCP 写 / 头体分开写，四种全部成功 | 排除 |
+| 证书 | DigiCert 公信真证，Node 校验通过 | 排除 |
+| Chromium 参数 | `--ssl-version-max=tls1_2`、`tls1_3`、`--disable-features=PostQuantumKeyAgreement` 全部无效 | 排除 |
+| 解析 / 代理 | netlog 显示 `proxy_chain=[direct//]`、`address=127.0.0.1:14013`；系统代理关闭 | 排除 |
+
+**决定性对照**（同一分钟、同一个 Electron 应用、同一 partition、同样 `setProxy({mode:"direct"})`）：
+
+| 路径 | 结果 |
+|---|---|
+| 直连 `14013` | `FAILED`，11ms；netlog 为 `net_error -103 / os_error 10053`（`WSAECONNABORTED`，本机中止，非对端 RST） |
+| 经 `127.0.0.1` TCP 中继转发到 `14013` | **`status=200`，317ms** |
+
+即：**TLS 字节与握手过程都没问题，桥只在「Chromium 直连 14013」这一种情况下中止连接**。旁证：`curl`（Schannel）
+直连同样失败（`schannel: failed to receive handshake`），`openssl 3.1.2 s_client` 即使 `-tls1_2` 也读 0 字节，
+而 Node（OpenSSL 3.5.5）成功。旧壳用的是 WebView2 158（比 Electron 的 Chromium 156 更新），且走的是 WebView2
+自己的网络栈，因此不受这条限制影响。
+
+### 从这里继续
+
+1. **验证中继能否在 Electron 主进程内自建**：授权窗的探测若改走一个由 Electron 主进程（Node `net`）监听、
+   转发到 `14013`/`14016` 的 loopback 中继，再用 `app.commandLine.appendSwitch("host-resolver-rules", …)`
+   把 `localhost.weixin.qq.com` 指到该中继端口，则新壳可自举修复快登。已验证「独立 node 进程做中继」可行；
+   **尚未验证「Electron 主进程做中继」是否同样可行**——若桥按对端进程特征中止，则 shell 内无法绕。
+2. 修复候选经同机验证后，使用隔离账号按 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验) 核对免扫码、扫码回退和取消重试。
+3. 旧壳（`C:\Octop`）免扫码当天已走通（见上表），可作为对照基准；需要复现旧壳时按 [旧版开发启动文档 §6.1](./develop-desktop-debug-env.md#61-直接启动已构建-exe推荐绕开-wails3-dev-的-build-阶段) 在管理员 PowerShell 中启动：
+
+   ```powershell
+   $env:OCTOP_DESKTOP_DEV = '1'
+   $env:OCTOP_DESKTOP_DEVTOOLS = '0'
+   $env:OCTOP_DESKTOP_URL = 'http://127.0.0.1:5183/videogen/'
+   $env:OCTOP_DESKTOP_AUTH_URL = 'https://ocbot.aixifs.com/videogen'
+   & 'C:\Octop\desktop\src\bin\Octop.exe'
+   ```
+
+本次 `desktop/src` 的 `node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/sso/desktop-sso.test.ts` 通过 23 项。撤回 TLS 试验后 `pnpm run build` 通过。旧壳同机免扫码结果已确认；新版免扫码仍待验证。

@@ -17,7 +17,11 @@
  * See {@link REASSEMBLE_TIMEOUT_MS} for why the call budget is large.
  */
 
-import { invokeExternalApp, listExternalApps, listManagedComponents } from "./externalApps";
+import {
+  invokeExternalApp,
+  listExternalApps,
+  listManagedComponents,
+} from "./externalApps";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import { getDesktopBridge } from "../utils/desktopBridge";
 import type {
@@ -231,7 +235,9 @@ export function unwrapCapsuleCinemaResult(
             ? (payload.data as Record<string, unknown>)
             : undefined,
         error:
-          (detail && typeof detail.message === "string" ? detail.message : "") ||
+          (detail && typeof detail.message === "string"
+            ? detail.message
+            : "") ||
           issueMessage ||
           (typeof error === "string" ? error : undefined),
         code:
@@ -257,11 +263,30 @@ export async function reassembleWorkspace(
   entry: CapsuleCinemaEntry,
   workspaceDir: string,
 ): Promise<ExternalAppInvokeResult | null> {
-  return invokeExternalApp(entry.id, {
+  const result = await invokeExternalApp(entry.id, {
     tool: REASSEMBLE_TOOL,
     payload: { workspace_dir: workspaceDir },
     timeoutMs: REASSEMBLE_TIMEOUT_MS,
   });
+  if (!result?.ok || !result.data || typeof result.data !== "object") {
+    return result;
+  }
+  // MCP delivery can succeed while the Capsule Cinema command fails.
+  const envelope = result.data as Record<string, unknown>;
+  const data =
+    envelope.data && typeof envelope.data === "object"
+      ? (envelope.data as Record<string, unknown>)
+      : null;
+  if (envelope.ok === false || data?.status === "failed") {
+    const error = envelope.ok === false ? envelope.error : data?.message;
+    return {
+      ...result,
+      ok: false,
+      code: "MCP_TOOL_FAILED",
+      message: typeof error === "string" ? error : "",
+    };
+  }
+  return envelope.ok === true && data ? { ...result, data } : result;
 }
 
 /** Regenerate one scene of a run directory. */
@@ -312,6 +337,24 @@ export function resolveWorkspaceDir(
 }
 
 /**
+ * Normalise a path so two spellings of the same directory compare equal.
+ *
+ * `..` segments are folded away and Windows paths are lower-cased, so
+ * `C:////Studio////output////..////output////run_01` and `c:/studio/output/run_01`
+ * both reduce to the same string.
+ */
+function normalizeWorkspacePath(path: string): string {
+  const parts: string[] = [];
+  for (const part of path.replace(/\\/g, "/").split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  const normalized = parts.join("/");
+  const windowsPath = /^[a-z]:/i.test(normalized) || /^[\\/]{2}/.test(path);
+  return windowsPath ? normalized.toLowerCase() : normalized;
+}
+
+/**
  * Whether a workspace lives inside the studio's own output tree.
  *
  * The studio refuses to touch anything outside `<studio>/output/`, so a
@@ -323,12 +366,24 @@ export function isWorkspaceInsideStudio(
   entry: CapsuleCinemaEntry,
   workspaceDir: string,
 ): boolean {
-  const workspace = resolveWorkspaceDir(entry, workspaceDir).replace(
-    /\\/g,
-    "/",
+  if (!entry.path) return true;
+  const workspace = normalizeWorkspacePath(
+    resolveWorkspaceDir(entry, workspaceDir),
   );
-  const root = `${entry.path.replace(/\\/g, "/").replace(/\/+$/, "")}/${WORKSPACE_DIR_NAME}`;
-  return (
-    workspace === root || workspace.startsWith(`${root}/`)
+  const root = normalizeWorkspacePath(
+    `${entry.path
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "")}/${WORKSPACE_DIR_NAME}`,
   );
+  return workspace === root || workspace.startsWith(`${root}/`);
+}
+
+/** Check the configured studio's output path before sending a render request. */
+export function isCapsuleWorkspacePath(
+  entry: CapsuleCinemaEntry,
+  workspace: string,
+): boolean {
+  if (!entry.path) return true;
+  const output = normalizeWorkspacePath(`${entry.path}/${WORKSPACE_DIR_NAME}`);
+  return normalizeWorkspacePath(workspace).startsWith(`${output}/`);
 }

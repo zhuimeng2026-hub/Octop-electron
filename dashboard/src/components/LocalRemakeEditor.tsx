@@ -1,0 +1,487 @@
+import { useEffect, useState } from "react";
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Spin,
+  Typography,
+} from "antd";
+import { useTranslation } from "react-i18next";
+import type {
+  LocalRemakeDraft,
+  LocalRemakeEditorAction,
+  LocalRemakeEditorResult,
+  LocalRemakeEditorState,
+} from "../utils/desktopBridge";
+
+const key = "videoBreakdown.localRemake";
+type Shot = LocalRemakeDraft["shots"][number];
+
+export default function LocalRemakeEditor({
+  onClose,
+  request,
+}: {
+  onClose: () => void;
+  request: (
+    action: LocalRemakeEditorAction,
+  ) => Promise<LocalRemakeEditorResult>;
+}) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<LocalRemakeEditorState | null>(null);
+  const [busy, setBusy] = useState<LocalRemakeEditorAction["action"] | null>(
+    "load",
+  );
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void request({ action: "load" })
+      .then((result) => {
+        if (!active) return;
+        if (result.status === "ready") setState(result.state);
+        else setError(result.status);
+      })
+      .catch(() => {
+        if (active) setError("failed");
+      })
+      .finally(() => {
+        if (active) setBusy(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [request]);
+
+  const draft = state?.draft;
+  const update = (patch: Partial<LocalRemakeDraft>) => {
+    setNotice("");
+    setState(
+      (current) =>
+        current && { ...current, draft: { ...current.draft, ...patch } },
+    );
+  };
+  const patchShot = (id: number, patch: Partial<Shot>) => {
+    if (draft)
+      update({
+        shots: draft.shots.map((shot) =>
+          shot.id === id ? { ...shot, ...patch } : shot,
+        ),
+      });
+  };
+  const move = (index: number, step: number) => {
+    if (!draft) return;
+    const shots = [...draft.shots];
+    const [shot] = shots.splice(index, 1);
+    if (!shot) return;
+    shots.splice(index + step, 0, shot);
+    update({ shots });
+  };
+  const complete = (shot: Shot) =>
+    Boolean(
+      state &&
+        (shot.video === "source"
+          ? state.sourceAvailable
+          : shot.video === "local" && state.videoIds.includes(shot.id)) &&
+        (shot.dialogueSource !== "local" || state.voiceIds.includes(shot.id)) &&
+        (shot.dialogueSource !== "reference" || state.hasReferenceDialogue),
+    );
+  const missing = draft?.shots.filter((shot) => !complete(shot)).length ?? 0;
+
+  const submit = async (action: LocalRemakeEditorAction) => {
+    if (busy) return;
+    setBusy(action.action);
+    setNotice("");
+    setError("");
+    try {
+      const result = await request(action);
+      if (result.status !== "ready") {
+        setError(result.status);
+        return;
+      }
+      if (action.action === "pick" || action.action === "open") {
+        setState((current) => {
+          if (!current) return result.state;
+          const shots = current.draft.shots.map((shot) => {
+            if (
+              action.action !== "pick" ||
+              action.kind === "music" ||
+              !result.picked ||
+              action.shotId !== shot.id
+            )
+              return shot;
+            return action.kind === "video"
+              ? { ...shot, video: "local" as const }
+              : { ...shot, dialogueSource: "local" as const };
+          });
+          const musicSource =
+            action.action === "pick" && action.kind === "music" && result.picked
+              ? "local"
+              : current.draft.musicSource;
+          return {
+            ...result.state,
+            draft: { ...current.draft, shots, musicSource },
+          };
+        });
+      } else {
+        setState(result.state);
+      }
+      if (action.action === "save") setNotice("saved");
+      if (action.action === "render") setNotice("rendered");
+    } catch {
+      setError("failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      width={820}
+      title={t(`${key}.title`)}
+      onCancel={busy ? undefined : onClose}
+      closable={!busy}
+      maskClosable={!busy}
+      keyboard={!busy}
+      footer={
+        <Space wrap>
+          <Button disabled={Boolean(busy)} onClick={onClose}>
+            {t("common.close")}
+          </Button>
+          <Button
+            loading={busy === "save"}
+            disabled={!draft || Boolean(busy)}
+            onClick={() => draft && void submit({ action: "save", draft })}
+          >
+            {t(`${key}.save`)}
+          </Button>
+          <Button
+            type="primary"
+            loading={busy === "render"}
+            disabled={!draft || missing > 0 || Boolean(busy)}
+            onClick={() => draft && void submit({ action: "render", draft })}
+          >
+            {t(`${key}.render`)}
+          </Button>
+        </Space>
+      }
+    >
+      <Space
+        direction="vertical"
+        size={14}
+        style={{
+          width: "100%",
+          maxHeight: "65vh",
+          overflowY: "auto",
+          paddingRight: 4,
+        }}
+      >
+        {error && (
+          <Alert type="error" showIcon message={t(`${key}.${error}`)} />
+        )}
+        {notice && (
+          <Alert type="success" showIcon message={t(`${key}.${notice}`)} />
+        )}
+        {busy === "load" && <Spin />}
+        {busy === "render" && (
+          <Alert type="info" showIcon message={t(`${key}.rendering`)} />
+        )}
+        {state?.preview && (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Typography.Text strong>{t(`${key}.lastVideo`)}</Typography.Text>
+            <video
+              controls
+              preload="metadata"
+              src={state.preview.playbackUrl}
+              style={{ width: "100%", maxHeight: "36vh", background: "#111" }}
+            />
+            <Button
+              disabled={Boolean(busy)}
+              onClick={() => void submit({ action: "open" })}
+            >
+              {t(`${key}.openVideo`)}
+            </Button>
+          </Space>
+        )}
+        {state && draft && (
+          <>
+            <Space wrap align="start">
+              <label>
+                {t(`${key}.aspect`)}{" "}
+                <Select
+                  aria-label={t(`${key}.aspect`)}
+                  disabled={Boolean(busy)}
+                  value={draft.aspect}
+                  options={["9:16", "16:9", "1:1"].map((value) => ({
+                    value,
+                    label: value,
+                  }))}
+                  onChange={(aspect) => update({ aspect })}
+                />
+              </label>
+              <label>
+                {t(`${key}.resolution`)}{" "}
+                <Select
+                  aria-label={t(`${key}.resolution`)}
+                  disabled={Boolean(busy)}
+                  value={draft.resolution}
+                  options={[720, 1080].map((value) => ({
+                    value,
+                    label: `${value}p`,
+                  }))}
+                  onChange={(resolution) => update({ resolution })}
+                />
+              </label>
+              <label>
+                {t(`${key}.fit`)}{" "}
+                <Select
+                  aria-label={t(`${key}.fit`)}
+                  disabled={Boolean(busy)}
+                  value={draft.fit}
+                  options={(["pad", "crop"] as const).map((value) => ({
+                    value,
+                    label: t(`${key}.${value}`),
+                  }))}
+                  onChange={(fit) => update({ fit })}
+                />
+              </label>
+              <Button
+                disabled={Boolean(busy)}
+                onClick={() => void submit({ action: "pick", kind: "music" })}
+              >
+                {t(`${key}.${state.hasMusic ? "replaceMusic" : "pickMusic"}`)}
+              </Button>
+              <label>
+                {t(`${key}.musicTrack`)}{" "}
+                <Select
+                  aria-label={t(`${key}.musicTrack`)}
+                  disabled={Boolean(busy)}
+                  value={draft.musicSource}
+                  options={[
+                    { value: "none", label: t(`${key}.noTrack`) },
+                    ...(state.hasReferenceMusic
+                      ? [
+                          {
+                            value: "reference",
+                            label: t(`${key}.referenceMusic`),
+                          },
+                        ]
+                      : []),
+                    ...(state.hasMusic
+                      ? [{ value: "local", label: t(`${key}.importedMusic`) }]
+                      : []),
+                  ]}
+                  onChange={(musicSource) => update({ musicSource })}
+                />
+              </label>
+              {draft.musicSource !== "none" && (
+                <label>
+                  {t(`${key}.musicVolume`)}{" "}
+                  <InputNumber
+                    aria-label={t(`${key}.musicVolume`)}
+                    disabled={Boolean(busy)}
+                    min={0}
+                    max={100}
+                    value={Math.round(draft.musicVolume * 100)}
+                    onChange={(value) =>
+                      value !== null && update({ musicVolume: value / 100 })
+                    }
+                  />
+                </label>
+              )}
+            </Space>
+            {missing > 0 && (
+              <Alert
+                type="info"
+                showIcon
+                message={t(`${key}.missingCount`, { count: missing })}
+              />
+            )}
+            {state.sourceAvailable &&
+              draft.shots.some((shot) => shot.video === "none") && (
+                <Button
+                  disabled={Boolean(busy)}
+                  onClick={() =>
+                    update({
+                      shots: draft.shots.map((shot) =>
+                        shot.video === "none"
+                          ? { ...shot, video: "source" }
+                          : shot,
+                      ),
+                    })
+                  }
+                >
+                  {t(`${key}.fillSource`)}
+                </Button>
+              )}
+            {draft.shots.map((shot, index) => (
+              <Card
+                key={shot.id}
+                size="small"
+                title={t(`${key}.shot`, { id: shot.id })}
+                extra={
+                  <Space>
+                    <Button
+                      size="small"
+                      disabled={Boolean(busy) || index === 0}
+                      onClick={() => move(index, -1)}
+                    >
+                      {t(`${key}.up`)}
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={
+                        Boolean(busy) || index === draft.shots.length - 1
+                      }
+                      onClick={() => move(index, 1)}
+                    >
+                      {t(`${key}.down`)}
+                    </Button>
+                  </Space>
+                }
+              >
+                <Space wrap>
+                  <label>
+                    {t(`${key}.duration`)}{" "}
+                    <InputNumber
+                      aria-label={t(`${key}.duration`)}
+                      disabled={Boolean(busy)}
+                      min={0.1}
+                      max={120}
+                      step={0.1}
+                      value={shot.duration}
+                      onChange={(value) =>
+                        value !== null &&
+                        patchShot(shot.id, { duration: value })
+                      }
+                    />
+                  </label>
+                  <Select
+                    aria-label={t(`${key}.picture`)}
+                    disabled={Boolean(busy)}
+                    value={shot.video}
+                    onChange={(video) => patchShot(shot.id, { video })}
+                    options={[
+                      { value: "none", label: t(`${key}.noPicture`) },
+                      ...(state.sourceAvailable
+                        ? [
+                            {
+                              value: "source",
+                              label: t(`${key}.sourcePicture`),
+                            },
+                          ]
+                        : []),
+                      ...(state.videoIds.includes(shot.id)
+                        ? [{ value: "local", label: t(`${key}.localPicture`) }]
+                        : []),
+                    ]}
+                  />
+                  <Button
+                    disabled={Boolean(busy)}
+                    onClick={() =>
+                      void submit({
+                        action: "pick",
+                        kind: "video",
+                        shotId: shot.id,
+                      })
+                    }
+                  >
+                    {t(`${key}.pickVideo`)}
+                  </Button>
+                  {!complete(shot) && (
+                    <Typography.Text type="danger">
+                      {t(`${key}.missingMedia`)}
+                    </Typography.Text>
+                  )}
+                </Space>
+                <div style={{ marginTop: 10 }}>
+                  <Space wrap>
+                    <Typography.Text strong>
+                      {t(`${key}.dialogueTrack`)}
+                    </Typography.Text>
+                    <Select
+                      aria-label={t(`${key}.dialogueTrack`)}
+                      disabled={Boolean(busy)}
+                      value={shot.dialogueSource}
+                      options={[
+                        { value: "none", label: t(`${key}.noTrack`) },
+                        { value: "original", label: t(`${key}.originalAudio`) },
+                        ...(state.hasReferenceDialogue
+                          ? [
+                              {
+                                value: "reference",
+                                label: t(`${key}.referenceDialogue`),
+                              },
+                            ]
+                          : []),
+                        ...(state.voiceIds.includes(shot.id)
+                          ? [
+                              {
+                                value: "local",
+                                label: t(`${key}.importedDialogue`),
+                              },
+                            ]
+                          : []),
+                      ]}
+                      onChange={(dialogueSource) =>
+                        patchShot(shot.id, { dialogueSource })
+                      }
+                    />
+                    <Button
+                      disabled={Boolean(busy)}
+                      onClick={() =>
+                        void submit({
+                          action: "pick",
+                          kind: "voice",
+                          shotId: shot.id,
+                        })
+                      }
+                    >
+                      {t(`${key}.pickVoice`)}
+                    </Button>
+                  </Space>
+                  <Input.TextArea
+                    disabled={Boolean(busy)}
+                    style={{ marginTop: 8 }}
+                    aria-label={t(`${key}.dialogueText`)}
+                    placeholder={t(`${key}.dialogueText`)}
+                    value={shot.dialogue}
+                    maxLength={1000}
+                    autoSize={{ minRows: 1, maxRows: 3 }}
+                    onChange={(event) =>
+                      patchShot(shot.id, { dialogue: event.target.value })
+                    }
+                  />
+                </div>
+                <Typography.Text
+                  strong
+                  style={{ display: "block", marginTop: 10 }}
+                >
+                  {t(`${key}.caption`)}
+                </Typography.Text>
+                <Input.TextArea
+                  disabled={Boolean(busy)}
+                  style={{ marginTop: 10 }}
+                  aria-label={t(`${key}.caption`)}
+                  placeholder={t(`${key}.caption`)}
+                  value={shot.caption}
+                  maxLength={300}
+                  autoSize={{ minRows: 1, maxRows: 3 }}
+                  onChange={(event) =>
+                    patchShot(shot.id, { caption: event.target.value })
+                  }
+                />
+              </Card>
+            ))}
+          </>
+        )}
+      </Space>
+    </Modal>
+  );
+}

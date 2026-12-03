@@ -22,6 +22,8 @@ async function tempApp(
   const interpreter = join(".venv", "Scripts", "python.exe");
   await mkdir(join(appDir, ".venv", "Scripts"), { recursive: true });
   await writeFile(join(appDir, ".venv", "Scripts", "python.exe"), "stub");
+  await mkdir(join(appDir, "scripts"));
+  await writeFile(join(appDir, "scripts", "server.py"), "stub");
   return {
     id: "preset-test",
     name: "test",
@@ -81,19 +83,14 @@ test("a directory without the interpreter does not resolve", async () => {
   const dir = await mkdtemp(join(tmpdir(), "octop-preset-"));
   try {
     const app = await tempApp(dir);
-    const resolved = resolvePreset({
-      ...app,
-      candidates: [join(dir, "empty")],
-    });
-    assert.equal(resolved, null);
+    assert.equal(resolvePreset({ ...app, interpreters: ["missing"] }), null);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
 test("the built-in rea-video preset is explicitly a legacy manual-install fallback", () => {
-  assert.equal(PRESET_APPS.length, 1);
-  const reaVideo = PRESET_APPS[0];
+  const reaVideo = PRESET_APPS.find((app) => app.id === "preset-rea-video");
   assert.ok(reaVideo);
   assert.equal(reaVideo.id, "preset-rea-video");
   assert.match(reaVideo.name, /legacy/);
@@ -101,8 +98,23 @@ test("the built-in rea-video preset is explicitly a legacy manual-install fallba
   assert.match(reaVideo.description, /非绿色版受管组件/);
   assert.deepEqual(reaVideo.candidates, ["D:\\rea-video", "C:\\rea-video"]);
   assert.equal(reaVideo.script, "scripts/rea_video_mcp.py");
-  assert.ok(!PRESET_APPS.some((app) => app.id === "preset-capsule-cinema"));
-  assert.ok(!PRESET_APPS.some((app) => app.script === "scripts/mcp_server.py"));
+});
+
+test("the Capsule Cinema preset requires a local MCP server script", async () => {
+  const preset = PRESET_APPS.find((app) => app.id === "preset-capsule-cinema");
+  assert.ok(preset);
+  assert.equal(preset.script, "scripts/mcp_server.py");
+  const dir = await mkdtemp(join(tmpdir(), "octop-preset-"));
+  try {
+    const app = await tempApp(dir, { script: preset.script });
+    const appDir = app.candidates[0];
+    assert.ok(appDir);
+    assert.equal(resolvePreset(app), null);
+    await writeFile(join(appDir, preset.script), "stub");
+    assert.equal(resolvePreset(app)?.path, appDir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("the legacy preset entries remain structurally usable", () => {

@@ -419,12 +419,16 @@ export const IPC_CHANNELS = {
   externalAppsInvoke: "octop:external-apps:invoke",
   externalAppsTools: "octop:external-apps:tools",
   rerenderResultResolve: "octop:rerender-result:resolve",
+  rerenderWorkspaceCheck: "octop:rerender-result:check-workspace",
   rerenderResultOpen: "octop:rerender-result:open",
   /** Workspaces of the configured Capsule Cinema install that can be re-rendered. */
   capsuleWorkspacesList: "octop:capsule-workspaces:list",
   /** Whether a directory is a workspace the studio can re-render. */
   capsuleWorkspaceCheck: "octop:capsule-workspaces:check",
   reaVideoResultOpen: "octop:rea-video-result:open",
+  reaVideoRemakeProject: "octop:rea-video-result:remake-project",
+  reaVideoLocalRemake: "octop:rea-video-result:local-remake",
+  reaVideoFindRemakeWorkspace: "octop:rea-video-result:find-remake-workspace",
   /** Where the known applications live on this machine. */
   externalAppsPresets: "octop:external-apps:presets",
   externalAppsManaged: "octop:external-apps:managed",
@@ -432,3 +436,39 @@ export const IPC_CHANNELS = {
   reaVideoStatus: "octop:rea-video:status",
   reaVideoCancel: "octop:rea-video:cancel",
 } as const;
+export interface LocalRemakeDraft {
+  aspect: "9:16" | "16:9" | "1:1";
+  resolution: 720 | 1080;
+  fit: "crop" | "pad";
+  musicVolume: number;
+  musicSource: "none" | "reference" | "local";
+  shots: Array<{
+    id: number;
+    duration: number;
+    caption: string;
+    video: "none" | "source" | "local";
+    dialogue: string;
+    dialogueSource: "original" | "reference" | "local" | "none";
+  }>;
+}
+
+export type LocalRemakeEditorAction =
+  | { action: "load" | "open" }
+  | { action: "save" | "render"; draft: LocalRemakeDraft }
+  | { action: "pick"; kind: "video" | "voice"; shotId: number }
+  | { action: "pick"; kind: "music" };
+
+export interface LocalRemakeEditorState {
+  draft: LocalRemakeDraft;
+  sourceAvailable: boolean;
+  videoIds: number[];
+  voiceIds: number[];
+  hasMusic: boolean;
+  hasReferenceDialogue: boolean;
+  hasReferenceMusic: boolean;
+  preview?: { playbackUrl: string; filename: string };
+}
+
+export type LocalRemakeEditorResult =
+  | { status: "ready"; state: LocalRemakeEditorState; picked?: true }
+  | { status: "missingProject" | "invalidDraft" | "missingMedia" | "missingRuntime" | "busy" | "failed" };
