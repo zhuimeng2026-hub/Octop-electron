@@ -136,7 +136,9 @@ import {
 } from "./windows/app-menu";
 import { createEarlyWindow } from "./windows/early-window";
 import { hasRendererCrashed, isQuitRequestedByUser } from "./windows/crash-watch";
-import { runDesktopSso, SsoError } from "./sso/desktop-sso";
+import { runDesktopSso } from "./sso/desktop-sso";
+import { DESKTOP_SSO_KIND, SsoError } from "./sso/sso-url";
+import { isHostUnavailable, runWebView2Sso } from "./sso/webview2-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
@@ -1341,10 +1343,53 @@ function registerIpcHandlers(): void {
   // WeChat SSO (S7): the shell owns the OAuth window and returns only the
   // one-time exchange code. The renderer then calls /auth/oidc/exchange itself;
   // no token, cookie or cross-origin postMessage crosses this bridge.
-  ipcMain.handle(IPC_CHANNELS.ssoRequest, (_event, kind: unknown): Promise<string> => {
-    if (typeof kind !== "string") return Promise.reject(new SsoError("start"));
-    if (!backendBase) return Promise.reject(new SsoError("start"));
-    return runDesktopSso(backendBase, kind).then((result) => result.code);
+  ipcMain.handle(IPC_CHANNELS.ssoRequest, async ({ sender }, kind: unknown): Promise<string> => {
+    if (kind !== DESKTOP_SSO_KIND || !backendBase) throw new SsoError("start");
+    const base = backendBase;
+    const request = new AbortController();
+    const cancel = () => request.abort();
+    const onNavigation = ({ isMainFrame, isSameDocument }: Electron.WebContentsDidStartNavigationEventParams) => {
+      if (isMainFrame && !isSameDocument) cancel();
+    };
+    if (sender.isDestroyed()) throw new SsoError("cancelled");
+    sender.once("destroyed", cancel);
+    sender.once("render-process-gone", cancel);
+    sender.on("did-start-navigation", onNavigation);
+    app.once("before-quit", cancel);
+    try {
+      const result = await runWebView2Sso(base, kind, {
+        appPath: app.getAppPath(),
+        isPackaged: app.isPackaged,
+        signal: request.signal,
+      });
+      return result.code;
+    } catch (err) {
+      if (request.signal.aborted) throw new SsoError("cancelled");
+      if (!isHostUnavailable(err)) throw err;
+      desktopLog().warn("[sso] WebView2 host unavailable; switching to QR login");
+      const options = {
+        type: "info" as const,
+        message: app.getLocale().toLowerCase().startsWith("zh")
+          ? "本机不可用微信快速登录，已切换到扫码登录"
+          : "WeChat quick login is unavailable on this device. Switching to QR code login.",
+        signal: request.signal,
+      };
+      const parent = BrowserWindow.fromWebContents(sender);
+      try {
+        if (parent) await dialog.showMessageBox(parent, options);
+        else await dialog.showMessageBox(options);
+      } catch {
+        throw new SsoError(request.signal.aborted ? "cancelled" : "start");
+      }
+      if (request.signal.aborted) throw new SsoError("cancelled");
+      const result = await runDesktopSso(base, kind);
+      return result.code;
+    } finally {
+      sender.removeListener("destroyed", cancel);
+      sender.removeListener("render-process-gone", cancel);
+      sender.removeListener("did-start-navigation", onNavigation);
+      app.removeListener("before-quit", cancel);
+    }
   });
 
   ipcMain.handle(IPC_CHANNELS.devSsoRequest, (event, kind: unknown): Promise<string> =>

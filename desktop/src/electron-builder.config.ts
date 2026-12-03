@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { macPrivacyExtendInfo, writeMacPrivacyLocalizations } from "./mac-privacy-plist";
@@ -51,6 +51,11 @@ export default {
     // deb postinst sources this after files are unpacked. postrm inlines a copy
     // because dpkg deletes the install tree first.
     { from: "build/linux-desktop-shortcut.sh", to: "linux-desktop-shortcut.sh" },
+    ...(process.platform === "win32" && process.arch === "x64" &&
+      process.env.OCTOP_PLATFORM !== "windows-arm64" &&
+      statSync(resolve(__dirname, "../sso-host/build/octop-sso-host.exe"), { throwIfNoEntry: false })?.isFile()
+      ? [{ from: "../sso-host/build/octop-sso-host.exe", to: "sso-host/octop-sso-host.exe" }]
+      : []),
   ],
   // video-runtime/ is the locally installed renderer (Node + Remotion +
   // Chromium, ~500 MB). It is fetched on demand after login and never

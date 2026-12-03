@@ -208,6 +208,13 @@ foreach ($c in $checks) {
 }
 if ($bad) { Fail "缺少前置文件。先跑 setup-local-deps.ps1；Dashboard 前端会在打包时自动重建。" }
 
+$go = Get-Command go -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $go) { Fail "构建微信登录宿主需要 Go 1.26.2 或兼容工具链。" }
+$goTarget = (& $go.Source env GOOS GOARCH GOHOSTARCH) -join "/"
+if ($LASTEXITCODE -ne 0 -or $goTarget -ne "windows/amd64/amd64") {
+    Fail "微信登录宿主的绿色包构建需要原生 Windows amd64 Go 工具链（当前 $goTarget）。"
+}
+
 if ($Check) {
     Good "check-only 通过：工具链与运行时齐全，未执行打包。"
     exit 0
@@ -371,7 +378,23 @@ if (-not (Test-Path -LiteralPath $dashIndex)) { Fail "内嵌 Dashboard 缺 index
 $stageSize = [math]::Round(((Get-ChildItem -LiteralPath $stage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
 Good "内嵌前端就绪：$dashboardDest（$stageSize MB，仅静态资源）"
 
-# ---------------------------------------------------------------- 5. electron-builder
+# ---------------------------------------------------------------- 5. 微信 SSO 宿主与 electron-builder
+$ssoHostDir = Join-Path $repo "desktop\sso-host"
+$ssoHostBuild = Join-Path $ssoHostDir "build"
+$ssoHostExe = Join-Path $ssoHostBuild "octop-sso-host.exe"
+New-Item -ItemType Directory -Force -Path $ssoHostBuild | Out-Null
+Info "go build 微信登录宿主"
+Push-Location -LiteralPath $ssoHostDir
+try {
+    $ssoHostBuildExit = Invoke-Native $go.Source @("build", "-o", $ssoHostExe, ".")
+}
+finally {
+    Pop-Location
+}
+if ($ssoHostBuildExit -ne 0 -or -not (Test-Path -LiteralPath $ssoHostExe -PathType Leaf)) {
+    Fail "构建微信登录宿主失败（exit $ssoHostBuildExit）。"
+}
+
 $env:OCTOP_VERSION = $appVersion
 $env:OCTOP_PLATFORM = "windows-amd64"
 $env:CSC_LINK = ""
