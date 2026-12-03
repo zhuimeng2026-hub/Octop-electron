@@ -36,6 +36,8 @@ function fakeHost() {
   };
 }
 
+// Importing main/index.ts to test the fallback notice and QR handoff would
+// boot Electron. This Node-only suite exercises host errors and cancellation.
 describe("WebView2 SSO host", () => {
   it("resolves the packaged path, absolute development override, and repository fallback", () => {
     const root = join(tmpdir(), "octop-test-repo");

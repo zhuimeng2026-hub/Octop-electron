@@ -407,7 +407,7 @@ Edge / Chrome 不是「退而求其次」的备选——它们连业务层都到
 | Electron 主进程自建中继 | **不可行**（§5） |
 | 旧壳为什么能 | WebView2 承载授权页 → 两闸皆过（§11）。**新壳照抄这条路**：Go/Wails 独立 WebView2 宿主（[wechat-webview2-sso-bridge.md](./wechat-webview2-sso-bridge.md)） |
 | LNA 权限 / 直连代理 / iframe allow | 新壳**已做对**，不是失败原因 |
-| **桥的生命周期** | **不是常驻服务**：最后一个客户端断开（22:22）后约 5 分钟下线（22:27:26，`ilink/netbridge/*.ini` 同时重写），且**不会按需自启**（22:51 连接被 10061 拒绝）。⇒ 免扫码静默退化为二维码时，**先查 14013**，而不是查我们的代码 |
+| **桥的生命周期** | **`14013` 由 `Weixin.exe` 提供**：客户端进程不在 ⇒ 无监听 ⇒ 10061 connection refused，且**不会自恢复**（须重启微信客户端）。2026-12-03 22:27 客户端退出（`ilink/netbridge/*.ini` 同时重写）。⇒ 免扫码静默退化为二维码时，**先查 14013 和微信进程**，而不是查我们的代码 |
 | WebView2 独立宿主路线是否成立 | **已成立**（2026-12-03 22:18）：独立 Go 进程内 WebView2 158.0.4370.45 拿到 `check-login 200 / errcode 0` + 快登按钮（真实昵称），用户点一次即拿到授权 code，无 `oidc_error=state`。详见 [wechat-webview2-sso-bridge.md](./wechat-webview2-sso-bridge.md) §9 |
 
 ### 13.2 下一步（按优先级）

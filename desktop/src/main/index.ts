@@ -1379,7 +1379,7 @@ function registerIpcHandlers(): void {
         if (parent) await dialog.showMessageBox(parent, options);
         else await dialog.showMessageBox(options);
       } catch {
-        throw new SsoError(request.signal.aborted ? "cancelled" : "start");
+        desktopLog().warn("[sso] fallback notice failed; continuing to QR login");
       }
       if (request.signal.aborted) throw new SsoError("cancelled");
       const result = await runDesktopSso(base, kind);
