@@ -13,6 +13,7 @@ import {
   tryReloadOnStaleChunk,
 } from "./utils/reloadOnStaleChunk";
 import { bootNativeWindowChrome } from "./utils/nativeWindowChrome";
+import { getDesktopBridge } from "./utils/desktopBridge";
 import { report as reportRendererError } from "./utils/rendererErrorReporter";
 import {
   markDesktopProfile,
@@ -94,6 +95,12 @@ if (typeof window !== "undefined") {
 void initI18n()
   .then(() => {
     createRoot(document.getElementById("root")!).render(<App />);
+    // Dev-start diagnostic: the shell log now shows how long the renderer took
+    // from navigation start to first React commit (the "正在打开…" gap).
+    getDesktopBridge()?.log?.(
+      "info",
+      `[renderer] dashboard first paint in ${Math.round(performance.now())}ms`,
+    );
     // Delay clearing the one-shot reload guard until after first paint / lazy
     // chunks settle. Clearing immediately let Firefox modulepreload noise and
     // aborted dynamic imports re-arm an infinite reload loop.
