@@ -189,3 +189,7 @@ desktop/src/release-portable-v2/
 # 不忽略的话别人装依赖时容易误提交（体积大且是机器特定的缓存）。
 .pnpm-store/
 **/.pnpm-store/
+
+# Local debug scratch from the rea-video / capsule-cinema toolchain probe
+.tmp-probe/
+.tmp-wxlogin/
