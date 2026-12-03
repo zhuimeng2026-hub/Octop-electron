@@ -50,6 +50,19 @@ test("an installed runtime shard in data/tools is found", async () => {
   }
 });
 
+test("strict green lookup also accepts resources/tools and ignores PATH", async () => {
+  const dir = await applicationDir();
+  try {
+    const shipped = join(dir, "resources", "tools", "ffmpeg.exe");
+    await mkdir(join(dir, "resources", "tools"), { recursive: true });
+    await writeFile(shipped, "stub");
+    const candidates = listMediaToolCandidates("ffmpeg", dir, true);
+    assert.deepEqual(candidates, [{ path: shipped, source: "application" }]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("the extension-less name is accepted on non-Windows layouts", async () => {
   const dir = await applicationDir();
   try {

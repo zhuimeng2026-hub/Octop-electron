@@ -16,7 +16,9 @@ import {
 import { spawnExternal } from "./spawn";
 import { PRESET_APPS, resolvePreset } from "./preset-paths";
 import { ExternalAppStore } from "./store";
-import { resolveCommand, resolveCwd, validateEntry } from "./validate";
+import { isPhysicalInside, resolveCommand, resolveCwd, validateEntry } from "./validate";
+import { dirname, delimiter, join } from "node:path";
+import { existsSync } from "node:fs";
 import {
   type ManagedComponentRegistration,
   ManagedComponentRegistry,
@@ -62,6 +64,7 @@ export interface ExternalAppManagerOptions {
    * installed anything.
    */
   applicationDirectory?: string;
+  strictGreenRoot?: string;
 }
 
 /**
@@ -82,6 +85,7 @@ export class ExternalAppManager {
   ) => Promise<Record<string, string> | undefined>;
   /** The directory that holds the application executable. */
   private readonly applicationDirectory: string;
+  private readonly strictGreenRoot?: string;
   /**
    * Live MCP sessions, one per entry.
    *
@@ -106,6 +110,7 @@ export class ExternalAppManager {
     this.managedComponentRegistry = options.managedComponentRegistry;
     this.envForEntry = options.envForEntry;
     this.applicationDirectory = options.applicationDirectory ?? "";
+    this.strictGreenRoot = options.strictGreenRoot;
   }
 
   /**
@@ -129,7 +134,7 @@ export class ExternalAppManager {
   list(): ExternalAppEntry[] {
     return this.store.load().map((entry) => ({
       ...entry,
-      validation: validateEntry(entry),
+      validation: validateEntry(entry, { strictGreenRoot: this.strictGreenRoot }),
     }));
   }
 
@@ -141,7 +146,7 @@ export class ExternalAppManager {
     this.logger.info(
       `[external-apps] ${changed ? "saved" : "updated"} entry=${entry.id} kind=${entry.kind}`,
     );
-    return next.map((item) => ({ ...item, validation: validateEntry(item) }));
+    return next.map((item) => ({ ...item, validation: validateEntry(item, { strictGreenRoot: this.strictGreenRoot }) }));
   }
 
   /** Remove one entry and return the fresh list. */
@@ -149,7 +154,7 @@ export class ExternalAppManager {
     this.logger.info(`[external-apps] removed entry=${id}`);
     return this.store
       .remove(id)
-      .map((entry) => ({ ...entry, validation: validateEntry(entry) }));
+      .map((entry) => ({ ...entry, validation: validateEntry(entry, { strictGreenRoot: this.strictGreenRoot }) }));
   }
 
   /** The stored entry with the given id, or null. */
@@ -212,7 +217,7 @@ export class ExternalAppManager {
    */
   listPresets(): ExternalAppPresetInfo[] {
     return PRESET_APPS.map((app) => {
-      const resolved = resolvePreset(app, this.applicationDirectory);
+      const resolved = resolvePreset(app, this.applicationDirectory, Boolean(this.strictGreenRoot));
       return {
         id: app.id,
         name: app.name,
@@ -255,7 +260,7 @@ export class ExternalAppManager {
       };
     }
 
-    const validation = validateEntry(entry);
+    const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
     if (!validation.ok) {
       this.logger.warn(
         `[external-apps] invoke rejected entry=${id} code=${validation.code}`,
@@ -299,7 +304,7 @@ export class ExternalAppManager {
         "该外部应用不是 MCP 类型，无法列出工具",
       );
     }
-    const validation = validateEntry(entry);
+    const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
     if (!validation.ok) {
       throw new McpSessionError(
         validation.code || "INVALID_CONFIG",
@@ -323,12 +328,10 @@ export class ExternalAppManager {
     entry: ExternalAppConfig,
     cliArgs?: string[],
   ): Promise<ExternalAppInvokeResult> {
-    const command = resolveCommand(entry);
+    const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
     const cwd = resolveCwd(entry);
     const overrides = await this.envFor(entry);
-    const env = overrides
-      ? { ...process.env, ...overrides }
-      : process.env;
+    const env = this.childEnv(command, overrides);
     return new Promise<ExternalAppInvokeResult>((resolve) => {
       let stdout = "";
       let stderr = "";
@@ -475,7 +478,13 @@ export class ExternalAppManager {
     if (cached?.alive) return cached;
     if (cached) this.sessions.delete(entry.id);
 
-    const started = await startMcpSession(entry, await this.envFor(entry));
+    const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
+    const overrides = await this.envFor(entry);
+    const started = await startMcpSession(entry, overrides, {
+      command,
+      cwd: resolveCwd(entry),
+      env: this.childEnv(command, overrides),
+    });
     if ("error" in started) {
       this.logger.warn(
         `[external-apps] mcp handshake failed entry=${entry.id} code=${started.error.code}`,
@@ -487,6 +496,34 @@ export class ExternalAppManager {
       `[external-apps] mcp session opened entry=${entry.id}`,
     );
     return started.session;
+  }
+
+  private childEnv(command: string, overrides?: Record<string, string>): NodeJS.ProcessEnv {
+    if (!this.strictGreenRoot) return overrides ? { ...process.env, ...overrides } : process.env;
+    const env = { ...process.env, ...overrides };
+    for (const key of Object.keys(env)) {
+      if (["PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "NODE_PATH", "ELECTRON_RUN_AS_NODE", "PATH"].includes(key.toUpperCase())) delete env[key];
+    }
+    const system32 = join(env.SystemRoot ?? "C:\\Windows", "System32");
+    const candidates = [
+      dirname(command),
+      join(this.strictGreenRoot, "data", "runtime", "ffmpeg"),
+      join(this.strictGreenRoot, "data", "runtime", "ffmpeg", "bin"),
+      join(this.strictGreenRoot, "data", "runtime", "node"),
+      join(this.strictGreenRoot, "data", "runtime", "node", "bin"),
+      join(this.strictGreenRoot, "runtime", "ffmpeg"),
+      join(this.strictGreenRoot, "runtime", "ffmpeg", "bin"),
+      join(this.strictGreenRoot, "runtime", "node", "bin"),
+      join(this.strictGreenRoot, "data", "tools"),
+      join(this.strictGreenRoot, "tools"),
+      join(this.strictGreenRoot, "resources", "tools"),
+    ];
+    const pathEntries = candidates.filter((candidate, index) => {
+      if (!existsSync(candidate)) return false;
+      return isPhysicalInside(candidate, this.strictGreenRoot!) && candidates.indexOf(candidate) === index;
+    });
+    env.PATH = [...pathEntries, system32].join(delimiter);
+    return env;
   }
 }
 

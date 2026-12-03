@@ -42,12 +42,11 @@ $shellDir = Join-Path $repo "desktop\src"
 
 # 这几个变量必须在这里设置：日志、DB、配置都从 OCTOP_HOME 解析。
 $env:OCTOP_HOME = $octopHome
+$env:OCTOP_DESKTOP_DATA_DIR = Join-Path $octopHome "desktop-data"
 $env:OCTOP_PORT = [string]$Port
 $env:OCTOP_DASHBOARD_DIR = $dashboard
 $env:OCTOP_DASHBOARD_DEV = "0"   # 加载已构建的静态 Dashboard，不启动 Vite
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-
-New-Item -ItemType Directory -Force -Path (Join-Path $octopHome "logs") | Out-Null
 
 Info "OCTOP_HOME = $octopHome"
 Info "logs       = $octopHome\logs\octop.log"
@@ -56,7 +55,6 @@ Info "mode       = $Mode"
 $py = Join-Path $repo ".venv\Scripts\python.exe"
 $electron = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
 $checks = @(
-    @{ p = $py; label = "python venv" },
     @{ p = (Join-Path $dashboard "index.html"); label = "dashboard build" }
 )
 if ($Mode -eq "electron") {
@@ -64,6 +62,9 @@ if ($Mode -eq "electron") {
     # there is no local runtime to check for.
     $checks += @{ p = $electron; label = "electron binary" }
     $env:OCTOP_DESKTOP_BACKEND_URL = $BackendUrl
+}
+else {
+    $checks += @{ p = $py; label = "python venv" }
 }
 $bad = $false
 foreach ($c in $checks) {
@@ -77,6 +78,15 @@ if ($Check) {
     Info "check-only OK: paths and OCTOP_HOME resolved, nothing started."
     exit 0
 }
+
+foreach ($path in @($octopHome, $env:OCTOP_DESKTOP_DATA_DIR, (Join-Path $octopHome "logs"), (Join-Path $repo ".tools"), (Join-Path $repo ".tools\tmp"))) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail "refusing to write through reparse point: $path" }
+}
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $repo ".tools\playwright"
+$env:TEMP = Join-Path $repo ".tools\tmp"
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Force -Path (Join-Path $octopHome "logs"), $env:TEMP | Out-Null
 
 if ($Mode -eq "web") {
     Info "starting Web console at http://127.0.0.1:$Port"

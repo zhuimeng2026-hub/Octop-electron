@@ -150,24 +150,18 @@ if ($Run) {
     # Electron 主进程会立即 fork 渲染/GPU 子进程，Start-Process 返回的父 PID
     # 可能先退出，直接用它的 HasExited 判断会误报。用一次性计划任务脱离当前
     # 会话启动（某些受限 shell 下 Start-Process 的窗口无法持续），再按进程名核对。
-    $taskName = "OctopBuildCurrentVerify"
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    $action = New-ScheduledTaskAction -Execute $dirExe -WorkingDirectory (Split-Path -Parent $dirExe)
-    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(-1)
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
-    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-    Start-ScheduledTask -TaskName $taskName
+    $started = Start-Process -FilePath $dirExe -WorkingDirectory (Split-Path -Parent $dirExe) -PassThru
     Start-Sleep -Seconds 14
 
-    $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'Octop*' })
+    $started.Refresh()
+    if ($started.HasExited) { Fail "Smoke EXE exited early (PID $($started.Id), exit $($started.ExitCode))" }
+    if ($started.HasExited) { Fail "exe �������� Octop �ѳ������̳� PID $($started.Id)��exit $($started.ExitCode)��" }
+    $procs = @($started)
     if ($procs.Count -gt 0) {
         $mem = [math]::Round((($procs | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB))
-        Good "exe 运行中（$($procs.Count) 进程，合计 $mem MB；PID $($procs[0].ProcessId)）"
-        Info "冒烟实例由计划任务 $taskName 启动；清理命令："
-        Info "  Stop-ScheduledTask -TaskName '$taskName'; Unregister-ScheduledTask -TaskName '$taskName' -Confirm:`$false; Get-Process Octop | Stop-Process -Force"
-    } else {
-        Fail "exe 启动后无 Octop 进程存活（计划任务状态：$( (Get-ScheduledTask -TaskName $taskName).State )）"
+        Good "exe 运行中（PID $($started.Id)，内存 $mem MB）"
+        Info "冒烟实例由 Start-Process 启动；清理命令："
+        Info "������Stop-Process -Id $($started.Id) -Force"
     }
 }
 

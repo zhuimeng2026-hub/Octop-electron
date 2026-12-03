@@ -151,7 +151,7 @@ Octop 桌面版（绿色目录版） $appVersion
    删除整个 data\ 目录后重新启动。
 
 3. 装在 Program Files 下启动不了写配置？
-   程序会自动改用 %%APPDATA%%\octop-desktop\data\ 写入。
+   请将整个目录移到当前用户可写的位置，再运行 Octop.exe。
    绿色目录版请解压到有写权限的位置（如 D 盘或桌面）。
 "@ | Set-Content -LiteralPath (Join-Path $stage "使用说明.txt") -Encoding UTF8
 

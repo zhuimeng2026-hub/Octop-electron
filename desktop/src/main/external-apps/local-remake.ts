@@ -10,6 +10,7 @@ import type {
 } from "../../shared/ipc-contract";
 import { needsCommandInterpreter } from "./spawn";
 import { listMediaToolCandidates, resolveMediaTool } from "./tool-paths";
+import { isPhysicalInside } from "./validate";
 
 const execFileAsync = promisify(execFile);
 
@@ -386,17 +387,19 @@ export function findCaptionFont(
   applicationDirectory: string,
   platform: NodeJS.Platform = process.platform,
   windir: string = process.env.WINDIR ?? "C:/Windows",
+  strictGreen = false,
 ): string {
   const root = applicationDirectory.trim();
   if (root) {
-    for (const dir of ["data/tools", "tools"]) {
+    for (const dir of ["data/tools", "tools", "resources/tools"]) {
       for (const name of CAPTION_FONT_FILES) {
         const candidate = join(root, dir, name);
-        if (existsSync(candidate)) return candidate;
+        if (existsSync(candidate) && (!strictGreen || isPhysicalInside(candidate, root)))
+          return candidate;
       }
     }
   }
-  if (platform !== "win32") return "";
+  if (strictGreen || platform !== "win32") return "";
   for (const name of CAPTION_FONT_FILES) {
     const candidate = join(windir, "Fonts", name);
     if (existsSync(candidate)) return candidate;
@@ -419,8 +422,14 @@ export function findCaptionFont(
  */
 async function resolveRenderToolsChecked(
   applicationDirectory: string,
+  strictGreen = false,
 ): Promise<{ ffmpeg: string; ffprobe: string }> {
-  const candidates = listMediaToolCandidates("ffmpeg", applicationDirectory);
+  const candidates = listMediaToolCandidates("ffmpeg", applicationDirectory, strictGreen);
+  const searched = strictGreen
+    ? `应用目录 ${applicationDirectory}`
+    : applicationDirectory.trim()
+      ? `应用目录 ${applicationDirectory} 与系统 PATH`
+      : "系统 PATH";
   const rejected: string[] = [];
   for (const candidate of candidates) {
     const missing = await missingFfmpegFilters(candidate.path);
@@ -429,11 +438,11 @@ async function resolveRenderToolsChecked(
       continue;
     }
     if (missing.length === 0) {
-      const ffprobe = await resolveMediaTool("ffprobe", applicationDirectory);
+      const ffprobe = await resolveMediaTool("ffprobe", applicationDirectory, undefined, strictGreen);
       if (!ffprobe) {
         throw new LocalRemakeError(
           "missingRuntime",
-          `未找到 ffprobe（已查找应用目录 ${applicationDirectory} 与系统 PATH）`,
+          `未找到 ffprobe，已查找${searched}。`,
         );
       }
       return { ffmpeg: candidate.path, ffprobe: ffprobe.path };
@@ -441,9 +450,6 @@ async function resolveRenderToolsChecked(
     rejected.push(`${candidate.path}（缺少滤镜：${missing.join("、")}）`);
   }
 
-  const searched = applicationDirectory.trim()
-    ? `应用目录 ${applicationDirectory} 与系统 PATH`
-    : "系统 PATH";
   if (rejected.length === 0) {
     throw new LocalRemakeError(
       "missingRuntime",
@@ -482,6 +488,7 @@ export async function renderLocalRemake(
   reference: ReferenceShot[],
   packageDir = "",
   applicationDirectory = "",
+  strictGreen = false,
 ) {
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
   const { draft } = state;
@@ -504,7 +511,7 @@ export async function renderLocalRemake(
     (draft.musicSource === "local" && !state.hasMusic)
   )
     throw new LocalRemakeError("missingMedia");
-  const { ffmpeg, ffprobe } = await resolveRenderToolsChecked(applicationDirectory);
+  const { ffmpeg, ffprobe } = await resolveRenderToolsChecked(applicationDirectory, strictGreen);
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
   activeRenders.add(project);
   let staging: string | undefined;
@@ -525,12 +532,14 @@ export async function renderLocalRemake(
         ? `crop=${width}:${height}`
         : `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
     const hasCaptions = draft.shots.some((shot) => shot.caption.trim());
-    const font = hasCaptions ? findCaptionFont(applicationDirectory) : "";
-    if (font && (await isFile(font)))
-      await fs.copyFile(font, join(cwd, "caption-font.ttc"));
-    const fontOption = (await isFile(join(cwd, "caption-font.ttc")))
-      ? "fontfile=caption-font.ttc:"
+    const font = hasCaptions
+      ? findCaptionFont(applicationDirectory, process.platform, process.env.WINDIR, strictGreen)
       : "";
+    const hasFont = !!font && (await isFile(font));
+    if (strictGreen && hasCaptions && !hasFont)
+      throw new LocalRemakeError("missingRuntime", "应用目录中缺少字幕字体，请安装媒体工具及字体。");
+    if (hasFont) await fs.copyFile(font, join(cwd, "caption-font.ttc"));
+    const fontOption = hasFont ? "fontfile=caption-font.ttc:" : "";
     const segments: string[] = [];
     for (const [index, shot] of draft.shots.entries()) {
       const ref = reference.find((item) => item.shot === shot.id)!;

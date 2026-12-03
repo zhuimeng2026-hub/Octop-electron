@@ -1,3 +1,4 @@
+import { isPhysicalInside } from "./validate";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -76,12 +77,16 @@ export interface ResolvedPreset {
 export function resolvePreset(
   app: PresetApp,
   applicationDirectory = "",
+  strictGreen = false,
 ): ResolvedPreset | null {
   const root = applicationDirectory.trim();
   if (root) {
     const shipped = resolveInsideApplication(app, root);
-    if (shipped) return shipped;
+    if (shipped && (!strictGreen || [
+      shipped.path, shipped.command, join(shipped.path, shipped.script),
+    ].every((candidate) => isPhysicalInside(candidate, root)))) return shipped;
   }
+  if (strictGreen) return null;
   for (const candidate of app.candidates) {
     if (!statSync(join(candidate, app.script), { throwIfNoEntry: false })?.isFile()) continue;
     const command = pickInterpreter(candidate, app.interpreters);

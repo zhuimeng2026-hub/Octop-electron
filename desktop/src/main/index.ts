@@ -44,6 +44,7 @@ import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-sto
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
 import {
   prepareWindowsGreenPaths,
+  windowsGreenEnvironment,
   resolveAppDataDir,
   resolveUserDataRedirect,
   windowsGreenPaths,
@@ -73,7 +74,7 @@ import {
   type LocalRuntime,
 } from "./supervisor/runtime-extractor";
 import { RuntimeInstallError, type RuntimeErrorCode } from "./runtime/types";
-import { runtimeReady } from "./runtime/download";
+import { runtimeCacheDir, runtimeInstallRoot, runtimeReady } from "./runtime/download";
 import { bundledActive, resolveActiveDashboard } from "./dashboard-update/resolver";
 import { DashboardUpdateManager, INITIAL_CHECK_DELAY_MS } from "./dashboard-update/manager";
 import { readState } from "./dashboard-update/state";
@@ -289,6 +290,7 @@ if (strictGreen) {
     app.setPath("crashDumps", strictGreen.crashDumps);
     process.env.TEMP = strictGreen.temp;
     process.env.TMP = strictGreen.temp;
+    Object.assign(process.env, windowsGreenEnvironment(strictGreen));
     delete process.env.OCTOP_LOG_DIR;
     installDesktopLog(strictGreen.data);
   }
@@ -924,9 +926,8 @@ function registerExternalAppsIpc(): void {
           state,
           shots,
           source.outDir,
-          // The render must work on a machine that has no FFmpeg installed:
-          // the tools are looked up in the application directory first.
           strictGreen?.root ?? dirname(process.execPath),
+          strictWindowsGreen,
         );
       }
       const outputRoot = await fs.realpath(join(runner.root, "output"));
@@ -1884,6 +1885,17 @@ async function boot(): Promise<void> {
   if (!strictWindowsGreen) installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
+  // Bind optional runtime installs to this boot's resolved home. In
+  // particular, a packaged Windows build must never fall back to
+  // %USERPROFILE% when the renderer requests a shard.
+  runtimeInstallManager = new RuntimeManager({
+    root: runtimeInstallRoot(octopHome),
+    cacheDir: runtimeCacheDir(octopHome),
+    manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_RUNTIME_MANIFEST_URL, RUNTIME_MANIFEST_URL),
+    logger: (line) => desktopLog().info(line),
+  });
+  setRuntimeManager(runtimeInstallManager);
+
   // S7: the shell hosts no backend. The green build talks to this external
   // service; it is read once here so every bridge below closes over the same
   // value. The remote branch returns before the bridges are wired.
@@ -1917,6 +1929,7 @@ async function boot(): Promise<void> {
       REA_VIDEO_COMPONENT_MANIFEST,
       CAPSULE_CINEMA_COMPONENT_MANIFEST,
     ], readManagedComponentDeveloperOverrides(process.env, app.isPackaged)),
+    strictGreenRoot: strictGreen?.root,
     // The studio calls the model itself, so the shell hands it the server's
     // active model when it starts. The studio then follows the server's
     // model settings without a copy of them in its own files.

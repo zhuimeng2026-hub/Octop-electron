@@ -208,6 +208,23 @@ test("validatePath checks a picked directory without an id", async () => {
   }
 });
 
+test("strict green validation rejects tools and cwd outside the physical app root", async () => {
+  const root = await mkdtemp(join(tmpdir(), "octop-green-root-"));
+  const outside = await mkdtemp(join(tmpdir(), "octop-green-outside-"));
+  try {
+    const local = join(root, "component");
+    await mkdir(local, { recursive: true });
+    await writeFile(join(local, SCRIPT_NAME), "stub");
+    const rejected = validateEntry(entry({ path: outside, command: SCRIPT_NAME }), { strictGreenRoot: root });
+    assert.equal(rejected.ok, false);
+    const rejectedCwd = validateEntry(entry({ path: local, command: SCRIPT_NAME, cwd: outside }), { strictGreenRoot: root });
+    assert.equal(rejectedCwd.ok, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(outside, { recursive: true, force: true });
+  }
+});
+
 test("a nested app directory is found by its absolute path", async () => {
   const root = await mkdtemp(join(tmpdir(), "octop-ext-validate-"));
   try {

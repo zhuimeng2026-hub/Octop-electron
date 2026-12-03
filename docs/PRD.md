@@ -24,8 +24,8 @@
 **最近一次修订（2026-12-03）**：新增 **§4.1 S8「只引用当前目录内的资源，不依赖机器环境」**（红线级）——
 绿色版运行时只允许引用应用目录内的资源，外部工具（ffmpeg / ffprobe）、字体、组件、运行时、
 缓存与日志一律取自或落在应用目录内，不得依赖系统 `PATH`、注册表、全局安装工具或用户目录。
-同批完成代码侧修复：ffmpeg / ffprobe 改为**应用目录优先**（新增 `main/external-apps/tool-paths.ts`，
-随包落在 `resources/tools/`）、中文字体同理（包内 `msyh.ttc` 优先）、预设组件解析先查应用目录、
+同批完成代码侧修复：ffmpeg / ffprobe 在正式绿色版只从应用目录查找（新增 `main/external-apps/tool-paths.ts`，
+随包落在 `resources/tools/`）、中文字幕字体和预设组件也限定在应用目录内、
 运行时分片安装根从 `%USERPROFILE%\.octop` 改为应用数据目录。
 
 **上次修订（2026-12-01，2026-12-02 补充）**：新增 **§3.8 用户额度与用量体系（积分体系复核结论）**——记录「当前无积分体系、
@@ -53,6 +53,7 @@
 | 2026-11-23 | 桌面端开发模式（外壳直连远程后台 + 本地前端热更新） | §4.2 |
 | 2026-11-24 | 桌面端本机素材库与本机视频向导落地；明确开发反馈优先级（先接通远程 API） | §3.7 / §4.2 |
 | 2026-12-03 | 桌面端开发热重载：外壳源码保存后自动构建并重启应用 | §4.2 |
+| 2026-12-03 | Windows 绿色版目录隔离覆盖开发依赖、打包验收和组件子进程 | §4.1 |
 | 2026-11-30 | 新增 §4.1 S7「一律使用外部后台、禁用本机后台」红线与 §3.2.1 桌面端视频制作能力范围 | §4.1 / §4.1.1 / §3.2.1 |
 | 2026-11-30 | 补回 §4.3 微信登录调试开关（D7）——上游有完整原文但二开线迁移时未随迁，导致文档与 DSK-003~006 引用断链 | §4.3 |
 | 2026-11-30 | 新增 §4.1.1.2 登录身份来源与设备会话边界：绿色执行版复用外部后台微信 SSO，`DeviceSessionClient` 在非回环后端（S7 外部后台）下自动禁用，不产生 `/api/auth/device/*` 请求 | §4.1.1.2 |
@@ -521,7 +522,7 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 | S5 绿色版免安装 | 已实现·已验证 | 桌面客户端绿色包 = `desktop/src/release/Octop-desktop-<platform>-<version>.zip`（`desktop/package-release.sh` / `desktop/src/electron-builder.config.ts`）；Windows 交付形态收敛为应用目录 zip，不再产出 NSIS 安装器（2026-12-01） |
 | S6 双击即跑只要求界面可开 + 登录可用 | 已实现·已验证 | 渲染引擎剥离出包，缺失时「视频环境」页按需从 manifest 安装（见 [桌面引导安装器设计](./desktop-bootstrap-installer.md)） |
 | S7 一律外部后台、禁用本机后台 | **已实现·已验证**（2026-11-30 收口） | 壳内已无本机后台启动点：`main/index.ts` 删除 `startBackend()`/`SidecarSupervisor` 与 portable 解包起后台的整段流程，未配置外部后台地址时**报错退出**；`protocol/stream-proxy.ts` 的 `toBackendUrl()` 改为转发到外部后台（无配置则 fail-closed 503）；`protocol/ws-relay.ts` 改为转发到外部后台的 WS 上游（支持 TLS）；调试入口 `run-dev.sh` / `package-dev.sh` / `start-local.ps1 -Mode electron` 均改为指向外部后台。打包侧 `build-exe.ps1` 已剥离绿色包 Python runtime（详见 §4.1.1）。验证：desktop typecheck 0 错；282 测试 0 失败；`win-unpacked` 产物中无 `python.exe` / `launch.py` / `sidecar`，`resources/portable` 仅含静态前端，`BACKEND_URL` 已固化 |
-| S8 只引用当前目录内的资源 | **部分实现·待真机验收**（2026-12-03 补入） | **已达标**：应用数据/会话/日志/缓存/临时文件/崩溃转储全部收在 `data/`（`main/storage/app-data-dir.ts` 的 `windowsGreenPaths`）；视频渲染引擎与 Node 取自 `data/video-runtime/` 或 EXE 同级（`main/video/environment.ts` 的 `resolveVideoRuntimeDir` 在 `strictGreen` 下忽略环境变量覆盖）；受管组件（rea-video / 胶囊影棚）落在 `data/components/<id>/<version>` + `data/runtime/python/`（`main/external-apps/managed-components.ts` 的 `resolveWithin` 强制在根内）；渲染 worker 的 PATH 被重写为 `[runtimeDir, System32]`（`main/video/worker-env.ts`）。**2026-12-03 修复**：ffmpeg / ffprobe 原先只走系统 `PATH`（`findOnPath`），现改为**应用目录优先**（新增 `main/external-apps/tool-paths.ts`，落点 `data/tools/` 与 `tools/`），中文字体同理（`local-remake.ts` 的 `findCaptionFont`，包内 `msyh.ttc` 优先于 `C:\Windows\Fonts`）；预设组件解析也先查应用目录（`preset-paths.ts` 的 `resolveInsideApplication`）；运行时分片安装根原会落到 `%USERPROFILE%\.octop`，现改为应用数据目录（`main/runtime/manager.ts` 的 `defaultOctopHome`）。**工具不随包分发**：完整版 ffmpeg + ffprobe 约 320MB，会撑破绿色包体积预算（违背 S6），正式包按 S4 走「登录后按需下载」落到 `data/tools/`；离线内网包可用 `build-exe.ps1 -WithMediaTools` 随包放一份。**待办**：真机验收——把绿色包复制到一台未装 FFmpeg 的机器，确认渲染与字幕烧录可用 |
+| S8 只引用当前目录内的资源 | **部分实现·待真机验收**（2026-12-03 补入） | **已达标**：应用数据/会话/日志/缓存/临时文件/崩溃转储全部收在 `data/`（`main/storage/app-data-dir.ts` 的 `windowsGreenPaths`）；视频渲染引擎与 Node 取自 `data/video-runtime/` 或 EXE 同级（`main/video/environment.ts` 的 `resolveVideoRuntimeDir` 在 `strictGreen` 下忽略环境变量覆盖）；受管组件（rea-video / 胶囊影棚）落在 `data/components/<id>/<version>` + `data/runtime/python/`（`main/external-apps/managed-components.ts` 的 `resolveWithin` 强制在根内）；渲染 worker 的 PATH 被重写为 `[runtimeDir, System32]`（`main/video/worker-env.ts`）。**2026-12-03 修复**：ffmpeg / ffprobe 原先只走系统 `PATH`（`findOnPath`），正式绿色版只查找 `data/tools/`、`tools/` 和 `resources/tools/` 内的文件，中文字幕字体也采用这些目录；预设组件限定在应用目录（`preset-paths.ts` 的 `resolveInsideApplication`）；运行时分片安装根原会落到 `%USERPROFILE%\.octop`，现改为应用数据目录（`main/runtime/manager.ts` 的 `defaultOctopHome`）。**工具不随包分发**：完整版 ffmpeg + ffprobe 约 320MB，会撑破绿色包体积预算（违背 S6），正式包按 S4 走「登录后按需下载」落到 `data/tools/`；离线内网包可用 `build-exe.ps1 -WithMediaTools` 随包放一份。**待办**：真机验收——把绿色包复制到一台未装 FFmpeg 的机器，确认按需下载包含 FFmpeg、ffprobe 与字幕字体，并验证带字幕视频的渲染 |
 
 > 状态词表见 [docs/README.md §文档维护规范](./README.md) 第 7 条；本表是 §4.1 八条红线在
 > `AGENTS.md` §12.2 DoR 下的「实现状态」落点。
@@ -553,6 +554,8 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 只有「完全离线自建后台」的内网私有部署才允许本机后台，且那是服务端部署，不是桌面壳的事**。
 
 Windows 正式绿色包的目录隔离、按需组件位置及验收口径见 [Windows 绿色版目录隔离](./windows-green-directory.md)。新装组件以该文档规定的路径为准。
+
+Windows 本机开发依赖、打包工具、缓存和安装临时文件必须落在仓库目录内。正式绿色版的运行时和按需组件必须落在应用目录内。启动与打包验收不得安装系统级工具、修改系统或用户 PATH、注册计划任务，或通过目录联接复用外部用户目录。见 [Windows 依赖安装与运行写入审计](./windows-green-directory.md#windows-依赖安装与运行写入审计2026-12-03)。
 
 ### 4.1.1 禁用本机后台（S7）的执行口径
 

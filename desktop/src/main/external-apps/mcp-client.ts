@@ -212,14 +212,13 @@ export class McpSession {
 export async function startMcpSession(
   entry: ExternalAppConfig,
   envOverrides?: Record<string, string>,
+  launch?: { command?: string; cwd?: string; env?: NodeJS.ProcessEnv },
 ): Promise<{ session: McpSession } | { error: McpSessionError }> {
-  const command = resolveCommand(entry);
-  const cwd = resolveCwd(entry);
+  const command = launch?.command ?? resolveCommand(entry);
+  const cwd = launch?.cwd ?? resolveCwd(entry);
   // The overrides carry the server's model configuration into the tool, so
   // the tool does not need a copy of it on disk.
-  const env = envOverrides
-    ? { ...process.env, ...envOverrides }
-    : process.env;
+  const env = launch?.env ?? (envOverrides ? { ...process.env, ...envOverrides } : process.env);
   const child = spawnExternal(command, entry.args, { cwd, env });
 
   const session = new McpSession(child);

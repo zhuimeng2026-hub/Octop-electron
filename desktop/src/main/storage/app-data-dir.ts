@@ -44,6 +44,29 @@ export interface WindowsGreenPaths {
   crashDumps: string;
 }
 
+/** Environment overrides for tools launched by a packaged green build. */
+export function windowsGreenEnvironment(paths: WindowsGreenPaths): NodeJS.ProcessEnv {
+  const cache = join(paths.data, "cache");
+  const profile = join(paths.data, "profile");
+  return {
+    TEMP: paths.temp,
+    TMP: paths.temp,
+    TMPDIR: paths.temp,
+    XDG_CACHE_HOME: cache,
+    PIP_CACHE_DIR: join(cache, "pip"),
+    PYTHONPYCACHEPREFIX: join(cache, "pycache"),
+    UV_CACHE_DIR: join(cache, "uv"),
+    npm_config_cache: join(cache, "npm"),
+    YARN_CACHE_FOLDER: join(cache, "yarn"),
+    // Keep child tools that consult conventional Windows profile variables
+    // from writing configuration outside the portable tree.
+    HOME: profile,
+    USERPROFILE: profile,
+    APPDATA: join(profile, "AppData", "Roaming"),
+    LOCALAPPDATA: join(profile, "AppData", "Local"),
+  };
+}
+
 /** Resolve the strict packaged-Windows layout without consulting user paths. */
 export function windowsGreenPaths(executableDir: string): WindowsGreenPaths {
   const data = join(executableDir, APP_DATA_DIR_NAME);
@@ -60,12 +83,30 @@ export function windowsGreenPaths(executableDir: string): WindowsGreenPaths {
 /** Create and write-probe every strict packaged-Windows directory. */
 export function prepareWindowsGreenPaths(paths: WindowsGreenPaths): string | null {
   try {
-    for (const path of [paths.data, paths.temp, paths.logs, join(paths.logs, "desktop"), paths.crashDumps]) {
+    for (const path of [
+      paths.data, paths.temp, paths.logs, join(paths.logs, "desktop"), paths.crashDumps,
+      join(paths.data, "cache"),
+      ...["pip", "pycache", "uv", "npm", "yarn"].map((name) => join(paths.data, "cache", name)),
+      join(paths.data, "profile"), join(paths.data, "profile", "AppData"),
+      join(paths.data, "profile", "AppData", "Roaming"),
+      join(paths.data, "profile", "AppData", "Local"),
+    ]) {
       mkdirSync(path, { recursive: true });
-      if (!lstatSync(path).isDirectory()) return paths.root;
+      const info = lstatSync(path);
+      // Never follow a pre-existing junction/symlink from the green tree.
+      // Fail closed without removing or replacing the user's target.
+      if (!info.isDirectory() || info.isSymbolicLink()) return paths.root;
       const probe = join(path, `.octop-write-probe-${process.pid}-${Date.now()}`);
       writeFileSync(probe, "", { flag: "wx" });
       unlinkSync(probe);
+    }
+    for (const name of ["runtime", "components", "components-data", "video-runtime", "portable-cache", "tools"]) {
+      try {
+        const info = lstatSync(join(paths.data, name));
+        if (!info.isDirectory() || info.isSymbolicLink()) return paths.root;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
     }
     return null;
   } catch {

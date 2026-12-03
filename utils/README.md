@@ -19,13 +19,13 @@
 ## bootstrap-local.ps1 —— 一键自举本机依赖（打包前的入口）
 
 依赖坏掉（node_modules 被换成占位文件、系统找不到 Node/npm/pnpm/uv）时先跑它。
-所有依赖、工具与缓存都落在**应用目录内** `<repo>\.tools\`，不写全局、不依赖系统 PATH / 注册表：
+工具与缓存放在 `<repo>\.tools\`，项目依赖放在仓库内的 `.venv` 和 `node_modules`。工具解析使用仓库内的路径。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -Check  # 只检测，不改任何文件
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1         # 一键修复+安装+验证
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -NoBuild # 只装依赖，跳过前端/壳构建
-powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -UseSystemNode  # 复用系统 Node（默认用项目内）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -UseSystemNode  # 将已有 Node 复制到仓库后使用
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -ForceNode     # 强制重下项目内 Node
 ```
 
@@ -86,7 +86,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 | 连远程真实后台 | 构建期把 `BACKEND_URL` 烘焙为 `https://ocbot.aixifs.com/videogen`（`-BackendUrl` 可覆盖），并校验字符串进 main bundle；S7 禁壳内本机后台 |
 | 本机视频渲染 | `octopDesktopVideo` + `octop:video-bridge:request` + runtime 分片通道全部进包 |
 | 本机素材管理 | `octopDesktopLibrary` + `octop:library-bridge:request` 进包 |
-| 微信开放平台登录 | `octopDevSso` + `octop:sso:request` + code 回调拦截进包；桌面桥 code 交换，登录页只显示微信一种途径。快速登录按官方 `wxLogin.js` 内嵌 iframe 接入（`login_type=jssdk` + `fast_login=1` + iframe `allow=local-network-access`），授权窗伪装标准 Chrome UA，并授予 `local-network-access`；本机已登录微信时免扫码。SSO 全流程写入 `%USERPROFILE%\.octop\logs\desktop\desktop.log`（授权窗、导航、权限授予、`localhost.weixin.qq.com` 探测结果、关闭原因），登录异常先查此日志 |
+| 微信开放平台登录 | `octopDevSso` + `octop:sso:request` + code 回调拦截进包；桌面桥 code 交换，登录页只显示微信一种途径。快速登录按官方 `wxLogin.js` 内嵌 iframe 接入（`login_type=jssdk` + `fast_login=1` + iframe `allow=local-network-access`），授权窗伪装标准 Chrome UA，并授予 `local-network-access`；本机已登录微信时免扫码。绿色版 SSO 诊断写入应用目录的 `data\logs\desktop\desktop.log`。 |
 | 不误打远程 thin 壳 | 只走 `build-exe.ps1`；后台必须 `https://`；Dashboard 首屏 + S7 红线校验 |
 
 后台地址默认值与覆盖优先级：`-BackendUrl` → 壳内 `OCTOP_DESKTOP_BACKEND_URL` → 固化默认

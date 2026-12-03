@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { findAllOnPath } from "./validate";
+import { findAllOnPath, isPhysicalInside } from "./validate";
 
 /**
  * Where a media tool comes from.
@@ -45,7 +45,11 @@ export interface ResolvedTool {
  * `data/tools` is where the runtime shards land, so an installed shard is
  * found without a second copy; `tools` is a plain copy beside the executable.
  */
-export const APPLICATION_TOOL_DIRS = ["data/tools", "tools"] as const;
+export const APPLICATION_TOOL_DIRS = [
+  "data/tools",
+  "tools",
+  "resources/tools",
+] as const;
 
 /** File names a tool may use inside one of the tool directories. */
 const TOOL_FILE_NAMES: Record<string, string[]> = {
@@ -72,6 +76,7 @@ function isFile(path: string): boolean {
 export function findApplicationTool(
   applicationDirectory: string,
   tool: string,
+  strictGreen = false,
 ): string | null {
   const root = applicationDirectory.trim();
   if (!root) return null;
@@ -79,7 +84,8 @@ export function findApplicationTool(
   for (const dir of APPLICATION_TOOL_DIRS) {
     for (const name of names) {
       const candidate = join(root, dir, name);
-      if (isFile(candidate)) return candidate;
+      if (isFile(candidate) && (!strictGreen || isPhysicalInside(candidate, root)))
+        return candidate;
     }
   }
   return null;
@@ -95,12 +101,15 @@ export function findApplicationTool(
 export function listMediaToolCandidates(
   tool: string,
   applicationDirectory: string,
+  strictGreen = false,
 ): { path: string; source: "application" | "path" }[] {
   const candidates: { path: string; source: "application" | "path" }[] = [];
-  const shipped = findApplicationTool(applicationDirectory, tool);
+  const shipped = findApplicationTool(applicationDirectory, tool, strictGreen);
   if (shipped) candidates.push({ path: shipped, source: "application" });
-  for (const path of findAllOnPath(tool)) {
-    candidates.push({ path, source: "path" });
+  if (!strictGreen) {
+    for (const path of findAllOnPath(tool)) {
+      candidates.push({ path, source: "path" });
+    }
   }
   return candidates;
 }
@@ -120,8 +129,9 @@ export async function resolveMediaTool(
   tool: string,
   applicationDirectory: string,
   isUsable?: (path: string) => boolean | Promise<boolean>,
+  strictGreen = false,
 ): Promise<ResolvedTool | null> {
-  const candidates = listMediaToolCandidates(tool, applicationDirectory);
+  const candidates = listMediaToolCandidates(tool, applicationDirectory, strictGreen);
   if (!isUsable) {
     const first = candidates[0];
     return first ? { path: first.path, source: first.source } : null;

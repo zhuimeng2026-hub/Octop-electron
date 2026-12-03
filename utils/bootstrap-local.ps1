@@ -26,6 +26,7 @@
 #>
 [CmdletBinding()]
 param(
+    [switch]$PrepareOnly,
     [switch]$Check,        # 只检测并报告状态，不修改任何文件
     [switch]$NoBuild,      # 只装依赖，跳过 Dashboard / Electron 构建
     [switch]$UseSystemNode,# 复用系统里已有的 Node（默认强制使用项目内 Node）
@@ -102,23 +103,46 @@ $nodeTools = Join-Path $tools "node"
 $uvTools = Join-Path $tools "uv"
 $quarantine = Join-Path $tools ("quarantine\" + (Get-Date -Format "yyyyMMdd-HHmmss"))
 
+if ($Check) {
+    Show-Status
+    Info "check-only: no changes made."
+    exit 0
+}
+
+foreach ($rel in @(".tools", ".tools\node", ".tools\uv", ".tools\node-extract",
+        ".tools\quarantine", ".tools\uv-python", ".tools\uv-python-bin", ".tools\uv-cache",
+        ".tools\npm-cache", ".tools\electron-cache", ".tools\electron-builder-cache", ".tools\tmp")) {
+    $item = Get-Item -LiteralPath (Join-Path $repo $rel) -Force -ErrorAction SilentlyContinue
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Fail "refusing to write through reparse point: $($item.FullName)"
+    }
+}
+
 # 所有包管理器/构建工具的缓存与安装目录都固定在应用目录内。
 $env:UV_INSTALL_DIR = $uvTools
+$env:UV_UNMANAGED_INSTALL = $uvTools
 $env:UV_PYTHON_INSTALL_DIR = Join-Path $tools "uv-python"
+$env:UV_PYTHON_BIN_DIR = Join-Path $tools "uv-python-bin"
 $env:UV_CACHE_DIR = Join-Path $tools "uv-cache"
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $repo ".venv"
+$env:UV_NO_CONFIG = "1"
+$env:UV_PYTHON_PREFERENCE = "only-managed"
 $env:ELECTRON_CACHE = Join-Path $tools "electron-cache"
 $env:ELECTRON_BUILDER_CACHE = Join-Path $tools "electron-builder-cache"
 $env:npm_config_cache = Join-Path $tools "npm-cache"
 $env:npm_config_update_notifier = "false"
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $tools "playwright"
 foreach ($d in @(
-        $tools, $nodeTools, $uvTools, $env:UV_PYTHON_INSTALL_DIR, $env:UV_CACHE_DIR,
+        $tools, $nodeTools, $uvTools, $env:UV_PYTHON_INSTALL_DIR, $env:UV_PYTHON_BIN_DIR, $env:UV_CACHE_DIR,
         $env:ELECTRON_CACHE, $env:ELECTRON_BUILDER_CACHE, $env:npm_config_cache)) {
     New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
+$env:OCTOP_LOCAL_TEMP = Join-Path $tools "tmp"
+New-Item -ItemType Directory -Force -Path $env:OCTOP_LOCAL_TEMP | Out-Null
+$env:TEMP = $env:OCTOP_LOCAL_TEMP
+$env:TMP = $env:OCTOP_LOCAL_TEMP
 
 Show-Status
-if ($Check) { Info "check-only: no changes made."; exit 0 }
 
 # ---------------------------------------------------------------- 1. 隔离坏掉的 node_modules
 foreach ($rel in @("dashboard\node_modules", "desktop\src\node_modules")) {
@@ -200,6 +224,12 @@ if (-not $nodeExe) {
 
 # 把项目 Node 目录放到 PATH 最前，确保 npm/pnpm 子进程都用它。
 $nodeDir = Split-Path -Parent $nodeExe
+if (($NodePath -or $UseSystemNode) -and ((Resolve-Path -LiteralPath $nodeExe).Path -ne (Resolve-Path -LiteralPath (Join-Path $nodeTools "node.exe") -ErrorAction SilentlyContinue).Path)) {
+    New-Item -ItemType Directory -Force -Path $nodeTools | Out-Null
+    Copy-Item -LiteralPath $nodeExe -Destination (Join-Path $nodeTools "node.exe") -Force
+    $nodeExe = Join-Path $nodeTools "node.exe"
+    $nodeDir = $nodeTools
+}
 $env:PATH = (@($nodeDir) + @($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $nodeDir })) -join ';'
 Info "node = $(Get-NodeVer $nodeExe) ($nodeExe)"
 
@@ -224,6 +254,10 @@ if (-not (Test-Path -LiteralPath $uvExe)) {
 if (-not (Test-Path -LiteralPath $uvExe)) { Fail "uv missing after install: $uvExe" }
 $env:PATH = (@($uvTools) + @($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $uvTools })) -join ';'
 Info "uv = $(& $uvExe --version) ($uvExe)"
+if ($PrepareOnly) {
+    Info "prepare-only: project-local Node/uv/cache are ready; skipping dependency setup."
+    exit 0
+}
 
 # ---------------------------------------------------------------- 4. 复用现有安装脚本
 # WorkBuddy 注入的 NODE_OPTIONS shim 会拦 npm 清理 node_modules；setup 脚本

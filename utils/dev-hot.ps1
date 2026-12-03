@@ -63,25 +63,12 @@ function Fail([string]$message) {
     exit 1
 }
 
-$node = $null
-$nodeVersion = $null
-$candidates = @(Get-Command node -CommandType Application -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
-$candidates += @(Get-ChildItem "C:\Users\huawei\.workbuddy\binaries\node\versions\*\node.exe" -ErrorAction SilentlyContinue |
-    Sort-Object FullName -Descending | ForEach-Object { $_.FullName })
-$candidates += Join-Path $repo ".venv\Lib\site-packages\playwright\driver\node.exe"
-foreach ($candidate in $candidates) {
-    if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
-    try {
-        $version = (& $candidate --version 2>$null | Select-Object -First 1) -replace '^v', ''
-        if ($version -match '^\d+\.\d+\.\d+$' -and [version]$version -ge [version]'22.6.0') {
-            $node = $candidate
-            $nodeVersion = $version
-            break
-        }
-    }
-    catch { }
+$node = Join-Path $repo ".tools\node\node.exe"
+if (-not (Test-Path -LiteralPath $node -PathType Leaf)) { Fail "Project-local Node.js 22.6+ is required; run setup-local-deps.ps1 first." }
+$nodeVersion = (& $node --version 2>$null | Select-Object -First 1) -replace '^v', ''
+if ($nodeVersion -notmatch '^\d+\.\d+\.\d+' -or [version]$nodeVersion -lt [version]'22.6.0') {
+    Fail "Node.js 22.6+ is required (found $nodeVersion)."
 }
-if (-not $node) { Fail "Node.js 22.6+ is required; install the desktop toolchain first." }
 
 $checks = @(
     @{ Path = $electronExe; Label = "Electron runtime" },
@@ -113,6 +100,7 @@ if ($SyncBackend) {
 }
 
 $env:OCTOP_HOME = Join-Path $repo ".octop"
+$env:OCTOP_DESKTOP_DATA_DIR = Join-Path $env:OCTOP_HOME "desktop-data"
 $env:OCTOP_PORTABLE_DIR = $portableDir
 $env:OCTOP_DASHBOARD_DIR = Join-Path $repo "src\octop\dashboard"
 $env:OCTOP_DASHBOARD_DEV = "1"

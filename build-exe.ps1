@@ -50,6 +50,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+$tools = Join-Path $repo ".tools"
+$env:ELECTRON_CACHE = Join-Path $tools "electron-cache"
+$env:ELECTRON_BUILDER_CACHE = Join-Path $tools "electron-builder-cache"
+$env:npm_config_cache = Join-Path $tools "npm-cache"
+$env:npm_config_store_dir = Join-Path $tools "pnpm-store"
+$env:PNPM_HOME = Join-Path $tools "pnpm"
+$env:TEMP = Join-Path $tools "tmp"
+$env:TMP = $env:TEMP
+New-Item -ItemType Directory -Path $env:ELECTRON_CACHE, $env:ELECTRON_BUILDER_CACHE, $env:npm_config_cache, $env:npm_config_store_dir, $env:PNPM_HOME, $env:TEMP -Force | Out-Null
 
 function Info([string]$m) {
     Write-Host "[build] " -ForegroundColor Cyan -NoNewline
@@ -168,14 +177,7 @@ $node = $null
 $nodeVer = $null
 $candidates = @()
 if ($NodePath) { $candidates += $NodePath }
-try {
-    $cmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue
-    if ($cmd) { $candidates += $cmd.Source }
-}
-catch { }
-$candidates += (Join-Path $repo ".venv\Lib\site-packages\playwright\driver\node.exe")
-$wbNodes = @(Get-ChildItem "C:\Users\huawei\.workbuddy\binaries\node\versions\*\node.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)
-foreach ($n in $wbNodes) { $candidates += $n.FullName }
+$candidates += (Join-Path $repo ".tools\node\node.exe")
 
 foreach ($c in $candidates) {
     if (-not (Test-Path -LiteralPath $c)) { continue }
@@ -321,7 +323,7 @@ if (-not $SkipDashboardSync) {
                 $buildRc = Invoke-Native $npmCmd $npmArgs
             }
             else {
-                $npmCli = Join-Path $shellDir ".dev-runtime\node\npm\bin\npm-cli.js"
+                $npmCli = Join-Path $repo ".tools\node\npm\bin\npm-cli.js"
                 if (-not (Test-Path -LiteralPath $npmCli)) {
                     Fail "找不到 npm（node 同目录与 dev-runtime 均缺失）：$npmCmd"
                 }
@@ -367,35 +369,37 @@ else {
 # 体积是硬约束：完整版 ffmpeg.exe + ffprobe.exe 合计约 320MB，随包分发会直接把
 # 绿色包撑到附件上限之外，违背 S6（重依赖默认剥离出包）。因此这里**不做随包分发**，
 # 工具按 S4 的既有机制「登录后、用户主动、按需下载」落到 <data>/tools/：
-#   - 壳在应用目录（data/tools、tools）里先找 ffmpeg/ffprobe，找不到才退回系统 PATH；
+#   - 正式绿色壳只在应用目录内查找 FFmpeg 和 ffprobe；
 #   - 下载落点由运行时分片安装器决定，root = 应用数据目录（见 main/runtime/manager.ts）；
 #   - 缺工具时界面报出「缺哪个、在哪找过」，而不是笼统的「FFmpeg 不可用」。
 #
 # 随包只保留「复制一份到 resources/tools」的**可选**动作，供离线内网包使用；
 # 默认关闭，避免绿色包体积失控。
 $toolsStage = Join-Path $shellDir "resources\tools"
-$toolSources = @(
-    @{ name = "ffmpeg.exe";  candidate = @("C:\tools\ffmpeg\ffmpeg.exe") },
-    @{ name = "ffprobe.exe"; candidate = @("C:\tools\ffmpeg\ffprobe.exe") },
-    @{ name = "msyh.ttc";     candidate = @("$env:WINDIR\Fonts\msyh.ttc", "C:\Windows\Fonts\msyh.ttc") }
-)
+$mediaTools = Join-Path $tools "media"
+$toolNames = @("ffmpeg.exe", "ffprobe.exe", "msyh.ttc")
+if ($WithMediaTools) {
+    foreach ($localPath in @($tools, $mediaTools)) {
+        $item = Get-Item -LiteralPath $localPath -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Fail "随包媒体工具目录不可为联接：$localPath"
+        }
+    }
+}
 if (Test-Path -LiteralPath $toolsStage) {
     Remove-Item -LiteralPath $toolsStage -Recurse -Force
 }
 if ($WithMediaTools) {
     New-Item -ItemType Directory -Force -Path $toolsStage | Out-Null
-    foreach ($tool in $toolSources) {
-        $found = $null
-        foreach ($candidate in $tool.candidate) {
-            if ($candidate -and (Test-Path -LiteralPath $candidate)) { $found = $candidate; break }
-        }
-        if (-not $found) {
-            # 工具缺失不阻断打包：壳会退回 PATH，并在报错里说明「应用目录内没有」。
-            Info "未找到随包工具 $($tool.name)（壳将退回系统 PATH）"
+    foreach ($name in $toolNames) {
+        $source = Join-Path $mediaTools $name
+        $item = Get-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue
+        if (-not $item -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            Info "缺少仓库内媒体工具：$source"
             continue
         }
-        Copy-Item -LiteralPath $found -Destination (Join-Path $toolsStage $tool.name) -Force
-        Info "随包工具：$($tool.name) <- $found"
+        Copy-Item -LiteralPath $source -Destination (Join-Path $toolsStage $name) -Force
+        Info "随包工具：$name <- $source"
     }
     $shippedTools = @(Get-ChildItem -LiteralPath $toolsStage -File -ErrorAction SilentlyContinue)
     if ($shippedTools.Count -gt 0) {

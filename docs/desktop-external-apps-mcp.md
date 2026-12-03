@@ -19,7 +19,7 @@
 | 症状 | 最可能的根因 | 一句话判据 |
 |---|---|---|
 | 侧栏**完全没有**这个入口 | 打包吃进了**旧的前端产物** | `grep video-rerender <exe 内嵌 dashboard>/assets/*.js` → 0 处 |
-| 入口在，但**点了提示「未找到 XX 外部应用」** | 外部应用**未配置** | `%APPDATA%\octop-desktop\external-apps.json` 不存在或无匹配条目 |
+| 入口在，但**点了提示「未找到 XX 外部应用」** | 外部应用未配置 | Windows 绿色版检查 `<应用目录>\data\external-apps.json` 及受管组件安装状态 |
 | 入口在，点了**报 MCP 握手失败** | 配置的**命令/参数错**，或解释器没装依赖 | 直接用配置里的 command+args 手动跑一遍 |
 | 入口在，点了**超时** | 渲染类调用耗时 > 默认预算 | 确认走的是 `timeoutMs` 长预算（渲染 1 小时） |
 | 入口在，点了**路径报错 workspace_dir does not exist** | 工作区路径解析口径不一致 | 见 §4.3 |
@@ -129,19 +129,15 @@ export const TEMP_HIDDEN_NAV_KEYS: readonly string[] = [
 
 ### 3.1 配置文件在哪
 
-**不在仓库里，不在 `~/.octop/`**。位置是 Electron 的 userData 目录：
+Windows 绿色版中，配置位于 `Octop.exe` 同级的 `data/`。其他平台按 Electron 的数据目录规则解析。
 
 | 平台 | 路径 |
 |---|---|
-| Windows | `%APPDATA%\octop-desktop\external-apps.json` |
+| Windows 绿色版 | `<应用目录>\data\external-apps.json` |
 | macOS | `~/Library/Application Support/octop-desktop/external-apps.json` |
 | Linux | `~/.config/octop-desktop/external-apps.json` |
 
-> 目录名 `octop-desktop` 来自 Electron 应用的 `name` 字段。
-> 代码落点：`desktop/src/main/external-apps/store.ts` → `defaultExternalAppsPath(app.getPath("userData"))`。
->
-> **注意**：这台机器上还存在 `Octopus8/`、`Octop.exe/`、`Octop (1).exe/` 等历史目录，
-> 那是旧版本残留，**不是**当前配置的落点。写错目录 = 配置不生效。
+Windows 绿色版的组件路径、缓存和搬移验收见 [Windows 绿色版目录隔离](./windows-green-directory.md)。
 
 ### 3.2 配置格式
 
@@ -386,7 +382,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
   └─ 入口在但点了报错
        │
        ├─ 「未找到 XX 外部应用」
-       │    └─ 查 %APPDATA%\octop-desktop\external-apps.json 是否存在、是否匹配
+       │    └─ 查应用目录\data\external-apps.json 是否匹配，并检查受管组件安装状态
        │       （注意目录名，不是 ~/.octop/，也不是历史的 Octopus8/）
        │
        ├─ MCP 握手失败

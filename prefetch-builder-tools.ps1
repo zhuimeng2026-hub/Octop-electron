@@ -12,7 +12,7 @@
 
     This script downloads the toolchain straight from the GitHub release,
     verifies its SHA256, and drops it into electron-builder's cache directory
-    (<LOCALAPPDATA>\electron-builder\Cache). Once cached, electron-builder
+    (.tools\electron-builder-cache). Once cached, electron-builder
     never touches the network for it.
 
     Usage (repo root):
@@ -25,6 +25,13 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+$toolsRoot = Join-Path $repo ".tools"
+$cacheRoot = Join-Path $toolsRoot "electron-builder-cache"
+$tempRoot = Join-Path $toolsRoot "tmp"
+New-Item -ItemType Directory -Path $cacheRoot, $tempRoot -Force | Out-Null
+$env:TEMP = $tempRoot
+$env:TMP = $tempRoot
 
 function Info([string]$m) { Write-Host "[tools] " -ForegroundColor Cyan -NoNewline; Write-Host $m }
 function Good([string]$m) { Write-Host "[tools] " -ForegroundColor Green -NoNewline; Write-Host $m }
@@ -41,11 +48,6 @@ $tools = @(
         Sha256  = "cdaec7154dda7cc31f88d886e2489379a0625a737d610b5ae7f62a12f16743a4"
     }
 )
-
-$cacheRoot = Join-Path $env:LOCALAPPDATA "electron-builder\Cache"
-if (-not (Test-Path -LiteralPath $cacheRoot)) {
-    New-Item -ItemType Directory -Path $cacheRoot -Force | Out-Null
-}
 
 foreach ($tool in $tools) {
     $release = $tool.Release
@@ -72,7 +74,7 @@ foreach ($tool in $tools) {
     Info "downloading $release / $fileName ..."
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 
-    $tmp = Join-Path $env:TEMP "$fileName.download"
+    $tmp = Join-Path $tempRoot "$fileName.download"
     try {
         # $ProgressPreference = "SilentlyContinue" keeps Invoke-WebRequest from
         # printing a progress bar per chunk (tens of thousands of lines).
