@@ -146,6 +146,28 @@ def test_vision_model_uses_explicit_input_then_known_ids() -> None:
     assert not is_vision_model({"id": "text-only", "input": ["text"]})
 
 
+def test_minimax_m_series_is_multimodal_but_its_media_models_are_not() -> None:
+    """MiniMax's M-series chat models take images; their media models do not.
+
+    The M-series ids carry no "vision"/"-vl" hint, so without a rule the
+    material library could never pick MiniMax as its image model. The media
+    models share the ``minimax-`` prefix and must stay excluded — they are not
+    chat models at all.
+    """
+    for model_id in ("MiniMax-M3.1-Flash", "minimax-m3", "MiniMax-M3", "minimax-m2.5"):
+        assert is_vision_model({"id": model_id}), model_id
+    for model_id in (
+        "minimax-image-h3",
+        "minimax-h3-image",
+        "minimax-video-h3",
+        "minimax-speech-2.8",
+        "minimax-music-2.5",
+    ):
+        assert not is_vision_model({"id": model_id}), model_id
+    # An explicit input list still wins over the family rule.
+    assert not is_vision_model({"id": "MiniMax-M3.1-Flash", "input": ["text"]})
+
+
 def test_list_resolved_models_skips_embedding() -> None:
     providers = [
         SimpleNamespace(
