@@ -110,3 +110,40 @@ pnpm run dev
 - 若需修改热加载实现：先在 `develop` 改动并验证，再合并回本分支并追加新的 tag。
 - **不要删除本分支或强制推送**，其保护规则见分支保护设置（禁止删除 + 禁止 force push）。
 - 权威规格以 `docs/desktop-development-hot-reload.md` 为准；本文件补充验收证据与平台注意事项。
+
+## 7. 防误删措施
+
+| 层次 | 手段 | 状态 |
+|---|---|---|
+| 远程 GitHub | 分支保护：禁止删除、禁止 force push | 见下方说明 |
+| 远程 GitHub | Tag `v1.6.0-desktop-full-hot-reload` 指向该提交 | ✅ 已创建并推送 |
+| 本地 | 分支始终保留 checkout 痕迹 + 独立跟踪 `github/feat/desktop-full-hot-reload` | ✅ 已配置 |
+| 本地 | 提交历史自解释：分支说明文档写明"不要删除" | ✅ 本文件 |
+
+> **说明**：GitHub 的分支保护与 ruleset 均为**仓库管理员专属** API。
+> 配置时需用拥有该仓库 admin 权限的账号 `zhuimeng2026-hub`；
+> 若日常使用的 `webheat` 账号权限不足，需由管理员执行一次配置。
+>
+> 管理员配置命令（幂等，可重复执行）：
+>
+> ```bash
+> gh api -X PUT repos/zhuimeng2026-hub/Octop-electron/branches/feat/desktop-full-hot-reload/protection --input - <<'JSON'
+> {
+>   "required_status_checks": null,
+>   "enforce_admins": true,
+>   "required_pull_request_reviews": null,
+>   "restrictions": null,
+>   "allow_force_pushes": false,
+>   "allow_deletions": false,
+>   "required_linear_history": false,
+>   "allow_fork_syncing": true,
+>   "block_creations": false,
+>   "required_conversation_resolution": false,
+>   "lock_branch": false,
+>   "allow_ignored_changes": false
+> }
+> JSON
+> ```
+>
+> 该规则**不要求 PR 审核**，管理员与协作者仍可直接推送维护；只封禁「删除分支」
+> 与「强制推送覆盖历史」两种破坏性操作。
