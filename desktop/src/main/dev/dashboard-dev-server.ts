@@ -184,14 +184,25 @@ export async function startDashboardDevServer(options: {
     const detail = err instanceof Error ? err.message : String(err);
     desktopLog().error(`[dev] vite failed after ${elapsed}ms: ${detail}`);
     appendViteLog(logPath, `[dev] vite failed after ${elapsed}ms: ${detail}\n`);
-    stopDashboardDevServer();
+    await stopDashboardDevServer();
     throw err;
   }
 }
 
-export function stopDashboardDevServer(): void {
+export function stopDashboardDevServer(): Promise<void> {
   const proc = child;
   child = null;
-  if (!proc || proc.exitCode !== null) return;
-  proc.kill("SIGTERM");
+  if (!proc || proc.exitCode !== null) return Promise.resolve();
+  return new Promise((resolveStop) => {
+    const finish = () => {
+      clearTimeout(forceTimer);
+      resolveStop();
+    };
+    proc.once("exit", finish);
+    const forceTimer = setTimeout(() => {
+      if (proc.exitCode === null) proc.kill("SIGKILL");
+    }, 5_000);
+    proc.kill("SIGTERM");
+    if (proc.exitCode !== null) finish();
+  });
 }

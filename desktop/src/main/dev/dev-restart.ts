@@ -1,7 +1,7 @@
 /**
  * Restart handshake for unpackaged dev runs.
  *
- * The Windows launcher (`utils/dev-hot.ps1`) watches the shell sources and
+ * The development launcher watches the shell sources and
  * rebuilds when they change. A rebuilt `out/main/index.js` only takes effect
  * in a fresh process, so the launcher has to stop this one and start another —
  * which means the shell must be a cooperative citizen: it has to exit *before*
@@ -14,10 +14,10 @@
  * The launcher sees it, waits for this PID to be gone, then relaunches. Any
  * other code (including 0, the user closing the window) means stop for real.
  * Keeping the number here — rather than duplicated in the launcher — is what
- * lets the two sides agree without a magic literal in two languages.
+ * documents the code at the point where Electron exits.
  */
 
-/** Process exit code meaning "restart me"; `utils/dev-hot.ps1` matches this literal. */
+/** Process exit code used for a launcher-requested restart. */
 export const DEV_RELAUNCH_EXIT_CODE = 3;
 
 /** Where the launcher points us at its restart marker file. */
@@ -47,9 +47,7 @@ export interface DevRestartWatcher {
 /**
  * Watch for the launcher's restart request.
  *
- * Returns `null` when the handshake is off: packaged builds, the POSIX
- * supervisor (`run-dev.sh`), and any run without the marker variable keep
- * exactly the lifecycle they had before.
+ * Returns `null` for runs without the launcher-provided marker.
  */
 export function watchDevRestart(host: DevRestartHost): DevRestartWatcher | null {
   const markerPath = (host.markerPath ?? "").trim();
@@ -69,7 +67,7 @@ export function watchDevRestart(host: DevRestartHost): DevRestartWatcher | null 
 
   function check(): boolean {
     // Once a restart is requested the answer stays "restarting" for the process
-    // lifetime: the marker is deleted by the successor, not by us, and a late
+    // lifetime: the marker is deleted by the launcher, and a late
     // poll must not re-trigger a quit during teardown.
     if (requested) return true;
     if (stopped) return false;

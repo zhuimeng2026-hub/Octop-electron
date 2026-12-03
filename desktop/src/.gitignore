@@ -1,5 +1,7 @@
 # Electron build output (electron-vite + electron-builder).
 out/
+.dev-out/
+.dev-out-backup/
 release/
 release-remote/
 # Runtime tree staged for packaging: the Dashboard bundle plus the portable

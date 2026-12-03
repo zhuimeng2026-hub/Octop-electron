@@ -37,50 +37,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 
 
 ## dev-hot.ps1 / dev-hot.cmd —— 热加载调试启动器
 
-启动**未打包**的 Electron 直跑 `desktop/src` 源码，Dashboard 走本地 Vite HMR：
-改 dashboard 源码浏览器即时更新，无需 build / 重新打包。日志落在 `<repo>\logs\desktop.log`。
-
-**保存即生效，不用再手动停止再启动**，两条链路各管一段：
-
-| 改哪里 | 会发生什么 | 要等多久 |
-|--------|-----------|----------|
-| `dashboard/` 源码 | Vite HMR 原地热更新，**不**重启 Electron | 浏览器即时 |
-| `desktop/src/{main,preload,shared,renderer}` | `electron-vite build` 重建 → 自动重启 Electron（PID 变化） | 1.5 s debounce 后 |
-
-「已生效」的判据是 **Electron 进程 PID 换了**——main 代码没法在不重启进程时换掉，所以
-不做原地替换。重启前启动器先让旧实例自己退出（`utils/dev-hot.ps1` 落 `logs\.dev-restart`
-marker，壳轮询到就以退出码 3 走正常关闭路径），单实例锁随之释放，再拉起新进程；
-所以不会出现第二个实例或第二个托盘图标。
-
-> **构建退出码的坑（已修）**：`electron-vite build` 会往 stdout 写一堆 vite 日志。
-> 在 PowerShell 里，函数体内的原生命令输出会被当成**函数返回值**收集，和退出码
-> 一起变成数组；此时 `$rc -ne 0` 走的是数组比较语义（非空即真），于是**构建成功
-> 也会被判成失败**，报出一大段 vite 日志后 `exit 1`。`Rebuild-Shell` 现在把 stdout
-> 接到 `| Out-Host`（写回控制台、不进管道），函数只返回退出码这一个值。
-> 改这个函数时别把 `| Out-Host` 去掉。
-
-监听范围只有源码目录：`desktop/src/out`、`node_modules`、`logs/`、`.octop/`、`release/`
-一律不监听——写产物/写日志若被监听，就会「重建→写 out→再重建」无限重启。
-判定规则（触发/忽略/debounce）在 `desktop/src/scripts/dev-watch-rules.mjs`，
-单测 `node --test scripts/dev-watch-rules.test.mjs`。
+Windows 开发默认入口。保存 Electron main、preload、shared、外壳 renderer 源码后会自动构建并重启应用；Dashboard 源码继续由 Vite HMR 更新。首次构建失败时启动器继续监视，修正并保存后会重试。开发模式连接外部 Octop 后台，不启动本地 Python 后台。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -Check  # 只查前置，不启动
-powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1         # 启动
-powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -SyncBackend -RebuildShell
-# 或直接双击 utils\dev-hot.cmd
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1         # 启动并监视
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -NoBuild # 用现有 out/ 启动后监视
+# 也可直接双击 utils\dev-hot.cmd
 ```
 
-可选参数：`-SyncBackend`（改了 `src/octop` 后同步到绿色 runtime）、`-RebuildShell`
-（改了 `desktop/src/main` 后先 `electron-vite build`）、`-Port 5174`（换 Vite 端口，默认 5173）、
-`-NoWatch`（只启动不监听，等价于改造前的行为）、`-DebounceMs 1500`（debounce 窗口，允许 1000–2000）。
+`-SyncBackend` 仍可选：把 `src/octop` 同步到 `.octop/portable/packages/octop`；它只复制源码，不启动本地后台。`-RebuildShell` 为兼容旧调用保留；默认启动已自动构建。`-Port 5174` 可设置 Dashboard Vite 端口（默认 5173）。POSIX 开发使用 `cd desktop/src && pnpm run dev`，同样自动监视外壳源码。
 
-> **必须是未打包模式**：壳里写死了 `app.isPackaged ? null : readDashboardDev(...)`，
-> Vite HMR 只在未打包的 Electron 里生效。
-> **后台仍是远程**：壳不自托 Python 后台，`https://ocbot.aixifs.com/videogen` 在构建时
-> 烘焙进 `BACKEND_URL`，Vite dev server 的 `VITE_API_TARGET` 也指向同一地址。
-> 脚本路径按自身位置推导（`$repo` = 脚本目录的上一级），不依赖当前工作目录。
+完整验收要求见 [桌面端开发热重载方案](../docs/desktop-development-hot-reload.md)。
+
+> **仅在未打包模式**下，Electron 才读取上述开发配置；打包版本不会启用 Vite HMR 或外壳源码监视。
+> **后台连接远端**：桌面壳不启动 Python 后台；`https://ocbot.aixifs.com/videogen` 在构建时写入 `BACKEND_URL`，Vite dev server 的 `VITE_API_TARGET` 也指向同一地址。
+> 脚本路径与启动位置无关：`$repo` = 脚本目录的上一级，不依赖当前工作目录。
 > 日志说明见 [docs/desktop-login-logging.md](../docs/desktop-login-logging.md) §7。
+
+兼容参数包括 `-NoRebuild`（`-NoBuild` 的别名）、`-Watch`、`-NoWatch` 和 `-DebounceMs`（默认 1500 毫秒）。
+
 
 ## build-green.ps1 —— 打绿色版的唯一入口
 

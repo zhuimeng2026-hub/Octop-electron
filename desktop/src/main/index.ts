@@ -1828,11 +1828,8 @@ async function boot(): Promise<void> {
     return;
   }
 
-  // Unpackaged dev on Windows: `utils/dev-hot.ps1` rebuilds the shell on a
-  // source edit and needs this process to step aside on its own. Exiting here
-  // — before the successor asks for the lock — is what keeps a restart from
-  // spawning a second instance or losing the tray icon. Packaged runs and the
-  // POSIX supervisor never set the marker variable, so they are untouched.
+  // Let the development launcher wait for this process to release its
+  // single-instance lock before it starts the successor.
   armDevRestartHandshake();
   // Same launcher contract, opposite direction: if it dies, we follow it down
   // rather than lingering as a watcher-less orphan.
@@ -2301,13 +2298,11 @@ app.on("before-quit", (event) => {
   videoEnvironment?.shutdown();
   // Close the MCP sessions so no server process outlives the shell.
   externalApps?.dispose();
-  if (!relay) return;
-  // The relay listens on a loopback socket, which would keep the process
-  // alive. Give it the grace window, then really quit.
+  // Wait for the development server to release its port before quitting.
   event.preventDefault();
   quitting = true;
   void (async () => {
-    stopDashboardDevServer();
+    await stopDashboardDevServer();
     await relay?.stop();
   })()
     .catch((err) =>
@@ -2356,7 +2351,7 @@ async function shutdownFromSignal(signal: NodeJS.Signals): Promise<void> {
   quitting = true;
   destroySystemTray();
   try {
-    stopDashboardDevServer();
+    await stopDashboardDevServer();
     videoEnvironment?.shutdown();
     await wsRelay?.stop();
   } catch (err) {

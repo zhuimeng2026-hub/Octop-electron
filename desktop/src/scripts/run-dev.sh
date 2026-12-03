@@ -1,20 +1,7 @@
 #!/usr/bin/env bash
-# Launch the Electron shell locally against repo source (no green zip needed).
-#
-# Usage:
-#   bash scripts/run-dev.sh               build the shell, then launch with Dashboard hot reload
-#   bash scripts/run-dev.sh --no-build    launch the existing out/ bundle as-is
-#   bash scripts/run-dev.sh --no-sandbox  drop the Chromium sandbox and the GPU
-#                                         process (containers, CI, no-display
-#                                         hosts — see "Why the flags" in README)
-#   bash scripts/run-dev.sh -- <args>     extra args passed to the Electron binary
-#
-# S7: the shell hosts no backend. Every API/WS call goes to an external service,
-# so this script does NOT start a local Python runtime. Point the shell at a
-# deployment with OCTOP_DESKTOP_BACKEND_URL (defaults to the production one).
-#
-# Requires: `npm install` in dashboard/, and `pnpm install` in desktop/src/
-# (pnpm via `corepack enable pnpm`).
+# Run the Electron shell with automatic shell rebuild/restart and Dashboard HMR.
+# S7: all API/WS traffic uses the external OCTOP_DESKTOP_BACKEND_URL; no local
+# Python runtime is started. Requires dashboard npm and desktop/src pnpm deps.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -34,7 +21,7 @@ while [[ $# -gt 0 ]]; do
     --no-sandbox) SANDBOX=0; shift ;;
     --supervised) SUPERVISED=1; shift ;;
     -h | --help)
-      sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      echo "Usage: run-dev.sh [--no-build] [--no-sandbox] [-- <Electron args>]"
       exit 0
       ;;
     --)
@@ -42,19 +29,11 @@ while [[ $# -gt 0 ]]; do
       EXTRA_ARGS=("$@")
       break
       ;;
-    *)
-      echo "[dev] unknown option: $1 (try --help)" >&2
-      exit 2
-      ;;
+    *) echo "[dev] unknown option: $1 (try --help)" >&2; exit 2 ;;
   esac
 done
 
-# Hand the build and the launched app to the supervisor, which owns shutdown.
-# This runs after option parsing so `--help` / bad flags never need a process
-# table. The re-exec keeps the public shell PID as the signal recipient.
-# bash 3.2 (macOS /bin/bash) treats `"${empty[@]}"` as unbound under `set -u`,
-# so a plain `pnpm dev` would die here before anything started. Expand the array
-# only when it actually has elements.
+# The supervisor owns cleanup of Electron and the Dashboard Vite child.
 if ((!SUPERVISED)); then
   if [[ ${#ORIGINAL_ARGS[@]} -gt 0 ]]; then
     exec node "$SCRIPT_DIR/dev-process.mjs" bash "$SCRIPT_DIR/run-dev.sh" --supervised "${ORIGINAL_ARGS[@]}"
@@ -62,65 +41,22 @@ if ((!SUPERVISED)); then
   exec node "$SCRIPT_DIR/dev-process.mjs" bash "$SCRIPT_DIR/run-dev.sh" --supervised
 fi
 
-if ((BUILD)); then
-  if ! command -v pnpm >/dev/null 2>&1; then
-    echo "[dev] pnpm not found. Enable it with: corepack enable pnpm" >&2
-    exit 1
-  fi
-
-  # The window loads the Vite dev server (see OCTOP_DASHBOARD_DEV below), so a
-  # production Dashboard build is not part of this launch. The static bundle
-  # under src/octop/dashboard stays for packaged and server deploys.
-
-  # Build the Electron main/preload/renderer bundles.
-  echo "[dev] building electron shell…"
-  ( cd "$SHELL_DIR" && pnpm run build )
-else
-  # --no-build: fail with the fix instead of launching a stale/absent bundle
-  # and letting the splash sit on "正在启动 Octop…" forever.
-  if [[ ! -f "$SHELL_DIR/out/main/index.js" ]]; then
-    echo "[dev] out/main/index.js missing — run 'pnpm build' first (or drop --no-build)" >&2
-    exit 1
-  fi
-fi
-
-# S7: the shell talks to an external backend and starts no local one. The
-# address can be overridden per launch; the default is the production service.
 BACKEND_URL="${OCTOP_DESKTOP_BACKEND_URL:-https://ocbot.aixifs.com/videogen}"
+unset ELECTRON_RUN_AS_NODE OCTOP_DESKTOP_URL
 
-ELECTRON_BIN="$SHELL_DIR/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
-if [[ ! -x "$ELECTRON_BIN" ]]; then
-  ELECTRON_BIN="$SHELL_DIR/node_modules/electron/dist/electron"
+watcher_args=()
+if ((!BUILD)); then watcher_args+=(--no-build); fi
+if ((!SANDBOX)); then watcher_args+=(--no-sandbox); fi
+if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then watcher_args+=(-- "${EXTRA_ARGS[@]}"); fi
+if [[ ${#watcher_args[@]} -gt 0 ]]; then
+  set -- "${watcher_args[@]}"
+else
+  set --
 fi
 
-# Electron starts as plain `node` (no `app`, no `BrowserWindow`, no `protocol`)
-# whenever ELECTRON_RUN_AS_NODE is set — some shells and CI images export it
-# globally. Launching the app never wants it, so drop it for this command only.
-unset ELECTRON_RUN_AS_NODE
-
-launch=("$ELECTRON_BIN" "$SHELL_DIR")
-if ((!SANDBOX)); then
-  # Chromium's setuid sandbox cannot initialise in containers / restricted
-  # sandboxes, and the GPU process usually dies with it. Dev host only — never
-  # ship these switches in a packaged build.
-  launch+=("--no-sandbox" "--disable-gpu")
-fi
-if [[ ${#EXTRA_ARGS[@]} -gt 0 ]]; then
-  launch+=("${EXTRA_ARGS[@]}")
-fi
-
-echo "[dev] launching (dashboard via Vite; backend: $BACKEND_URL)…"
-
-# Replace the build shell so the supervisor owns the actual Electron PID.
-# No background shell/watchdog: the supervisor waits for the entire observed
-# tree on signals and unexpected exits.
-# OCTOP_DASHBOARD_DEV makes the shell load Vite instead of the static build,
-# so dashboard source hot-reloads. The port must match the relay's allowed origin.
-# OCTOP_DESKTOP_BACKEND_URL is where every API/WS call goes — S7: the shell
-# starts no local backend of its own.
 exec env OCTOP_DESKTOP_BACKEND_URL="$BACKEND_URL" \
   OCTOP_DASHBOARD_DIR="$DASHBOARD_DIR" \
   OCTOP_DASHBOARD_DEV=1 \
   OCTOP_DASHBOARD_SOURCE="$REPO_ROOT/dashboard" \
   OCTOP_DASHBOARD_DEV_PORT="${OCTOP_DASHBOARD_DEV_PORT:-5173}" \
-  "${launch[@]}"
+  node "$SCRIPT_DIR/dev-watch.mjs" "$@"
