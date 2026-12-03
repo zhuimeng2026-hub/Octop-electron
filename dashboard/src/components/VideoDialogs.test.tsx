@@ -209,4 +209,96 @@ describe("video dialogs", () => {
       ).not.toContain("ant-btn-loading");
     });
   });
+
+  it("lists the breakdowns the tool remembers and switches to an old one", async () => {
+    // A breakdown run outside the app leaves its result on disk but never in
+    // the dialog's own storage, so the dialog has to ask the tool what it
+    // knows. Without this the old job is invisible and unusable.
+    const invoke = vi.fn(async (_id: string, args: { tool?: string }) => {
+      if (args.tool === "list_jobs") {
+        return {
+          ok: true,
+          data: {
+            ok: true,
+            op: "list_jobs",
+            data: {
+              jobs: [
+                {
+                  job_id: "job-old",
+                  status: "completed",
+                  video: "D:\\videos\\old.mp4",
+                  out_dir: "D:\\rea-video\\out\\old",
+                },
+                {
+                  job_id: "job-new",
+                  status: "completed",
+                  video: "D:\\videos\\new.mp4",
+                  out_dir: "D:\\rea-video\\out\\new",
+                },
+              ],
+            },
+          },
+        };
+      }
+      if (args.tool === "get_job") {
+        return {
+          ok: true,
+          data: {
+            ok: true,
+            op: "get_job",
+            data: {
+              job_id: "job-old",
+              status: "completed",
+              out_dir: "D:\\rea-video\\out\\old",
+              summary: "旧任务的结果",
+            },
+          },
+        };
+      }
+      return { ok: true, data: {} };
+    });
+    const { presets } = installBridge();
+    installBridge({
+      externalApps: {
+        list: vi.fn(async () => [
+          {
+            id: "preset-rea-video",
+            name: "rea-video",
+            kind: "mcp",
+            path: "D:\\rea-video",
+            enabled: true,
+            validation: { ok: true, code: "ok", message: "" },
+          },
+        ]),
+        save: vi.fn(async () => []),
+        invoke,
+        remove: vi.fn(),
+        presets,
+      },
+    });
+
+    render(<VideoBreakdownModal open onClose={() => {}} />);
+
+    // The history is listed, both jobs, by their video name. The list lives
+    // in a collapsed panel, so it is opened first.
+    await waitFor(() => {
+      expect(screen.getAllByText("videoBreakdown.history.title").length).toBeGreaterThan(0);
+    });
+    fireEvent.click(screen.getAllByText("videoBreakdown.history.title")[0]);
+    await waitFor(() => {
+      expect(screen.getByText("old.mp4")).toBeTruthy();
+    });
+    expect(screen.getByText("new.mp4")).toBeTruthy();
+
+    // Choosing an old job pulls its full state in.
+    fireEvent.click(screen.getByText("old.mp4"));
+    await waitFor(() => {
+      expect(
+        invoke.mock.calls.some(
+          (call) =>
+            (call[1] as { tool?: string } | undefined)?.tool === "get_job",
+        ),
+      ).toBe(true);
+    });
+  });
 });

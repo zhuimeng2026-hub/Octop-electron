@@ -20,12 +20,14 @@ import {
   cancelReaVideoJob,
   getReaVideoCapabilities,
   getReaVideoJob,
+  listReaVideoJobs,
   loadReaVideoEntry,
   probeReaVideo,
   startReaVideoBreakdown,
   type ReaVideoCapabilities,
   type ReaVideoEntry,
   type ReaVideoJob,
+  type ReaVideoJobListEntry,
   type ReaVideoStage,
 } from "../api/reaVideo";
 import { message } from "../utils/antdMessage";
@@ -191,6 +193,10 @@ export default function VideoBreakdownModal({
   });
   const [ocrLang, setOcrLang] = useState("");
   const [useVlm, setUseVlm] = useState(false);
+  const [history, setHistory] = useState<ReaVideoJobListEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [switchingJobId, setSwitchingJobId] = useState("");
   const shell = getDesktopBridge();
   const shellAvailable = Boolean(shell?.externalApps);
   const job = saved?.job ?? null;
@@ -215,6 +221,70 @@ export default function VideoBreakdownModal({
     return found;
   }, []);
 
+  /**
+   * Load the breakdowns the tool still remembers.
+   *
+   * The tool keeps every job it ever ran, but the dialog only restores the
+   * one that was started here — a breakdown run from the command line is
+   * invisible otherwise, even though its result is on disk and perfectly
+   * usable. This is what makes an old job selectable again.
+   */
+  const loadHistory = useCallback(async (target: ReaVideoEntry) => {
+    setHistoryLoading(true);
+    try {
+      const jobs = await listReaVideoJobs(target);
+      // The newest first: the list is read top-down, and the last run is the
+      // one most likely to be wanted.
+      setHistory(
+        [...jobs].sort((a, b) => {
+          const left = a.outDir ? 0 : 1;
+          const right = b.outDir ? 0 : 1;
+          return left - right;
+        }),
+      );
+    } catch {
+      setHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  /**
+   * Switch to another breakdown.
+   *
+   * The saved job is replaced wholesale so every part of the dialog — the
+   * result panel, the remake button, the handoff — follows the selected
+   * breakdown instead of mixing two of them.
+   */
+  const switchToJob = useCallback(
+    async (target: ReaVideoEntry, listed: ReaVideoJobListEntry) => {
+      setSwitchingJobId(listed.id);
+      setError("");
+      try {
+        const full = await getReaVideoJob(target, listed.id);
+        if (!full) {
+          setError(t("videoBreakdown.history.unavailable", { id: listed.id }));
+          return;
+        }
+        persist({
+          entry: target,
+          job: full,
+          videoPath: listed.video ?? "",
+          deadlineAt: Date.now() + POLL_DEADLINE_MS,
+        });
+        setReport(null);
+        setEditingRemake(false);
+        setRemakeProject(null);
+        if (listed.video) storageSet(videoKey, listed.video);
+        setVideoPath(listed.video ?? "");
+        setHistoryOpen(false);
+      } finally {
+        setSwitchingJobId("");
+      }
+    },
+    [persist, t],
+  );
+
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
@@ -222,6 +292,8 @@ export default function VideoBreakdownModal({
     setError("");
     setReport(null);
     setEditingRemake(false);
+    setHistory([]);
+    setHistoryOpen(false);
     setVideoPath(storageGet(videoKey));
     const restored = readJob(jobKey);
     persist(restored);
@@ -234,6 +306,10 @@ export default function VideoBreakdownModal({
         setEntry(found);
         setResolving(false);
         if (!found) return;
+        // The history is loaded next to the entry, not on demand: an old
+        // breakdown is what the user came for, and it must be visible
+        // before they can choose it.
+        void loadHistory(found);
         // The machine report explains an "empty" result (no transcript, no
         // VLM judgement) before the user reads it as a bug.
         void getReaVideoCapabilities(found)
@@ -252,7 +328,7 @@ export default function VideoBreakdownModal({
     return () => {
       cancelled = true;
     };
-  }, [open, jobKey, videoKey, persist]);
+  }, [open, jobKey, videoKey, persist, loadHistory]);
 
   // A single timeout schedules a single request; slow calls never overlap.
   // Closing the modal does not stop the background job watcher.
@@ -610,6 +686,67 @@ export default function VideoBreakdownModal({
             />
             <ExternalAppPresets onConfigured={reloadEntry} />
           </>
+        )}
+
+        {entry && historyLoading && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t("videoBreakdown.history.loading")}
+          </Typography.Text>
+        )}
+
+        {entry && history.length > 0 && (
+          <Collapse
+            ghost
+            size="small"
+            activeKey={historyOpen ? ["history"] : []}
+            onChange={(keys) => setHistoryOpen(keys.includes("history"))}
+            items={[
+              {
+                key: "history",
+                label: t("videoBreakdown.history.title", { count: history.length }),
+                children: (
+                  <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                    {history.map((item) => {
+                      const current = item.id === job?.id;
+                      return (
+                        <Button
+                          key={item.id}
+                          type="link"
+                          block
+                          disabled={current || Boolean(switchingJobId)}
+                          loading={switchingJobId === item.id}
+                          onClick={() =>
+                            void switchToJob(entry, item)
+                          }
+                          style={{
+                            height: "auto",
+                            padding: "4px 8px",
+                            textAlign: "left",
+                            whiteSpace: "normal",
+                          }}
+                        >
+                          <Typography.Text
+                            strong={current}
+                            style={{ fontSize: 13 }}
+                          >
+                            {item.video
+                              ? item.video.split(/[\\/]/).pop()
+                              : item.outDir.split(/[\\/]/).pop() ||
+                                item.id}
+                          </Typography.Text>
+                          {current && (
+                            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                              {t("videoBreakdown.history.current")}
+                            </Typography.Text>
+                          )}
+                        </Button>
+                      );
+                    })}
+                  </Space>
+                ),
+              },
+            ]}
+          />
         )}
 
         {finished && saved ? (
