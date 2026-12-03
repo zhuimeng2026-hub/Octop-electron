@@ -21,13 +21,12 @@ import {
   Shield,
   PanelsTopLeft,
   Wrench,
-  FileVideo,
   Clapperboard,
   RefreshCw,
   ScanLine,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
-import { isPaidTierUser, navAllowed, userCan } from "../utils/permissions";
+import { navAllowed, userCan } from "../utils/permissions";
 
 export const EXPANDED_WIDTH = 220;
 export const COLLAPSED_WIDTH = 56;
@@ -306,15 +305,20 @@ export function buildNavSections(
       icon: <Wrench size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.videoEnvironment",
     },
-    {
-      key: "video-analysis",
-      path: "/video-analysis",
-      icon: <FileVideo size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.videoAnalysis",
-      badge: "PRO",
-      disabled: !isPaidTierUser(user),
-      disabledReasonKey: "nav.videoAnalysisLockedHint",
-    },
+    // The paid "analyse target video" entry is retired from the sidebar: the
+    // breakdown that used to sit behind it is now the "video breakdown" action
+    // row above, which runs the same rea-video MCP server. The key stays in
+    // SIDEBAR_NAV_KEYS so a layout saved by an older build does not fail with
+    // "unknown sidebar nav item".
+    // {
+    //   key: "video-analysis",
+    //   path: "/video-analysis",
+    //   icon: <FileVideo size={iconSize} strokeWidth={iconStroke} />,
+    //   labelKey: "nav.videoAnalysis",
+    //   badge: "PRO",
+    //   disabled: !isPaidTierUser(user),
+    //   disabledReasonKey: "nav.videoAnalysisLockedHint",
+    // },
   );
   sections.push({ id: "video", groupKey: "nav.video", items: videoItems });
 

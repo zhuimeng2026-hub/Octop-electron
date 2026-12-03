@@ -24,7 +24,6 @@ const PersonalizationPage = lazy(
 const ACPPage = lazy(() => import("../pages/Agent/ACP"));
 const TokenUsagePage = lazy(() => import("../pages/Control/TokenUsage"));
 const VideoEnvironmentPage = lazy(() => import("../pages/VideoEnvironment"));
-const VideoAnalysisPage = lazy(() => import("../pages/VideoAnalysis"));
 
 // Lazy-loaded pages — Control
 const RemoteDesktopPage = lazy(() => import("../pages/Control/RemoteDesktop"));
@@ -80,7 +79,6 @@ export const pathToKey: Record<string, string> = {
   "/local-video-wizard": "video-wizard",
   "/product-library/video-wizard": "video-wizard",
   "/video-environment": "video-environment",
-  "/video-analysis": "video-analysis",
   "/bridge": "bridge",
   "/personalization": "personalization",
   "/personalization/skills": "personalization",
@@ -194,7 +192,6 @@ export const routeConfigs: RouteConfig[] = [
     element: <ProductVideoWizardPage />,
   },
   { path: "/video-environment", element: <VideoEnvironmentPage /> },
-  { path: "/video-analysis", element: <VideoAnalysisPage /> },
   { path: "/bridge", element: <BridgePage /> },
   {
     path: "/personalization/acp",

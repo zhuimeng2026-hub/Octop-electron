@@ -10,7 +10,6 @@ import {
   Select,
   Space,
   Tag,
-  Tooltip,
   Typography,
   Upload,
 } from "antd";
@@ -18,7 +17,6 @@ import {
   Archive,
   Download,
   FilePlus2,
-  FileVideo,
   FolderOpen,
   ImagePlus,
   Package,
@@ -45,7 +43,6 @@ import PageShell from "../../layouts/PageShell";
 import { message } from "../../utils/antdMessage";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useDesktopMinimalMode } from "../../hooks/useDesktopMinimalMode";
-import { isPaidTierUser } from "../../utils/permissions";
 import {
   MAX_IMPORT_FILES,
   MAX_IMPORT_FILE_BYTES,
@@ -137,7 +134,6 @@ export default function ProductLibraryPage() {
   // The customer-facing shell hides the navigation rail, so the video tooling
   // needs an entry point here; in the full dashboard the sidebar covers it.
   const desktopMinimal = useDesktopMinimalMode();
-  const analysisUnlocked = isPaidTierUser(currentUser);
   const [products, setProducts] = useState<Product[]>([]);
   const [projects, setProjects] = useState<ProductProject[]>([]);
   const [active, setActive] = useState<Product | null>(null);
@@ -1007,25 +1003,6 @@ export default function ProductLibraryPage() {
             >
               {t("nav.videoEnvironment")}
             </Button>
-          )}
-          {desktopMinimal && (
-            <Tooltip
-              title={analysisUnlocked ? "" : t("nav.videoAnalysisLockedHint")}
-            >
-              <Button
-                icon={<FileVideo size={16} />}
-                onClick={() => navigate("/video-analysis")}
-                style={analysisUnlocked ? undefined : { opacity: 0.6 }}
-              >
-                {t("nav.videoAnalysis")}
-                <Tag
-                  color="gold"
-                  style={{ marginInlineStart: 6, marginInlineEnd: 0 }}
-                >
-                  PRO
-                </Tag>
-              </Button>
-            </Tooltip>
           )}
           <Button
             type="primary"
