@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { isCapsuleWorkspace, listCapsuleWorkspaces } from "./capsule-workspaces";
 
-test("only directories carrying a storyboard are offered as workspaces", async () => {
+test("storyboard workspaces and Octop remake projects are offered", async () => {
   const temp = await mkdtemp(join(tmpdir(), "octop-capsule-workspaces-"));
-  const output = join(temp, "capsule-cinema", "output");
   try {
+    const output = join(await realpath(temp), "capsule-cinema", "output");
     // A real workspace: storyboard.json is what reassemble_workspace reads.
     const workspace = join(output, "run_01");
     await mkdir(join(workspace, "release"), { recursive: true });
@@ -25,11 +25,17 @@ test("only directories carrying a storyboard are offered as workspaces", async (
     await mkdir(nested, { recursive: true });
     await writeFile(join(nested, "storyboard.json"), "{}");
 
+    const remake = join(output, "remake-0123456789abcdef0123");
+    await mkdir(join(remake, "inputs"), { recursive: true });
+    await writeFile(join(remake, "remake_brief.json"), "{}");
+    await writeFile(join(remake, "inputs", "reference_sheet.json"), "{}");
+
     const found = await listCapsuleWorkspaces(output);
     const paths = found.map((item) => item.path);
 
     assert.ok(paths.includes(workspace));
     assert.ok(paths.includes(nested));
+    assert.equal(found.find((item) => item.path === remake)?.hasVideo, false);
     assert.ok(!paths.includes(legacy), "a directory without a storyboard is not a workspace");
     assert.equal(found.find((item) => item.path === workspace)?.hasVideo, true);
     assert.equal(found.find((item) => item.path === nested)?.hasVideo, false);

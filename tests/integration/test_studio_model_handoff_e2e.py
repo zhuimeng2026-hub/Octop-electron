@@ -15,8 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from octop.infra.utils.ulid import new_ulid
-
 # The studio's model factory reads exactly these names.
 STUDIO_ENV_NAMES = ("CREW_MODEL_NAME", "CREW_API_KEY", "CREW_BASE_URL")
 
