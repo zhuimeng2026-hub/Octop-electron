@@ -60,6 +60,8 @@
 | [cli.md](./cli.md) | CLI 参考 |
 | [configuration.md](./configuration.md) | 配置参考（活文档） |
 | [wechat-open-login.md](./wechat-open-login.md) | 微信开放平台登录、Windows 快捷确认可行性与 OAuth 评估 |
+| [wechat-local-bridge-gate.md](./wechat-local-bridge-gate.md) | 微信本机桥的客户端准入机制（新壳免扫码阻断点、实测数据与续做入口） |
+| [wechat-webview2-sso-bridge.md](./wechat-webview2-sso-bridge.md) | 微信免扫码登录方案：Go/Wails 的 WebView2 授权宿主（新壳落地路径、接口规格、验收口径） |
 | [ldap.md](./ldap.md) | LDAP 目录登录 |
 | [magpie.md](./magpie.md) | Magpie（OpenAI 兼容 provider）接入 |
 
