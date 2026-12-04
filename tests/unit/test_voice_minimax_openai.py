@@ -172,7 +172,12 @@ def test_unknown_model_falls_back_to_the_default() -> None:
 
 
 def test_every_preset_voice_is_a_real_minimax_id() -> None:
-    """The ids must match MiniMax's own catalogue, or the pick is ignored."""
+    """The ids must match MiniMax's own catalogue, or the pick is rejected.
+
+    Sources: the official 系统音色列表 (v1 pinyin ids #1-#8, v2
+    ``Chinese (Mandarin)_*`` / ``Cantonese_*`` #31-#64) and the v1 host voices
+    that only survive in the legacy docs.
+    """
     assert set(adapters.MINIMAX_VOICE_PRESETS) <= {
         "female-shaonv",
         "female-yujie",
@@ -184,6 +189,16 @@ def test_every_preset_voice_is_a_real_minimax_id() -> None:
         "male-qn-daxuesheng",
         "presenter_female",
         "presenter_male",
+        "Chinese (Mandarin)_Warm_Girl",
+        "Chinese (Mandarin)_Sweet_Lady",
+        "Chinese (Mandarin)_News_Anchor",
+        "Chinese (Mandarin)_Mature_Woman",
+        "Chinese (Mandarin)_Warm_Bestie",
+        "Chinese (Mandarin)_Gentleman",
+        "Chinese (Mandarin)_Male_Announcer",
+        "Chinese (Mandarin)_Radio_Host",
+        "Cantonese_GentleLady",
+        "Cantonese_CuteGirl",
     }
 
 
