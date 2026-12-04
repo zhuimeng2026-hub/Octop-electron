@@ -24,6 +24,8 @@
 | 入口在，点了**超时** | 渲染类调用耗时 > 默认预算 | 确认走的是 `timeoutMs` 长预算（渲染 1 小时） |
 | 入口在，点了**路径报错 workspace_dir does not exist** | 工作区路径解析口径不一致 | 见 §4.3 |
 | 入口在，但**老用户看不到** | 存量侧栏布局把新 key 当隐藏项 | `NEWLY_ADDED_NAV_KEYS` 是否含该 key |
+| 抽屉里**没有「检测到可自动配置的应用」** | preset 未命中本机目录，或壳太老没有 `presets?()` | 见 §3.5「排查：提示没出现」 |
+| 想**加一个新的外部应用** | 只改壳侧 preset 定义，前端零改动 | 见 §3.5 |
 
 ---
 
@@ -193,6 +195,62 @@ Windows 绿色版的组件路径、缓存和搬移验收见 [Windows 绿色版�
   **裸名 `python3.12` 很可能解析不到**。用绝对路径最稳。
 - **先手动验证命令能跑**：把 `command` + `args` 拼起来在终端执行，
   应该看到 MCP server 的 stderr 启动横幅（或 `--check` 的 ready 消息），而不是报错。
+
+### 3.5 一键配置（preset）与「如何新增一个外部应用 preset」
+
+除了手填表单，「外部应用」抽屉顶部还有一块**自动配置**提示：shell 探测到本机装了的
+外部应用时，逐个列出应用名 + 目录，点「自动配置」就写进 `external-apps.json`。
+配置完提示自动消失（该 preset 已配置），条目出现在下方列表。
+
+链路（前端只有一层胶水，没有第二套配置逻辑）：
+
+| 层 | 落点 | 职责 |
+|---|---|---|
+| 壳（事实来源） | `desktop/src/main/external-apps/preset-paths.ts` → `PRESET_APPS` | 声明「有哪些应用、可能装在哪些目录、脚本、解释器」 |
+| 壳（探测） | `resolvePreset()` / `externalApps.presets?()` | 逐个候选目录 `existsSync`，命中就返回 `available: true` 的 preset |
+| 前端（API） | `dashboard/src/api/externalAppPresets.ts` | `listUnconfiguredPresets()` 按 **id + 规范化 path** 双重去重；`applyExternalAppPreset()` 落盘 |
+| 前端（UI） | `dashboard/src/components/ExternalAppPresets.tsx` | 通用组件，只渲染 shell 下发的列表；挂在抽屉与视频对话框里 |
+
+#### 新增一个外部应用 preset = 只改壳，前端零改动
+
+这是可扩展性的硬约束（**前端不得硬编码任何应用名/路径**）。步骤：
+
+1. **在 `desktop/src/main/external-apps/preset-paths.ts` 的 `PRESET_APPS` 里加一项**：
+
+   ```ts
+   {
+     id: "preset-my-tool",              // 稳定 id，同时作为条目 id；≤64 字符，定了就别改
+     name: "我的工具",                   // 展示名
+     candidates: ["D:\\my-tool", "C:\\my-tool"], // 候选目录，最可能的排前面
+     script: "scripts/mcp_server.py",    // MCP 服务脚本，相对应用目录
+     interpreters: [".venv\\Scripts\\python.exe"],   // 候选解释器，相对应用目录
+     description: "干什么用（MCP）",       // 条目备注
+   }
+   ```
+
+   字段含义（`PresetApp` 接口）：`candidates` 按顺序试，第一个存在的目录胜出；
+   `interpreters` 同理；两者都相对应用目录，所以项目放在哪都能用。
+
+2. **重新构建桌面壳**（`build-exe.ps1`，注意 §5.1：它**不构建前端**）。
+
+3. **前端什么都不用改**：抽屉和视频对话框读的是同一个 `externalApps.presets?()`，
+   新 preset 会自动出现在「检测到可自动配置的应用」里，点一下即可配置。
+
+> 只要宿主 shell 暴露 `externalApps.presets?()`，前端就认；老壳没有这个通道时列表为空、
+> 提示整块不渲染。也就是说**降级是安全的**，不会出现半个入口。
+
+#### 为什么路径必须由壳来解析
+
+渲染进程没有文件系统权限，前端写死一个目录，项目换个盘符就静默失效。
+所以 preset 里存的是**候选目录**，由壳探测后把真实路径下发给前端；前端只负责展示和落盘。
+
+#### 排查：提示没出现
+
+| 现象 | 原因 |
+|---|---|
+| 整块提示都不见了 | 老 shell 无 `presets?()` 通道；或本机没有任何 preset 命中候选目录（`available: false`） |
+| 某个应用没列出 | 该应用不在 `candidates` 里找到；或**已配置**（id 相同，或 `path` 规范化后相同） |
+| 点了「自动配置」条目仍为红 | 壳校验失败，条目上会显示 `validation.message`（多为解释器/脚本路径不存在） |
 
 ---
 
@@ -419,6 +477,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
 | 布局合并（新老 key 处理） | `dashboard/src/layouts/sidebarNavLayout.ts` |
 | MCP 客户端（前端侧） | `dashboard/src/api/capsuleCinema.ts` |
 | 外部应用 API 封装 | `dashboard/src/api/externalApps.ts`、`dashboard/src/utils/desktopBridge.ts` |
+| 外部应用抽屉（含一键配置入口） | `dashboard/src/components/ExternalAppsDrawer.tsx` |
+| 一键配置 preset（前端胶水 + UI） | `dashboard/src/api/externalAppPresets.ts`、`dashboard/src/components/ExternalAppPresets.tsx` |
+| **新增 preset 只改这里** | `desktop/src/main/external-apps/preset-paths.ts`（§3.5） |
 | 动作对话框 | `dashboard/src/components/VideoReRenderModal.tsx` |
 | 桌面端 MCP 代理 | `desktop/src/main/external-apps/mcp-client.ts`、`manager.ts` |
 | 配置校验 / 存储 | `desktop/src/main/external-apps/validate.ts`、`store.ts` |
