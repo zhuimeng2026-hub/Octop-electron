@@ -53,10 +53,10 @@ PROBE_DIR="/opt/octop-scan/probe"                # 试摘工作树（临时）
 REPORT_DIR="/opt/octop-scan-reports"             # 每晚报告的归档目录
 LOG_DIR="/opt/octop-scan/logs"
 LOCK_FILE="/opt/octop-scan/.scan.lock"
-# 二开线基线：跟随启动器解析出的远端与 ref（默认 cnb/develop）。
+# 二开线基线：跟随启动器解析出的远端与 ref（默认 origin/develop）。
 # 远端名就嵌在 ref 里（origin/develop → refs/remotes/origin/develop），
 # 所以 fetch 与 rev-parse 必然是同一处，不会出现「拉 A 远端却查 B 远端」。
-BASE_REF="${OCTOP_JOB_REF:-cnb/develop}"
+BASE_REF="${OCTOP_JOB_REF:-origin/develop}"
 BASE_REMOTE="${BASE_REF%%/*}"
 UPSTREAM_REMOTE="upstream"
 UPSTREAM_REF="upstream/develop"                  # 上游线

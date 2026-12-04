@@ -60,19 +60,19 @@ cherry-pick，记录每个提交撞到的文件。撞了就跳过继续试下一
 | 启动器 | `/opt/octop-nightly/run-from-develop.sh`（仓库外，仓库里 `utils/nightly/run-from-develop.sh` 是源；三条作业共用） |
 | 入口脚本 | 仓库内 `utils/nightly/upstream-scan/run-scan.sh`（**唯一出处**） |
 | 巡检逻辑 | 仓库内 `utils/nightly/upstream-scan/upstream_increment_scan.py`（**判定的唯一出处**） |
-| 二开基线 | `cnb/develop` 的最新 SHA（自动跟随，不钉版本） |
+| 二开基线 | `origin/develop` 的最新 SHA（自动跟随，不钉版本） |
 | 上游 ref | `upstream/develop` |
 | 报告 | `/opt/octop-scan-reports/<run_id>/upstream-scan.md`（另有 `.json`，机器可读） |
 | 最新一份 | `/opt/octop-scan-reports/latest.md` |
 
-入口脚本与巡检逻辑都在仓库里同一个目录，由启动器从 `cnb/develop` 的工作树里调起——
+入口脚本与巡检逻辑都在仓库里同一个目录，由启动器从 `origin/develop` 的工作树里调起——
 判定口径跟被巡检的代码保证同版本，也没有第二份拷贝要同步。
 启动器的用法见 [nightly-jobs.md](./nightly-jobs.md) §3.1。
 
 手动跑一轮：
 
 ```bash
-# 经启动器（会先 fetch cnb/develop 并铺工作树）
+# 经启动器（会先 fetch origin/develop 并铺工作树）
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan \
     utils/nightly/upstream-scan/run-scan.sh --dry-run
 
@@ -86,7 +86,7 @@ cherry-pick，记录每个提交撞到的文件。撞了就跳过继续试下一
 ## 5. 产物怎么看
 
 ```
-- 二开基线：cnb/develop @ 5124c0de
+- 二开基线：origin/develop @ 5124c0de
 - 上游：upstream/develop @ 26d9e250
 ## 结论
 上游自分叉以来共 4 个提交与二开线有关：已接 4 个，待接 0 个；待接部分的冲突面共 0 处。
@@ -121,5 +121,5 @@ cherry-pick，记录每个提交撞到的文件。撞了就跳过继续试下一
 - [backend-nightly-repair.md](./backend-nightly-repair.md) — 00:30 那条作业的运行手册
 - `utils/nightly/upstream-scan/upstream_increment_scan.py` — 巡检逻辑
 - `tests/unit/test_upstream_increment_scan.py` — 判定口径的回归测试
-- `utils/nightly/run-from-develop.sh` — 启动器（把 cnb/develop 铺进工作树再调作业脚本）
+- `utils/nightly/run-from-develop.sh` — 启动器（把 origin/develop 铺进工作树再调作业脚本）
 - [nightly-jobs.md](./nightly-jobs.md) — 三条夜间作业的设计原理（时间安排、入口分层、老路为什么退役）
