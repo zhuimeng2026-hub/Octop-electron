@@ -2,7 +2,7 @@
 
 > 类型：参考
 > 状态：活文档
-> 最新核实：2026-12-03
+> 最新核实：2026-12-04
 
 Octop 的 Dashboard 可以用**微信开放平台网站应用**的扫码登录代替账号密码登录：
 浏览器打开微信官方的扫码页 → 用微信扫 → 授权后微信带 `code` 回调 Octop →
@@ -180,7 +180,12 @@ Windows 适配的源码证据见 [授权窗口](../desktop/src/main/sso/desktop-
    完整实测、微信侧协议（`/api/check-login`、`/api/authorize`、端口表、CORS/PNA 预检头）与剩余阻断点见
    [wechat-local-bridge-gate.md](./wechat-local-bridge-gate.md)。断点续做的第一步是其中的**实验 K**：
    让 Chromium 的请求走「被放行进程打开的 socket」，确认业务层能否拿到 `errcode 0`。
-2. 修复候选经同机验证后，使用隔离账号按 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验) 核对免扫码、扫码回退和取消重试。
+2. **修复候选已换成独立的 WebView2 授权宿主**（Go/Wails，`desktop/sso-host/`），Step 0–Step 3 已落地：
+   宿主侧两级判定（桥接 `errcode 0` + 回调拿到 code）已两轮复现，Windows x64 打包已带上宿主 exe。
+   **仍未验证的是宿主与 Electron 串起来后的端到端走查**（快登按钮 → 电脑确认 → 拿到 JWT → 进主界面，
+   以及宿主缺失 / 开假 IP 代理 / 关窗取消三种退化形态）——统一在
+   [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验) 里判定，
+   实现与验收口径见 [wechat-webview2-sso-bridge.md](./wechat-webview2-sso-bridge.md)。
 3. 旧壳（`C:\Octop`）免扫码当天已走通（见上表），可作为对照基准；需要复现旧壳时按 [旧版开发启动文档 §6.1](./develop-desktop-debug-env.md#61-直接启动已构建-exe推荐绕开-wails3-dev-的-build-阶段) 在管理员 PowerShell 中启动：
 
    ```powershell
@@ -191,4 +196,4 @@ Windows 适配的源码证据见 [授权窗口](../desktop/src/main/sso/desktop-
    & 'C:\Octop\desktop\src\bin\Octop.exe'
    ```
 
-本次 `desktop/src` 的 `node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/sso/desktop-sso.test.ts` 通过 23 项。撤回 TLS 试验后 `pnpm run build` 通过。旧壳同机免扫码结果已确认；新版免扫码仍待验证。
+本次 `desktop/src` 的 `node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/sso/desktop-sso.test.ts` 通过 23 项。撤回 TLS 试验后 `pnpm run build` 通过。旧壳同机免扫码结果已确认；新壳的免扫码承载已换成 WebView2 宿主（见上），端到端仍待真人走查。
