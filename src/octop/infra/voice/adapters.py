@@ -274,17 +274,41 @@ async def _guard_mimo_base_url(base_url: str) -> None:
     await validate_https_url_resolved(base_url)
 
 
-#: MiniMax TTS voices that read Chinese naturally. The free desktop tier uses
-#: the local Windows voice instead; these are the paid-tier presets.
+#: MiniMax TTS voices Octop accepts, mapped to Chinese labels. The free
+#: desktop tier uses the local Windows voice instead; these are the paid tier.
+#:
+#: Every id here is an official MiniMax system voice — Octop has no private
+#: scheme. MiniMax keeps two naming generations in one catalogue: the pinyin
+#: ids from the v1 days (``female-shaonv``) and the language-prefixed ids added
+#: for v2 (``Chinese (Mandarin)_Warm_Girl``). Both work on current models, so
+#: both are listed. ``presenter_male`` / ``presenter_female`` are the one
+#: exception: v1-era host voices dropped from the current 系统音色列表 page but
+#: still synthesising.
+#: See ``docs/minimax-capability-gap-review.md`` §G-3 for the sources.
 MINIMAX_VOICE_PRESETS: dict[str, str] = {
+    # v1 pinyin ids — official system voice list #1-#8.
+    "male-qn-qingse": "青涩男声",
+    "male-qn-jingying": "精英男声",
+    "male-qn-badao": "霸道男声",
+    "male-qn-daxuesheng": "青年男声",
     "female-shaonv": "少女音（女声）",
     "female-yujie": "御姐音（女声）",
     "female-chengshu": "成熟女声（女声）",
     "female-tianmei": "甜美音（女声）",
-    "male-qn-qingse": "青涩男声",
-    "male-qn-daxuesheng": "青年男声",
+    # v1 host voices — no longer on the v2 list page, still accepted upstream.
     "presenter_female": "亲和女声（女声）",
     "presenter_male": "亲和男声（男声）",
+    # v2 language-prefixed ids — official system voice list #31-#64.
+    "Chinese (Mandarin)_Warm_Girl": "温暖少女",
+    "Chinese (Mandarin)_Sweet_Lady": "甜美女声",
+    "Chinese (Mandarin)_News_Anchor": "新闻女声",
+    "Chinese (Mandarin)_Mature_Woman": "傲娇御姐",
+    "Chinese (Mandarin)_Warm_Bestie": "温暖闺蜜",
+    "Chinese (Mandarin)_Gentleman": "温润男声",
+    "Chinese (Mandarin)_Male_Announcer": "播报男声",
+    "Chinese (Mandarin)_Radio_Host": "电台男主播",
+    "Cantonese_GentleLady": "温柔女声（粤语）",
+    "Cantonese_CuteGirl": "可爱女孩（粤语）",
 }
 MINIMAX_DEFAULT_VOICE = "female-shaonv"
 MINIMAX_TTS_MODELS = (
@@ -338,11 +362,23 @@ async def _guard_minimax_base_url(base_url: str) -> None:
 
 
 def _normalize_minimax_voice(voice: str | None) -> str:
-    """Keep only known MiniMax voice ids; unknown ids fall back to the default."""
+    """Resolve a MiniMax voice id, rejecting ids Octop does not know.
+
+    This used to fall back to :data:`MINIMAX_DEFAULT_VOICE` for anything
+    unknown, so a typo — or an official voice missing from the preset table —
+    sounded like a successful request while quietly speaking as 少女音. An
+    unknown id is a caller error, so it is reported as one.
+    """
     if not voice:
         return MINIMAX_DEFAULT_VOICE
     name = voice.strip()
-    return name if name in MINIMAX_VOICE_PRESETS else MINIMAX_DEFAULT_VOICE
+    if name in MINIMAX_VOICE_PRESETS:
+        return name
+    raise OctopError(
+        ErrorCode.VOICE_PRESET_UNSUPPORTED,
+        f"unknown MiniMax voice id {name!r}",
+        details={"provider": "minimax", "voice_id": name},
+    )
 
 
 async def synthesize_minimax(

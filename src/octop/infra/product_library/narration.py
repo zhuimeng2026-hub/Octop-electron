@@ -50,13 +50,15 @@ def has_premium_narration(user: Any) -> bool:
 
 
 def resolve_voice_preset(voice_id: str | None) -> str | None:
-    """Keep only known preset ids; unknown values fall back to the default."""
+    """Keep only ids the MiniMax adapter accepts; unknown values fall back.
+
+    The picker above only offers a curated subset, but the adapter owns the
+    authoritative catalogue — validating against it keeps a voice that the
+    picker later adds (or an older draft already stored) from being dropped.
+    """
     if not voice_id:
         return None
-    for preset in PAID_VOICE_PRESETS:
-        if preset["id"] == voice_id:
-            return voice_id
-    return None
+    return voice_id if voice_id in adapters.MINIMAX_VOICE_PRESETS else None
 
 
 async def _synthesize_line(
