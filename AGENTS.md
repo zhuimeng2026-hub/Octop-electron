@@ -529,6 +529,7 @@ hotfix/* ──PR──► main (+ tag) and ──PR──► develop
 - Day-to-day feature work: branch from `develop`, open PR **into `develop`** (not `main`).
 - A worktree with uncommitted in-flight work is snapshotted onto `wip/<topic>` — never merged wholesale into `develop`; replay item by item. Rules and the delete criteria: `docs/wip-branch-workflow.md`.
 - Production deployments come from a **`v*` tag on `main`** — never from a WIP snapshot, an unmerged branch, or a dirty worktree. `develop` is the always-present integration branch: after tests pass it flows `release/*` → `main` → `v*` tag, and production checks out that tag.
+- **Protected branches (GitHub branch protection, 2026-12-04)**: `develop` and `feature/wechat-webview2-sso-host` have *no deletion*, *no force push*, and *admins included*. Deleting them requires lifting the rule in the repo settings first; never work around it with `--force`. `feature/wechat-webview2-sso-host` carries the Go/Wails WebView2 WeChat login host (`desktop/sso-host/`); its content is also preserved by the merge in `develop` and by tag `keep/wechat-webview2-sso-host-2026-12-04`.
 - Human detail: `CONTRIBUTING.md`. Agent publish flow: `.cursor/skills/publish`.
 
 ## 11. Communication
