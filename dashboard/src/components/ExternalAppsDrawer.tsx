@@ -13,6 +13,7 @@ import {
 import { FolderOpen, Play, Plus, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { listExternalApps } from "../api/externalApps";
 import { useExternalApps } from "../hooks/useExternalApps";
 import { message } from "../utils/antdMessage";
 import { getDesktopBridge } from "../utils/desktopBridge";
@@ -21,6 +22,7 @@ import type {
   ExternalAppEntry,
   ExternalAppKind,
 } from "../utils/desktopBridge";
+import ExternalAppPresets from "./ExternalAppPresets";
 import styles from "./ExternalAppsDrawer.module.less";
 
 /**
@@ -54,10 +56,11 @@ export default function ExternalAppsDrawer({
   onChanged?: (entries: ExternalAppEntry[]) => void;
 }) {
   const { t } = useTranslation();
-  const self = useExternalApps({ enabled: entriesProp === undefined });
+  const controlled = entriesProp !== undefined;
+  const self = useExternalApps({ enabled: !controlled });
   const entries = entriesProp ?? self.entries;
   const loading = loadingProp ?? self.loading;
-  const { save, remove } = self;
+  const { save, remove, refresh: refreshOwn } = self;
   const [form] = Form.useForm<ExternalAppFormValues>();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -70,6 +73,23 @@ export default function ExternalAppsDrawer({
       form.resetFields();
     }
   }, [open, form]);
+
+  /**
+   * Reload the list after something outside this drawer changed it.
+   *
+   * The one-click preset block writes through its own path, so the drawer
+   * has to re-read the entries — otherwise a freshly configured application
+   * is missing from the list it just reports as saved. In controlled mode
+   * the parent owns the list: the drawer cannot load it on its own, so it
+   * says what it saw and lets the parent refresh.
+   */
+  const reloadEntries = useCallback(async () => {
+    if (!controlled) {
+      await refreshOwn();
+      return;
+    }
+    onChanged?.(await listExternalApps());
+  }, [controlled, onChanged, refreshOwn]);
 
   const startCreate = useCallback(() => {
     setEditingId(null);
@@ -202,6 +222,10 @@ export default function ExternalAppsDrawer({
           "外部应用保存在本机配置中，路径由你选择，不会上传到服务器。",
         )}
       />
+
+      <div className={styles.presets}>
+        <ExternalAppPresets onConfigured={() => void reloadEntries()} />
+      </div>
 
       <div className={styles.list}>
         {loading ? (
