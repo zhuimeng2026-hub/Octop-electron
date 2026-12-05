@@ -51,6 +51,7 @@
 [CmdletBinding()]
 param(
     [string]$BackendUrl = "https://ocbot.aixifs.com/videogen",   # 远程真实后台（构建期烘焙）
+    [switch]$Bootstrap,   # 缺少桌面构建依赖时准备仓库内工具链。
     [switch]$Full,        # 加打可分发的绿色包 zip；默认只出免安装目录版（绿色直接运行）
     [switch]$NoRun,       # 关闭「打完直接启动」（默认会启动；-Verify/-Check 恒不启动）
     [switch]$NoMirror,    # 关闭国内镜像下载（默认走镜像）
@@ -101,13 +102,27 @@ if ($BackendUrl -notmatch '^https://') {
 if (-not (Test-Path -LiteralPath $builder)) { Fail "找不到底层打包脚本：$builder" }
 
 # ---------------------------------------------------------------- 0. 前置检查
-# build-exe.ps1 -Check 会核对工具链 / Dashboard 产物 / 图标。
+$preflightArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $builder, "-Check")
+if ($NodePath) { $preflightArgs += @("-NodePath", $NodePath) }
+if ($NoDashboard) { $preflightArgs += "-NoDashboard" }
 Info "前置检查（build-exe.ps1 -Check）..."
-& powershell -NoProfile -ExecutionPolicy Bypass -File $builder -Check
-if ($LASTEXITCODE -ne 0) { Fail "前置检查失败（exit $LASTEXITCODE）。先跑 setup-local-deps.ps1。" }
+& powershell @preflightArgs
+if ($LASTEXITCODE -ne 0 -and $Bootstrap -and -not $Check -and -not $Verify) {
+    $bootstrapScript = Join-Path $scriptDir "bootstrap-local.ps1"
+    if (-not (Test-Path -LiteralPath $bootstrapScript -PathType Leaf)) {
+        Fail "找不到依赖准备脚本：$bootstrapScript"
+    }
+    $bootstrapArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $bootstrapScript, "-DesktopOnly", "-NoBuild")
+    if ($NodePath) { $bootstrapArgs += @("-NodePath", $NodePath) }
+    Info "准备仓库内的 Windows 桌面构建依赖..."
+    & powershell @bootstrapArgs
+    if ($LASTEXITCODE -ne 0) { Fail "桌面构建依赖准备失败（exit $LASTEXITCODE）。" }
+    & powershell @preflightArgs
+}
+if ($LASTEXITCODE -ne 0) { Fail "前置检查失败（exit $LASTEXITCODE）。请检查上面的诊断，或运行 bootstrap-local.ps1 -DesktopOnly -NoBuild。" }
 Good "前置检查通过"
 
-if ($Check) { Good "check-only 完成：工具链与产物就绪，未执行构建。"; exit 0 }
+if ($Check) { Good "check-only 完成：构建工具链就绪，未执行构建。"; exit 0 }
 
 if ($Verify) {
     Info "-Verify：跳过构建，直接对现有产物跑六项验收（只读）。"
@@ -175,6 +190,11 @@ if (-not ($buildInfo.PSObject.Properties.Name -contains "contractVersion")) {
 if (-not ($buildInfo.PSObject.Properties.Name -contains "version") -or -not $buildInfo.version) {
     Fail "Dashboard build-info.json 缺 version：$dashboardBuildInfo"
 }
+if (-not (Test-Path -LiteralPath $mainBundle))    { Fail "main bundle 缺失：$mainBundle" }
+if (-not (Test-Path -LiteralPath $preloadBundle)) { Fail "preload bundle 缺失：$preloadBundle" }
+$mainText    = Get-Content -LiteralPath $mainBundle -Raw
+$preloadText = Get-Content -LiteralPath $preloadBundle -Raw
+
 $contractMarker = [regex]::Match($mainText, 'SHELL_CONTRACT_VERSION\s*=\s*(\d+)')
 if (-not $contractMarker.Success -and $mainText -match 'SHELL_CONTRACT_VERSION') {
     # 打包后常量名可能被保留但字面量被内联，退一步用 build-info 与主干标记比对。
@@ -190,11 +210,6 @@ if (-not $contractMarker.Success -and $mainText -match 'SHELL_CONTRACT_VERSION')
 }
 
 # 3.3~3.5 能力字符串进包（bundle 是构建产物，直接读文本判定）
-if (-not (Test-Path -LiteralPath $mainBundle))    { Fail "main bundle 缺失：$mainBundle" }
-if (-not (Test-Path -LiteralPath $preloadBundle)) { Fail "preload bundle 缺失：$preloadBundle" }
-$mainText    = Get-Content -LiteralPath $mainBundle -Raw
-$preloadText = Get-Content -LiteralPath $preloadBundle -Raw
-
 # 真实后台烘焙
 if ($mainText.IndexOf($BackendUrl) -lt 0) {
     Fail "真实后台未烘焙进 main bundle（找不到 $BackendUrl）。检查 OCTOP_DESKTOP_BACKEND_URL 是否被覆盖。"
