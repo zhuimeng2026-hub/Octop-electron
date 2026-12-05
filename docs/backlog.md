@@ -569,6 +569,76 @@ cd desktop/src && npm run typecheck
 - 若确认 nightly 也要覆盖 Windows，另立条目改 `utils/nightly/full-test/`，**不在本条内顺手做**。
 ---
 
+### B-010 · 绿色版组件内置化：受管组件随包分发，替换「拷进 data\ 目录」的临时做法
+
+**状态**：待实施（登记日期：2026-12-05）
+**优先级**：P2 常规 —— 功能链路已由 `utils/fix-green-capsule-cinema.ps1` 调通，本条只做「临时做法 → 正式分发」的形态收敛，不阻塞功能
+**语义来源**：[portable-video-components/PRD.md §4 部署原则](./design/portable-video-components/PRD.md) —— 「优先采用 Octop 启动目录内的可移动目录，不写系统目录、不依赖全局 PATH」；[§5 组件封装决策](./design/portable-video-components/PRD.md) 同节要求组件封装边界稳定后再定单文件形态
+**可无人值守执行**：**是**——步骤与验收命令可机械判定，不依赖人工拍板
+
+**背景**：2026-12-05 排查绿色版弹窗报 `Capsule Cinema is not available` 时，根因是受管组件只有清单没有安装器（`data\components\**` 与 `data\runtime\python\python.exe` 从未落盘）。当时用 `utils/fix-green-capsule-cinema.ps1` 把 capsule 组件与便携 Python **拷进** `data\` 目录来调通功能 —— 这解决了「功能不可用」，但形态上有三个问题：
+
+1. **绿色版不再自包含**。拷贝源是开发机的 `C:\capsule-cinema` 与仓库的 `.octop\portable\packages`，换一台机器、或者只把绿色目录拷走，`data\` 里的副本仍在，但**来源不可追溯、版本不可校验**，与「绿色目录插上即用」的承诺有落差。
+2. **体积失控**。实测绿色版 `data\components\capsule-cinema\<version>\` 达 **1543.8 MB**，其中 `.venv` 1168.7 MB（已被便携 Python 取代，属冗余）、`output\` 343.2 MB（用户产物，不该进包）、`capsules\` 28.2 MB（配方本身）。
+3. **绿色版约束是靠配置绕过的，不是靠设计满足的**。`strictGreenRoot` 在 `desktop/src/main/external-apps/validate.ts` 有 4 处硬校验（`:111` path、`:124` command、`:150` resolved、`:154` cwd 都必须物理位于应用目录内）。当前是靠脚本把 `external-apps.json` 的条目改写成应用目录内的路径才通过的 —— **配置合法 ≠ 分发形态正确**。
+
+不做的后果：绿色版每次分发都要额外跑一次「拷 1.5 GB」的脚本，体积超出绿色版的体积预期，且组件版本与清单里的 pinned SHA 没有强制绑定关系。
+
+**范围**（白名单，越界即停）：
+- `desktop/src/main/external-apps/managed-registry.ts`（受管清单的入口与目录解析）
+- `desktop/src/main/external-apps/managed-components.ts`（路径解析规则）
+- `desktop/src/main/index.ts`（受管组件注册处的构造参数）
+- `desktop/src/electron-builder.config.ts`（把组件与运行时纳入 `extraResources`）
+- `pack-green-desktop.ps1`（绿色目录组装：随包分发组件与运行时）
+- `utils/fix-green-capsule-cinema.ps1`（改为「检测 + 引导安装」，或标记为仅开发机用）
+- 新增：`desktop/src/main/external-apps/managed-component-distribution.ts`（分发清单与校验）
+- 测试：`desktop/src/main/external-apps/managed-registry.test.ts`、`managed-component-distribution.test.ts`
+- 回写：`docs/design/portable-video-components/PRD.md`（§4 目录规范与 §7 组件清单字段）、本条目（状态/commit）
+
+**不在范围**：
+- **不改 MCP 工具契约**。`read_editable_project` / `preview_edit` / `get_edit_job` / `render_edit_version` 已在 capsule 侧实现并跑通（2026-12-05），本条不碰它们的语义；
+- **不实现组件下载器**（P0C 的「分块下载 + 校验 + 断点续传」是另一条线，不在本条内顺手做）；
+- 不改 capsule 仓库（`C:\capsule-cinema`）的源码；
+- 不把 `.venv` 打进包（由便携 Python 运行时替代）；
+- 不动 `preset-rea-video` 的历史手工配置语义；
+- 不顺手重构 `managed-registry.ts` 里与分发无关的逻辑。
+
+**前置条件**：
+- 先读 `docs/design/portable-video-components/PRD.md` §4 / §5 / §7；
+- 读 `desktop/src/main/external-apps/validate.ts` 的 `strictGreenRoot` 4 处校验，确认哪些是分发形态必须满足的、哪些可以放宽；
+- 读 `desktop/src/main/external-apps/managed-registry.ts` 与 `managed-components.ts`，确认现有路径解析规则；
+- 确认工作区干净（`git status`）。
+
+**步骤**：
+1. **定形态**：组件源码与便携 Python 运行时随绿色包分发到应用目录内（`components\<id>\<version>\` 与 `runtime\python\`），由 `electron-builder` 的 `extraResources` 携带，落地位置与 `managed-components.ts` 的解析规则对齐。**打包时排除** `.venv`、`output\`、`__pycache__`、`*.pyc`。
+2. **定版本绑定**：分发清单里记录组件版本与来源，运行时校验其与 `managed-registry.ts` 里的 pinned SHA/版本一致；不一致时该组件报 `invalid` 并说明原因，**不得静默降级**。
+3. **对齐受管入口**：受管清单的 `entry` 从仅支持直接重渲的 `scripts/run_concat.py`（CLI）调整为支持编辑的 `scripts/mcp_server.py`（MCP stdio 服务），同步更新 `managed-registry.ts` 里 `isCapsuleCinema` 的入口白名单判断。
+4. **改写分发逻辑**：`pack-green-desktop.ps1` 组装绿色目录时随包带上组件与运行时；`utils/fix-green-capsule-cinema.ps1` 降级为「检测是否已随包分发 + 缺失时给出指引」，不再承担拷贝职责。
+5. **补测试**：受管组件在「已随包分发」时状态为 `ready`；版本不匹配时为 `invalid`；缺文件时为 `missing` 且列出缺失路径。
+
+**验收命令**：
+```bash
+cd desktop/src && node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test "main/external-apps/managed-registry.test.ts"
+cd desktop/src && npm run typecheck
+```
+外加人工一次绿色包冒烟（**不作为无人值守验收条件**）：打包 → 解压到空目录 → 双击 `Octop.exe` → 打开「编辑 Capsule Cinema 项目」→ 能读到工作区快照。
+
+通过标准：上述命令全部通过；绿色包解压后 `data\components\capsule-cinema\<version>\` 与 `data\runtime\python\python.exe` **已存在**（不再是首次运行后才出现）；绿色目录总体积相比当前下降（`.venv` 与 `output\` 已被排除）。
+
+**停止条件**：
+- 需要改 `validate.ts` 的 `strictGreenRoot` 语义才能通过 → 停，报告（这是安全约束，不许为了省事放宽）；
+- 需要引入组件下载器才能满足验收 → 停，那属于 P0C 的另一条线，另立条目；
+- 组件体积压缩后仍超出绿色版的体积预算且无明确口径 → 停，报告体积数据与可选方案（拆分下发 / 按需下载 / 独立包）；
+- 需要动 capsule 仓库源码才能满足 → 停，报告，本条只管 Octop 侧分发。
+
+**完成后回写**：
+- 本条目状态 → 已完成，记录 commit；
+- `docs/design/portable-video-components/PRD.md` §4：把最终目录规范（含排除项）写实；§7：把组件清单新增字段写实；
+- `docs/desktop-external-apps-mcp.md` §3：若受管入口语义有变，同轮更新「配置在哪」的口径；
+- `utils/README.md`：若 `fix-green-capsule-cinema.ps1` 的职责变化，同轮更新说明。
+
+---
+
 ## 5. 与其它文档的关系
 
 - 需求条目自身待实施 → 该需求文档的「实现状态」+ eval 任务 `status: planned`（见 [eval/README.md §3](./eval/README.md)）
