@@ -64,7 +64,16 @@ S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；
 「打绿色客户端」需求都走这一个脚本，不再另起 `build-*.ps1` / `pack-*.ps1`。
 它复用根目录 `build-exe.ps1`（唯一底层打包实现），在其上加固化后台与验收闸门：
 
+Windows 构建需要用于编译微信登录宿主的原生 Windows amd64 Go 工具链（Go 1.26.2 或兼容版本）。
+缺少 Node 或前端构建依赖时，`-Bootstrap` 会在仓库内准备桌面工具链，然后重新检查。
+
 ```powershell
+.\utils\build-green.cmd
+  # 从当前 checkout 重建免安装 ZIP，缺少桌面构建依赖时自动准备，不启动产物
+
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full -Bootstrap -NoRun -NoKill
+  # 可在自动化中直接调用
+
 # 仓库根目录执行
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1
   # ↑ 默认一步到位：国内镜像打包 + 打完直接启动（六项验收通过后拉起 Octop.exe）

@@ -58,7 +58,6 @@ $env:npm_config_store_dir = Join-Path $tools "pnpm-store"
 $env:PNPM_HOME = Join-Path $tools "pnpm"
 $env:TEMP = Join-Path $tools "tmp"
 $env:TMP = $env:TEMP
-New-Item -ItemType Directory -Path $env:ELECTRON_CACHE, $env:ELECTRON_BUILDER_CACHE, $env:npm_config_cache, $env:npm_config_store_dir, $env:PNPM_HOME, $env:TEMP -Force | Out-Null
 
 function Info([string]$m) {
     Write-Host "[build] " -ForegroundColor Cyan -NoNewline
@@ -194,16 +193,30 @@ if ($major -lt 22) {
 Info "node      = $node (v$nodeVer)"
 Info "version   = $appVersion"
 
+$evCli = Join-Path $shellDir "node_modules\electron-vite\bin\electron-vite.js"
+
 # ---------------------------------------------------------------- 2. 前置检查
 $checks = @(
     # Dashboard 产物由本脚本第 4 步重建，不作为前置条件：全新 clone 不该因为
     # 产物尚未生成而误报，更不能让陈旧产物混过前置检查。
-    @{ p = $shellOut;                                     l = "Electron 壳构建产物" },
+    @{ p = $evCli;                                         l = "electron-vite" },
     @{ p = $electronExe;                                  l = "Electron 二进制" },
     @{ p = $ebCli;                                        l = "electron-builder" },
     @{ p = (Join-Path $shellDir "resources\icon.ico");    l = "应用图标" }
 )
 $bad = $false
+if (-not $SkipDashboardSync -and -not $NoDashboard) {
+    # Dashboard build resolves npm as step 4: npm.cmd beside Node, then npm-cli.js.
+    $npmCmd = Join-Path (Split-Path -Parent $node) "npm.cmd"
+    $npmCli = Join-Path $repo ".tools\node\npm\bin\npm-cli.js"
+    $checks += @(
+        @{ p = (Join-Path $repo "dashboard\node_modules\vite\bin\vite.js"); l = "Dashboard Vite" },
+        @{ p = (Join-Path $repo "dashboard\node_modules\typescript\bin\tsc"); l = "Dashboard TypeScript" }
+    )
+    $npmReady = (Test-Path -LiteralPath $npmCmd -PathType Leaf) -or (Test-Path -LiteralPath $npmCli -PathType Leaf)
+    Write-Host ("  [{0}] Dashboard npm" -f $(if ($npmReady) { "OK" } else { "--" }))
+    if (-not $npmReady) { $bad = $true }
+}
 foreach ($c in $checks) {
     $ok = Test-Path -LiteralPath $c.p
     Write-Host ("  [{0}] {1}" -f $(if ($ok) { "OK" } else { "--" }), $c.l)
@@ -222,6 +235,8 @@ if ($Check) {
     Good "check-only 通过：工具链与运行时齐全，未执行打包。"
     exit 0
 }
+
+New-Item -ItemType Directory -Path $env:ELECTRON_CACHE, $env:ELECTRON_BUILDER_CACHE, $env:npm_config_cache, $env:npm_config_store_dir, $env:PNPM_HOME, $env:TEMP -Force | Out-Null
 
 # ---------------------------------------------------------------- 2.1 构建前强杀残留进程
 # 绿色版默认「打完直接启动」（utils\build-green.ps1），上次启动的 Octop.exe 仍持有
@@ -261,7 +276,6 @@ if ($NoKill) {
 # out/ 可能是在 OCTOP_DESKTOP_URL 环境下构建的：electron.vite.config.ts 会把
 # 远程地址通过 REMOTE_DASHBOARD_URL define 固化进 out\main\index.js，完整版
 # 就会被错打成远程薄壳。这里清掉相关环境变量后强制重建（约 3 秒）。
-$evCli = Join-Path $shellDir "node_modules\electron-vite\bin\electron-vite.js"
 if (-not (Test-Path -LiteralPath $evCli)) { Fail "找不到 electron-vite：$evCli" }
 Info "重建 Electron 壳产物（清 OCTOP_DESKTOP_URL，确保本地完整版）..."
 $savedUrl = $env:OCTOP_DESKTOP_URL
@@ -308,7 +322,6 @@ if (-not $SkipDashboardSync) {
     # 源码与部署产物是两个单元：壳只 robocopy src\octop\dashboard，若这里先
     # 不重建，打出来的包就会静默带着上一次的前端（账号卡片等新界面全部消失）。
     $dashboardDir = Join-Path $repo "dashboard"
-    $npmCmd = Join-Path (Split-Path -Parent $node) "npm.cmd"
     $npmArgs = @("--prefix", $dashboardDir, "run", "build")
     $savedEnv = @{}
     foreach ($key in @("NODE_ENV", "NODE_OPTIONS", "BASE_URL")) {
@@ -330,7 +343,6 @@ if (-not $SkipDashboardSync) {
                 $buildRc = Invoke-Native $npmCmd $npmArgs
             }
             else {
-                $npmCli = Join-Path $repo ".tools\node\npm\bin\npm-cli.js"
                 if (-not (Test-Path -LiteralPath $npmCli)) {
                     Fail "找不到 npm（node 同目录与 dev-runtime 均缺失）：$npmCmd"
                 }
