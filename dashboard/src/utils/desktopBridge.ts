@@ -213,6 +213,12 @@ export interface ExternalAppPresetInfo {
  * call, so the sidebar can hide the group entirely.
  */
 export interface ExternalAppsBridge {
+  /** Drive the studio's own edit workflow over its MCP server. */
+  capsuleEdit?(
+    appId: string,
+    workspaceDir: string,
+    request: CapsuleEditRequest,
+  ): Promise<CapsuleEditResult>;
   list(): Promise<ExternalAppEntry[]>;
   save(entry: ExternalAppConfig): Promise<ExternalAppEntry[]>;
   remove(id: string): Promise<ExternalAppEntry[]>;
@@ -233,6 +239,55 @@ export interface ExternalAppsBridge {
    * configured by the user — so they are *not* part of `list()`.
    */
   managed?(): Promise<ManagedComponentInfo[]>;
+}
+
+/** One edit action the studio understands. */
+export type CapsuleEditRequest =
+  | { action: "read" }
+  | {
+      action: "preview";
+      revision: string;
+      request_id: string;
+      edit: CapsuleEdit;
+    }
+  | { action: "status"; job_id: string }
+  | {
+      action: "render";
+      revision: string;
+      request_id: string;
+      preview_ids: string[];
+    }
+  | { action: "pickReference" };
+/** One edit to apply, discriminated by kind. */
+export type CapsuleEdit =
+  | {
+      kind: "image_region";
+      shot_id: string;
+      prompt: string;
+      rect: { x: number; y: number; width: number; height: number };
+      reference_path?: string;
+    }
+  | {
+      kind: "voice" | "voice_captions";
+      language: "zh" | "en";
+      voice_id: string;
+      dialogue: Array<{ id: string; text: string }>;
+      erase_rect?: { x: number; y: number; width: number; height: number };
+      burned_in?: boolean;
+    }
+  | {
+      kind: "video";
+      shot_id: string;
+      mode: "image" | "text";
+      prompt: string;
+      image_preview_id?: string;
+    };
+/** The studio's answer to one edit action. */
+export interface CapsuleEditResult {
+  ok: boolean;
+  status: string;
+  data?: unknown;
+  issues: string[];
 }
 
 /** One shell-managed component, as the shell reports it. */

@@ -9366,6 +9366,33 @@
     "skipRulesPlaceholder": "Describe what should be skipped during extraction (leave blank for built-in defaults)",
     "saveHint": "Saving applies immediately to experts set to \"Inherit global\" without affecting experts with custom overrides."
   },
+  "capsuleEdit": {
+    "title": "Edit Capsule Cinema project",
+    "open": "Open MCP edit workspace",
+    "shots": "Shots",
+    "sourceCandidate": "Source and candidates",
+    "sourceFrame": "Source shot frame",
+    "edit": "Create an edit",
+    "prompt": "Describe the change",
+    "rectHint": "Select an image region by dragging; use arrow keys to move it. Bounds are normalized from 0 to 1.",
+    "x": "X",
+    "y": "Y",
+    "width": "W",
+    "height": "H",
+    "selectCandidate": "Include this candidate",
+    "generatePreview": "Generate preview",
+    "pickReference": "Choose a reference image",
+    "voiceRequired": "Choose a voice",
+    "applyRender": "Apply {{count}} confirmed edits and render",
+    "previewReady": "Candidate preview is ready. Select the candidates to apply.",
+    "rendered": "Confirmed edits rendered successfully.",
+    "kind": {
+      "image_region": "Replace image region",
+      "video": "Generate shot clip",
+      "voice": "Replace voice",
+      "voice_captions": "Replace voice and captions"
+    }
+  },
   "videoReRender": {
     "title": "Re-render video",
     "start": "Start re-render",

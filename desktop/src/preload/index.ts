@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
   type CapsuleWorkspaceInfo,
+  type CapsuleEditAction,
+  type CapsuleEditResult,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
@@ -202,6 +204,9 @@ const bridge = {
    * renderer side.
    */
   externalApps: {
+    capsuleEdit(appId: string, workspaceDir: string, request: CapsuleEditAction): Promise<CapsuleEditResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleEdit, { appId, workspaceDir, request });
+    },
     list(): Promise<ExternalAppEntry[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsList);
     },

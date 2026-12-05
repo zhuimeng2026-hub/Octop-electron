@@ -677,6 +677,98 @@ async function runShellUpdate(
  * stable error code so the sidebar can show a readable message.
  */
 function registerExternalAppsIpc(): void {
+  ipcMain.handle(IPC_CHANNELS.capsuleEdit, async (event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspaceDir = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const request = input.request && typeof input.request === "object" ? input.request as Record<string, unknown> : {};
+    const action = request.action;
+    const fail = (status: string, ...issues: string[]) => ({ ok: false, status, issues });
+    if (!appId || !isAbsolute(workspaceDir)) return fail("invalid_request", "workspace_dir must be absolute");
+    const entry = externalApps.find(appId);
+    const managed = entry?.id === "managed-capsule-cinema";
+    const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
+    if (!entry || !entry.enabled || !isCapsuleApp(entry) || (!managed && !configuredEntry?.validation.ok)) return fail("unavailable", "Capsule Cinema is not available");
+    if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
+    const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
+    const workspace = await fs.realpath(workspaceDir).catch(() => null);
+    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
+    if (input.sourceBinding && typeof input.sourceBinding === "object") {
+      const binding = input.sourceBinding as Record<string, unknown>;
+      try {
+        const confirmed = await confirmReaVideoOutput(binding, false);
+        const runner = await resolveCapsuleRemakeRunner(appId);
+        if (!runner) return fail("update-required", "Capsule Cinema source companion is unavailable");
+        const jobsResult = await externalApps.invoke(String(binding.appId ?? ""), { tool: "list_jobs" });
+        const jobsPayload = jobsResult.data && typeof jobsResult.data === "object" ? jobsResult.data as Record<string, unknown> : {};
+        const jobs = (jobsPayload.data && typeof jobsPayload.data === "object" ? (jobsPayload.data as Record<string, unknown>).jobs : jobsPayload.jobs);
+        const matched = jobsResult.ok && Array.isArray(jobs) ? await findCapsuleRemakeWorkspaceJob(runner, workspace, jobs) : null;
+        if (!matched || matched.jobId !== confirmed.jobId || matched.outDir !== confirmed.outDir) return fail("source_unconfirmed", "Workspace is not bound to the confirmed rea-video source job");
+      } catch {
+        return fail("source_unconfirmed", "rea-video source binding could not be confirmed");
+      }
+    }
+    if (action === "pickReference") {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const picked = win
+        ? await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp"] }] })
+        : await dialog.showOpenDialog({ properties: ["openFile"], filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp"] }] });
+      if (picked.canceled || !picked.filePaths[0]) return fail("cancelled");
+      const source = await fs.realpath(picked.filePaths[0]);
+      const sourceStat = await fs.stat(source);
+      if (!sourceStat.isFile() || sourceStat.size > 25 * 1024 * 1024) return fail("invalid_reference", "Reference image is invalid or too large");
+      const targetDir = join(workspace, "edits", "source");
+      await fs.mkdir(targetDir, { recursive: true });
+      const ext = source.slice(source.lastIndexOf(".")).toLowerCase();
+      const name = `reference-${randomBytes(8).toString("hex")}${ext}`;
+      await fs.copyFile(source, join(targetDir, name), fsConstants.COPYFILE_EXCL);
+      return { ok: true, status: "ready", data: { path: `edits/source/${name}` }, issues: [] };
+    }
+    const toolByAction: Record<string, string> = { read: "read_editable_project", preview: "preview_edit", status: "get_edit_job", render: "render_edit_version" };
+    const tool = toolByAction[String(action)];
+    if (!tool) return fail("invalid_request", "Unsupported Capsule edit action");
+    let payload: Record<string, unknown>;
+    if (action === "read") payload = { workspace_dir: workspace };
+    else if (action === "preview") payload = { workspace_dir: workspace, revision: request.revision, request_id: request.request_id, edit: request.edit };
+    else if (action === "status") payload = { workspace_dir: workspace, job_id: request.job_id };
+    else payload = { workspace_dir: workspace, revision: request.revision, request_id: request.request_id, preview_ids: request.preview_ids };
+    try {
+      const tools = await externalApps.listTools(appId);
+      if (!tools.some((item) => item.name === tool)) return fail("update-required", `Capsule Cinema does not expose ${tool}`);
+      const invoked = await externalApps.invoke(appId, { tool, payload, timeoutMs: action === "render" ? 600_000 : 120_000 });
+      if (!invoked.ok) return fail(invoked.code || "tool_failed", invoked.message);
+      const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
+      const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
+      if (envelope.ok === false || data.ok === false) return fail(typeof envelope.status === "string" ? envelope.status : "tool_failed", ...(Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message]));
+      const attachAssetUrl = async (asset: unknown): Promise<unknown> => {
+        if (!asset || typeof asset !== "object") return asset;
+        const item = asset as Record<string, unknown>;
+        const relativePath = typeof item.path === "string" ? item.path : "";
+        if (!relativePath || isAbsolute(relativePath)) return item;
+        const resolved = await fs.realpath(join(workspace, relativePath)).catch(() => null);
+        if (!resolved || !isPathInside(workspace, resolved) || !(await fs.stat(resolved).catch(() => null))?.isFile()) return item;
+        const capability = randomBytes(32).toString("hex");
+        const stat = await fs.stat(resolved);
+        rerenderVideoCapabilities.set(capability, { path: resolved, fileName: resolved.slice(resolved.lastIndexOf(sep) + 1), size: stat.size, modifiedAt: stat.mtimeMs, expiresAt: Date.now() + 12 * 60 * 60 * 1000 });
+        return { ...item, playback_url: `octop://app/video/rerender/${capability}` };
+      };
+      const withPlayback = async (value: unknown): Promise<unknown> => {
+        if (Array.isArray(value)) return Promise.all(value.map(withPlayback));
+        if (!value || typeof value !== "object") return value;
+        const record = value as Record<string, unknown>;
+        const out = { ...record };
+        for (const [key, child] of Object.entries(record)) {
+          if (["assets", "preview_assets", "candidate_assets"].includes(key) && Array.isArray(child)) out[key] = await Promise.all(child.map(attachAssetUrl));
+          else if (["preview", "candidate", "rendered"].includes(key) && child && typeof child === "object") out[key] = await withPlayback(child);
+        }
+        return out;
+      };
+      return { ok: true, status: typeof envelope.status === "string" ? envelope.status : "ready", data: await withPlayback(data), issues: Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [] };
+    } catch (error) {
+      desktopLog().warn(`[capsule-edit] ${tool} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return fail("failed", "Capsule Cinema editing request failed");
+    }
+  });
   ipcMain.handle(IPC_CHANNELS.rerenderWorkspaceCheck, async (_event, args: unknown) => {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const appId = typeof input.appId === "string" ? input.appId : "";

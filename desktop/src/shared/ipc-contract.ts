@@ -346,6 +346,18 @@ export interface ExternalAppInvokeResult {
 }
 
 /** Snapshot of an external application, including its live validation state. */
+export type CapsuleEditAction =
+  | { action: "read" }
+  | { action: "preview"; revision: string; request_id: string; edit: CapsuleEdit }
+  | { action: "status"; job_id: string }
+  | { action: "render"; revision: string; request_id: string; preview_ids: string[] }
+  | { action: "pickReference" };
+export type CapsuleEdit =
+  | { kind: "image_region"; shot_id: string; prompt: string; rect: { x: number; y: number; width: number; height: number }; reference_path?: string }
+  | { kind: "voice" | "voice_captions"; language: "zh" | "en"; voice_id: string; dialogue: Array<{ id: string; text: string }>; erase_rect?: { x: number; y: number; width: number; height: number }; burned_in?: boolean }
+  | { kind: "video"; shot_id: string; mode: "image" | "text"; prompt: string; image_preview_id?: string };
+export interface CapsuleEditResult { ok: boolean; status: string; data?: unknown; issues: string[] }
+
 export interface ExternalAppEntry extends ExternalAppConfig {
   validation: ExternalAppValidation;
 }
@@ -418,6 +430,7 @@ export const IPC_CHANNELS = {
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
   externalAppsTools: "octop:external-apps:tools",
+  capsuleEdit: "octop:capsule-edit:request",
   rerenderResultResolve: "octop:rerender-result:resolve",
   rerenderWorkspaceCheck: "octop:rerender-result:check-workspace",
   rerenderResultOpen: "octop:rerender-result:open",

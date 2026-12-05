@@ -9366,6 +9366,33 @@
     "skipRulesPlaceholder": "描述不需要沉淀为长期记忆的信息类型，留空表示仅使用内置默认规则",
     "saveHint": "修改后，采用「继承全局」的专家会自动采用新配置；已显式自定义相应项目的专家不受影响。"
   },
+  "capsuleEdit": {
+    "title": "编辑 Capsule Cinema 项目",
+    "open": "打开 MCP 编辑工作区",
+    "shots": "镜头",
+    "sourceCandidate": "原片与候选结果",
+    "sourceFrame": "镜头原始画面",
+    "edit": "创建编辑",
+    "prompt": "描述要修改的内容",
+    "rectHint": "拖动选择图像区域；使用方向键移动。边界使用 0 到 1 的归一化坐标。",
+    "x": "X",
+    "y": "Y",
+    "width": "宽",
+    "height": "高",
+    "selectCandidate": "应用此候选结果",
+    "generatePreview": "生成预览",
+    "pickReference": "选择参考图像",
+    "voiceRequired": "选择声音",
+    "applyRender": "应用 {{count}} 项已确认修改并渲染",
+    "previewReady": "候选预览已就绪。选择要应用的候选结果。",
+    "rendered": "已成功渲染确认的修改。",
+    "kind": {
+      "image_region": "替换图像区域",
+      "video": "生成镜头片段",
+      "voice": "替换配音",
+      "voice_captions": "替换配音和字幕"
+    }
+  },
   "videoReRender": {
     "title": "重新渲染视频",
     "start": "开始重新渲染",

@@ -32,6 +32,7 @@ import type { CapsuleWorkspaceInfo } from "../utils/desktopBridge";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 import LocalRemakeEditor from "./LocalRemakeEditor";
+import CapsuleEditDialog from "./CapsuleEditDialog";
 
 const RESULT_KEY = "octop:capsule-cinema:last-result";
 const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
@@ -140,6 +141,7 @@ export default function VideoReRenderModal({
     capsuleAppId: string;
   } | null>(null);
   const [resolving, setResolving] = useState(false);
+  const [capsuleEditOpen, setCapsuleEditOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -552,6 +554,15 @@ export default function VideoReRenderModal({
   if (open && editorTarget) {
     return <LocalRemakeEditor request={requestLocalRemake} onClose={onClose} />;
   }
+  if (open && capsuleEditOpen && entry && workspace) {
+    return (
+      <CapsuleEditDialog
+        appId={entry.id}
+        workspaceDir={workspace}
+        onClose={() => setCapsuleEditOpen(false)}
+      />
+    );
+  }
 
   return (
     <Modal
@@ -690,6 +701,14 @@ export default function VideoReRenderModal({
             </div>
           )}
         </div>
+        {entry && workspaceDir && shell?.externalApps?.capsuleEdit && (
+          <Button
+            onClick={() => setCapsuleEditOpen(true)}
+            disabled={running || resolving}
+          >
+            {t("capsuleEdit.open")}
+          </Button>
+        )}
         {entry && (
           <Alert
             type="info"
