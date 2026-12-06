@@ -67,6 +67,23 @@ export default {
       ? [{ from: "../sso-host/build/octop-sso-host.exe", to: "sso-host/octop-sso-host.exe" }]
       : []),
   ],
+  // The video components, when the build asked for them (-WithVideoComponents).
+  //
+  // They are copied next to the executable rather than into extraResources,
+  // because the shell resolves a managed component against the application
+  // data directory, which in a packaged Windows build is `<exe>/data`
+  // (main/index.ts: strictGreen.data). The managed registry then looks for
+  // `<exe>/data/components/<id>/<manifest version>/` and
+  // `<exe>/data/runtime/python/python.exe`.
+  //
+  // extraResources would land them in `resources/`, where nothing looks for
+  // them. The staged tree is produced by build-exe.ps1; without that flag the
+  // directory does not exist and this entry is skipped.
+  extraFiles: [
+    ...(existsSync(join(__dirname, "release", "video-components", "data"))
+      ? [{ from: join(__dirname, "release", "video-components", "data"), to: "data" }]
+      : []),
+  ],
   // video-runtime/ is the locally installed renderer (Node + Remotion +
   // Chromium, ~500 MB). It is fetched on demand after login and never
   // belongs in the package — ADR-004 §3.3 states this exclusion.

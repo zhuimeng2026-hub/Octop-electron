@@ -41,16 +41,17 @@ export default defineConfig({
         process.env.OCTOP_DESKTOP_BACKEND_URL ??
           "https://ocbot.aixifs.com/videogen",
       ),
-      // Video component manifest. Two schemes are intentional: dw.mengxa.com
-      // resolves to several nodes with different TLS/HTTP health, and the
-      // installer probes them per scheme before opening parallel Range chunks.
+      // Video component manifest. Served from the private CNB distribution
+      // repository; the shell attaches the Bearer token it receives from the
+      // server at install time. The build-time value is only a fallback.
       VIDEO_COMPONENTS_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL ??
-          "https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json",
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/video-components-1.4.4/manifest.json",
       ),
       // Python runtime shard manifest. Version-decoupled: the manifest carries
-      // its own version, and the shell appends <platform>/manifest.json when a
-      // base URL (rather than a full manifest URL) is configured.
+      // its own version. Note: the runtime installer does not attach a Bearer
+      // token, so a private repository needs the runtime download path to
+      // gain auth support before this default can point at CNB.
       RUNTIME_MANIFEST_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_RUNTIME_MANIFEST_URL ??
           "https://dw.mengxa.com/runtime-shards/1.4.0",

@@ -132,8 +132,9 @@ export async function loadComponentManifest(
 export async function fetchManifestText(
   url: string,
   network: ComponentNetwork,
+  headers?: Record<string, string>,
 ): Promise<{ status: number; body: string }> {
-  const response = await requestWithRedirects(url, { redirect: "follow" }, network);
+  const response = await requestWithRedirects(url, { headers, redirect: "follow" }, network);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of response.body) {
@@ -277,7 +278,13 @@ async function downloadSingle(
   } catch {
     // No partial file yet.
   }
-  const headers: Record<string, string> = offset > 0 ? { Range: `bytes=${offset}-` } : {};
+  // The part's own headers come first so a Range header can override them,
+  // but the authorization header a private distribution repository needs
+  // travels with every request.
+  const headers: Record<string, string> = {
+    ...(part.headers ?? {}),
+    ...(offset > 0 ? { Range: `bytes=${offset}-` } : {}),
+  };
   const response = await requestWithRedirects(url, { headers, redirect: "follow" }, network);
   if (response.status === 200) offset = 0;
   else if (response.status === 206) {
@@ -331,10 +338,14 @@ async function downloadRange(
   maxBytes: number,
   add: (bytes: number) => number,
   publish: (done: number) => void,
+  headers?: Record<string, string>,
 ): Promise<void> {
   const response = await requestWithRedirects(
     url,
-    { headers: { Range: `bytes=${chunk.start}-${chunk.end}` }, redirect: "follow" },
+    {
+      headers: { ...(headers ?? {}), Range: `bytes=${chunk.start}-${chunk.end}` },
+      redirect: "follow",
+    },
     network,
   );
   if (response.status === 200) {
@@ -413,6 +424,7 @@ async function downloadParallel(
               return done;
             },
             report,
+            part.headers,
           );
           return;
         } catch (error) {

@@ -50,6 +50,7 @@ import {
   windowsGreenPaths,
 } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
+import { ComponentInstaller, readCnbToken } from "./external-apps/component-installer";
 import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
 import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
@@ -60,6 +61,7 @@ import {
   REA_VIDEO_COMPONENT_MANIFEST,
 } from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
+import { fetchComponentDownloadConfig } from "./external-apps/component-download";
 import {
   fetchRuntimeModelEnv,
   isCapsuleCinemaEntry,
@@ -107,6 +109,8 @@ import {
   isCapsuleWorkspace,
   listCapsuleWorkspaces,
 } from "./video/capsule-workspaces";
+import { readCapsuleStoryboard } from "./video/storyboard";
+import { resolveSceneMedia } from "./video/scene-media";
 import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
@@ -178,6 +182,10 @@ const UPDATE_ENDPOINT = "https://octop.cloud/api/downloads";
 const WINDOW_ORIGIN = "octop://app";
 const PRELOAD_PATH = join(__dirname, "../preload/index.js");
 const rerenderVideoCapabilities = new Map<string, { path: string; fileName: string; size: number; modifiedAt: number; expiresAt: number }>();
+// Media of a single scene (a still or a clip from a "try this shot" run).
+// It gets its own table because it may be an image, and because it lives
+// under the studio's work/ tree rather than next to a finished cut.
+const sceneMediaCapabilities = new Map<string, { path: string; fileName: string; size: number; modifiedAt: number; contentType: string; expiresAt: number }>();
 // Remote thin-shell pages need the video bridge but must not receive the local
 // shell bridge, so they get a dedicated preload with only that surface.
 const VIDEO_PRELOAD_PATH = join(__dirname, "../preload/video.js");
@@ -194,6 +202,10 @@ let settingsStore: ClientSettingsStore;
 // user-data directory is known.
 let externalApps: ExternalAppManager;
 let reaVideoClient: ReaVideoClient;
+// Downloads the managed video components. They are too large to ship inside
+// the package, so they are fetched on demand into the layout the managed
+// registry resolves.
+let componentInstaller: ComponentInstaller | null = null;
 // The directory the shell writes its own data to. Resolved during boot: it is
 // next to the executable, so a green copy of the application keeps its
 // configuration when it is moved to another machine.
@@ -459,6 +471,36 @@ async function serveVideoStream(pathname: string, request: Request): Promise<Res
       return new Response("not found", { status: 404 });
     }
     return streamVideoFile(item.path, item.fileName, request, rangeFromRequest(request));
+  }
+  if (route[0] === "scene" && route.length === 2) {
+    const capability = route[1]!;
+    const item = sceneMediaCapabilities.get(capability);
+    if (!item || item.expiresAt < Date.now()) {
+      sceneMediaCapabilities.delete(capability);
+      return new Response("not found", { status: 404 });
+    }
+    const actual = await fs.realpath(item.path).catch(() => "");
+    const stat = actual ? await fs.stat(actual).catch(() => null) : null;
+    if (actual !== item.path || !stat?.isFile() || stat.size !== item.size || stat.mtimeMs !== item.modifiedAt) {
+      sceneMediaCapabilities.delete(capability);
+      return new Response("not found", { status: 404 });
+    }
+    const headers = new Headers({ "content-type": item.contentType });
+    // A still is small enough to read at once; a clip gets the same range
+    // support as a finished cut so the page can seek in it.
+    const range = rangeFromRequest(request);
+    if (range) {
+      headers.set("accept-ranges", "bytes");
+      headers.set("content-length", String(range.end - range.start + 1));
+      const buffer = await fs.readFile(item.path);
+      return new Response(buffer.subarray(range.start, range.end + 1), {
+        status: 206,
+        headers,
+      });
+    }
+    headers.set("content-length", String(item.size));
+    const buffer = await fs.readFile(item.path);
+    return new Response(buffer, { status: 200, headers });
   }
   if (route.length !== 2 && route.length !== 3) return new Response("not found", { status: 404 });
   const [jobId, capability, targetId] = route;
@@ -967,6 +1009,39 @@ function registerExternalAppsIpc(): void {
     return managed;
   });
 
+  // Installing a managed component is a long download; the renderer asks for
+  // it once and then polls the status channel for progress.
+  ipcMain.handle(IPC_CHANNELS.externalAppsManagedInstallStatus, () => {
+    return componentInstaller?.snapshot() ?? [];
+  });
+  ipcMain.handle(IPC_CHANNELS.externalAppsManagedInstall, async (_event, id: unknown, token?: unknown) => {
+    if (!componentInstaller) throw new Error("NO_INSTALLER");
+    if (typeof id !== "string" || !id) throw new Error("INVALID_CONFIG");
+    const expected: Record<string, string> = {
+      "rea-video": REA_VIDEO_COMPONENT_MANIFEST.version,
+      "capsule-cinema": CAPSULE_CINEMA_COMPONENT_MANIFEST.version,
+    };
+    if (!expected[id]) throw new Error("INVALID_CONFIG");
+    // The server owns the live catalog URL and repository token. Read them
+    // just before the install so an operator can repoint or rotate without a
+    // rebuild; fall back to the build-time values if the server has none.
+    const coordinates = await fetchComponentDownloadConfig(
+      backendBase,
+      typeof token === "string" ? token : "",
+    );
+    if (coordinates) {
+      componentInstaller.configure(coordinates);
+      desktopLog().info(
+        `[external-apps] component install ${id}: using server-provided distribution coordinates`,
+      );
+    }
+    const state = await componentInstaller.install(id, expected);
+    desktopLog().info(
+      `[external-apps] component install ${id} -> ${state.state}${state.errorCode ? ` (${state.errorCode})` : ""}`,
+    );
+    return state;
+  });
+
   ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
     if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");
     return reaVideoClient.start(input as Parameters<ReaVideoClient["start"]>[0]);
@@ -1001,6 +1076,43 @@ function registerExternalAppsIpc(): void {
       const real = await fs.realpath(workspace).catch(() => null);
       if (!real || !isPathInside(outputRoot, real)) return false;
       return isCapsuleWorkspace(real);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.capsuleStoryboardRead,
+    async (_event, args: unknown) => {
+      const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+      const appId = typeof input.appId === "string" ? input.appId : "";
+      const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+      if (!appId || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(appId);
+      const studioRoot = await capsuleStudioRoot(appId);
+      if (!outputRoot || !studioRoot) throw new Error("INVALID_CONFIG");
+      // A directory outside the studio's own output tree holds no workspace
+      // the studio could render, so there is nothing to report.
+      const real = await fs.realpath(workspace).catch(() => null);
+      if (!real || !isPathInside(outputRoot, real)) return null;
+      return readCapsuleStoryboard(outputRoot, real, studioRoot);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.capsuleSceneMediaRead,
+    async (_event, args: unknown) => {
+      const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+      const appId = typeof input.appId === "string" ? input.appId : "";
+      const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+      const mediaPath = typeof input.path === "string" ? input.path.trim() : "";
+      if (!appId || !workspace || !mediaPath) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(appId);
+      const studioRoot = await capsuleStudioRoot(appId);
+      if (!outputRoot || !studioRoot) throw new Error("INVALID_CONFIG");
+      const real = await fs.realpath(workspace).catch(() => null);
+      if (!real || !isPathInside(outputRoot, real)) return null;
+      const media = await resolveSceneMedia(outputRoot, real, studioRoot, mediaPath);
+      if (!media) return null;
+      return { ...media, playbackUrl: issueSceneMediaPlayback(media) };
     },
   );
 
@@ -1041,6 +1153,27 @@ function issueRerenderPlayback(result: NonNullable<Awaited<ReturnType<typeof res
   return `octop://app/video/rerender/${capability}`;
 }
 
+/**
+ * Mint a URL the renderer can load one scene's media from.
+ *
+ * The renderer has no filesystem access, so the bytes are served by the
+ * shell under an unguessable token. The token names exactly one file and
+ * is invalidated when the file changes, so a stale preview cannot be
+ * mistaken for the current one.
+ */
+function issueSceneMediaPlayback(
+  result: { path: string; filename: string; kind: "image" | "video"; size: number; modifiedAt: number },
+): string {
+  const capability = randomBytes(32).toString("hex");
+  sceneMediaCapabilities.set(capability, {
+    path: result.path, fileName: result.filename, size: result.size,
+    modifiedAt: result.modifiedAt,
+    contentType: result.kind === "image" ? "image/png" : "video/mp4",
+    expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+  });
+  return `octop://app/video/scene/${capability}`;
+}
+
 function resolveCapsuleRemakeRunner(appId?: string) {
   const configured = externalApps.list().filter((entry) =>
     entry.enabled && entry.kind === "mcp" && entry.validation.ok && isCapsuleApp(entry));
@@ -1057,6 +1190,19 @@ async function capsuleOutputRoot(appId: string): Promise<string | null> {
   const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
   if (!entry || !isCapsuleApp(entry)) return null;
   return fs.realpath(join(entry.path, "output")).catch(() => null);
+}
+
+/**
+ * The root of the configured Capsule Cinema install.
+ *
+ * The studio resolves the media paths it writes into the storyboard against
+ * its own root, so the shell has to resolve them against the same place to
+ * tell a generated clip from one that was only planned.
+ */
+async function capsuleStudioRoot(appId: string): Promise<string | null> {
+  const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
+  if (!entry || !isCapsuleApp(entry)) return null;
+  return fs.realpath(entry.path).catch(() => null);
 }
 
 /**
@@ -1994,6 +2140,29 @@ async function boot(): Promise<void> {
     },
   });
   reaVideoClient = new ReaVideoClient(externalApps);
+
+  // The video components are fetched on demand rather than shipped: the two
+  // Python trees together are around 1.7GB, which would break the green
+  // package budget (ADR-004 §3.3). The distribution repository holds the
+  // component archives and a catalog; the installer puts each component
+  // under <appData>/components/<id>/<version>, where the managed registry
+  // already looks for it.
+  componentInstaller = new ComponentInstaller({
+    appDataDirectory: appDataDir,
+    manifestURL: firstNonEmpty(
+      process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL,
+      VIDEO_COMPONENTS_URL,
+    ),
+    requireHttps: app.isPackaged,
+    cacheDirectory: join(appDataDir, "cache", "components"),
+    // A private distribution repository rejects anonymous requests before it
+    // looks at the path, so the token has to travel with every request.
+    token: firstNonEmpty(
+      process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_TOKEN,
+      readCnbToken(),
+    ),
+    logger: (line) => desktopLog().info(line),
+  });
 
   // Restore the video-environment bridge. The old Go shell injected it into
   // the page; the Electron shell must expose the same contract through IPC.

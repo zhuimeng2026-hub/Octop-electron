@@ -236,6 +236,64 @@ export interface CapsuleWorkspaceInfo {
   modifiedAt: number;
 }
 
+/**
+ * One scene of a Capsule Cinema storyboard.
+ *
+ * The studio keeps the canonical shot list in `<workspace>/storyboard.json`.
+ * The renderer cannot read files, so the shell reports the shots — this is
+ * what lets the user review the plan before anything is paid for.
+ */
+export interface CapsuleSceneInfo {
+  /**
+   * The id the studio's `repair_scene` expects.
+   *
+   * A scene that carries an `index` is addressed by it, and one without is
+   * addressed by its 1-based position. The id shown in the UI has to be the
+   * one the studio accepts, so the rule is applied when the file is read.
+   */
+  sceneId: number;
+  /** What the scene shows, in the studio's own words. */
+  description: string;
+  /** Planned length of the scene, in seconds. */
+  duration: number;
+  /** The image prompt the studio would send to the model. */
+  imagePrompt: string;
+  /** The video prompt the studio would send to the model. */
+  videoPrompt: string;
+  /** Whether the studio already generated a still for this scene. */
+  hasImage: boolean;
+  /** Whether the studio already generated a clip for this scene. */
+  hasVideo: boolean;
+}
+
+/** The shot list of one workspace. */
+export interface CapsuleStoryboardInfo {
+  /** The shots, in the order the studio will render them. */
+  scenes: CapsuleSceneInfo[];
+  /** How many shots the storyboard holds in total. */
+  total: number;
+}
+
+/**
+ * One media file of a single scene.
+ *
+ * A "try this shot" run makes the studio write a still and a clip into the
+ * workspace. The renderer cannot look at the filesystem, so the shell
+ * reports what the file is and hands over a URL it can load.
+ */
+export interface CapsuleSceneMediaInfo {
+  /** File name, e.g. `scene_01_v2.png`. */
+  filename: string;
+  /** Whether the file is a still or a clip. */
+  kind: "image" | "video";
+  /** File size in bytes. */
+  size: number;
+  /** When the file was last written, in epoch milliseconds. */
+  modifiedAt: number;
+  /** A URL the renderer can load the file from. */
+  playbackUrl: string;
+}
+
 /** Error codes shared by the sidebar and the shell. */
 export type ExternalAppErrorCode =
   | "NOT_FOUND"
@@ -305,6 +363,26 @@ export interface ManagedComponentInfo {
   message: string;
   entryId: string | null;
   missingPaths: string[];
+}
+
+/**
+ * The installation state of one managed video component.
+ *
+ * The components are fetched on demand rather than shipped in the package, so
+ * the UI has to show what is happening: absent, downloading, done, or failed.
+ */
+export interface ManagedComponentInstallState {
+  id: string;
+  /** `ready` | `missing` | `installing` | `failed`. */
+  state: "ready" | "missing" | "installing" | "failed";
+  /** 0..1 across the whole component, or null when nothing is known. */
+  progress: number | null;
+  /** The part currently being fetched. */
+  partId: string | null;
+  /** Machine-readable failure reason, for the error code mapping. */
+  errorCode: string | null;
+  /** Human-readable detail; safe to show. */
+  message: string;
 }
 
 /** How one external application is invoked. */
@@ -425,6 +503,10 @@ export const IPC_CHANNELS = {
   capsuleWorkspacesList: "octop:capsule-workspaces:list",
   /** Whether a directory is a workspace the studio can re-render. */
   capsuleWorkspaceCheck: "octop:capsule-workspaces:check",
+  /** The shot list of a workspace, so the user can review before rendering. */
+  capsuleStoryboardRead: "octop:capsule-storyboard:read",
+  /** One scene's media file, so a single shot can be reviewed on its own. */
+  capsuleSceneMediaRead: "octop:capsule-scene-media:read",
   reaVideoResultOpen: "octop:rea-video-result:open",
   reaVideoRemakeProject: "octop:rea-video-result:remake-project",
   reaVideoLocalRemake: "octop:rea-video-result:local-remake",
@@ -432,6 +514,10 @@ export const IPC_CHANNELS = {
   /** Where the known applications live on this machine. */
   externalAppsPresets: "octop:external-apps:presets",
   externalAppsManaged: "octop:external-apps:managed",
+  /** Install a managed video component from the distribution repository. */
+  externalAppsManagedInstall: "octop:external-apps:managed-install",
+  /** The installation state of the managed video components. */
+  externalAppsManagedInstallStatus: "octop:external-apps:managed-install-status",
   reaVideoStart: "octop:rea-video:start",
   reaVideoStatus: "octop:rea-video:status",
   reaVideoCancel: "octop:rea-video:cancel",

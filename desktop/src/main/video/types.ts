@@ -65,6 +65,17 @@ export interface ComponentPart {
   append?: boolean;
   required?: boolean;
   connections?: number;
+  /**
+   * Extra request headers for this part.
+   *
+   * A distribution repository that is not public needs an authorization
+   * header on every request — the archive URLs alone are not enough, because
+   * the server rejects the anonymous request before it looks at the path.
+   * The header is set by the installer, not by the manifest, so a manifest
+   * fetched from one place cannot make the client send credentials
+   * somewhere else.
+   */
+  headers?: Record<string, string>;
 }
 
 export interface ComponentManifest {

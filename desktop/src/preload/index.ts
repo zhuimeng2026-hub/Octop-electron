@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
   type CapsuleWorkspaceInfo,
+  type CapsuleStoryboardInfo,
+  type CapsuleSceneMediaInfo,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
@@ -11,6 +13,7 @@ import {
   type ExternalAppPresetInfo,
   type ExternalAppTool,
   type ManagedComponentInfo,
+  type ManagedComponentInstallState,
   type ExternalAppValidation,
   type IssuedSession,
   type LocalRemakeEditorAction,
@@ -80,6 +83,29 @@ const bridge = {
      */
     check(appId: string, workspaceDir: string): Promise<boolean> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspaceCheck, appId, workspaceDir);
+    },
+    /**
+     * The shot list of a workspace.
+     *
+     * The renderer cannot look at the filesystem, so the shell reads the
+     * storyboard and reports the shots. The user reviews them before the
+     * studio spends anything on a render.
+     */
+    readStoryboard(appId: string, workspaceDir: string): Promise<CapsuleStoryboardInfo | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleStoryboardRead, { appId, workspaceDir });
+    },
+    /**
+     * One scene's media file.
+     *
+     * The renderer cannot look at the filesystem, so the shell resolves the
+     * file inside the studio's output tree and hands over a URL for it.
+     */
+    readSceneMedia(
+      appId: string,
+      workspaceDir: string,
+      path: string,
+    ): Promise<CapsuleSceneMediaInfo | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleSceneMediaRead, { appId, workspaceDir, path });
     },
   },
   reaVideoResult: {
@@ -231,6 +257,14 @@ const bridge = {
     },
     managed(): Promise<ManagedComponentInfo[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManaged);
+    },
+    /** Fetch a managed component from the distribution repository. */
+    installManaged(id: string, token?: string): Promise<ManagedComponentInstallState> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManagedInstall, id, token);
+    },
+    /** The installation state of the managed components, for progress. */
+    managedInstallStatus(): Promise<ManagedComponentInstallState[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManagedInstallStatus);
     },
     reaVideo: {
       start(input: Record<string, unknown>): Promise<unknown> {
