@@ -57,6 +57,9 @@ function personalizationNavPath(user: OctopUser | null): string {
  * clicked — re-rendering a video through the Capsule Cinema MCP server, for
  * example. They carry no `path`, so the router never sees them.
  */
+// Sidebar action rows are product-defined capabilities, not extension points.
+// Generic MCP extensions surface through the tool catalog (E4), never by
+// auto-generating a new NavAction — so this stays a closed literal union.
 export type NavAction = "video-rerender" | "video-breakdown";
 
 export interface NavItem {

@@ -213,7 +213,10 @@ Windows 绿色版的组件路径、缓存和搬移验收见 [Windows 绿色版�
 
 #### 新增一个外部应用 preset = 只改壳，前端零改动
 
-这是可扩展性的硬约束（**前端不得硬编码任何应用名/路径**）。步骤：
+这是可扩展性的硬约束（**前端不得硬编码任何应用名/路径**）。
+**现在还有 manifest 这条路（连壳都不用改）**：应用自带一份
+`octop-extension.json` 即可被发现、列出工具并调用，见 §9。preset 适合
+官方随包分发的应用；manifest 适合第三方 / 用户自装的应用。步骤：
 
 1. **在 `desktop/src/main/external-apps/preset-paths.ts` 的 `PRESET_APPS` 里加一项**：
 
@@ -480,6 +483,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
 | 外部应用抽屉（含一键配置入口） | `dashboard/src/components/ExternalAppsDrawer.tsx` |
 | 一键配置 preset（前端胶水 + UI） | `dashboard/src/api/externalAppPresets.ts`、`dashboard/src/components/ExternalAppPresets.tsx` |
 | **新增 preset 只改这里** | `desktop/src/main/external-apps/preset-paths.ts`（§3.5） |
+| **manifest 格式 / 解析** | `desktop/src/main/external-apps/extension-manifest.ts`（§9） |
+| **通用注册表（不认应用名）** | `desktop/src/main/external-apps/extension-registry.ts` |
+| **内置 manifest 提供者** | `desktop/src/main/external-apps/managed-registry.ts` |
+| **扩展发现（只读扫描）** | `desktop/src/main/external-apps/extension-discovery.ts` |
+| **远程 MCP（streamable_http）** | `desktop/src/main/external-apps/mcp-http-client.ts` |
+| **连接诊断** | `desktop/src/main/external-apps/manager.ts`（`diagnose()`）、`dashboard/src/components/ExtensionDiagnostics.tsx` |
+| **通用工具目录 UI** | `dashboard/src/components/ExtensionToolCatalog.tsx`、`dashboard/src/api/extensions.ts` |
 | 动作对话框 | `dashboard/src/components/VideoReRenderModal.tsx` |
 | 桌面端 MCP 代理 | `desktop/src/main/external-apps/mcp-client.ts`、`manager.ts` |
 | 配置校验 / 存储 | `desktop/src/main/external-apps/validate.ts`、`store.ts` |
@@ -563,3 +573,30 @@ TypeScript 源码并重新打包**——加第三个应用就不是「加个配�
 | 远程 MCP 连不上 | URL 必须是 `https://`（本机 `http://` 除外）；看握手失败原因 |
 | 工具目录是空的 | 先用「测试连接」看握手与 `tools/list` 是否成功 |
 
+### 9.6 如何新增一个扩展（不改桌面壳的 TypeScript）
+
+1. 在应用目录根放一份 `octop-extension.json`，按 §9.2 的字段声明 `id`、
+   `transport`、`capabilities`。
+2. 把目录放到下面任一位置（发现顺序即优先级，见 §9.3）：
+   - `<appData>/components/<id>/`（受管布局，优先）
+   - `<appData>/extensions/<id>/`（用户自装布局）
+   - 已配置 external-app 条目的应用目录（兜底）
+3. 重启桌面端。`extension-discovery.ts` 只读扫描这些根目录，解析 manifest，
+   `extension-registry.ts` 按协议解析出启动命令与工具能力；桌面壳里**没有任何
+   应用名分支**，所以不需要改 TypeScript，也不需要重新打包。
+4. 在抽屉里点该条目的「查看工具」→ `ExtensionToolCatalog` 直接从 `tools/list`
+   渲染工具与参数表单并调用。工具名、参数 schema 全部来自服务端。
+
+**注册链路**：`discoverExtensions()` → `registerManifest()` → `entryFromManifest()`
+→ `ExternalAppManager.listTools()` / `invoke()`。注册表收到的是 manifest 数据
+而不是应用名，`managed-registry.ts` 只产出两份内置 manifest，不再判应用名。
+
+**远程 MCP**：`transport.type = "streamable_http"` 时由 `mcp-http-client.ts`
+接管，POST JSON-RPC 到 `url`，支持 `application/json` 与 `text/event-stream`，
+并回传 `Mcp-Session-Id`。前端走同一套 `listTool` / `invoke` API，不区分本地与远程。
+headers 里的 `${ENV_VAR}` 在运行时从环境读取，不写进 `external-apps.json`。
+
+**连接诊断**：抽屉里的「测试连接」走 `octop:external-apps:diagnose`，返回
+结构化的 `checks[]`（路径 / 命令 / 握手 / 协议版本 / 工具数量 / 工具清单 /
+能力一致）。诊断不落配置、不改变任何状态；失败项给出可读原因（含 stderr 尾部），
+成功项可一键带入工具目录。
