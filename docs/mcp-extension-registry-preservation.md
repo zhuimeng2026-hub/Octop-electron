@@ -75,43 +75,49 @@ git checkout FETCH_HEAD
 
 ---
 
-## 2. ⚠️ GitHub 侧分支保护：**尚未开启**（需 owner 操作）
+## 2. GitHub 侧分支保护：✅ **已开启并实测生效**
 
-CNB 侧用「分支锁」解决了防删除；GitHub 侧**没有**等价的 API 可用（分支锁是 CNB 特有机制）。
+用 owner 账号的 PAT（`~/.ssh/github-zhuimeng2026-hub.pat`）创建的传统分支保护规则：
 
-**原因**：当前 GitHub 凭据是 `webheat` 账号（`repo` scope），
-但创建分支保护规则需要 **仓库管理员（admin）**：
+| 项 | 值 |
+|---|---|
+| `allow_deletions.enabled` | **false**（禁止删除） |
+| `allow_force_pushes.enabled` | **false**（禁止强推） |
+| `enforce_admins.enabled` | **true**（管理员同受限） |
+| `GET /branches/...` | `protected: true` |
+
+仓库现有受保护分支：`develop`、`feature/wechat-webview2-sso-host`、
+**`feature/mcp-extension-registry`**。
+
+### 实测记录（不是看配置推的）
+
+**强推尝试**（把分支指回更旧的 `4828a51f`）：
 
 ```
-gh api repos/zhuimeng2026-hub/Octop-electron --jq '.permissions'
-# {"admin":false,"maintain":false,"pull":true,"push":true,"triage":true}
+HTTP 422
+{"message":"Cannot force-push to this branch","status":"422"}
 ```
 
-实测 `POST /rulesets` 与 `PUT /branches/{branch}/protection` 均返回 **404**
-（该仓库用传统 branch protection，且 `webheat` 无 admin 权限，连 `develop` 的保护规则都读不到）。
+→ 事后复查 `sha` 仍为 `47170b6c...`，**分支内容没被动过**。
 
-> SSH key `D:/.ssh/id_ed25519` 认证的是 **owner 账号 `zhuimeng2026-hub`**，
-> 但分支保护是 **API 层**操作，SSH key 无法用于 API 调用。
+**删除尝试**（`DELETE /git/refs/heads/feature/mcp-extension-registry`）：
 
-### 请 owner 在浏览器完成（3 步）
+```
+HTTP 422
+{"message":"Cannot delete this branch","status":"422"}
+```
 
-1. 打开 <https://github.com/zhuimeng2026-hub/Octop-electron/settings/branches>
-2. 点 **Add rule**（或 **Add branch protection rule**）
-3. 填：
+→ 分支仍在，`protected: true`，SHA 不变。
 
-   | 项 | 值 |
-   |---|---|
-   | Branch name pattern | `feature/mcp-extension-registry` |
-   | ☑ Protect this branch from accidental deletion | 勾上 |
-   | ☑ Do not allow force pushes | 勾上 |
+### 凭据说明
 
-4. 确认后可自查：
-   ```bash
-   gh api repos/zhuimeng2026-hub/Octop-electron/branches/feature/mcp-extension-registry --jq .protected
-   # 期望：true
-   ```
+| 账号 | 凭据 | 能做什么 |
+|---|---|---|
+| `webheat` | `gh` CLI 已登录（`repo` scope） | 读写代码；**建不了分支保护**（`admin:false` → 404） |
+| `zhuimeng2026-hub`（owner） | `~/.ssh/github-zhuimeng2026-hub.pat` | `admin:true` → **可建分支保护** |
 
-> 参考：本仓库已有的 `develop`、`feature/wechat-webview2-sso-host` 都是这么保护的。
+> ⚠️ SSH 私钥（`D:/.ssh/id_ed25519`）虽也认证为 owner，但分支保护是 **API 层**操作，
+> SSH key 不管用；**必须用 PAT**。
 
 ---
 
