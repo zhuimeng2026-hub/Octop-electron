@@ -283,6 +283,9 @@ export type ManifestErrorCode = Extract<
   "MANIFEST_INVALID" | "MANIFEST_VERSION_UNSUPPORTED" | "MANIFEST_NOT_FOUND" | "TRANSPORT_UNSUPPORTED" | "MCP_HTTP_FAILED" | "MCP_HTTP_FORBIDDEN"
 >;
 
-function fail(code: ManifestFailureCode, message: string): ParseManifestResult {
+function fail(
+  code: ManifestFailureCode,
+  message: string,
+): { ok: false; code: ManifestFailureCode; message: string } {
   return { ok: false, code, message };
 }
