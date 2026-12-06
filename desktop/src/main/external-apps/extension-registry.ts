@@ -87,6 +87,9 @@ export function entryFromManifest(
     cwd,
     description: manifest.description?.zh ?? manifest.description?.en ?? null,
     enabled: true,
+    transport: "streamable_http",
+    remoteUrl: manifest.transport.url,
+    remoteHeaders: manifest.transport.headers,
   };
 }
 

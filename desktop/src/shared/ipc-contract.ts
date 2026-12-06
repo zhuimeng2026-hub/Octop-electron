@@ -173,6 +173,15 @@ export interface ExternalAppConfig {
   description?: string | null;
   /** When false the entry is hidden from the sidebar but keeps its config. */
   enabled: boolean;
+  /**
+   * MCP transport, when the entry was created from a manifest.
+   * Legacy entries omit it and continue to use stdio.
+   */
+  transport?: "stdio" | "streamable_http";
+  /** Remote MCP URL, present only for `streamable_http` entries. */
+  remoteUrl?: string;
+  /** Remote MCP headers (values may carry `${ENV_VAR}` placeholders). */
+  remoteHeaders?: Record<string, string>;
 }
 
 /** Result of validating one configured path/command pair. */
@@ -256,6 +265,22 @@ export type ExternalAppErrorCode =
   | "MCP_HTTP_FAILED"
   | "MCP_HTTP_FORBIDDEN"
   | "INTERNAL";
+
+/** One check in a connection diagnostic report. */
+export interface ExternalAppDiagnosisCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** Structured result of the `diagnose` channel, rendered directly by the UI. */
+export interface ExternalAppDiagnosis {
+  ok: boolean;
+  checks: ExternalAppDiagnosisCheck[];
+  /** Tool names, truncated to the first 50. */
+  tools: string[];
+  protocolVersion: string;
+}
 
 /** A tool exposed by an MCP-backed external application. */
 export interface ExternalAppTool {
@@ -366,6 +391,8 @@ export interface ExtensionInstance {
    * split. Present only on migrated entries.
    */
   inlineManifest?: ExtensionManifest;
+  /** Transport of the inlined manifest, preserved across reads. */
+  inlineTransport?: "stdio" | "streamable_http";
 }
 
 /** How one external application is invoked. */

@@ -19,9 +19,9 @@ import { resolveCommand, resolveCwd } from "./validate";
  */
 
 /** Protocol revision the shell asks for. Kept at a widely supported one. */
-const CLIENT_PROTOCOL_VERSION = "2025-06-18";
-const CLIENT_NAME = "octop-desktop";
-const CLIENT_VERSION = "1";
+export const CLIENT_PROTOCOL_VERSION = "2025-06-18";
+export const CLIENT_NAME = "octop-desktop";
+export const CLIENT_VERSION = "1";
 
 /** How long the handshake may take before the server is considered dead. */
 const HANDSHAKE_TIMEOUT_MS = 20_000;
@@ -35,7 +35,7 @@ const CALL_TIMEOUT_MS = 180_000;
  */
 export const LONG_CALL_TIMEOUT_MS = 3_600_000;
 
-interface JsonRpcResponse {
+export interface JsonRpcResponse {
   jsonrpc?: string;
   id?: number | string | null;
   result?: unknown;
@@ -471,4 +471,67 @@ function safeStringify(value: unknown): string {
   } catch {
     return String(value);
   }
+}
+
+
+/** JSON-RPC params for the `initialize` request, shared by stdio and http. */
+export function initializeParams(): Record<string, unknown> {
+  return {
+    protocolVersion: CLIENT_PROTOCOL_VERSION,
+    capabilities: {},
+    clientInfo: { name: CLIENT_NAME, version: CLIENT_VERSION },
+  };
+}
+
+/** Map a `tools/list` result into the shared tool shape. */
+export function parseToolList(result: unknown): ExternalAppTool[] {
+  const payload = result as { tools?: unknown } | undefined;
+  const tools = Array.isArray(payload?.tools) ? payload.tools : [];
+  const mapped: ExternalAppTool[] = [];
+  for (const tool of tools) {
+    if (!tool || typeof tool !== "object") continue;
+    const raw = tool as Record<string, unknown>;
+    const name = typeof raw.name === "string" ? raw.name : "";
+    if (!name) continue;
+    const schema = raw.inputSchema;
+    mapped.push({
+      name,
+      description: typeof raw.description === "string" ? raw.description : null,
+      inputSchema:
+        schema && typeof schema === "object"
+          ? (schema as Record<string, unknown>)
+          : null,
+    });
+  }
+  return mapped;
+}
+
+/** Normalize a `tools/call` result (shared by stdio and http). */
+export function normalizeToolResult(
+  response: JsonRpcResponse,
+): ExternalAppInvokeResult {
+  if (response.error) {
+    return {
+      ok: false,
+      code: "MCP_TOOL_FAILED",
+      message: response.error.message ?? "工具调用失败",
+      stderr: safeStringify(response.error.data),
+    };
+  }
+  const result = response.result as
+    | { isError?: boolean; content?: unknown; structuredContent?: unknown }
+    | undefined;
+  const isError = result?.isError === true;
+  const text = extractText(result?.content);
+  const payload = parseToolPayload(result?.structuredContent, text);
+  const outcome = readToolOutcome(payload);
+  const failed = isError || !outcome.ok;
+  const detail = outcome.message?.trim() || "";
+  return {
+    ok: !failed,
+    code: failed ? "MCP_TOOL_FAILED" : "",
+    message: failed ? detail || text || "工具返回错误" : "调用成功",
+    stdout: text,
+    data: result?.structuredContent ?? result,
+  };
 }

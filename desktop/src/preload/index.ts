@@ -5,6 +5,7 @@ import {
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
+  type ExternalAppDiagnosis,
   type ExternalAppEntry,
   type ExternalAppInvokeOptions,
   type ExternalAppInvokeResult,
@@ -224,6 +225,10 @@ const bridge = {
     /** Tools exposed by an MCP-backed entry. */
     tools(id: string): Promise<ExternalAppTool[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
+    },
+    /** Connection diagnostics: handshake + tool capability probe. */
+    diagnose(id: string): Promise<ExternalAppDiagnosis> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsDiagnose, id);
     },
     /** Where the known applications live on this machine. */
     presets(): Promise<ExternalAppPresetInfo[]> {

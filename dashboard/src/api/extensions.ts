@@ -8,7 +8,12 @@
  */
 
 import { invokeExternalApp, listExternalAppTools } from "./externalApps";
-import type { ExternalAppInvokeResult, ExternalAppTool } from "../utils/desktopBridge";
+import type {
+  ExternalAppDiagnosis,
+  ExternalAppInvokeResult,
+  ExternalAppTool,
+} from "../utils/desktopBridge";
+import { getDesktopBridge } from "../utils/desktopBridge";
 
 export const LONG_TASK_TIMEOUT_MS = 3_600_000;
 
@@ -29,4 +34,13 @@ export async function invokeExtensionTool(
     payload,
     timeoutMs: longTask ? LONG_TASK_TIMEOUT_MS : undefined,
   });
+}
+
+/** Test the connection without changing any stored state. */
+export async function diagnoseExtension(
+  id: string,
+): Promise<ExternalAppDiagnosis | null> {
+  const diagnose = getDesktopBridge()?.externalApps?.diagnose;
+  if (!diagnose) return null;
+  return diagnose(id);
 }

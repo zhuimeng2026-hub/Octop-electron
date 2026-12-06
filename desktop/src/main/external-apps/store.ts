@@ -151,12 +151,20 @@ export function configToInstance(entry: ExternalAppConfig): ExtensionInstance {
     workingDirectory: entry.cwd ?? ".",
     capabilities: { tools: entry.kind === "mcp", resources: false, prompts: false },
   };
-  const overrides: ExtensionInstance["overrides"] = {};
+  // The path is a user-owned field (the app directory they picked), so it is
+  // stored as an override. That keeps reads round-tripping instead of losing
+  // the directory when the flat entry is upgraded to an instance.
+  const overrides: ExtensionInstance["overrides"] = {
+    path: entry.path,
+    ...(entry.remoteUrl ? { "transport.url": entry.remoteUrl } : {}),
+    ...(entry.remoteHeaders ? { "transport.headers": entry.remoteHeaders } : {}),
+  };
   return {
     id: entry.id,
     manifestId: entry.id,
     enabled: entry.enabled,
     inlineManifest: manifest,
+    ...(entry.transport === "streamable_http" ? { inlineTransport: "streamable_http" as const } : {}),
     overrides,
   };
 }
@@ -171,6 +179,7 @@ export function instanceToConfig(instance: ExtensionInstance): ExternalAppConfig
   const args = manifest.transport.type === "stdio" ? manifest.transport.args : [];
   const name = overrides.name || manifest.name.en || manifest.name.zh || instance.manifestId;
   const path = overrides.path || ".";
+  const remote = instance.inlineTransport === "streamable_http" || manifest.transport.type === "streamable_http";
   return sanitizeEntry({
     id: instance.id,
     name,
@@ -181,6 +190,13 @@ export function instanceToConfig(instance: ExtensionInstance): ExternalAppConfig
     cwd: manifest.workingDirectory || null,
     description: null,
     enabled: instance.enabled !== false,
+    ...(remote
+      ? {
+          transport: "streamable_http" as const,
+          remoteUrl: overrides["transport.url"] ?? (manifest.transport.type === "streamable_http" ? manifest.transport.url : ""),
+          remoteHeaders: overrides["transport.headers"] ?? (manifest.transport.type === "streamable_http" ? manifest.transport.headers : {}),
+        }
+      : {}),
   });
 }
 
@@ -251,6 +267,11 @@ export function sanitizeEntry(raw: unknown): ExternalAppConfig | null {
     cwd: str(entry.cwd, MAX_PATH_LEN) || null,
     description: str(entry.description, MAX_DESCRIPTION_LEN) || null,
     enabled: entry.enabled !== false,
+    ...(entry.transport === "streamable_http" ? { transport: "streamable_http" as const } : {}),
+    ...(typeof entry.remoteUrl === "string" ? { remoteUrl: str(entry.remoteUrl, MAX_PATH_LEN) } : {}),
+    ...(entry.remoteHeaders && typeof entry.remoteHeaders === "object" && !Array.isArray(entry.remoteHeaders)
+      ? { remoteHeaders: sanitizeOverrides({ "transport.headers": entry.remoteHeaders })["transport.headers"] ?? {} }
+      : {}),
   };
 }
 
