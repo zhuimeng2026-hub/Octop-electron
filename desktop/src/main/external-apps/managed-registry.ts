@@ -11,9 +11,9 @@ import { validateEntry } from "./validate";
 
 export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "rea-video",
-  version: "7a623e92cae35b21879423d14092c95eba006317",
+  version: "6a907059fc69bf3f7c2e8c9394ed876d203510aa",
   repository: "zhuimeng2026-hub/rea-video",
-  source: "https://github.com/zhuimeng2026-hub/rea-video/commit/7a623e92cae35b21879423d14092c95eba006317",
+  source: "https://github.com/zhuimeng2026-hub/rea-video/commit/6a907059fc69bf3f7c2e8c9394ed876d203510aa",
   entry: "scripts/rea_video_mcp.py",
   runtime: {
     kind: "python",
@@ -27,10 +27,10 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
 
 export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "capsule-cinema",
-  version: "5cae00e854a6b7940a6f0a172c7e5232dc9285ae",
+  version: "eadc0e00f4db210298a6867ee6ed5834a3ca3cd6",
   repository: "zhuimeng2026-hub/capsule-cinema",
-  source: "https://github.com/JuneYaooo/capsule-cinema/commit/5cae00e854a6b7940a6f0a172c7e5232dc9285ae",
-  entry: "scripts/run_concat.py",
+  source: "https://github.com/zhuimeng2026-hub/capsule-cinema/commit/eadc0e00f4db210298a6867ee6ed5834a3ca3cd6",
+  entry: "scripts/mcp_server.py",
   runtime: {
     kind: "python",
     executable: "runtime/python/python.exe",
@@ -152,7 +152,7 @@ export class ManagedComponentRegistry {
       manifest.runtime?.kind === "python";
     const isCapsuleCinema =
       manifest.id === "capsule-cinema" &&
-      manifest.entry === "scripts/run_concat.py" &&
+      manifest.entry === "scripts/mcp_server.py" &&
       manifest.runtime?.kind === "python";
     if (!isReaVideo && !isCapsuleCinema) {
       return {
@@ -174,7 +174,7 @@ export class ManagedComponentRegistry {
         const entry: ExternalAppConfig = {
           id: isReaVideo ? "managed-rea-video" : "managed-capsule-cinema",
           name: isReaVideo ? "rea-video（开发源码）" : "capsule-cinema（开发源码）",
-          kind: isReaVideo ? "mcp" : "cli",
+          kind: "mcp",
           path: paths.componentDirectory,
           command: paths.runtimePath,
           args: [paths.entryPath],
@@ -246,17 +246,30 @@ export class ManagedComponentRegistry {
       };
     }
 
+    // A component that ships its own interpreter uses it. The two video
+    // components cannot share one runtime: rea-video needs Python 3.13 (its
+    // wheels are cp313) and the studio needs 3.12, and their MCP majors
+    // differ as well (2.x vs 1.x). The bundled interpreter sits inside the
+    // component directory, so it travels with the component and stays
+    // self-contained on another machine.
+    const bundledPython = nodePath.join(paths.componentDirectory, "python", "python.exe");
+    const command = existsSync(bundledPython) ? bundledPython : paths.runtimePath;
+
     const entry: ExternalAppConfig = {
       id: isReaVideo ? "managed-rea-video" : "managed-capsule-cinema",
       name: isReaVideo ? "rea-video（受管组件）" : "capsule-cinema（受管组件）",
-      kind: isReaVideo ? "mcp" : "cli",
+      // Both components are MCP servers. The studio's re-render is driven by
+      // the `reassemble_workspace` tool, and the manager drops the tool name
+      // for a CLI entry — registering the studio as a CLI made the managed
+      // component unusable for the very feature it exists to serve.
+      kind: "mcp",
       path: paths.componentDirectory,
-      command: paths.runtimePath,
+      command,
       args: [paths.entryPath],
       cwd: paths.workingDirectoryPath,
       description: isReaVideo
         ? `受管 rea-video MCP（${manifest.version}）`
-        : `受管 capsule-cinema CLI（${manifest.version}）`,
+        : `受管 capsule-cinema MCP（${manifest.version}）`,
       enabled: true,
     };
 
