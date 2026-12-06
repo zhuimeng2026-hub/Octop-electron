@@ -11,15 +11,22 @@ describe("describeRendererError", () => {
 
   it("keeps a handful of stack frames", () => {
     const error = new Error("boom");
-    error.stack = ["Error: boom", ...Array.from({ length: 30 }, (_, i) => `  at fn${i} (file.ts:${i})`)].join("\n");
+    error.stack = [
+      "Error: boom",
+      ...Array.from({ length: 30 }, (_, i) => `  at fn${i} (file.ts:${i})`),
+    ].join("\n");
     const line = describeRendererError("error", error);
-    const frames = line.split("|").filter((part) => part.trim().startsWith("at "));
+    const frames = line
+      .split("|")
+      .filter((part) => part.trim().startsWith("at "));
     expect(frames.length).toBeLessThanOrEqual(8);
     expect(line).toContain("fn0");
   });
 
   it("handles a thrown string", () => {
-    expect(describeRendererError("error", "plain text")).toContain("plain text");
+    expect(describeRendererError("error", "plain text")).toContain(
+      "plain text",
+    );
   });
 
   it("handles a thrown object that cannot be serialised", () => {
@@ -41,13 +48,17 @@ describe("describeRendererError", () => {
 
   it("stays within the message budget", () => {
     const error = new Error("x".repeat(5000));
-    error.stack = Array.from({ length: 100 }, () => "  at fn (file.ts:1)").join("\n");
-    expect(describeRendererError("error", error).length).toBeLessThanOrEqual(1200);
+    error.stack = Array.from({ length: 100 }, () => "  at fn (file.ts:1)").join(
+      "\n",
+    );
+    expect(describeRendererError("error", error).length).toBeLessThanOrEqual(
+      1200,
+    );
   });
 
   it("labels the rejection kind", () => {
-    expect(describeRendererError("unhandledrejection", new Error("nope"))).toContain(
-      "[renderer-crash] unhandledrejection",
-    );
+    expect(
+      describeRendererError("unhandledrejection", new Error("nope")),
+    ).toContain("[renderer-crash] unhandledrejection");
   });
 });

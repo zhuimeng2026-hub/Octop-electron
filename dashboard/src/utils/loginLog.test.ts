@@ -45,11 +45,18 @@ describe("loginLog", () => {
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    logLoginEvent({ step: "sso.start", data: { kind: "wechat", desktop: false } });
+    logLoginEvent({
+      step: "sso.start",
+      data: { kind: "wechat", desktop: false },
+    });
     logLoginError("sso.start.failed", new Error("boom"), { kind: "oidc" });
 
-    expect(info).toHaveBeenCalledWith("[login] sso.start kind=wechat desktop=false");
-    expect(error).toHaveBeenCalledWith("[login] sso.start.failed boom kind=oidc");
+    expect(info).toHaveBeenCalledWith(
+      "[login] sso.start kind=wechat desktop=false",
+    );
+    expect(error).toHaveBeenCalledWith(
+      "[login] sso.start.failed boom kind=oidc",
+    );
   });
 
   it("works against an old shell that has no log channel", () => {
@@ -65,7 +72,9 @@ describe("loginLog", () => {
       throw new Error("ipc exploded");
     });
     expect(() => logLoginEvent({ step: "guard.check.start" })).not.toThrow();
-    expect(() => logLoginError("guard.me.failed", { weird: true })).not.toThrow();
+    expect(() =>
+      logLoginError("guard.me.failed", { weird: true }),
+    ).not.toThrow();
   });
 
   it("keeps only primitives in the line", () => {

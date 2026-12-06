@@ -46,7 +46,12 @@ describe("findCapsuleCinemaEntry", () => {
     // scripts/run_concat.py). Matching on `mcp` alone made the studio
     // invisible while the shell reported it as ready.
     const found = findCapsuleCinemaEntry([
-      entry({ id: "managed-capsule-cinema", kind: "cli", name: "胶囊影棚", path: "C:\\studio" }),
+      entry({
+        id: "managed-capsule-cinema",
+        kind: "cli",
+        name: "胶囊影棚",
+        path: "C:\\studio",
+      }),
     ]);
     expect(found?.id).toBe("managed-capsule-cinema");
   });

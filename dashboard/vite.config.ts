@@ -119,10 +119,15 @@ function writeDashboardBuildInfo(outDir: string): Plugin {
       }
       let version = (process.env.OCTOP_BUILD_VERSION ?? "").trim();
       if (!version) {
-        for (const candidate of ["../desktop/src/package.json", "./package.json"]) {
+        for (const candidate of [
+          "../desktop/src/package.json",
+          "./package.json",
+        ]) {
           const file = path.resolve(__dirname, candidate);
           if (!fs.existsSync(file)) continue;
-          version = String(JSON.parse(fs.readFileSync(file, "utf8")).version ?? "").trim();
+          version = String(
+            JSON.parse(fs.readFileSync(file, "utf8")).version ?? "",
+          ).trim();
           if (version) break;
         }
       }

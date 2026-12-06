@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  dedupeExternalApps,
-  normalizeExternalAppDir,
-} from "./externalAppPath";
+import { dedupeExternalApps, normalizeExternalAppDir } from "./externalAppPath";
 
 describe("normalizeExternalAppDir", () => {
   it("lowercases and turns separators into slashes", () => {
-    expect(normalizeExternalAppDir("D:\\Capsule-Cinema")).toBe("d:/capsule-cinema");
+    expect(normalizeExternalAppDir("D:\\Capsule-Cinema")).toBe(
+      "d:/capsule-cinema",
+    );
   });
 
   it("drops a trailing separator", () => {

@@ -32,6 +32,7 @@ import type { CapsuleWorkspaceInfo } from "../utils/desktopBridge";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 import LocalRemakeEditor from "./LocalRemakeEditor";
+import ManagedComponentInstall from "./ManagedComponentInstall";
 
 const RESULT_KEY = "octop:capsule-cinema:last-result";
 const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
@@ -594,6 +595,11 @@ export default function VideoReRenderModal({
               showIcon
               message={t("videoReRender.appMissing")}
               description={t("videoReRender.appMissingHint")}
+            />
+            <ManagedComponentInstall
+              componentId="capsule-cinema"
+              title={t("videoReRender.studioName")}
+              onInstalled={reloadEntry}
             />
             <ExternalAppPresets onConfigured={reloadEntry} />
           </>

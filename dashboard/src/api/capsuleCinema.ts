@@ -169,12 +169,21 @@ export async function listCapsuleWorkspaces(
 export interface SceneRepairRequest {
   /** Run directory, absolute or relative to the studio root. */
   workspaceDir: string;
-  /** Id of the scene to regenerate. */
-  sceneId: string;
+  /**
+   * Id of the scene to regenerate.
+   *
+   * The studio addresses a scene by its `index` when it has one, and by its
+   * 1-based position otherwise. The ids the storyboard panel shows are read
+   * with that same rule applied, so the number here is the one the studio
+   * accepts.
+   */
+  sceneId: number;
   /** Optional replacement image prompt. */
   imagePrompt?: string;
   /** Optional replacement video prompt. */
   videoPrompt?: string;
+  /** Regenerate only the clip, reusing the still the studio already made. */
+  skipImage?: boolean;
 }
 
 /**
@@ -300,11 +309,44 @@ export async function repairScene(
   };
   if (request.imagePrompt) payload.image_prompt = request.imagePrompt;
   if (request.videoPrompt) payload.video_prompt = request.videoPrompt;
+  if (request.skipImage) payload.skip_image = true;
   return invokeExternalApp(entry.id, {
     tool: REPAIR_SCENE_TOOL,
     payload,
     timeoutMs: REASSEMBLE_TIMEOUT_MS,
   });
+}
+
+/**
+ * Read the media paths out of a `repair_scene` result.
+ *
+ * The studio reports where it wrote the regenerated still and clip, both in
+ * its own payload and in the storyboard it updated. The paths are relative
+ * to the studio root, so the shell resolves them before the page can show
+ * them.
+ */
+export function readSceneMediaPaths(result: ExternalAppInvokeResult | null): {
+  imagePath?: string;
+  videoPath?: string;
+} {
+  const raw = result?.data;
+  if (!raw || typeof raw !== "object") return {};
+  const outer = raw as Record<string, unknown>;
+  const inner =
+    outer.data && typeof outer.data === "object"
+      ? (outer.data as Record<string, unknown>)
+      : {};
+  const sources = [outer, inner];
+  const pick = (key: string): string | undefined => {
+    for (const source of sources) {
+      const value = source[key];
+      if (typeof value === "string" && value.trim()) return value.trim();
+    }
+    return undefined;
+  };
+  const imagePath = pick("image_path");
+  const videoPath = pick("video_path");
+  return { imagePath, videoPath };
 }
 
 /**

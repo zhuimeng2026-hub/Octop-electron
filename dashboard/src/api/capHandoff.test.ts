@@ -120,7 +120,10 @@ describe("capHandoff", () => {
       ok: true,
       code: "",
       message: "",
-      data: { ok: false, error: { message: "workspace_dir must stay under ..." } },
+      data: {
+        ok: false,
+        error: { message: "workspace_dir must stay under ..." },
+      },
     });
 
     const result = await handoffBreakdownToStudio(entry, { verdict: "x" });
@@ -143,7 +146,8 @@ describe("capHandoff", () => {
         data: {
           success: false,
           workspace_dir: "/studio/output/general_video_20260101",
-          error: "规划任务 plan_video_production 未返回有效JSON；原始响应: Connection error.",
+          error:
+            "规划任务 plan_video_production 未返回有效JSON；原始响应: Connection error.",
         },
       },
     });

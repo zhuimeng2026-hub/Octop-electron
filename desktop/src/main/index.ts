@@ -173,6 +173,8 @@ import {
 
 /** Baked at build time; a runtime env var may still override it. */
 declare const VIDEO_COMPONENTS_URL: string;
+/** The Remotion renderer catalog, baked at build time. */
+declare const REMOTION_COMPONENTS_URL: string;
 /** Runtime shard manifest URL (or base URL). Version-decoupled by design. */
 declare const RUNTIME_MANIFEST_URL: string;
 
@@ -2188,7 +2190,13 @@ async function boot(): Promise<void> {
   videoJobs = jobManager;
   await jobManager.loadRuntimeManifest();
   videoEnvironment = new VideoEnvironmentManager({
-    manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
+    // The Remotion renderer catalog. It is a different schema from the MCP
+    // component catalog, so it gets its own baked-in value; the server's
+    // remotion_manifest_url overrides it at install time.
+    manifestURL: firstNonEmpty(
+      process.env.OCTOP_DESKTOP_REMOTION_COMPONENTS_URL,
+      REMOTION_COMPONENTS_URL,
+    ),
     octopHome,
     runtimeDir,
     greenTemp: strictGreen?.temp,

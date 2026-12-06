@@ -9405,7 +9405,8 @@
     "running": "正在重新渲染，请稍候…",
     "play": "播放成片",
     "showInFolder": "在文件夹中显示",
-    "fileActionFailed": "无法打开或定位成片文件。"
+    "fileActionFailed": "无法打开或定位成片文件。",
+    "studioName": "胶囊影棚"
   },
   "videoBreakdown": {
     "title": "视频拆解",
@@ -9583,6 +9584,45 @@
       "ok": "已取消，已完成的部分会保留。",
       "failed": "取消失败，任务可能仍在运行。",
       "statusCancelled": "已取消，已完成的部分会保留。"
+    },
+    "toolName": "视频拆解工具"
+  },
+  "videoStoryboard": {
+    "title": "分镜脚本（{{count}} 个镜头）",
+    "hint": "这是胶囊影棚生成画面前的完整计划。确认无误后再渲染，可以避免为不满意的方向付费。",
+    "loading": "正在读取分镜…",
+    "refresh": "重新读取",
+    "empty": "这个工作区的分镜表是空的。",
+    "readFailed": "读取分镜失败。",
+    "hasImage": "已有画面",
+    "hasVideo": "已有视频",
+    "planned": "仅分镜",
+    "tryScene": "试做此镜",
+    "column": {
+      "index": "镜头",
+      "duration": "时长",
+      "description": "内容与提示词",
+      "media": "素材",
+      "try": "操作"
+    },
+    "try": {
+      "title": "试做镜头 #{{id}}",
+      "run": "生成这一个镜头",
+      "running": "正在生成，请稍候…",
+      "done": "镜头 #{{id}} 已生成，结果如下。",
+      "failed": "生成这个镜头失败。",
+      "studioMissing": "未找到胶囊影棚外部应用，请先在「外部应用」中配置。",
+      "costHint": "这里只生成这一个镜头，费用远低于整片渲染。生成满意后再整片出片；不满意就改提示词重来。",
+      "imagePrompt": "画面提示词",
+      "videoPrompt": "视频提示词",
+      "imageAlt": "试做镜头的画面"
     }
+  },
+  "managedComponent": {
+    "installTitle": "下载{{name}}",
+    "installHint": "组件体积较大，下载后会保存在应用目录内，换机器时需要重新下载。",
+    "installNow": "开始下载",
+    "installed": "{{name}} 已就绪",
+    "failed": "组件下载失败"
   }
 }

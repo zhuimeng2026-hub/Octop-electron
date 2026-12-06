@@ -282,7 +282,9 @@ describe("video dialogs", () => {
     // The history is listed, both jobs, by their video name. The list lives
     // in a collapsed panel, so it is opened first.
     await waitFor(() => {
-      expect(screen.getAllByText("videoBreakdown.history.title").length).toBeGreaterThan(0);
+      expect(
+        screen.getAllByText("videoBreakdown.history.title").length,
+      ).toBeGreaterThan(0);
     });
     fireEvent.click(screen.getAllByText("videoBreakdown.history.title")[0]);
     await waitFor(() => {

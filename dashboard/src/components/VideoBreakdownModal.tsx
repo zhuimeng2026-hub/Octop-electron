@@ -33,12 +33,16 @@ import {
 import { message } from "../utils/antdMessage";
 import {
   getDesktopBridge,
+  type CapsuleSceneInfo,
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
 import { handoffBreakdown } from "../api/capHandoff";
 import ExternalAppPresets from "./ExternalAppPresets";
+import ManagedComponentInstall from "./ManagedComponentInstall";
 import LocalRemakeEditor from "./LocalRemakeEditor";
 import VideoBreakdownResult from "./VideoBreakdownResult";
+import CapsuleStoryboardPanel from "./CapsuleStoryboardPanel";
+import CapsuleSceneTryPanel from "./CapsuleSceneTryPanel";
 
 const POLL_INTERVAL_MS = 5_000;
 const POLL_DEADLINE_MS = 30 * 60_000;
@@ -185,6 +189,10 @@ export default function VideoBreakdownModal({
   const [handoffRunning, setHandoffRunning] = useState(false);
   const [handoffError, setHandoffError] = useState("");
   const [handoffDone, setHandoffDone] = useState("");
+  /** The external app that served the studio, needed to read it back. */
+  const [handoffAppId, setHandoffAppId] = useState("");
+  /** The shot the user asked to try on its own. */
+  const [tryingScene, setTryingScene] = useState<CapsuleSceneInfo | null>(null);
   const [flags, setFlags] = useState<Record<ExtraFlag, boolean>>({
     noOcr: false,
     noPackaging: false,
@@ -549,6 +557,7 @@ export default function VideoBreakdownModal({
         t("videoBreakdown.handoff.ok", { dir: result.workspaceDir }),
       );
       setHandoffDone(result.workspaceDir);
+      setHandoffAppId(result.appId ?? "");
     } catch (err) {
       setHandoffError(
         err instanceof Error ? err.message : t("videoBreakdown.handoff.failed"),
@@ -662,12 +671,29 @@ export default function VideoBreakdownModal({
     >
       <Space direction="vertical" size={12} style={{ width: "100%" }}>
         {handoffDone && (
-          <Alert
-            type="success"
-            showIcon
-            message={t("videoBreakdown.handoff.done", { dir: handoffDone })}
-            description={t("videoBreakdown.handoff.doneHint")}
-          />
+          <>
+            <Alert
+              type="success"
+              showIcon
+              message={t("videoBreakdown.handoff.done", { dir: handoffDone })}
+              description={t("videoBreakdown.handoff.doneHint")}
+            />
+            {handoffAppId && (
+              <CapsuleStoryboardPanel
+                appId={handoffAppId}
+                workspaceDir={handoffDone}
+                onTryScene={(scene) => setTryingScene(scene)}
+              />
+            )}
+            {handoffAppId && handoffDone && tryingScene && (
+              <CapsuleSceneTryPanel
+                appId={handoffAppId}
+                workspaceDir={handoffDone}
+                scene={tryingScene}
+                onClose={() => setTryingScene(null)}
+              />
+            )}
+          </>
         )}
         {!shellAvailable && (
           <Alert
@@ -683,6 +709,11 @@ export default function VideoBreakdownModal({
               showIcon
               message={t("videoBreakdown.appMissing")}
               description={t("videoBreakdown.appMissingHint")}
+            />
+            <ManagedComponentInstall
+              componentId="rea-video"
+              title={t("videoBreakdown.toolName")}
+              onInstalled={reloadEntry}
             />
             <ExternalAppPresets onConfigured={reloadEntry} />
           </>
@@ -703,9 +734,15 @@ export default function VideoBreakdownModal({
             items={[
               {
                 key: "history",
-                label: t("videoBreakdown.history.title", { count: history.length }),
+                label: t("videoBreakdown.history.title", {
+                  count: history.length,
+                }),
                 children: (
-                  <Space direction="vertical" size={4} style={{ width: "100%" }}>
+                  <Space
+                    direction="vertical"
+                    size={4}
+                    style={{ width: "100%" }}
+                  >
                     {history.map((item) => {
                       const current = item.id === job?.id;
                       return (
@@ -715,9 +752,7 @@ export default function VideoBreakdownModal({
                           block
                           disabled={current || Boolean(switchingJobId)}
                           loading={switchingJobId === item.id}
-                          onClick={() =>
-                            void switchToJob(entry, item)
-                          }
+                          onClick={() => void switchToJob(entry, item)}
                           style={{
                             height: "auto",
                             padding: "4px 8px",
@@ -731,11 +766,13 @@ export default function VideoBreakdownModal({
                           >
                             {item.video
                               ? item.video.split(/[\\/]/).pop()
-                              : item.outDir.split(/[\\/]/).pop() ||
-                                item.id}
+                              : item.outDir.split(/[\\/]/).pop() || item.id}
                           </Typography.Text>
                           {current && (
-                            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                            <Typography.Text
+                              type="secondary"
+                              style={{ fontSize: 12 }}
+                            >
                               {t("videoBreakdown.history.current")}
                             </Typography.Text>
                           )}

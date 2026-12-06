@@ -9405,7 +9405,8 @@
     "running": "Re-rendering. Please wait…",
     "play": "Play video",
     "showInFolder": "Show in folder",
-    "fileActionFailed": "Could not open or locate the video file."
+    "fileActionFailed": "Could not open or locate the video file.",
+    "studioName": "Capsule Cinema"
   },
   "videoBreakdown": {
     "title": "Video breakdown",
@@ -9583,6 +9584,45 @@
       "ok": "Cancelled. Whatever already finished is kept.",
       "failed": "Could not cancel — the job may still be running.",
       "statusCancelled": "Cancelled. Whatever already finished is kept."
+    },
+    "toolName": "the video breakdown tool"
+  },
+  "videoStoryboard": {
+    "title": "Storyboard ({{count}} shots)",
+    "hint": "This is the studio's full plan before it generates any picture. Confirm it before rendering, so an unwanted direction is never paid for.",
+    "loading": "Reading the storyboard…",
+    "refresh": "Reload",
+    "empty": "This workspace has an empty storyboard.",
+    "readFailed": "Could not read the storyboard.",
+    "hasImage": "Has still",
+    "hasVideo": "Has clip",
+    "planned": "Planned",
+    "tryScene": "Try this shot",
+    "column": {
+      "index": "Shot",
+      "duration": "Length",
+      "description": "Content and prompts",
+      "media": "Media",
+      "try": "Action"
+    },
+    "try": {
+      "title": "Try shot #{{id}}",
+      "run": "Generate this shot",
+      "running": "Generating, please wait…",
+      "done": "Shot #{{id}} was generated. Here it is.",
+      "failed": "Could not generate this shot.",
+      "studioMissing": "Capsule Cinema is not configured. Set it up under \"External apps\" first.",
+      "costHint": "Only this one shot is generated here, which costs far less than a full render. Render the whole video once you are happy with it; if you are not, change the prompt and go again.",
+      "imagePrompt": "Image prompt",
+      "videoPrompt": "Video prompt",
+      "imageAlt": "The still of the trial shot"
     }
+  },
+  "managedComponent": {
+    "installTitle": "Download {{name}}",
+    "installHint": "The component is large. It is stored in the application folder and must be downloaded again on another machine.",
+    "installNow": "Download",
+    "installed": "{{name}} is ready",
+    "failed": "The component download failed"
   }
 }

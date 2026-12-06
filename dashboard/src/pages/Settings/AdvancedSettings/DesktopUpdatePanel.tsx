@@ -25,7 +25,9 @@ export default function DesktopUpdatePanel() {
   const { status, refreshStatus } = useUpdateStatus();
   const [settings, setSettings] = useState<DesktopClientSettings | null>(null);
   const [checking, setChecking] = useState(false);
-  const [bundle, setBundle] = useState<DesktopDashboardUpdateResult | null>(null);
+  const [bundle, setBundle] = useState<DesktopDashboardUpdateResult | null>(
+    null,
+  );
   const [bundleChecking, setBundleChecking] = useState(false);
   const result: DesktopUpdateCheckResult | null = status
     ? {
@@ -90,15 +92,12 @@ export default function DesktopUpdatePanel() {
     });
   }, [result, t]);
 
-  const handleDashboardAutoUpdate = useCallback(
-    async (checked: boolean) => {
-      const next = await getDesktopBridge()?.clientSettings.set({
-        dashboardAutoUpdate: checked,
-      });
-      if (next) setSettings(next);
-    },
-    [],
-  );
+  const handleDashboardAutoUpdate = useCallback(async (checked: boolean) => {
+    const next = await getDesktopBridge()?.clientSettings.set({
+      dashboardAutoUpdate: checked,
+    });
+    if (next) setSettings(next);
+  }, []);
 
   const handleCheckBundle = useCallback(async () => {
     const bridge = getDesktopBridge();

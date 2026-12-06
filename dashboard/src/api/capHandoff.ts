@@ -53,6 +53,13 @@ export interface CapsuleHandoffResult {
    * Absolute, and inside the studio's own `output/` tree.
    */
   workspaceDir: string;
+  /**
+   * The id of the external application that served the studio.
+   *
+   * The shell keys every studio call by this id, so the caller needs it to
+   * read the storyboard back or regenerate a single scene.
+   */
+  appId?: string;
   /** The studio's error message, when it reported one. */
   error?: string;
 }
@@ -116,7 +123,9 @@ export function readHandoffOk(result: ExternalAppInvokeResult | null): boolean {
 }
 
 /** Read the studio's error message out of a result, if it reported one. */
-export function readHandoffError(result: ExternalAppInvokeResult | null): string {
+export function readHandoffError(
+  result: ExternalAppInvokeResult | null,
+): string {
   const raw = result?.data;
   if (!raw || typeof raw !== "object") {
     return result?.ok ? "" : result?.message ?? "";
@@ -186,7 +195,9 @@ export async function handoffBreakdownToStudio(
   // storyboard in it, the re-render would fail later.
   const bridge = getDesktopBridge()?.capsuleWorkspaces;
   if (bridge) {
-    const usable = await bridge.check(entry.id, workspaceDir).catch(() => false);
+    const usable = await bridge
+      .check(entry.id, workspaceDir)
+      .catch(() => false);
     if (!usable) {
       return {
         ok: false,
@@ -195,7 +206,7 @@ export async function handoffBreakdownToStudio(
       };
     }
   }
-  return { ok: true, workspaceDir, error: "" };
+  return { ok: true, workspaceDir, appId: entry.id, error: "" };
 }
 
 /**
@@ -204,13 +215,11 @@ export async function handoffBreakdownToStudio(
  * The studio may not be configured at all; that is reported as a failed
  * handoff rather than an exception, so the caller can show it.
  */
-export async function handoffBreakdown(
-  input: {
-    verdict: string;
-    targetDuration?: number;
-    aspectRatio?: string;
-  },
-): Promise<CapsuleHandoffResult> {
+export async function handoffBreakdown(input: {
+  verdict: string;
+  targetDuration?: number;
+  aspectRatio?: string;
+}): Promise<CapsuleHandoffResult> {
   const entry = await loadCapsuleCinemaEntry();
   if (!entry) {
     return {

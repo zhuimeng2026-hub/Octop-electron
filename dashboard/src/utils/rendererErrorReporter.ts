@@ -62,7 +62,10 @@ export function describeRendererError(
   }
 
   if (componentStack) {
-    const trimmed = componentStack.split("\n").slice(0, MAX_STACK_FRAMES).join(" | ");
+    const trimmed = componentStack
+      .split("\n")
+      .slice(0, MAX_STACK_FRAMES)
+      .join(" | ");
     parts.push(`| component: ${trimmed}`);
   }
 
@@ -79,7 +82,13 @@ export function installRendererErrorReporter(): () => void {
   if (typeof window === "undefined") return () => undefined;
 
   const onError = (event: ErrorEvent) => {
-    report("error", event.error ?? event.message, undefined, event.filename, event.lineno);
+    report(
+      "error",
+      event.error ?? event.message,
+      undefined,
+      event.filename,
+      event.lineno,
+    );
   };
 
   const onRejection = (event: PromiseRejectionEvent) => {

@@ -44,8 +44,19 @@ export default defineConfig({
       // Video component manifest. Served from the private CNB distribution
       // repository; the shell attaches the Bearer token it receives from the
       // server at install time. The build-time value is only a fallback.
+      //
+      // This is the MCP component catalog (schema octop-video-components/1,
+      // one entry per component). The Remotion renderer ships a second catalog
+      // (schema octop-desktop-video-components/1) that the server hands over
+      // through remotion_manifest_url — the two are not interchangeable.
       VIDEO_COMPONENTS_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL ??
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/components-v2/manifest.json",
+      ),
+      // The Remotion renderer catalog, used when the server does not hand one
+      // down. Same repository and token, a separate release.
+      REMOTION_COMPONENTS_URL: JSON.stringify(
+        process.env.OCTOP_DESKTOP_REMOTION_COMPONENTS_URL ??
           "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/video-components-1.4.4/manifest.json",
       ),
       // Python runtime shard manifest. Version-decoupled: the manifest carries

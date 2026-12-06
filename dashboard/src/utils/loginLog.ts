@@ -52,7 +52,9 @@ function formatDetail(detail: unknown, data: unknown): string {
   const parts: string[] = [];
   if (typeof detail === "string" && detail) parts.push(detail);
   if (data && typeof data === "object") {
-    for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    for (const [key, value] of Object.entries(
+      data as Record<string, unknown>,
+    )) {
       if (!isPrimitive(value)) continue;
       parts.push(`${key}=${String(value)}`);
     }
@@ -78,7 +80,10 @@ function isPrimitive(value: unknown): boolean {
 export function logLoginEvent(event: LoginLogEvent): void {
   try {
     const level: LoginLogLevel = event.level === "error" ? "error" : "info";
-    const message = `[login] ${event.step}${formatDetail(event.detail, event.data)}`;
+    const message = `[login] ${event.step}${formatDetail(
+      event.detail,
+      event.data,
+    )}`;
     const bridge = getDesktopBridge();
     if (bridge?.log) {
       bridge.log(level, message);
@@ -92,8 +97,16 @@ export function logLoginEvent(event: LoginLogEvent): void {
 }
 
 /** Convenience for the failure cases, which are the ones worth reading. */
-export function logLoginError(step: string, error: unknown, data?: LoginLogEvent["data"]): void {
+export function logLoginError(
+  step: string,
+  error: unknown,
+  data?: LoginLogEvent["data"],
+): void {
   const detail =
-    error instanceof Error ? error.message : typeof error === "string" ? error : String(error);
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+      ? error
+      : String(error);
   logLoginEvent({ step, level: "error", detail, data });
 }

@@ -53,12 +53,7 @@ describe("sidebarNav", () => {
     // 专家 / 自动化 / Token 统计 / 分析目标视频 已按产品要求从导航中移除，
     // 但仍保留在 SIDEBAR_NAV_KEYS 目录里以兼容已保存的旧用户布局
     // （见 sidebarNav.tsx）。分析目标视频由「视频拆解」动作行承接。
-    const notRendered = [
-      "experts",
-      "tasks",
-      "token-usage",
-      "video-analysis",
-    ];
+    const notRendered = ["experts", "tasks", "token-usage", "video-analysis"];
     expect(new Set(keys)).toEqual(
       new Set(SIDEBAR_NAV_KEYS.filter((key) => !notRendered.includes(key))),
     );

@@ -233,6 +233,20 @@ export interface ExternalAppsBridge {
    * configured by the user — so they are *not* part of `list()`.
    */
   managed?(): Promise<ManagedComponentInfo[]>;
+  /**
+   * Fetch a managed component from the distribution repository.
+   *
+   * The components are too large to ship inside the package, so the shell
+   * downloads them on demand. Absent on a shell from before this channel
+   * existed — the page then tells the user to configure the application by
+   * hand instead of offering an install button that cannot work.
+   */
+  installManaged?(
+    id: string,
+    token?: string,
+  ): Promise<ManagedComponentInstallState>;
+  /** The installation state of the managed components, for progress. */
+  managedInstallStatus?(): Promise<ManagedComponentInstallState[]>;
 }
 
 /** One shell-managed component, as the shell reports it. */
@@ -244,6 +258,21 @@ export interface ManagedComponentInfo {
   /** Id of the user-configured entry this component is bound to, if any. */
   entryId: string | null;
   missingPaths: string[];
+}
+
+/**
+ * The installation state of one managed component.
+ *
+ * The components are downloaded on demand, so the page has to be able to
+ * show that a download is running and how far it got.
+ */
+export interface ManagedComponentInstallState {
+  id: string;
+  state: "ready" | "missing" | "installing" | "failed";
+  progress: number | null;
+  partId: string | null;
+  errorCode: string | null;
+  message: string;
 }
 
 /**
@@ -265,6 +294,64 @@ export interface CapsuleWorkspaceInfo {
   modifiedAt: number;
 }
 
+/**
+ * One scene of a Capsule Cinema storyboard.
+ *
+ * The studio keeps the canonical shot list in `<workspace>/storyboard.json`.
+ * The renderer cannot read files, so the shell reports the shots — this is
+ * what lets the user review the plan before anything is paid for.
+ */
+export interface CapsuleSceneInfo {
+  /**
+   * The id the studio's `repair_scene` expects.
+   *
+   * A scene that carries an `index` is addressed by it, and one without is
+   * addressed by its 1-based position. The id shown in the UI has to be the
+   * one the studio accepts, so the rule is applied when the file is read.
+   */
+  sceneId: number;
+  /** What the scene shows, in the studio's own words. */
+  description: string;
+  /** Planned length of the scene, in seconds. */
+  duration: number;
+  /** The image prompt the studio would send to the model. */
+  imagePrompt: string;
+  /** The video prompt the studio would send to the model. */
+  videoPrompt: string;
+  /** Whether the studio already generated a still for this scene. */
+  hasImage: boolean;
+  /** Whether the studio already generated a clip for this scene. */
+  hasVideo: boolean;
+}
+
+/** The shot list of one workspace. */
+export interface CapsuleStoryboardInfo {
+  /** The shots, in the order the studio will render them. */
+  scenes: CapsuleSceneInfo[];
+  /** How many shots the storyboard holds in total. */
+  total: number;
+}
+
+/**
+ * One media file of a single scene.
+ *
+ * A "try this shot" run makes the studio write a still and a clip into the
+ * workspace. The renderer cannot look at the filesystem, so the shell
+ * reports what the file is and hands over a URL it can load.
+ */
+export interface CapsuleSceneMediaInfo {
+  /** File name, e.g. `scene_01_v2.png`. */
+  filename: string;
+  /** Whether the file is a still or a clip. */
+  kind: "image" | "video";
+  /** File size in bytes. */
+  size: number;
+  /** When the file was last written, in epoch milliseconds. */
+  modifiedAt: number;
+  /** A URL the renderer can load the file from. */
+  playbackUrl: string;
+}
+
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
@@ -283,6 +370,30 @@ export interface OctopDesktopBridge {
      * checks, so the page can tell a real workspace from a bare folder.
      */
     check(appId: string, workspaceDir: string): Promise<boolean>;
+    /**
+     * The shot list of a workspace.
+     *
+     * A handoff produces a storyboard but no visible plan; this is how the
+     * page shows the shots before the user spends anything on a render.
+     *
+     * Absent on a shell from before this channel existed — the page then
+     * keeps showing the workspace path only.
+     */
+    readStoryboard?(
+      appId: string,
+      workspaceDir: string,
+    ): Promise<CapsuleStoryboardInfo | null>;
+    /**
+     * One scene's media file.
+     *
+     * The shell resolves the file inside the studio's output tree and hands
+     * over a URL the page can load — the page never sees a path.
+     */
+    readSceneMedia?(
+      appId: string,
+      workspaceDir: string,
+      path: string,
+    ): Promise<CapsuleSceneMediaInfo | null>;
   };
   rerenderResult?: {
     checkWorkspace?(
