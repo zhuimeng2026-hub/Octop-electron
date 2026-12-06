@@ -19,9 +19,19 @@ async function makeAppDir(): Promise<string> {
   return dir;
 }
 
-async function writeCommand(dir: string, relative: string): Promise<string> {
-  const command = join(dir, relative);
-  await writeFile(command, "echo ok\n", "utf8");
+/** A command file name that is executable on this platform. */
+function commandFileName(base: string): string {
+  return process.platform === "win32" ? `${base}.cmd` : `${base}.sh`;
+}
+
+/** Write an executable command file and return its absolute path. */
+async function writeCommand(dir: string, base: string): Promise<string> {
+  const command = join(dir, commandFileName(base));
+  await writeFile(
+    command,
+    process.platform === "win32" ? "@echo off\r\necho ok\r\n" : "#!/bin/sh\necho ok\n",
+    "utf8",
+  );
   if (process.platform !== "win32") await chmod(command, 0o755);
   return command;
 }
@@ -35,8 +45,8 @@ test("two arbitrary ids register and resolve the right command", async () => {
     await mkdir(betaDir, { recursive: true });
     await writeCommand(alphaDir, "run-alpha");
 
-    const alpha = stdioManifest("alpha-tool", "run-alpha", ["--flag"]);
-    const beta = stdioManifest("beta-thing", "run-beta");
+    const alpha = stdioManifest("alpha-tool", commandFileName("run-alpha"), ["--flag"]);
+    const beta = stdioManifest("beta-thing", commandFileName("run-beta"));
     await writeCommand(betaDir, "run-beta");
 
     const registered = registerManifests([alpha, beta], {
@@ -52,7 +62,7 @@ test("two arbitrary ids register and resolve the right command", async () => {
       componentDirectory: alphaDir,
     });
     assert.equal(alphaEntry.id, "alpha-tool");
-    assert.equal(alphaEntry.command, join(alphaDir, "run-alpha"));
+    assert.equal(alphaEntry.command, join(alphaDir, commandFileName("run-alpha")));
     assert.deepEqual(alphaEntry.args, ["--flag"]);
     assert.equal(alphaEntry.cwd, alphaDir);
 
@@ -61,7 +71,7 @@ test("two arbitrary ids register and resolve the right command", async () => {
       componentDirectory: betaDir,
     });
     assert.equal(betaEntry.id, "beta-thing");
-    assert.equal(betaEntry.command, join(betaDir, "run-beta"));
+    assert.equal(betaEntry.command, join(betaDir, commandFileName("run-beta")));
 
     const alphaResult = registerManifest(alpha, {
       appDataDirectory: appData,
@@ -78,14 +88,14 @@ test("a missing command yields missing state with missingPaths", async () => {
   try {
     const dir = join(appData, "components", "gone-tool");
     await mkdir(dir, { recursive: true });
-    const manifest = stdioManifest("gone-tool", "not-there");
+    const manifest = stdioManifest("gone-tool", commandFileName("not-there"));
     const result = registerManifest(manifest, {
       appDataDirectory: appData,
       componentDirectory: dir,
     });
     assert.equal(result.state, "missing");
     assert.equal(result.entry?.id, "gone-tool");
-    assert.deepEqual(result.missingPaths, [join(dir, "not-there")]);
+    assert.deepEqual(result.missingPaths, [join(dir, commandFileName("not-there"))]);
   } finally {
     await rm(appData, { recursive: true, force: true });
   }
@@ -112,7 +122,7 @@ test("a real manifest file can be registered end to end", async () => {
     const dir = join(appData, "components", "declared-tool");
     await mkdir(dir, { recursive: true });
     await writeCommand(dir, "server.py");
-    const manifest = stdioManifest("declared-tool", "server.py", ["serve"]);
+    const manifest = stdioManifest("declared-tool", commandFileName("server.py"), ["serve"]);
     await writeFile(join(dir, MANIFEST_FILE_NAME), JSON.stringify(manifest), "utf8");
 
     const result = registerManifest(
