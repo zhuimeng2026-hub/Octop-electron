@@ -150,7 +150,7 @@ test("developer overrides resolve both checkouts independently, including Chines
   try {
     const componentFixtures: Array<[string, string]> = [
       [reaRoot, "scripts/rea_video_mcp.py"],
-      [capsuleRoot, "scripts/run_concat.py"],
+      [capsuleRoot, "scripts/mcp_server.py"],
     ];
     for (const [root, entry] of componentFixtures) {
       await mkdir(join(root, "scripts"), { recursive: true });
@@ -178,7 +178,7 @@ test("developer overrides resolve both checkouts independently, including Chines
     assert.equal(rea.state, "ready");
     assert.equal(capsule.state, "ready");
     assert.equal(rea.entry?.kind, "mcp");
-    assert.equal(capsule.entry?.kind, "cli");
+    assert.equal(capsule.entry?.kind, "mcp");
     assert.equal(rea.entry?.path, reaRoot);
     assert.equal(rea.entry?.args[0], join(reaRoot, "scripts", "rea_video_mcp.py"));
     assert.equal(rea.entry?.command, python, "explicit interpreter override is used");
