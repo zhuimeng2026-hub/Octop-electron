@@ -499,7 +499,7 @@ if (!isReaVideo && !isCapsuleCinema) {
 | AC-5 | [命令] 同上，`--test main/external-apps/store.test.ts` | 退出码 0 |
 | AC-6 | [命令] 同上，`--test main/external-apps/manager.test.ts` | 退出码 0 |
 | AC-7 | [命令] `cd dashboard && npx tsc -b` | 退出码 0 |
-| AC-8 | [命令] `cd dashboard && <package.json 里实际的单测命令> src/components/ExtensionToolCatalog.test.tsx` | 通过 |
+| AC-8 | [命令] `cd dashboard && npx vitest run src/components/ExtensionToolCatalog.test.tsx` | 通过 |
 | AC-9 | [文件] `desktop/src/main/external-apps/managed-registry.ts` 不含按应用名分支的判断 | 人工复核 |
 | AC-10 | [文件] `desktop/src/main/external-apps/extension-registry.ts` 不含字符串 `rea-video` / `capsule-cinema` | 人工复核 |
 | AC-11 | [文件] `desktop/src/shared/ipc-contract.ts` 导出 `ExtensionManifest` 与 `ExtensionInstance` | 人工复核 |
