@@ -249,6 +249,12 @@ export type ExternalAppErrorCode =
   | "MCP_TIMEOUT"
   | "INVALID_CONFIG"
   | "UNKNOWN_APP"
+  | "MANIFEST_INVALID"
+  | "MANIFEST_VERSION_UNSUPPORTED"
+  | "MANIFEST_NOT_FOUND"
+  | "TRANSPORT_UNSUPPORTED"
+  | "MCP_HTTP_FAILED"
+  | "MCP_HTTP_FORBIDDEN"
   | "INTERNAL";
 
 /** A tool exposed by an MCP-backed external application. */
@@ -305,6 +311,61 @@ export interface ManagedComponentInfo {
   message: string;
   entryId: string | null;
   missingPaths: string[];
+}
+
+/**
+ * Declarative extension manifest — the application describes itself.
+ *
+ * This is the canonical declaration from `octop-extension.json`; the user
+ * never edits it and the store never copies it. Only the fields from the
+ * agreed protocol are represented here.
+ */
+export interface ExtensionManifest {
+  schemaVersion: 1;
+  id: string;
+  name: { zh?: string; en?: string };
+  description?: { zh?: string; en?: string };
+  version?: string;
+  icon?: string;
+  /** Extension manifests declare `mcp`; inlined legacy configs may be `cli`. */
+  kind: ExternalAppKind;
+  transport:
+    | { type: "stdio"; command: string; args: string[] }
+    | {
+        type: "streamable_http";
+        url: string;
+        /** Values may carry `${ENV_VAR}` placeholders resolved at runtime. */
+        headers: Record<string, string>;
+      };
+  workingDirectory: string;
+  capabilities: { tools: boolean; resources: boolean; prompts: boolean };
+}
+
+/**
+ * User-owned instance of an extension.
+ *
+ * The store persists instances, not manifests: an entry references a manifest
+ * id and carries only overrides the user is allowed to set. Identity fields
+ * (`id`, `kind`, `transport.type`) are never overridable.
+ */
+export interface ExtensionInstance {
+  /** Instance id (the id the IPC surface addresses). */
+  id: string;
+  /** Id of the manifest this instance refers to. */
+  manifestId: string;
+  enabled: boolean;
+  /** Whitelisted user overrides. */
+  overrides?: {
+    path?: string;
+    name?: string;
+    "transport.url"?: string;
+    "transport.headers"?: Record<string, string>;
+  };
+  /**
+   * Legacy flat config inlined as a manifest, for entries written before the
+   * split. Present only on migrated entries.
+   */
+  inlineManifest?: ExtensionManifest;
 }
 
 /** How one external application is invoked. */
@@ -418,6 +479,8 @@ export const IPC_CHANNELS = {
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
   externalAppsTools: "octop:external-apps:tools",
+  /** Connection diagnostics: handshake + tool capability probe (E7). */
+  externalAppsDiagnose: "octop:external-apps:diagnose",
   rerenderResultResolve: "octop:rerender-result:resolve",
   rerenderWorkspaceCheck: "octop:rerender-result:check-workspace",
   rerenderResultOpen: "octop:rerender-result:open",
