@@ -93,9 +93,35 @@ export default function LocalRemakeEditor({
         (shot.dialogueSource !== "reference" || state.hasReferenceDialogue),
     );
   const missing = draft?.shots.filter((shot) => !complete(shot)).length ?? 0;
-  const dialogueSources = new Set(draft?.shots.map((shot) => shot.dialogueSource));
+  const dialogueSources = new Set(
+    draft?.shots.map((shot) => shot.dialogueSource),
+  );
   const sharedDialogueSource =
     dialogueSources.size === 1 ? [...dialogueSources][0] : "mixed";
+  const musicOptions = state
+    ? [
+        { value: "none" as const, label: t(`${key}.noTrack`) },
+        ...(state.sourceAvailable
+          ? [
+              {
+                value: "original" as const,
+                label: t(`${key}.originalAmbience`),
+              },
+            ]
+          : []),
+        ...(state.hasReferenceMusic
+          ? [
+              {
+                value: "reference" as const,
+                label: t(`${key}.referenceMusic`),
+              },
+            ]
+          : []),
+        ...(state.hasMusic
+          ? [{ value: "local" as const, label: t(`${key}.importedMusic`) }]
+          : []),
+      ]
+    : [];
 
   const submit = async (action: LocalRemakeEditorAction) => {
     if (busy) return;
@@ -151,7 +177,19 @@ export default function LocalRemakeEditor({
   return (
     <Modal
       open
-      width={820}
+      // Editing needs room for every control, so the dialog fills the app
+      // window instead of hiding half the settings behind a small scrollbox.
+      width="100vw"
+      style={{ top: 0, height: "100vh", margin: 0, paddingBottom: 0 }}
+      styles={{
+        header: { padding: "14px 24px" },
+        body: {
+          height: "calc(100vh - 116px)",
+          overflowY: "auto",
+          padding: "16px 24px",
+        },
+        footer: { padding: "12px 24px", margin: 0 },
+      }}
       title={t(`${key}.title`)}
       onCancel={busy ? undefined : onClose}
       closable={!busy}
@@ -180,16 +218,7 @@ export default function LocalRemakeEditor({
         </Space>
       }
     >
-      <Space
-        direction="vertical"
-        size={14}
-        style={{
-          width: "100%",
-          maxHeight: "65vh",
-          overflowY: "auto",
-          paddingRight: 4,
-        }}
-      >
+      <Space direction="vertical" size={14} style={{ width: "100%" }}>
         {error && (
           <Alert
             type="error"
@@ -224,47 +253,49 @@ export default function LocalRemakeEditor({
         )}
         {state && draft && (
           <>
-            <Space wrap align="start">
-              <label>
-                {t(`${key}.aspect`)}{" "}
-                <Select
-                  aria-label={t(`${key}.aspect`)}
-                  disabled={Boolean(busy)}
-                  value={draft.aspect}
-                  options={["9:16", "16:9", "1:1"].map((value) => ({
-                    value,
-                    label: value,
-                  }))}
-                  onChange={(aspect) => update({ aspect })}
-                />
-              </label>
-              <label>
-                {t(`${key}.resolution`)}{" "}
-                <Select
-                  aria-label={t(`${key}.resolution`)}
-                  disabled={Boolean(busy)}
-                  value={draft.resolution}
-                  options={[720, 1080].map((value) => ({
-                    value,
-                    label: `${value}p`,
-                  }))}
-                  onChange={(resolution) => update({ resolution })}
-                />
-              </label>
-              <label>
-                {t(`${key}.fit`)}{" "}
-                <Select
-                  aria-label={t(`${key}.fit`)}
-                  disabled={Boolean(busy)}
-                  value={draft.fit}
-                  options={(["pad", "crop"] as const).map((value) => ({
-                    value,
-                    label: t(`${key}.${value}`),
-                  }))}
-                  onChange={(fit) => update({ fit })}
-                />
-              </label>
-            </Space>
+            <Card size="small" title={t(`${key}.outputGroup`)}>
+              <Space wrap align="start">
+                <label>
+                  {t(`${key}.aspect`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.aspect`)}
+                    disabled={Boolean(busy)}
+                    value={draft.aspect}
+                    options={["9:16", "16:9", "1:1"].map((value) => ({
+                      value,
+                      label: value,
+                    }))}
+                    onChange={(aspect) => update({ aspect })}
+                  />
+                </label>
+                <label>
+                  {t(`${key}.resolution`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.resolution`)}
+                    disabled={Boolean(busy)}
+                    value={draft.resolution}
+                    options={[720, 1080].map((value) => ({
+                      value,
+                      label: `${value}p`,
+                    }))}
+                    onChange={(resolution) => update({ resolution })}
+                  />
+                </label>
+                <label>
+                  {t(`${key}.fit`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.fit`)}
+                    disabled={Boolean(busy)}
+                    value={draft.fit}
+                    options={(["pad", "crop"] as const).map((value) => ({
+                      value,
+                      label: t(`${key}.${value}`),
+                    }))}
+                    onChange={(fit) => update({ fit })}
+                  />
+                </label>
+              </Space>
+            </Card>
             <Card size="small" title={t(`${key}.dialogueGroup`)}>
               <Space wrap>
                 <label>
@@ -343,33 +374,7 @@ export default function LocalRemakeEditor({
                     aria-label={t(`${key}.backgroundSource`)}
                     disabled={Boolean(busy)}
                     value={draft.musicSource}
-                    options={[
-                      { value: "none", label: t(`${key}.noTrack`) },
-                      ...(state.sourceAvailable
-                        ? [
-                            {
-                              value: "original",
-                              label: t(`${key}.originalAmbience`),
-                            },
-                          ]
-                        : []),
-                      ...(state.hasReferenceMusic
-                        ? [
-                            {
-                              value: "reference",
-                              label: t(`${key}.referenceMusic`),
-                            },
-                          ]
-                        : []),
-                      ...(state.hasMusic
-                        ? [
-                            {
-                              value: "local",
-                              label: t(`${key}.importedMusic`),
-                            },
-                          ]
-                        : []),
-                    ]}
+                    options={musicOptions}
                     onChange={(musicSource) => update({ musicSource })}
                   />
                 </label>
@@ -397,6 +402,9 @@ export default function LocalRemakeEditor({
                 message={t(`${key}.missingCount`, { count: missing })}
               />
             )}
+            <Typography.Title level={5} style={{ margin: "4px 0 0" }}>
+              {t(`${key}.shotList`)}
+            </Typography.Title>
             {draft.shots.map((shot, index) => (
               <Card
                 key={shot.id}
@@ -536,6 +544,58 @@ export default function LocalRemakeEditor({
                     }
                   />
                 </div>
+                <Typography.Text
+                  strong
+                  style={{ display: "block", marginTop: 10 }}
+                >
+                  {t(`${key}.shotAudioGroup`)}
+                </Typography.Text>
+                <Space wrap style={{ marginTop: 6 }}>
+                  <label>
+                    {t(`${key}.shotDialogueVolume`)}{" "}
+                    <InputNumber
+                      aria-label={t(`${key}.shotDialogueVolume`)}
+                      disabled={Boolean(busy)}
+                      min={0}
+                      max={100}
+                      value={Math.round(
+                        (shot.dialogueVolume ?? draft.dialogueVolume) * 100,
+                      )}
+                      onChange={(value) =>
+                        value !== null &&
+                        patchShot(shot.id, { dialogueVolume: value / 100 })
+                      }
+                    />
+                  </label>
+                  <label>
+                    {t(`${key}.shotMusicSource`)}{" "}
+                    <Select
+                      aria-label={t(`${key}.shotMusicSource`)}
+                      disabled={Boolean(busy)}
+                      value={shot.musicSource ?? draft.musicSource}
+                      options={musicOptions}
+                      onChange={(musicSource) =>
+                        patchShot(shot.id, { musicSource })
+                      }
+                    />
+                  </label>
+                  <label>
+                    {t(`${key}.shotMusicVolume`)}{" "}
+                    <InputNumber
+                      aria-label={t(`${key}.shotMusicVolume`)}
+                      disabled={Boolean(busy)}
+                      min={0}
+                      max={100}
+                      value={Math.round(
+                        (shot.musicVolume ?? draft.musicVolume) * 100,
+                      )}
+                      onChange={(value) =>
+                        value !== null &&
+                        patchShot(shot.id, { musicVolume: value / 100 })
+                      }
+                    />
+                  </label>
+                </Space>
                 <Typography.Text
                   strong
                   style={{ display: "block", marginTop: 10 }}

@@ -111,6 +111,55 @@ test("old drafts without a dialogue volume default to full loudness", async () =
   }
 });
 
+test("every shot carries usable sound and music defaults", async () => {
+  const { root, project, source } = await fixture(true);
+  try {
+    const { state } = await readLocalRemake(project, source);
+    assert.deepEqual(
+      state.draft.shots.map((shot) => [
+        shot.dialogueVolume,
+        shot.musicSource,
+        shot.musicVolume,
+      ]),
+      [
+        [1, "none", 0.2],
+        [1, "none", 0.2],
+      ],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("old drafts inherit whole-video audio settings per shot", async () => {
+  const { root, project, source } = await fixture(true);
+  try {
+    await writeFile(
+      join(project, "local-draft.json"),
+      JSON.stringify({
+        ...draft("source"),
+        dialogueVolume: 0.4,
+        musicSource: "original",
+        musicVolume: 0.3,
+      }),
+    );
+    const { state } = await readLocalRemake(project, source);
+    assert.deepEqual(
+      state.draft.shots.map((shot) => [
+        shot.dialogueVolume,
+        shot.musicSource,
+        shot.musicVolume,
+      ]),
+      [
+        [0.4, "original", 0.3],
+        [0.4, "original", 0.3],
+      ],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("shots stay uninitialized when the reference video is gone", async () => {
   const { root, project, source } = await fixture(false);
   try {

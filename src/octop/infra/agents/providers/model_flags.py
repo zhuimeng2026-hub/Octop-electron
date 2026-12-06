@@ -28,6 +28,13 @@ _RERANK_NAME_HINTS = ("rerank",)
 # Match ``vl`` as a standalone token (``qwen2.5-vl``, ``qwen-vl-max``, ``qwen3-vl2``)
 # without matching unrelated words that start with ``vl`` such as ``-vllm``.
 _VISION_VL_RE = re.compile(r"(?:^|[-_/])vl(?=$|[-_/\d])")
+# MiniMax's M-series chat models take image input, but their id carries no
+# "vision"/"-vl" hint, so the name check would miss them. Match the family
+# instead of the whole id: ``minimax-m3.1-flash`` and ``MiniMax-M3`` both count.
+# The image / video / speech / music models share the ``minimax-`` prefix and
+# are *not* chat models, so they must stay out — hence the family is required
+# to start with ``m``.
+_MINIMAX_MULTIMODAL_RE = re.compile(r"^minimax-m\d")
 _VISION_NAME_HINTS = (
     "vision",
     "-image",
@@ -156,6 +163,10 @@ def has_vision_name_hint(model_id: str) -> bool:
     lower = model_id.strip().lower()
     if not lower:
         return False
+    # MiniMax first: its media models (``minimax-image-h3``) would otherwise be
+    # caught by the generic "-image" hint, but they are not chat models.
+    if lower.startswith("minimax-"):
+        return bool(_MINIMAX_MULTIMODAL_RE.match(lower))
     if _VISION_VL_RE.search(lower):
         return True
     return any(hint in lower for hint in _VISION_NAME_HINTS)
