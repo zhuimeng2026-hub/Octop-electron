@@ -400,10 +400,10 @@ grep -c "tools/call" <临时目录>/out/main/index.js      # 期望 ≥1
 
 ```powershell
 # 预检（工具链是否齐全）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Check
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Check
 
 # 完整打包
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
 ```
 
 > **在 Bash 里调 `powershell` 会被安全策略拦截**，请用 PowerShell 工具执行。

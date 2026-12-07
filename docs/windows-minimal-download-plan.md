@@ -19,7 +19,7 @@
 
 ## 2. 仓库核对与体积证据
 
-- [Electron 绿色打包配置](../desktop/src/electron-builder.config.ts) 排除 `video-runtime/**`，并携带 `resources/portable`。当前绿色打包入口 [build-exe.ps1](../build-exe.ps1) 将 Dashboard 静态文件放在该目录下。验收要检查实际包的内容和体积，确认没有旧 Python ZIP、sidecar 或构建残留。
+- [Electron 绿色打包配置](../desktop/src/electron-builder.config.ts) 排除 `video-runtime/**`，并携带 `resources/portable`。当前绿色打包入口 [build-exe.ps1](../utils/build-exe.ps1) 将 Dashboard 静态文件放在该目录下。验收要检查实际包的内容和体积，确认没有旧 Python ZIP、sidecar 或构建残留。
 - [PRD §4.1.1](./PRD.md#411-禁用本机后台s7的执行口径) 保留内嵌 Dashboard 和完整桥。[旧远程壳](../desktop/src/electron-builder.remote.config.ts) 使用远端页面，代码仅注入窄视频桥，欠缺本机素材桥和现有本机渲染链路。它已冻结。仓库的 [bootstrap/README.md](../bootstrap/README.md) 描述的是另一种安装 Python 并启动本机 Octop 服务的引导器，和本方案的客户端交付目标不同。
 - Windows x64 的 Electron 版本在 [pnpm 锁文件](../desktop/src/pnpm-lock.yaml) 中为 `45.0.0`。[Electron 官方 Release API](https://api.github.com/repos/electron/electron/releases/tags/v45.0.0) 的 `electron-v45.0.0-win32-x64.zip` 为 **158,223,852 字节**。官方整包与成品的文件清单和压缩方式不同，因此只作体积基准。[Octop-electron v1.5.3 Release](https://api.github.com/repos/zhuimeng2026-hub/Octop-electron/releases/tags/v1.5.3) 的附件列表未见 Windows 桌面 ZIP，没有可引用的该版成品尺寸。
 - [Gitee 官方文档](https://help.gitee.com/repository/release/create) 给出普通项目单附件 100M、仓库附件合计 1G 的上限。95,000,000 字节是本方案的内部挂载预算，用于预留平台单位、签名及后续体积变化的余量。现有 [Gitee 资产分类](../scripts/gitee/assets.py) 按 `100 × 1024 × 1024` 字节区分附件和外链。实施时为本发行入口加实测字节校验，保留分类规则对其他资产的现有行为。

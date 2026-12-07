@@ -265,7 +265,7 @@ if ($PrepareOnly) {
 $savedNodeOptions = $env:NODE_OPTIONS
 Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
 try {
-    $setup = Join-Path $repo "setup-local-deps.ps1"
+    $setup = Join-Path $repo "utils\setup-local-deps.ps1"
     if (-not (Test-Path -LiteralPath $setup)) { Fail "missing $setup" }
     $setupArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $setup,
         "-NodePath", $nodeExe)

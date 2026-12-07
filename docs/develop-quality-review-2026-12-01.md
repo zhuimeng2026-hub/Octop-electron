@@ -11,7 +11,7 @@
 
 | 优先级 | 发现 | 建议及验证 |
 |---|---|---|
-| P1 | [绿色包打包](../build-exe.ps1#L129-L173) 会重建 Electron 壳，Dashboard 静态产物的前置检查只要求 `index.html` 存在。壳与 Dashboard 可能来自不同的提交，产物仍可打出。现有 [发布预检](../utils/release_preflight.py#L122-L153) 校验测试报告与候选 SHA，并不读取 Windows 绿色包内部的构建来源。 | 在前端构建阶段生成可核对的候选 SHA 与资产清单，打包阶段对齐壳和 Dashboard，并把包摘要绑定候选证据。验证旧 Dashboard 搭配新壳时打包立即失败，同源资产成功。构建与检查放在前端和打包环境。 |
+| P1 | [绿色包打包](../utils/build-exe.ps1#L129-L173) 会重建 Electron 壳，Dashboard 静态产物的前置检查只要求 `index.html` 存在。壳与 Dashboard 可能来自不同的提交，产物仍可打出。现有 [发布预检](../utils/release_preflight.py#L122-L153) 校验测试报告与候选 SHA，并不读取 Windows 绿色包内部的构建来源。 | 在前端构建阶段生成可核对的候选 SHA 与资产清单，打包阶段对齐壳和 Dashboard，并把包摘要绑定候选证据。验证旧 Dashboard 搭配新壳时打包立即失败，同源资产成功。构建与检查放在前端和打包环境。 |
 | P1 | [桌面 M1 CI](../.github/workflows/m1-desktop-smoke.yml) 目前覆盖多平台类型检查、Node 单测和 Dashboard 生产构建。缺少启动 Windows 绿色候选包、执行实际 preload 与显示登录窗的烟测。认证源文件也未列入该工作流的路径触发范围。 | 给 Windows 候选包增加无真实账号的运行烟测，验证 preload 单次暴露、远程连通性提示、本地素材入口与授权窗打开。把直接影响登录合同的文件纳入相应路径触发。快登、扫码和账号数据仍由 [T-002](./todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验) 独立核验。 |
 | P1 | [分片 RuntimeManager](../desktop/src/main/runtime/manager.ts#L120-L182) 的安装去重在加载 manifest 之前检查，在等待之后才登记。并发请求可能都进入安装，已登记时的后续请求则提前返回成功。状态快照按 part ID 判断已安装，未核对该 ID 对应的版本与校验值。此项针对通用分片管理器，视频环境有自己的 [就绪判据](../desktop/src/main/video/environment.ts#L74-L97)。 | 同一组件请求共享同一个安装结果，快照匹配当前 manifest 的安装记录。验收覆盖同时触发、失败重试和相同组件 ID 升级。保留启动时的基本框架与按需下载策略。 |
 | P1 | [视频任务懒加载](../desktop/src/main/video/job-manager.ts#L255-L262) 在等待磁盘读取前标记该账号已加载。并发读取可能先得到空任务列表，读取或中断状态回写发生异常时，本进程也可能不再尝试加载。当前 [任务存储](../desktop/src/main/video/job-store.ts#L45-L93) 已具备恢复中断任务的基础。 | 让同一账号等待同一个加载结果，成功后再记为已加载，失败后允许重试。验收用两个并发请求读到同一任务列表，再模拟首次加载失败后成功恢复，校验账号隔离。 |

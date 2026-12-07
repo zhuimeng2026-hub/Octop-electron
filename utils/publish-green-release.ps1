@@ -59,7 +59,9 @@ $scriptDir   = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $M
 $repoRoot    = Split-Path -Parent $scriptDir
 $shellDir    = Join-Path $repoRoot "desktop\src"
 $releaseDir  = Join-Path $shellDir "release"
-$builder     = Join-Path $repoRoot "build-exe.ps1"
+# 底层打包脚本位置随分支而变：main 在仓库根、develop 在 utils\ 下。
+# 发布流程会切分支，必须在切分支之后用 Resolve-Builder 解析（见下）。
+$builder     = $null
 $builderCfg  = Join-Path $shellDir "electron-builder.config.ts"
 $pyproject   = Join-Path $repoRoot "pyproject.toml"
 
@@ -81,6 +83,25 @@ function Fail([string]$m) {
     Log-Line "ERROR $m"
     Write-Host "[publish] 完整日志：$LogPath" -ForegroundColor Yellow
     throw $m
+}
+
+# 解析底层打包脚本的位置。
+#   main（生产分支）    → <仓库根>\build-exe.ps1
+#   develop（开发分支） → <仓库根>\utils\build-exe.ps1
+# 发布流程会切分支，解析必须发生在切分支之后；两个位置都试一遍，
+# 都不存在才报错，并带上当前分支名与尝试过的路径，便于判断是布局变了还是文件丢了。
+function Resolve-Builder {
+    $candidates = @(
+        (Join-Path $repoRoot "build-exe.ps1"),
+        (Join-Path $repoRoot "utils\build-exe.ps1")
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    $branch = ""
+    try { $branch = (git -C $repoRoot rev-parse --abbrev-ref HEAD 2>$null).Trim() } catch { }
+    $tried = ($candidates | ForEach-Object { "  - $_" }) -join "`n"
+    Fail "找不到底层打包脚本。当前分支：$branch`n已尝试：`n$tried"
 }
 
 # PowerShell 5.1 的 Get-Content 会按本机 ANSI 解读无 BOM 的 UTF-8，
@@ -325,7 +346,9 @@ try {
 
     # ---------------------------------------------------------------- 2. 构建 portable exe
     if (-not $SkipBuild) {
-        if (-not (Test-Path -LiteralPath $builder)) { Fail "找不到底层打包脚本：$builder" }
+        # 切分支已完成，此刻解析打包脚本路径（main 在根、develop 在 utils\）。
+        $builder = Resolve-Builder
+        Info "打包脚本 = $builder"
         if (-not (Test-Path -LiteralPath $builderCfg)) { Fail "找不到 electron-builder 配置：$builderCfg" }
         $configBackup = Read-Utf8 $builderCfg
         if ($configBackup -notmatch 'target:\s*\["zip"\]') {

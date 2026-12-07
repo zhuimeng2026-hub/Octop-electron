@@ -15,8 +15,8 @@
     双击 start.bat 即以 Web 模式启动，浏览器访问 http://127.0.0.1:8088。
 
     用法（仓库根目录）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green.ps1
 #>
 [CmdletBinding()]
 param(
@@ -28,7 +28,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
 function Info([string]$m) { Write-Host "[green] " -ForegroundColor Cyan -NoNewline; Write-Host $m }
 function Good([string]$m) { Write-Host "[green] " -ForegroundColor Green -NoNewline; Write-Host $m }

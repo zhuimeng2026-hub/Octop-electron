@@ -57,7 +57,7 @@ if ($debugLogin) {
 $shellDir = Join-Path $Repo "desktop\src"
 $npmExe = Join-Path $tools "node\npm.cmd"
 if (-not (Test-Path -LiteralPath $npmExe)) {
-    throw "Project-local npm is missing at $npmExe. Run setup-local-deps.ps1 first."
+    throw "Project-local npm is missing at $npmExe. Run utils\setup-local-deps.ps1 first."
 }
 $electronExe = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
 if (-not (Test-Path $electronExe)) {

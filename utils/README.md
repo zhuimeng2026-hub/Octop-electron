@@ -32,7 +32,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 
 它做四件事：① 把“文件形态/断链”的 `node_modules` 隔离到 `.tools\quarantine\<时间戳>\`
 （包管理器不会自己清理这类文件，这是此前失败的根源）；② 项目内自举 Node 24 + uv；
 ③ 把所有缓存（npm/uv/Electron/electron-builder/Playwright）重定向到应用目录；
-④ 复用根目录 `setup-local-deps.ps1` 完成安装，最后用 `build-green.ps1 -Check` 验证。
+④ 复用 `utils\setup-local-deps.ps1` 完成安装，最后用 `build-green.ps1 -Check` 验证。
 只准备依赖，不打包不启动。
 
 ## dev-hot.ps1 / dev-hot.cmd —— 热加载调试启动器
@@ -62,7 +62,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -NoBuild
 
 S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；本仓库所有
 「打绿色客户端」需求都走这一个脚本，不再另起 `build-*.ps1` / `pack-*.ps1`。
-它复用根目录 `build-exe.ps1`（唯一底层打包实现），在其上加固化后台与验收闸门：
+它复用 `utils\build-exe.ps1`（唯一底层打包实现），在其上加固化后台与验收闸门：
 
 ```powershell
 # 仓库根目录执行

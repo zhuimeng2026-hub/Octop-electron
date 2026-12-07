@@ -10,9 +10,9 @@
       - 数据库 / 配置 / 插件 / 安全规则等也都在同一目录，不再写 ~/.octop
 
     用法（在仓库根目录打开 PowerShell）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Mode electron
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\start-local.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\start-local.ps1 -Mode electron
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\start-local.ps1 -Check
         （-Check 只校验路径与环境变量，不启动应用）
 #>
 [CmdletBinding()]
@@ -25,7 +25,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
 function Info([string]$msg) {
     Write-Host "[start] " -ForegroundColor Cyan -NoNewline

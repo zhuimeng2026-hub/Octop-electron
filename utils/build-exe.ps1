@@ -20,13 +20,13 @@
     中间产物全部落在项目内，不写 ~/.octop。
 
     用法（仓库根目录打开 PowerShell）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -DirOnly
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -DirOnly
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
 
     -ExportVideoComponents：把两个视频组件（rea-video 拆解 / capsule-cinema 重新渲染）
     连同各自的 Python 运行时打成 ZIP，并生成一份分发清单。
@@ -68,7 +68,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 $tools = Join-Path $repo ".tools"
 $env:ELECTRON_CACHE = Join-Path $tools "electron-cache"
 $env:ELECTRON_BUILDER_CACHE = Join-Path $tools "electron-builder-cache"
@@ -874,7 +876,7 @@ if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
 # build dies with a misleading "Timeout awaiting 'request'". Prefetch that
 # toolchain from the GitHub release into electron-builder's cache instead —
 # once cached the builder never reaches for the mirror.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "prefetch-builder-tools.ps1")
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "utils\prefetch-builder-tools.ps1")
 if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
 [Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null)
 

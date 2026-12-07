@@ -26,24 +26,24 @@
 | **Windows 安装器（NSIS）** | ❌ **不再产出**（2026-12-01）：`electron-builder.config.ts` 的 `win.target` 为 `["zip"]`，`nsis` 配置块与 `desktop/src/build/installer.nsh` 已删除。Windows 只交付免安装绿色包 zip，解压双击 `Octop.exe` 即用 |
 | 绿色包体积（< 100 MB，Gitee 单附件上限） | ⚠️ **待实测**：绿色包打的是整个 Electron 应用目录（含内嵌 Dashboard 静态资源约 50 MB），体积需在 CI 产物上量；超限则下载页改为 GitHub Release 外链（`scripts/gitee/assets.py` 的 `is_small`） |
 
-**当前可用的打包入口**（仓库根目录）：
+**当前可用的打包入口**（均在 `utils\` 目录）：
 
 ```powershell
 # 准备本仓库的本机依赖。工具、依赖缓存和安装临时文件都在仓库内。
-powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-deps.ps1 -NoBuild
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\setup-local-deps.ps1 -NoBuild
 
 # 绿色执行版（默认/唯一主推交付物，内嵌静态 Dashboard + 外部后台 + 本机渲染，免安装绿色包 zip）
 #   pack-once.ps1 是 build-exe.ps1 -Mirror 的包装，等价
-powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-once.ps1
 #   或直接调 build-exe.ps1（可加 -DirOnly 出免安装目录验证）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror
 
 # 远程薄壳（冻结形态，仅历史留存；直连远程后台，单文件 portable exe，不打包 runtime）
 #   按 PRD §4.1.1.1 不再发版、不修缺陷
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Mirror
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-remote-exe.ps1 -Mirror
 
 # 绿色服务端部署包（裸目录，双击 start.bat 起本机后台对外服务；含 runtime，非桌面壳）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-green.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green.ps1
 ```
 
 > **三种产物别混**：绿色执行版（`build-exe.ps1`/`pack-once.ps1`，主推）与远程薄壳
@@ -348,7 +348,7 @@ Electron 壳不再用 Go 的 `-ldflags -X`。组件 URL 与远程后台地址改
 
 ```powershell
 cd D:\Octop-electron
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Mirror
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-remote-exe.ps1 -Mirror
 # 产物：desktop/src/release-remote/Octop-remote-windows-amd64-<版本>.exe
 ```
 

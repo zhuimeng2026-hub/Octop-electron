@@ -21,10 +21,10 @@
     -BackendUrl 可覆盖；运行期可用 OCTOP_DESKTOP_BACKEND_URL 覆盖。
 
     用法（仓库根目录 PowerShell）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-current.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-current.ps1 -Quick -Run
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-current.ps1 -Mirror
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-current.ps1 -BackendUrl "http://127.0.0.1:8088"
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-current.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-current.ps1 -Quick -Run
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-current.ps1 -Mirror
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-current.ps1 -BackendUrl "http://127.0.0.1:8088"
 #>
 [CmdletBinding()]
 param(
@@ -37,10 +37,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 $shellDir = Join-Path $repo "desktop\src"
 $releaseDir = Join-Path $shellDir "release"
-$buildScript = Join-Path $repo "build-exe.ps1"
+$buildScript = Join-Path $repo "utils\build-exe.ps1"
 
 function Info([string]$m) { Write-Host "[current] " -ForegroundColor Cyan -NoNewline; Write-Host $m }
 function Good([string]$m) { Write-Host "[current] " -ForegroundColor Green -NoNewline; Write-Host $m }

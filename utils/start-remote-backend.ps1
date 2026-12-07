@@ -19,9 +19,9 @@
          会被降级成普通 Node，表现为 nativeTheme is undefined。
 
     用法（在仓库根目录打开 PowerShell）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-remote-backend.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-remote-backend.ps1 -BackendUrl https://ocbot.aixifs.com/videogen
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\start-remote-backend.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\start-remote-backend.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\start-remote-backend.ps1 -BackendUrl https://ocbot.aixifs.com/videogen
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\start-remote-backend.ps1 -Check
         （-Check 只校验路径与环境，不启动）
 
 .PARAMETER BackendUrl
@@ -41,7 +41,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
 function Info([string]$msg) {
     Write-Host "[start] $msg" -ForegroundColor Cyan
