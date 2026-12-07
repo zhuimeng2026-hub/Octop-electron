@@ -89,18 +89,16 @@ describe("rea-video api", () => {
     // "not installed" for a component the shell reports as ready.
     window.octopDesktop = fakeBridge({
       list: vi.fn().mockResolvedValue([]),
-      managed: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: "rea-video",
-            version: "abc",
-            state: "ready",
-            message: "",
-            entryId: "managed-rea-video",
-            missingPaths: [],
-          },
-        ]),
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "abc",
+          state: "ready",
+          message: "",
+          entryId: "managed-rea-video",
+          missingPaths: [],
+        },
+      ]),
       invoke: vi.fn(),
     });
     const found = await loadReaVideoEntry();
@@ -110,18 +108,16 @@ describe("rea-video api", () => {
   it("does not use a managed component that is not ready", async () => {
     window.octopDesktop = fakeBridge({
       list: vi.fn().mockResolvedValue([]),
-      managed: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: "rea-video",
-            version: "abc",
-            state: "missing",
-            message: "缺少依赖",
-            entryId: null,
-            missingPaths: ["x"],
-          },
-        ]),
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "abc",
+          state: "missing",
+          message: "缺少依赖",
+          entryId: null,
+          missingPaths: ["x"],
+        },
+      ]),
       invoke: vi.fn(),
     });
     await expect(loadReaVideoEntry()).resolves.toBeNull();
@@ -130,18 +126,16 @@ describe("rea-video api", () => {
   it("prefers the user's own entry over the managed one", async () => {
     window.octopDesktop = fakeBridge({
       list: vi.fn().mockResolvedValue([mcpEntry({ id: "mine" })]),
-      managed: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: "rea-video",
-            version: "abc",
-            state: "ready",
-            message: "",
-            entryId: "managed-rea-video",
-            missingPaths: [],
-          },
-        ]),
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "abc",
+          state: "ready",
+          message: "",
+          entryId: "managed-rea-video",
+          missingPaths: [],
+        },
+      ]),
       invoke: vi.fn(),
     });
     const found = await loadReaVideoEntry();

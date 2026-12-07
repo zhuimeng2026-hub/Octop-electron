@@ -97,16 +97,14 @@ describe("external app presets", () => {
     // not be offered again — otherwise it adds a second copy of it.
     window.octopDesktop = fakeBridge({
       presets: vi.fn().mockResolvedValue([preset()]),
-      list: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: "ext_rea_video",
-            kind: "mcp",
-            enabled: true,
-            path: "D:\\rea-video",
-          },
-        ]),
+      list: vi.fn().mockResolvedValue([
+        {
+          id: "ext_rea_video",
+          kind: "mcp",
+          enabled: true,
+          path: "D:\\rea-video",
+        },
+      ]),
       save: vi.fn(),
     });
     await expect(listUnconfiguredPresets()).resolves.toEqual([]);
@@ -132,16 +130,14 @@ describe("external app presets", () => {
     // A disabled entry is not in use, so the preset may still be configured.
     window.octopDesktop = fakeBridge({
       presets: vi.fn().mockResolvedValue([preset()]),
-      list: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            id: "ext_rea_video",
-            kind: "mcp",
-            enabled: false,
-            path: "D:\\rea-video",
-          },
-        ]),
+      list: vi.fn().mockResolvedValue([
+        {
+          id: "ext_rea_video",
+          kind: "mcp",
+          enabled: false,
+          path: "D:\\rea-video",
+        },
+      ]),
       save: vi.fn(),
     });
     await expect(listUnconfiguredPresets()).resolves.toHaveLength(1);
