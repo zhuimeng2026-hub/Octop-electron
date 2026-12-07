@@ -19,6 +19,7 @@ const COMPONENT_DOWNLOAD_TIMEOUT_MS = 20_000;
 interface ComponentDownloadResponse {
   manifest_url?: string;
   remotion_manifest_url?: string;
+  runtime_manifest_url?: string;
   token?: string;
 }
 
@@ -26,6 +27,7 @@ interface ComponentDownloadResponse {
 export interface ComponentDownloadConfig {
   manifestURL: string;
   remotionManifestURL: string;
+  runtimeManifestURL: string;
   token: string;
 }
 
@@ -55,10 +57,12 @@ export async function fetchComponentDownloadConfig(
     const manifestURL = typeof body.manifest_url === "string" ? body.manifest_url.trim() : "";
     const remotionManifestURL =
       typeof body.remotion_manifest_url === "string" ? body.remotion_manifest_url.trim() : "";
-    // Either catalog alone is useful; only both-empty means no answer.
-    if (!manifestURL && !remotionManifestURL) return null;
+    const runtimeManifestURL =
+      typeof body.runtime_manifest_url === "string" ? body.runtime_manifest_url.trim() : "";
+    // Any catalog alone is useful; only all-empty means no answer.
+    if (!manifestURL && !remotionManifestURL && !runtimeManifestURL) return null;
     const serverToken = typeof body.token === "string" ? body.token.trim() : "";
-    return { manifestURL, remotionManifestURL, token: serverToken };
+    return { manifestURL, remotionManifestURL, runtimeManifestURL, token: serverToken };
   } catch {
     // The server may be unreachable or the caller may lack the permission.
     // The shell then falls back to its build-time configuration.

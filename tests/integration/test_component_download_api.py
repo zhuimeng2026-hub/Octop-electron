@@ -6,6 +6,7 @@ from octop.api.routers.providers import (
     COMPONENT_DOWNLOAD_TOKEN_SETTINGS_KEY,
     COMPONENT_MANIFEST_URL_SETTINGS_KEY,
     REMOTION_MANIFEST_URL_SETTINGS_KEY,
+    RUNTIME_MANIFEST_URL_SETTINGS_KEY,
 )
 
 
@@ -27,6 +28,10 @@ async def test_component_download_hands_out_the_stored_coordinates(env):
         REMOTION_MANIFEST_URL_SETTINGS_KEY,
         "https://api.cnb.cool/org/repo/-/git/raw/main/remotion-manifest.json",
     )
+    srv.services.settings_repo.set(
+        RUNTIME_MANIFEST_URL_SETTINGS_KEY,
+        "https://api.cnb.cool/org/repo/-/releases/download/runtime-shards-1.4.0/manifest.json",
+    )
     srv.services.settings_repo.set(COMPONENT_DOWNLOAD_TOKEN_SETTINGS_KEY, "cnb-secret")
 
     r = await c.get("/api/providers/component-download", headers=auth)
@@ -37,6 +42,9 @@ async def test_component_download_hands_out_the_stored_coordinates(env):
     )
     assert body["remotion_manifest_url"] == (
         "https://api.cnb.cool/org/repo/-/git/raw/main/remotion-manifest.json"
+    )
+    assert body["runtime_manifest_url"] == (
+        "https://api.cnb.cool/org/repo/-/releases/download/runtime-shards-1.4.0/manifest.json"
     )
     assert body["token"] == "cnb-secret"
 
@@ -95,3 +103,20 @@ async def test_component_download_accepts_only_the_remotion_catalog(env):
     assert r.status_code == 200
     assert r.json()["manifest_url"] == ""
     assert r.json()["remotion_manifest_url"].endswith("remotion-manifest.json")
+
+
+async def test_component_download_accepts_only_the_runtime_catalog(env):
+    """The Python runtime shards live in their own catalog. A deployment that
+    only installs shards needs no component or renderer URL.
+    """
+    c, srv, auth = env
+    srv.services.settings_repo.set(
+        RUNTIME_MANIFEST_URL_SETTINGS_KEY,
+        "https://api.cnb.cool/org/repo/-/releases/download/runtime-shards-1.4.0/manifest.json",
+    )
+    r = await c.get("/api/providers/component-download", headers=auth)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["manifest_url"] == ""
+    assert body["remotion_manifest_url"] == ""
+    assert body["runtime_manifest_url"].endswith("runtime-shards-1.4.0/manifest.json")

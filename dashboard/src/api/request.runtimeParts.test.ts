@@ -37,7 +37,8 @@ describe("optional runtime parts", () => {
     window.octopDesktopRuntime = {
       version: 1,
       request: vi.fn((action: string, payload?: Record<string, unknown>) => {
-        if (action === "install_part") return installPart(payload?.part);
+        if (action === "install_part")
+          return installPart(payload?.part, payload?.token);
         return Promise.resolve({});
       }),
     };
@@ -58,8 +59,25 @@ describe("optional runtime parts", () => {
       regions: [],
     });
 
-    expect(installPart).toHaveBeenCalledWith("deps-tencent");
+    expect(installPart).toHaveBeenCalledWith("deps-tencent", expect.anything());
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("hands the session token to the shell so it can fetch the coordinates", async () => {
+    fetchMock
+      .mockResolvedValueOnce(missingPartResponse())
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ regions: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      );
+
+    localStorage.setItem("auth_token", "session-token-1");
+
+    await mod.request("/cloud/regions");
+
+    expect(installPart).toHaveBeenCalledWith("deps-tencent", "session-token-1");
   });
 
   it("repeats the request only once", async () => {

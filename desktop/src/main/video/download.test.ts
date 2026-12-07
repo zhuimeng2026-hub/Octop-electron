@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import AdmZip from "adm-zip";
+import * as tar from "tar";
 import {
   loadComponentManifest,
   manifestURLs,
@@ -131,6 +132,104 @@ test("runComponentInstall downloads parallel ranges, verifies SHA256 and extract
     });
     assert.equal(await readFile(join(temp, "runtime", "payload.txt"), "utf8"), "hello from parallel ranges");
     assert.equal(await readFile(join(temp, "runtime", "nested", "second.txt"), "utf8"), "second file");
+  } finally {
+    await server.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+/** Build a tar.gz in memory from a list of [path, content] pairs. */
+async function makeTarGz(entries: Array<[string, string]>): Promise<Buffer> {
+  const temp = await mkdtemp(join(tmpdir(), "octop-targz-"));
+  try {
+    const stage = join(temp, "stage");
+    await mkdir(stage, { recursive: true });
+    for (const [name, content] of entries) {
+      const target = join(stage, name);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, content, "utf8");
+    }
+    const archive = join(temp, "bundle.tar.gz");
+    await tar.create({ gzip: true, file: archive, cwd: stage }, entries.map(([name]) => name));
+    return await readFile(archive);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
+}
+
+test("runComponentInstall unpacks a tar.gz shard", async () => {
+  const buffer = await makeTarGz([
+    ["runtime/hello.txt", "hello from a tarball"],
+    ["runtime/nested/second.txt", "second file"],
+  ]);
+  const sha256 = createHash("sha256").update(buffer).digest("hex");
+  const server = await serve(buffer);
+  const temp = await mkdtemp(join(tmpdir(), "octop-runtime-targz-"));
+  try {
+    const network = new ComponentNetwork([server.url]);
+    await network.initialize();
+    await runComponentInstall({
+      root: join(temp, "runtime"),
+      cacheDir: join(temp, "cache"),
+      manifest: {
+        version: "rt-1",
+        parts: [
+          {
+            id: "runtime",
+            urls: [server.url],
+            size: buffer.length,
+            sha256,
+            format: "tar.gz",
+            required: true,
+          },
+        ],
+      },
+      network,
+      logger: () => undefined,
+    });
+    // The archive's top level is "runtime/", and the part has no target, so
+    // the files land directly under the install root.
+    assert.equal(await readFile(join(temp, "runtime", "runtime", "hello.txt"), "utf8"), "hello from a tarball");
+    assert.equal(
+      await readFile(join(temp, "runtime", "runtime", "nested", "second.txt"), "utf8"),
+      "second file",
+    );
+  } finally {
+    await server.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+test("runComponentInstall rejects an unknown archive format", async () => {
+  const buffer = await makeTarGz([["runtime/hello.txt", "x"]]);
+  const sha256 = createHash("sha256").update(buffer).digest("hex");
+  const server = await serve(buffer);
+  const temp = await mkdtemp(join(tmpdir(), "octop-runtime-badfmt-"));
+  try {
+    const network = new ComponentNetwork([server.url]);
+    await network.initialize();
+    await assert.rejects(
+      runComponentInstall({
+        root: join(temp, "runtime"),
+        cacheDir: join(temp, "cache"),
+        manifest: {
+          version: "rt-2",
+          parts: [
+            {
+              id: "runtime",
+              urls: [server.url],
+              size: buffer.length,
+              sha256,
+              format: "rar",
+              required: true,
+            },
+          ],
+        },
+        network,
+        logger: () => undefined,
+      }),
+      /unsupported archive format/,
+    );
   } finally {
     await server.close();
     await rm(temp, { recursive: true, force: true });

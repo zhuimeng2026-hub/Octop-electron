@@ -425,6 +425,11 @@ COMPONENT_DOWNLOAD_TOKEN_SETTINGS_KEY = "component_download_token"
 # Same repository and token, a separate catalog so the two can be versioned
 # independently and fetched on different schedules.
 REMOTION_MANIFEST_URL_SETTINGS_KEY = "remotion_download_manifest_url"
+# The Python runtime shards (the render worker's dependencies) are a third
+# catalog. They live in the same repository and use the same token, but they
+# ship as tar.gz archives rather than zips, so the shell unpacks them
+# differently.
+RUNTIME_MANIFEST_URL_SETTINGS_KEY = "runtime_download_manifest_url"
 
 
 class RuntimeModelConfig(BaseModel):
@@ -495,6 +500,14 @@ class ComponentDownloadConfig(BaseModel):
             "Empty when the shell should keep its build-time value."
         ),
     )
+    runtime_manifest_url: str = Field(
+        default="",
+        description=(
+            "URL of the Python runtime shard catalog (the render worker's "
+            "optional dependencies). Empty when the shell should keep its "
+            "build-time value."
+        ),
+    )
     token: str = Field(
         default="",
         description=(
@@ -528,8 +541,9 @@ async def get_component_download_config(
     settings_repo = server.services.settings_repo
     manifest_url = (settings_repo.get(COMPONENT_MANIFEST_URL_SETTINGS_KEY) or "").strip()
     remotion_url = (settings_repo.get(REMOTION_MANIFEST_URL_SETTINGS_KEY) or "").strip()
+    runtime_url = (settings_repo.get(RUNTIME_MANIFEST_URL_SETTINGS_KEY) or "").strip()
     token = (settings_repo.get(COMPONENT_DOWNLOAD_TOKEN_SETTINGS_KEY) or "").strip()
-    if not manifest_url and not remotion_url:
+    if not manifest_url and not remotion_url and not runtime_url:
         raise OctopError(
             ErrorCode.NOT_FOUND,
             "no component distribution URL is configured; "
@@ -538,6 +552,7 @@ async def get_component_download_config(
     return ComponentDownloadConfig(
         manifest_url=manifest_url,
         remotion_manifest_url=remotion_url,
+        runtime_manifest_url=runtime_url,
         token=token,
     )
 

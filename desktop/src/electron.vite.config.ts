@@ -60,12 +60,13 @@ export default defineConfig({
           "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/video-components-1.4.4/manifest.json",
       ),
       // Python runtime shard manifest. Version-decoupled: the manifest carries
-      // its own version. Note: the runtime installer does not attach a Bearer
-      // token, so a private repository needs the runtime download path to
-      // gain auth support before this default can point at CNB.
+      // its own version. The shards live in the same private CNB repository as
+      // the video components, so the shell attaches the Bearer token it
+      // receives from the server at install time; this value is the fallback
+      // for a shell that has no server answer.
       RUNTIME_MANIFEST_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_RUNTIME_MANIFEST_URL ??
-          "https://dw.mengxa.com/runtime-shards/1.4.0",
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/runtime-shards-1.4.0/manifest.json",
       ),
     },
     plugins: [externalizeDepsPlugin()],
