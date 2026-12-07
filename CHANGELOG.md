@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-07
+
+本次把 develop 领先的 138 个提交收口成一个可发布版本：MCP 扩展架构（E1–E9）、受管视频组件分发、Python 分片运行时切 CNB 私有仓库三批已完成开发首次进入主干；并语义合并了两支此前只挂在新分支上的完成工作（00:30 无人值守编排、改文案只回灌 audio 的配音 MVP）。六个未合并分支逐个核对后，已吸收的不再重复合入，被成熟架构取代的判为废弃，仅补回 develop 缺失的绿色版一键入口。
+
+### 新增
+- **MCP 扩展架构 E1–E9**：扩展 manifest 格式与通用注册表、远程 MCP 传输与连接诊断 IPC，前端按 manifest id 查找应用，注册表去应用名分支；配套 PRD 与接入手册（`docs/design/extensions/` 系列）
+- **受管视频组件分发**：桌面端新增受管组件注册表、下载器、安装器与版本化组件解析，主控制台接入组件安装与视频工具链接入；注册 capsule-cinema、rea-video 的 pin 版本 manifest，组件与渲染器下载坐标由端点下发
+- **改文案只回灌 audio 的配音 MVP**：后端 `POST/GET /api/product-library/projects/{id}/narration` 按已确认分镜草稿逐镜出配音，`narration_clips.py` 走 new-api 的 OpenAI 兼容 `/v1/audio/speech`（缺配置回落到服务端既有 TTS 并标记 degraded）；桌面 `renderLocal` 载荷新增 `narrationClips[]`，写入 `assets/` 与 `audio.json`，`script.json` 不变、画面逐像素不变；侧栏新增「修改配音」动作行（PR #16，issue #13）。new-api 契约仍为占位，剩余项见 backlog B-010
+- **00:30 无人值守编排**：把凌晨作业从「只检查」推进成「集成已批准 PR → 临时工作树解冲突 → 全量测试 → 只快进到通过测试的 SHA」一条线；`run-full-test.sh` 新增 `--full` / `--emit-gate` 签发机器可读门禁证据（run_id / 被测 SHA / scope / conclusion / 五阶段 rc），口径集中在 `utils/nightly/orchestrate/gate.py`；runner 可插拔（codebuddy / claude / luna），默认 `PUSH=0` + `PROMOTE_MODE=never` 只演练，正式启用由维护者补配置（PR #15，issue #14）
+- **一键绿色构建入口**：新增 `utils/build-green.cmd`，双击即可从当前 checkout 重建免安装绿色包；不引入 Dashboard 硬性前置检查（见下方变更）
+
+### 变更
+- **Python 分片运行时改从 CNB 私有仓库拉取**：运行时分片地址切到 CNB 私有仓库，增加鉴权与 tar.gz 解包（配套 pnpm-lock 补齐 tar 直接依赖）
+- **Windows 绿色构建保持「Dashboard 产物不作为前置条件」**：`build-exe.ps1` 的 Dashboard 由第 4 步重建，这一口径按 `docs/RELEASE-MATRIX.md` 固化的免安装绿色包产品红线保留；`fix/windows-green-build-bootstrap` 分支的 Dashboard 硬性前置检查（要求 npm/vite/tsc 就绪才放行）与产品决定冲突，不采纳，只补回分支缺失的 `.cmd` 入口
+
+### 修复
+- 版本号 `pyproject.toml` 与 `src/octop/__init__.py` 对齐到 1.6.0（此前 `__version__` 长期滞后于发布号）
+
+
 ## [1.5.5] - 2026-12-03
 
 ### 新增
