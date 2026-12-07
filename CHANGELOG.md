@@ -8,6 +8,8 @@
 
 ### 修复
 - 发布前证据检查（`utils/release_preflight.py`）的范围匹配：判定改为只认范围名，括号里的说明当措辞处理。此前与写入方（`utils/nightly/full-test/run-full-test.sh`）逐字比对裸字符串，而写入方在 12-02 给 `--full` 的范围行加了 `（--full，可作为发布门禁）` 后缀（`29a9c9a0`），两边自此对不上——`--full` 跑出来的**完整范围**报告被误判成「范围不完整」，发布流程卡死。局部范围（`--backend-only` / `--js-only`）仍按组件齐全与否判定，说明里写着「不可作为发布门禁」的报告一律不认。回归测试见 `tests/unit/test_release_preflight.py`
+- Docker 与 fNOS 镜像构建（`deploy/docker/Dockerfile`、`fnos/docker/Dockerfile`）的前端阶段补拷 `desktop/src/`。`dashboard/vite.config.ts` 的 `writeDashboardBuildInfo` 在 `closeBundle` 阶段读 `../desktop/src/shared/ipc-contract.ts`（并回落到 `../desktop/src/package.json`），而此前只 `COPY` 了 `dashboard/`，于是 `vite build` 以 `ENOENT: ... /build/desktop/src/shared/ipc-contract.ts` 失败。Docker Publish 与 fNOS FPK 只在打 tag 时触发，自 v1.5.5 起每次发布都挂在这里（v1.5.4 是最后一个绿的镜像）。已在真实 Docker 下构建 `frontend-builder` 阶段验证通过
+- 桌面端 `tool-paths.test.ts` 的「PATH 候选逐条列出」用例改为自建 stub：此前读进程真实 `PATH` 并断言「至少有一条」，等于要求 runner 恰好装了 ffmpeg——Linux 通过、Windows runner 没有就红（v1.6.0 的 `Octop Desktop Package` windows-amd64）。现在用例内写入临时 stub 并把本轮 `PATH` 指向它，空 PATH 的 runner 上也能稳定通过
 
 ## [1.6.0] - 2026-12-07
 
