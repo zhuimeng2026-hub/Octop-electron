@@ -7,7 +7,7 @@
     工具与缓存使用 .tools，Python 项目环境使用 .venv。应用开发数据位于 .octop。
 
     用法：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-deps.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\setup-local-deps.ps1
 
     可选参数：
       -WithBrowser    将 Playwright Chromium 装进仓库
@@ -26,7 +26,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
 function Info([string]$msg) {
     Write-Host "[deps] " -ForegroundColor Cyan -NoNewline
@@ -403,7 +405,7 @@ foreach ($c in $checks) {
 Write-Host ""
 Write-Host "=== 启动方式（新终端）===" -ForegroundColor Green
 Write-Host "推荐：绿色启动器（自动设置 OCTOP_HOME 等全部变量，Web / Electron 二选一）:"
-Write-Host ('  powershell -NoProfile -ExecutionPolicy Bypass -File ' + [char]39 + (Join-Path $repo 'start-local.ps1') + [char]39)
+Write-Host ('  powershell -NoProfile -ExecutionPolicy Bypass -File ' + [char]39 + (Join-Path $repo 'utils\start-local.ps1') + [char]39)
 Write-Host ('    -Mode web        # 默认，浏览器打开 http://127.0.0.1:8088')
 Write-Host ('    -Mode electron   # Electron 桌面壳')
 Write-Host ("  日志: $octopHome\logs\octop.log" )

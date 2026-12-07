@@ -13,13 +13,13 @@
 > | Default | Built-in **dual scheme + component version 1.4.4** (the 1.4.0 below is stale): `https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://…/1.4.4/…` |
 > | Override | Set `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` before build; comma-separate URLs |
 > | Server URL | `OCTOP_DESKTOP_URL` → bakes `REMOTE_DASHBOARD_URL` |
-> | Build entry | `build-remote-exe.ps1` (remote thin shell) / `build-exe.ps1` (local full) / `pack-once.ps1` |
+> | Build entry | `utils/build-remote-exe.ps1` (remote thin shell) / `utils/build-exe.ps1` (local full) / `utils/pack-once.ps1` |
 > | Verify | Grep `desktop/src/out/main/index.js` for both URLs (**not** `bin/Octop.exe`) |
 >
 > ```bash
 > # Inject (unset = built-in default 1.4.4 / dual scheme)
 > $env:OCTOP_DESKTOP_VIDEO_COMPONENTS_URL = "https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json"
-> .\build-remote-exe.ps1 -Mirror
+> .\utils\build-remote-exe.ps1 -Mirror
 > # Verify baked values
 > grep -oE 'https?://dw\.mengxa\.com/video-components/[^"'"'"']*' desktop/src/out/main/index.js | sort -u
 > ```

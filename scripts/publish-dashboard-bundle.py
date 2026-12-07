@@ -170,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             "sub-path base would download, verify and activate successfully and "
             "then render a blank window (its /api calls would not be proxied "
             "either). Rebuild with BASE_URL unset (base '/') — "
-            "`powershell -File build-exe.ps1 -NoDashboard` — the same way the "
+            "`powershell -File utils\\build-exe.ps1 -NoDashboard` — the same way the "
             "desktop package builds its bundled copy."
         )
 

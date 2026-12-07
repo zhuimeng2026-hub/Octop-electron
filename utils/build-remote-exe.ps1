@@ -18,9 +18,9 @@
     默认 https://ocbot.aixifs.com/videogen；可用 -RemoteUrl 覆盖。
 
     用法（仓库根目录 PowerShell）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -RemoteUrl "http://127.0.0.1:8088"
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-remote-exe.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-remote-exe.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-remote-exe.ps1 -RemoteUrl "http://127.0.0.1:8088"
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-remote-exe.ps1 -Check
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +32,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
 function Info([string]$m) {
     Write-Host "[remote] " -ForegroundColor Cyan -NoNewline
@@ -177,7 +179,7 @@ if ($Mirror) {
 # answers 404), so the builder's request hangs until the 600s timeout and the
 # build dies with a misleading "Timeout awaiting 'request'". Prefetch that
 # toolchain from the GitHub release into electron-builder's cache instead.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "prefetch-builder-tools.ps1")
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "utils\prefetch-builder-tools.ps1")
 if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete

@@ -16,8 +16,8 @@
     never touches the network for it.
 
     Usage (repo root):
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\prefetch-builder-tools.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\prefetch-builder-tools.ps1 -Force
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\prefetch-builder-tools.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\prefetch-builder-tools.ps1 -Force
 #>
 [CmdletBinding()]
 param(
@@ -25,7 +25,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 $toolsRoot = Join-Path $repo ".tools"
 $cacheRoot = Join-Path $toolsRoot "electron-builder-cache"
 $tempRoot = Join-Path $toolsRoot "tmp"
