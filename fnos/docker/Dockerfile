@@ -41,6 +41,11 @@ RUN --mount=type=cache,target=/root/.npm \
 
 COPY dashboard/ ./
 
+# 与 deploy/docker/Dockerfile 同理：dashboard/vite.config.ts 的 build-info
+# 插件从 WORKDIR(/build/dashboard) 按 ../desktop/src 定位，构建上下文里必须
+# 拷到 ../desktop/src/shared/ipc-contract.ts 所在处。
+COPY desktop/src/ ../desktop/src/
+
 RUN mkdir -p ../src/octop/dashboard
 RUN NODE_ENV=production NODE_OPTIONS="--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}" npx vite build
 

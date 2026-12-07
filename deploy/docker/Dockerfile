@@ -64,6 +64,15 @@ RUN --mount=type=cache,target=/root/.npm,sharing=locked \
 
 COPY dashboard/ ./
 
+# dashboard/vite.config.ts 的 writeDashboardBuildInfo 在 closeBundle 阶段读
+# ../desktop/src/shared/ipc-contract.ts 取 SHELL_CONTRACT_VERSION（并可能回落到
+# ../desktop/src/package.json 取版本）。WORKDIR 是 /build/dashboard，插件按
+# path.resolve(__dirname, "../desktop/src/...") 定位到 /build/desktop/src，
+# 所以必须拷到 ../desktop/src（不是 ./desktop/src）。此前只拷了 dashboard/，于是
+# vite build 以 ENOENT 失败——Docker Publish 只在打 tag 时跑，从 v1.5.5 起每个
+# 发布 tag 都挂在这里。desktop/src 是纯文本，node_modules 已被 .dockerignore 排除。
+COPY desktop/src/ ../desktop/src/
+
 RUN mkdir -p ../src/octop/dashboard
 
 # 镜像构建跳过完整 tsc；生产打包由 vite/esbuild 完成（使用 lockfile 中的 vite，不用 npx）
