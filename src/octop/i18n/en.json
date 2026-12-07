@@ -611,6 +611,7 @@
     "WEBAUTHN_INVALID_DOMAIN": "Passkeys need a hostname. Open Octop via http://localhost (not an IP address such as 127.0.0.1).",
     "WEBAUTHN_LOGIN_DISABLED": "Passkey sign-in on the login page is turned off. An administrator can enable it under App settings → Passkeys.",
     "PRODUCT_LIBRARY_ASSET_INACTIVE": "The selected assets are no longer available: {assets}. Please reselect them and try again.",
+    "PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED": "Confirm the storyboard before re-rendering its narration.",
     "MISSING_CREDENTIALS": "Sign-in is required.",
     "BACKUP_REMOTE_UNSUPPORTED": "This remote backup provider is not available yet.",
     "BACKUP_REMOTE_FAILED": "Remote backup mirror did not complete successfully ({detail}). The local archive was kept.",

@@ -40,6 +40,7 @@ SIDEBAR_NAV_KEYS = frozenset(
         "video-wizard",
         "video-rerender",
         "video-breakdown",
+        "video-narration",
         "video-environment",
         "video-analysis",
         "admin-users",

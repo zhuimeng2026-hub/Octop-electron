@@ -75,12 +75,12 @@
 |---|---|---|
 | 有 `path` | ✅ | ❌（**必须没有**） |
 | 点击行为 | 路由跳转 | 执行 `onAction(action)` |
-| 典型例子 | 「视频制作」「本机素材库」 | 「重新渲染视频」 |
+| 典型例子 | 「视频制作」「本机素材库」 | 「重新渲染视频」「视频拆解」「修改配音」 |
 | 定义位置 | `sidebarNav.tsx` 的 `NavItem` | 同上，额外带 `action` 字段 |
 
 ```ts
 // dashboard/src/layouts/sidebarNav.tsx
-export type NavAction = "video-rerender";
+export type NavAction = "video-rerender" | "video-breakdown" | "video-narration";
 
 export interface NavItem {
   key: string;
@@ -106,7 +106,7 @@ export interface NavItem {
 > **第 3 条是最隐蔽的**：`sidebarNavLayout.ts` 的 `editorFromCatalog()` 把「存储的布局里没提到的
 > key」一律视为隐藏。**新版本新增的 key 必须显式加进 `NEWLY_ADDED_NAV_KEYS`**，
 > 才会回落到默认位置而不是消失。
-> 现成例子：`export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender"] as const;`
+> 现成例子：`export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender", "video-breakdown", "video-narration"] as const;`
 
 ### ⚠️ 临时隐藏名单
 

@@ -96,6 +96,7 @@ export const NEWLY_ADDED_NAV_KEYS = [
   "video-wizard",
   "video-rerender",
   "video-breakdown",
+  "video-narration",
 ] as const;
 
 const NEWLY_ADDED_NAV_KEY_SET = new Set<string>(NEWLY_ADDED_NAV_KEYS);

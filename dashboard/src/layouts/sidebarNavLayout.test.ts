@@ -83,6 +83,7 @@ describe("sidebarNavLayout", () => {
       "video-wizard",
       "video-rerender",
       "video-breakdown",
+      "video-narration",
     ]);
   });
 
@@ -196,6 +197,7 @@ describe("newly added nav entries", () => {
       "video-wizard",
       "video-rerender",
       "video-breakdown",
+      "video-narration",
     ]);
     // The entry the user had placed keeps its placement.
     expect(editor.itemsByGroup.control).toEqual(["video-environment"]);
@@ -206,6 +208,7 @@ describe("newly added nav entries", () => {
       "video-wizard",
       "video-rerender",
       "video-breakdown",
+      "video-narration",
     ]);
   });
 

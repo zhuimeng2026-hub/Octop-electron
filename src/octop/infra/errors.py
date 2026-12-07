@@ -199,6 +199,7 @@ class ErrorCode(StrEnum):
     # Selected product-library assets were archived before the project snapshot
     # was created. ``details.assets`` names the inactive files.
     PRODUCT_LIBRARY_ASSET_INACTIVE = "PRODUCT_LIBRARY_ASSET_INACTIVE"
+    PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED = "PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED"
 
 
 _DEFAULT_STATUS: dict[ErrorCode, int] = {
@@ -387,6 +388,7 @@ _DEFAULT_STATUS: dict[ErrorCode, int] = {
     ErrorCode.LOCAL_DOWNLOAD_UNAVAILABLE: 403,
     ErrorCode.FEATURE_DEPS_MISSING: 503,
     ErrorCode.PRODUCT_LIBRARY_ASSET_INACTIVE: 409,
+    ErrorCode.PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED: 409,
 }
 
 

@@ -24,6 +24,7 @@ import {
   Clapperboard,
   RefreshCw,
   ScanLine,
+  Mic,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
 import { navAllowed, userCan } from "../utils/permissions";
@@ -60,7 +61,10 @@ function personalizationNavPath(user: OctopUser | null): string {
 // Sidebar action rows are product-defined capabilities, not extension points.
 // Generic MCP extensions surface through the tool catalog (E4), never by
 // auto-generating a new NavAction — so this stays a closed literal union.
-export type NavAction = "video-rerender" | "video-breakdown";
+export type NavAction =
+  | "video-rerender"
+  | "video-breakdown"
+  | "video-narration";
 
 export interface NavItem {
   key: string;
@@ -106,6 +110,7 @@ export const SIDEBAR_NAV_KEYS = [
   "video-wizard",
   "video-rerender",
   "video-breakdown",
+  "video-narration",
   "video-environment",
   "video-analysis",
   "admin-users",
@@ -172,6 +177,7 @@ export const SIDEBAR_GROUPED_NAV_KEYS = [
   "video-wizard",
   "video-rerender",
   "video-breakdown",
+  "video-narration",
   "video-environment",
   "video-analysis",
   "admin-users",
@@ -299,6 +305,14 @@ export function buildNavSections(
       icon: <ScanLine size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.videoBreakdown",
       action: "video-breakdown",
+    });
+    // Action row: it rewrites the narration of a finished video and re-renders
+    // it locally. The picture never regenerates, so only the voice changes.
+    videoItems.push({
+      key: "video-narration",
+      icon: <Mic size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.videoNarration",
+      action: "video-narration",
     });
   }
   videoItems.push(
