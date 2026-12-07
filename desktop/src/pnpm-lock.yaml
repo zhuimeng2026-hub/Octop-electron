@@ -172,6 +172,9 @@ importers:
       electron-updater:
         specifier: ^6.3.9
         version: 6.8.11(supports-color@7.2.0)
+      tar:
+        specifier: ^7.5.22
+        version: 7.5.22
     devDependencies:
       '@types/adm-zip':
         specifier: ^0.5.8
