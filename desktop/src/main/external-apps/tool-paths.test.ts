@@ -119,17 +119,29 @@ test("the application directory comes before the PATH entries", async () => {
 
 test("every PATH candidate is listed, not just the first", async () => {
   const dir = await applicationDir();
+  // PATH must be deterministic: a CI runner without ffmpeg installed would
+  // otherwise turn this into a machine-dependent assertion rather than a test
+  // of the lookup. Point PATH at a stub so "listed" is proven, not assumed.
+  const pathDir = await mkdtemp(join(tmpdir(), "octop-path-"));
+  const ffmpegName = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+  const stub = join(pathDir, ffmpegName);
+  await writeFile(stub, "stub");
+  const originalPath = process.env.PATH;
+  process.env.PATH = pathDir;
   try {
     // The machine may carry a toolchain shim in front of a full build; the
     // caller has to see both so it can skip the one that cannot do the job.
     const candidates = listMediaToolCandidates("ffmpeg", dir);
     const onPath = candidates.filter((candidate) => candidate.source === "path");
-    assert.ok(onPath.length >= 1, "at least the PATH entry is listed");
-    for (const candidate of onPath) {
-      assert.ok(candidate.path.length > 0);
-    }
+    assert.deepEqual(
+      onPath.map((candidate) => candidate.path),
+      [stub],
+      "every PATH entry for the tool is listed",
+    );
   } finally {
+    process.env.PATH = originalPath;
     await rm(dir, { recursive: true, force: true });
+    await rm(pathDir, { recursive: true, force: true });
   }
 });
 
