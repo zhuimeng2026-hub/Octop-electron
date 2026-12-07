@@ -53,6 +53,7 @@ import { ExternalAppManager } from "./external-apps/manager";
 import { ComponentInstaller, readCnbToken } from "./external-apps/component-installer";
 import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
 import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
+import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
 import {
   CAPSULE_CINEMA_COMPONENT_MANIFEST,
@@ -824,6 +825,39 @@ function registerExternalAppsIpc(): void {
     } catch (error) {
       desktopLog().warn(`[capsule-edit] ${tool} failed: ${error instanceof Error ? error.message : String(error)}`);
       return fail("failed", "Capsule Cinema editing request failed");
+    }
+  });
+  // Read-only intent planner. The only MCP tool it may invoke is
+  // `read_editable_project`; every workspace/path check is the same one the
+  // capsuleEdit handler uses above (no forked validation).
+  ipcMain.handle(IPC_CHANNELS.capsuleAgentPlan, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspaceDir = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const intent = typeof input.intent === "string" ? input.intent.trim() : "";
+    const selectedShotId = typeof input.selectedShotId === "string" ? input.selectedShotId.trim() : "";
+    const fail = (status: string, ...issues: string[]) => ({ ok: false, status, data: {}, issues });
+    if (!appId || !intent || !isAbsolute(workspaceDir)) return fail("invalid_request", "appId, intent and an absolute workspace_dir are required");
+    const entry = resolveExternalApp(appId);
+    const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
+    if (!entry || !entry.enabled || !isCapsuleApp(entry) || (configuredEntry !== undefined && !configuredEntry.validation.ok)) return fail("unavailable", "Capsule Cinema is not available");
+    if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
+    const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
+    const workspace = await fs.realpath(workspaceDir).catch(() => null);
+    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
+    try {
+      const tools = await externalApps.listTools(appId);
+      if (!tools.some((item) => item.name === "read_editable_project")) return fail("update-required", "Capsule Cinema does not expose read_editable_project");
+      const invoked = await externalApps.invoke(appId, { tool: "read_editable_project", payload: { workspace_dir: workspace }, timeoutMs: 120_000 });
+      if (!invoked.ok) return fail(invoked.code || "failed", invoked.message);
+      const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
+      const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
+      if (envelope.ok === false || data.ok === false) return fail(typeof envelope.status === "string" ? envelope.status : "failed", ...(Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message]));
+      const plan = planCapsuleEdit({ intent, selectedShotId, snapshot: data as unknown as CapsuleSnapshot });
+      return { ok: plan.ok, status: plan.status, data: plan.data ?? {}, issues: plan.issues };
+    } catch (error) {
+      desktopLog().warn(`[capsule-agent] plan failed: ${error instanceof Error ? error.message : String(error)}`);
+      return fail("failed", "Capsule Cinema planning failed");
     }
   });
   ipcMain.handle(IPC_CHANNELS.rerenderWorkspaceCheck, async (_event, args: unknown) => {

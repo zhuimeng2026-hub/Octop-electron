@@ -7,6 +7,7 @@ import {
   type CapsuleShotInfo,
   type CapsuleEditAction,
   type CapsuleEditResult,
+  type CapsuleAgentPlanResult,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
@@ -243,6 +244,9 @@ const bridge = {
   externalApps: {
     capsuleEdit(appId: string, workspaceDir: string, request: CapsuleEditAction): Promise<CapsuleEditResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleEdit, { appId, workspaceDir, request });
+    },
+    capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string): Promise<CapsuleAgentPlanResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId });
     },
     list(): Promise<ExternalAppEntry[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsList);

@@ -543,6 +543,12 @@ export type CapsuleEdit =
   | { kind: "voice" | "voice_captions"; language: "zh" | "en"; voice_id: string; dialogue: Array<{ id: string; text: string }>; erase_rect?: { x: number; y: number; width: number; height: number }; burned_in?: boolean }
   | { kind: "video"; shot_id: string; mode: "image" | "text"; prompt: string; image_preview_id?: string };
 export interface CapsuleEditResult { ok: boolean; status: string; data?: unknown; issues: string[] }
+export interface CapsuleAgentPlanResult {
+  ok: boolean;
+  status: string;
+  data?: unknown;
+  issues: string[];
+}
 
 export interface ExternalAppEntry extends ExternalAppConfig {
   validation: ExternalAppValidation;
@@ -619,6 +625,8 @@ export const IPC_CHANNELS = {
   /** Connection diagnostics: handshake + tool capability probe (E7). */
   externalAppsDiagnose: "octop:external-apps:diagnose",
   capsuleEdit: "octop:capsule-edit:request",
+  /** Read-only natural-language intent planner; never invokes a paid tool. */
+  capsuleAgentPlan: "octop:capsule-agent:plan",
   rerenderResultResolve: "octop:rerender-result:resolve",
   rerenderWorkspaceCheck: "octop:rerender-result:check-workspace",
   rerenderResultOpen: "octop:rerender-result:open",
