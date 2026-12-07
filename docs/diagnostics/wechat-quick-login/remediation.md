@@ -58,7 +58,7 @@ pnpm run typecheck
    pnpm install --frozen-lockfile
    pnpm run build
    Pop-Location
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -DirOnly
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -DirOnly
    ```
 
 2. 给本轮进程指定新的 `OCTOP_LOG_DIR`，用 `OCTOP_DESKTOP_BACKEND_URL` 选定已配置微信开放平台的 HTTPS 后台，从 `desktop/src/release/win-unpacked/` 启动本次构建。记录 Electron、Chromium 和桌面微信版本、登录状态、代理配置及时间。完成测试后只归档脱敏日志。

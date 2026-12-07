@@ -309,7 +309,7 @@ Electron 侧**必须**把它落盘，使每次失败都能归因到**具体一�
 | `desktop/src/main/sso/desktop-sso.ts` | **不改** | 保留为**兜底**实现（QR 路径） |
 | `desktop/src/main/index.ts` | **小改** | 在原 IPC handler 中启动宿主，仅在不可用时显示提示并调用 `runDesktopSso` |
 | `desktop/src/electron-builder.config.ts` | **Step 3** | `extraResources` 增加宿主 exe |
-| 根目录 `build-exe.ps1` | **Step 3** | 打包前构建宿主 |
+| `utils\build-exe.ps1` | **Step 3** | 打包前构建宿主 |
 
 原 `IPC_CHANNELS.ssoRequest` 继续返回 `Promise<string>`（一次性 code），失败使用 `SsoError`。
 文件或平台不可用及 spawn 失败由 Electron 判定。宿主已启动时，只有退出码 2、合法 `start` 结果和
@@ -372,7 +372,7 @@ iframe + LNA 那套是 Electron 专属补丁，在宿主里**没有**也**不需
 其它约束：
 
 - 宿主 exe **必须**随「绿色包」一起分发（`win.target = ["zip"]`），且 `Unblock.bat` 的解封范围要覆盖它。
-- 构建顺序：根目录 `./build-exe.ps1` 先在 `desktop/sso-host/` 运行 `go build`，生成 amd64 宿主，再调用 `electron-builder`。
+- 构建顺序：`./utils/build-exe.ps1` 先在 `desktop/sso-host/` 运行 `go build`，生成 amd64 宿主，再调用 `electron-builder`。
 - 资源来源相对 `desktop/src/` 解析。仅 Windows x64 打包进程在宿主文件存在时加入该条目，显式 `windows-arm64` 目标同样排除宿主。资源落到 `resources/sso-host/octop-sso-host.exe`。
 - Go 依赖由 `desktop/sso-host/go.mod` 与 `go.sum` 固定版本和校验和（Wails v3.1.0、`golang.org/x/sys` v0.48.0）。构建使用 Go 默认模块缓存。首次空缓存构建需要联网访问模块代理，依赖缓存齐全后可离线重建。
 - **绿色包解压后增加约 16.9 MB**，对应新增的宿主 exe。ZIP 下载体积增量受压缩率影响。
@@ -508,7 +508,7 @@ WebView2 **158.0.4370.45**，后端 `https://ocbot.aixifs.com/videogen`（与旧
 
 **目标**：`octop-sso-host.exe` 具备 §4 的完整规格（CLI、stdout 协议、错误码、超时、进程树清理）。
 
-**构建**：根目录 `./build-exe.ps1` 会先构建宿主。单独构建可在 `desktop/sso-host/` 使用 Go 1.26.2 运行
+**构建**：`./utils/build-exe.ps1` 会先构建宿主。单独构建可在 `desktop/sso-host/` 使用 Go 1.26.2 运行
 `go build -o build/octop-sso-host.exe .`。模块版本、默认缓存与首次构建的联网要求见 §6。
 
 **进程生命周期**：宿主保留本次窗口子进程的 Windows 进程句柄，并按父子 PID 关系和进程创建时间清理剩余后代。
