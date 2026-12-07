@@ -13,6 +13,43 @@ export interface DesktopClientSettings {
   dashboardAutoUpdate: boolean;
 }
 
+/**
+ * How the shell reports the state of the video-tools output directory.
+ *
+ * The codes are stable so the page can branch on them; the message is for
+ * the user and stays in the shell's language.
+ */
+export type DesktopOutputDirectoryCode =
+  | "OK"
+  | "EMPTY"
+  | "NOT_ABSOLUTE"
+  | "NOT_FOUND"
+  | "NOT_A_DIRECTORY"
+  | "NOT_WRITABLE";
+
+/** The outcome of checking one output directory. */
+export interface DesktopOutputDirectoryValidation {
+  /** Whether the directory can be used as the output root. */
+  ok: boolean;
+  /** Machine-readable reason; `"OK"` when {@link ok}. */
+  code: DesktopOutputDirectoryCode;
+  /** Human-readable detail for the UI. */
+  message: string;
+  /** The absolute path that was checked. */
+  path: string;
+}
+
+/**
+ * The directory the video tools write their results into.
+ *
+ * Empty means "not configured": the tools then use their own default and the
+ * UI asks the user to pick a directory.
+ */
+export interface DesktopOutputDirectorySettings {
+  /** Absolute directory the video tools write into. */
+  outputRoot: string;
+}
+
 export interface DesktopUpdateCheckResult {
   status: "update-available" | "up-to-date" | "error";
   currentVersion: string;
@@ -337,7 +374,12 @@ export interface CapsuleEditResult {
 /** A read-only plan produced by the Agent; nothing has been executed. */
 export interface CapsuleAgentPlanResult {
   ok: boolean;
-  status: "ready" | "needs_disambiguation" | "invalid_request" | "failed" | string;
+  status:
+    | "ready"
+    | "needs_disambiguation"
+    | "invalid_request"
+    | "failed"
+    | string;
   data?: {
     revision: string;
     proposal?: {
@@ -649,6 +691,19 @@ export interface OctopDesktopBridge {
   clientSettings: {
     get(): Promise<DesktopClientSettings>;
     set(patch: Partial<DesktopClientSettings>): Promise<DesktopClientSettings>;
+  };
+  /**
+   * The output directory of the video tools.
+   *
+   * Absent on a shell from before this channel existed — the page then falls
+   * back to typing a path and lets the shell check it when the job starts.
+   */
+  outputDirectory?: {
+    get(): Promise<DesktopOutputDirectorySettings>;
+    set(
+      settings: DesktopOutputDirectorySettings,
+    ): Promise<DesktopOutputDirectorySettings>;
+    validate(path: string): Promise<DesktopOutputDirectoryValidation>;
   };
   /**
    * Write a line into the shell's `desktop.log`.

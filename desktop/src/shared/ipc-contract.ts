@@ -23,6 +23,43 @@ export interface ClientSettings {
 }
 
 /**
+ * How the output directory is reported back to the renderer.
+ *
+ * The codes are stable: the page branches on them instead of matching the
+ * message text, which is localized on the shell side.
+ */
+export type OutputDirectoryCode =
+  | "OK"
+  | "EMPTY"
+  | "NOT_ABSOLUTE"
+  | "NOT_FOUND"
+  | "NOT_A_DIRECTORY"
+  | "NOT_WRITABLE";
+
+/** The outcome of checking one output directory. */
+export interface OutputDirectoryValidation {
+  /** Whether the directory can be used as the output root. */
+  ok: boolean;
+  /** Machine-readable reason; `"OK"` when {@link ok}. */
+  code: OutputDirectoryCode;
+  /** Human-readable detail for the UI. */
+  message: string;
+  /** The absolute path that was checked. */
+  path: string;
+}
+
+/**
+ * The user's output directory for the video tools.
+ *
+ * Empty means "not configured": the video tools then fall back to their own
+ * default and the UI asks the user to pick a directory.
+ */
+export interface OutputDirectorySettings {
+  /** Absolute directory the video tools write into. */
+  outputRoot: string;
+}
+
+/**
  * IPC contract version the Dashboard bundle may rely on (§7 of
  * `docs/desktop-dashboard-hot-update.md`).
  *
@@ -33,7 +70,7 @@ export interface ClientSettings {
  * meet in the middle. Bump this only when an IPC channel is added or its
  * semantics change — a pure internal refactor must not move it.
  */
-export const SHELL_CONTRACT_VERSION = 3;
+export const SHELL_CONTRACT_VERSION = 4;
 
 export interface PlatformInfo {
   platform: "darwin" | "win32" | "linux";
@@ -577,6 +614,12 @@ export const IPC_CHANNELS = {
   windowChromeFullscreen: "octop:window-chrome-fullscreen",
   clientSettingsGet: "octop:client-settings:get",
   clientSettingsSet: "octop:client-settings:set",
+  /** Read the configured video-tools output directory. */
+  outputDirectoryGet: "octop:output-directory:get",
+  /** Store the configured video-tools output directory. */
+  outputDirectorySet: "octop:output-directory:set",
+  /** Check a candidate output directory before it is stored. */
+  outputDirectoryValidate: "octop:output-directory:validate",
   wsEndpoint: "octop:ws-endpoint",
   checkForUpdates: "octop:check-for-updates",
   /** Dashboard bundle (front-end only) update check; no arguments. */

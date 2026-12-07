@@ -144,6 +144,25 @@ test("invoke-based bridge methods forward to their exact IPC_CHANNELS", async ()
     args: [{ stableOnly: true }],
   });
 
+  state.invokeResult = { outputRoot: "D:\\Out" };
+  assert.deepEqual(await desktop.outputDirectory?.get(), state.invokeResult);
+  assert.deepEqual(state.invokeCalls.at(-1), {
+    channel: IPC_CHANNELS.outputDirectoryGet,
+    args: [],
+  });
+
+  await desktop.outputDirectory?.set({ outputRoot: "D:\\Out" });
+  assert.deepEqual(state.invokeCalls.at(-1), {
+    channel: IPC_CHANNELS.outputDirectorySet,
+    args: [{ outputRoot: "D:\\Out" }],
+  });
+
+  await desktop.outputDirectory?.validate("D:\\Out");
+  assert.deepEqual(state.invokeCalls.at(-1), {
+    channel: IPC_CHANNELS.outputDirectoryValidate,
+    args: ["D:\\Out"],
+  });
+
   await desktop.windowsMenu.model();
   assert.deepEqual(state.invokeCalls.at(-1), {
     channel: IPC_CHANNELS.windowsMenuModel,

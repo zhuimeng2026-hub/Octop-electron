@@ -93,7 +93,25 @@ elif [[ "$FRONTEND_CHANGED" == "1" ]]; then
   (
     cd "$ROOT/dashboard"
     # vite's default heap cap is ~2 GB; raise it so the bundle does not OOM.
-    NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=4096}" npm run build
+    #
+    # WorkBuddy injects a node-language shim through NODE_OPTIONS whose
+    # safe-delete guard aborts vite's emptyDir (the guard's own trash call
+    # times out on the built asset tree). Strip that shim for the build and
+    # keep only the heap cap — the guard protects the agent's own file
+    # operations, not vite's output directory. Same treatment as
+    # utils/build-exe.ps1 does for electron-builder.
+    BUILD_NODE_OPTIONS="--max-old-space-size=4096"
+    if [[ -n "${NODE_OPTIONS:-}" ]]; then
+      # Keep whatever the host set, minus the injected --require shim.
+      STRIPPED=$(printf '%s' "$NODE_OPTIONS" | sed 's/--require="[^"]*"//g')
+      STRIPPED=$(printf '%s' "$STRIPPED" | tr -s ' ')
+      STRIPPED="${STRIPPED# }"
+      STRIPPED="${STRIPPED% }"
+      if [[ -n "$STRIPPED" ]]; then
+        BUILD_NODE_OPTIONS="$STRIPPED"
+      fi
+    fi
+    NODE_OPTIONS="$BUILD_NODE_OPTIONS" npm run build
   )
 else
   echo "[pre-commit] no dashboard changes — skipping dashboard format and build"

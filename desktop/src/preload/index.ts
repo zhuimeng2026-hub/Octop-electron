@@ -23,6 +23,8 @@ import {
   type IssuedSession,
   type LocalRemakeEditorAction,
   type LocalRemakeEditorResult,
+  type OutputDirectorySettings,
+  type OutputDirectoryValidation,
   type PlatformInfo,
   type UpdateCheckResult,
   type VideoBridgeAction,
@@ -196,6 +198,24 @@ const bridge = {
     },
     set(patch: Partial<ClientSettings>): Promise<ClientSettings> {
       return ipcRenderer.invoke(IPC_CHANNELS.clientSettingsSet, patch);
+    },
+  },
+  /**
+   * The output directory of the video tools.
+   *
+   * The renderer has no filesystem access, so the shell owns both the check
+   * and the storage: the page asks it whether a directory is usable and
+   * tells the user why it is not.
+   */
+  outputDirectory: {
+    get(): Promise<OutputDirectorySettings> {
+      return ipcRenderer.invoke(IPC_CHANNELS.outputDirectoryGet);
+    },
+    set(settings: OutputDirectorySettings): Promise<OutputDirectorySettings> {
+      return ipcRenderer.invoke(IPC_CHANNELS.outputDirectorySet, settings);
+    },
+    validate(path: string): Promise<OutputDirectoryValidation> {
+      return ipcRenderer.invoke(IPC_CHANNELS.outputDirectoryValidate, path);
     },
   },
   /**

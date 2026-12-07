@@ -10,6 +10,7 @@ import {
   getReaVideoJob,
   getReaVideoPackFile,
   isLowConfidenceShot,
+  isShellErrorCode,
   listReaVideoJobs,
   listReaVideoPack,
   loadReaVideoEntry,
@@ -182,6 +183,30 @@ describe("rea-video api", () => {
     });
     expect(result?.ok).toBe(false);
     expect(result?.error).toContain("boom");
+  });
+
+  it("keeps the shell's error code so the caller can tell the two apart", () => {
+    // The shell reports a missing *application directory* before the call
+    // ever reaches the tool. Without the code the caller cannot tell that
+    // from the tool's own `not_found` (a missing *video file*), and reports
+    // a broken application as a broken video.
+    const result = unwrapReaVideoResult({
+      ok: false,
+      code: "NOT_FOUND",
+      message: "目录不存在：D:\\rea-video",
+      stdout: "",
+      data: undefined,
+    });
+    expect(result?.ok).toBe(false);
+    expect(result?.code).toBe("NOT_FOUND");
+    expect(isShellErrorCode(result?.code ?? "")).toBe(true);
+  });
+
+  it("tells the shell's codes apart from the tool's own", () => {
+    expect(isShellErrorCode("NOT_FOUND")).toBe(true);
+    expect(isShellErrorCode("MCP_HANDSHAKE_FAILED")).toBe(true);
+    expect(isShellErrorCode("not_found")).toBe(false);
+    expect(isShellErrorCode("unsupported")).toBe(false);
   });
 
   it("starts a breakdown and returns the job id", async () => {
@@ -732,5 +757,38 @@ describe("rea-video extra args", () => {
       Record<string, unknown>,
     ];
     expect(options.payload).not.toHaveProperty("extra_args");
+  });
+
+  it("sends the output directory the user configured", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "start_breakdown",
+      data: { job_id: "abc123", out_dir: "D:\\OctopOutput\\a" },
+    });
+    await startReaVideoBreakdown(ENTRY, "D:\\clips\\a.mp4", {
+      outDir: "D:\\OctopOutput\\a",
+    });
+    const [, options] = invoke.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    expect((options.payload as Record<string, unknown>).out_dir).toBe(
+      "D:\\OctopOutput\\a",
+    );
+  });
+
+  it("leaves the output directory out when none is configured", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "start_breakdown",
+      data: { job_id: "abc123", out_dir: "D:\\out" },
+    });
+    await startReaVideoBreakdown(ENTRY, "D:\\clips\\a.mp4");
+    const [, options] = invoke.mock.calls[0] as [
+      string,
+      Record<string, unknown>,
+    ];
+    // The tool then picks its own default instead of an empty directory.
+    expect(options.payload).not.toHaveProperty("out_dir");
   });
 });

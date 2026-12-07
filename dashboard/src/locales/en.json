@@ -9499,6 +9499,7 @@
     "videoPlaceholder": "Pick a video to break down",
     "pickFile": "Pick video file",
     "filePickFailed": "Could not open the video picker. Try again.",
+    "outputDirInvalid": "The output directory is not usable: {{path}}. Pick a working directory under “Advanced options → Output directory” before starting the breakdown.",
     "resultTitle": "Breakdown complete",
     "openReport": "Open breakdown report",
     "localRemake": {
@@ -9633,6 +9634,7 @@
     },
     "probe": {
       "checking": "Checking the video file…",
+      "appUnavailable": "The video breakdown tool could not start: {{message}}. Check that the rea-video install folder still exists under “Advanced options”.",
       "ok": "Checked: {{width}}×{{height}}, {{duration}}, {{fps}} fps",
       "notFound": "This video file was not found. Pick another one — no breakdown was started.",
       "unsupported": "This file cannot be read as a video. Pick another one.",
@@ -9725,5 +9727,25 @@
     "protocolVersion": "Protocol version",
     "viewDiscoveredTools": "View discovered tools ({{count}})",
     "viewTools": "View tools"
+  },
+  "outputDirectory": {
+    "title": "Output directory",
+    "hint": "The video tools write their results here. By default they write into their own install folder, which is harder to find later.",
+    "loading": "Reading the output directory…",
+    "placeholder": "For example D:\\OctopOutput or /home/me/Videos",
+    "pick": "Choose folder",
+    "pickFailed": "Could not open the folder picker. Try again.",
+    "save": "Save",
+    "saveFailed": "Could not save the output directory. Try again.",
+    "saved": "Output directory saved.",
+    "clear": "Use the default",
+    "cleared": "The default output directory is back in use.",
+    "usable": "This directory can be used.",
+    "unsupported": "This environment cannot configure an output directory.",
+    "current": "Current: {{path}}",
+    "errors": {
+      "empty": "Choose or type an output directory first.",
+      "hint": "Pick a folder that works, or type a path and try again."
+    }
   }
 }

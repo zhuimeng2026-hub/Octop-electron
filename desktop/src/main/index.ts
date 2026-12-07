@@ -29,6 +29,8 @@ import {
   type ExternalAppEntry,
   type IssuedSession,
   type LocalRemakeEditorResult,
+  type OutputDirectorySettings,
+  type OutputDirectoryValidation,
   type PlatformInfo,
   type UpdateCheckResult,
 } from "../shared/ipc-contract";
@@ -42,6 +44,12 @@ import { DeviceSessionClient } from "./session/device-session";
 import { requestDesktopSso } from "./dev-sso";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
+import {
+  OutputDirectoryStore,
+  checkPayloadOutputDir,
+  defaultOutputDirectoryPath,
+  validateOutputDirectory,
+} from "./storage/output-directory";
 import {
   prepareWindowsGreenPaths,
   windowsGreenEnvironment,
@@ -204,6 +212,9 @@ interface PortableManifestFile {
 }
 
 let settingsStore: ClientSettingsStore;
+// The directory the video tools write their results into. The user picks it;
+// the shell validates it before anything is written there.
+let outputDirectoryStore: OutputDirectoryStore;
 // Configured external applications (CLI / MCP). Built during boot, once the
 // user-data directory is known.
 let externalApps: ExternalAppManager;
@@ -931,6 +942,24 @@ function registerExternalAppsIpc(): void {
         typeof options.timeoutMs === "number" && options.timeoutMs > 0
           ? options.timeoutMs
           : undefined;
+      const payload =
+        options.payload && typeof options.payload === "object"
+          ? (options.payload as Record<string, unknown>)
+          : {};
+      // The output directory is checked here, before the tool is started.
+      // The tool would otherwise spawn, fail on its first write and leave the
+      // user with a job that dies for a reason the page cannot explain.
+      const outputDirProblem = checkPayloadOutputDir(payload);
+      if (outputDirProblem) {
+        desktopLog().warn(
+          `[external-apps] invoke rejected id=${id} tool=${tool} out_dir=${outputDirProblem.path} reason=${outputDirProblem.code}`,
+        );
+        return {
+          ok: false,
+          code: "INVALID_CONFIG",
+          message: `输出目录不可用：${outputDirProblem.message}`,
+        };
+      }
       // An external app is a separate process: it can fail to start, hang, or
       // exit with a code of its own, and none of that reaches the shell's log
       // unless it is written here.
@@ -938,10 +967,7 @@ function registerExternalAppsIpc(): void {
       try {
         const result = await externalApps.invoke(id, {
           tool,
-          payload:
-            options.payload && typeof options.payload === "object"
-              ? (options.payload as Record<string, unknown>)
-              : {},
+          payload,
           timeoutMs,
           token: typeof options.token === "string" ? options.token : undefined,
         });
@@ -1196,7 +1222,21 @@ function registerExternalAppsIpc(): void {
 
   ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
     if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");
-    return reaVideoClient.start(input as Parameters<ReaVideoClient["start"]>[0]);
+    const requested = input as Parameters<ReaVideoClient["start"]>[0];
+    // The user's output directory is the default when the caller did not
+    // name one: it is the directory they chose for their results, and the
+    // tool's own default lives inside the component's install folder.
+    const outputRoot = outputDirectoryStore.load().outputRoot;
+    let outputDir = requested.outputDir;
+    if (!outputDir && outputRoot) {
+      const validation = validateOutputDirectory(outputRoot);
+      if (!validation.ok) {
+        throw new Error(`输出目录不可用：${validation.message}`);
+      }
+      outputDir = join(validation.path, "rea-video");
+    }
+    // A copy: the caller's object must not be modified.
+    return reaVideoClient.start({ ...requested, outputDir });
   });
   ipcMain.handle(IPC_CHANNELS.reaVideoStatus, async (_event, taskId: unknown) => {
     if (typeof taskId !== "string" || !taskId) throw new Error("INVALID_CONFIG");
@@ -1537,6 +1577,50 @@ function registerIpcHandlers(): void {
     closeBehavior = saved.closeBehavior;
     return saved;
   });
+
+  // The output directory of the video tools. The user picks it in the
+  // Dashboard, so the shell owns the check: it is the only side that can look
+  // at the filesystem.
+  ipcMain.handle(
+    IPC_CHANNELS.outputDirectoryGet,
+    (): OutputDirectorySettings => outputDirectoryStore.load(),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.outputDirectorySet,
+    (_e, settings: unknown): OutputDirectorySettings => {
+      const raw = settings && typeof settings === "object"
+        ? (settings as { outputRoot?: unknown })
+        : {};
+      const requested = typeof raw.outputRoot === "string" ? raw.outputRoot : "";
+      // An empty value clears the setting — the tools fall back to their own
+      // default. Anything else has to be a usable directory, so a broken path
+      // is never stored: the next run would fail with the same message the
+      // user already saw.
+      if (requested.trim()) {
+        const validation = validateOutputDirectory(requested, { create: true });
+        if (!validation.ok) throw new Error(validation.message);
+        return outputDirectoryStore.save({ outputRoot: validation.path });
+      }
+      return outputDirectoryStore.save({ outputRoot: "" });
+    },
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.outputDirectoryValidate,
+    (_e, path: unknown): OutputDirectoryValidation => {
+      if (typeof path !== "string") {
+        return {
+          ok: false,
+          code: "EMPTY",
+          message: "尚未设置输出目录",
+          path: "",
+        };
+      }
+      // The candidate directory is created when it does not exist yet: the
+      // user named it as the place for their results, so making it is part
+      // of accepting it.
+      return validateOutputDirectory(path, { create: true });
+    },
+  );
 
   // Synchronous on purpose: the renderer builds WebSocket URLs inside render
   // paths and cannot await (§5.2). Answers null (never the sidecar port) while
@@ -2270,6 +2354,11 @@ async function boot(): Promise<void> {
   settingsStore.migrate();
   const settings = settingsStore.load();
   closeBehavior = settings.closeBehavior;
+  // The output directory of the video tools lives next to the other shell
+  // settings, so a green build keeps the choice with the application.
+  outputDirectoryStore = new OutputDirectoryStore(
+    defaultOutputDirectoryPath(appDataDir),
+  );
   // Apply the source before resolving, so a stored "system" reads the OS
   // preference rather than whatever an earlier explicit source left behind.
   applyNativeTheme({

@@ -19,6 +19,7 @@ import {
 } from "antd";
 import { ArrowLeft, Copy, Download, RefreshCw } from "lucide-react";
 import PageShell from "../../layouts/PageShell";
+import OutputDirectorySetting from "../../components/OutputDirectorySetting";
 import { useDesktopVideoJobs } from "../../context/DesktopVideoJobsContext";
 import { useDesktopMinimalMode } from "../../hooks/useDesktopMinimalMode";
 import { copyText } from "../../utils/copyText";
@@ -407,6 +408,11 @@ export default function VideoEnvironmentPage({
     >
       <div style={{ display: "grid", gap: 16, maxWidth: 800 }}>
         <Card title={t("videoEnvironment.statusTitle")}>{statusBody}</Card>
+        {/* Where the video tools write their results. The user picks it here,
+            next to the rest of the video setup. */}
+        <Card title={t("outputDirectory.title")} size="small">
+          <OutputDirectorySetting />
+        </Card>
         <Card title={t("videoEnvironment.componentsTitle")} size="small">
           <ol style={listStyle}>
             <li>{t("videoEnvironment.componentRuntime")}</li>
