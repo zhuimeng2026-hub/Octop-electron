@@ -66,6 +66,12 @@ S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；
 
 ```powershell
 # 仓库根目录执行
+.\utils\build-green.cmd
+  # ↑ 一键重建当前源码的绿色 ZIP，可双击。缺依赖时自动准备项目内的桌面工具链。
+
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full -Bootstrap -NoRun -NoKill
+  # ↑ 等效命令，适合从终端或自动化执行。
+
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1
   # ↑ 默认一步到位：国内镜像打包 + 打完直接启动（六项验收通过后拉起 Octop.exe）
 
@@ -121,6 +127,56 @@ git 凭据实测可用），需 `repo-release:r/rw`；接口约定见 [docs/cnb-
 全程日志追加到 `utils/logs/publish-green-release.log`（含 git/构建/CNB 响应原文），
 出错时直接回传该文件即可复盘。日志目录已被 `.gitignore` 忽略。
 本地只跑 `-DryRun` 冒烟，真实构建与发布在 Windows 打包机上执行。
+
+## fix-green-capsule-cinema.ps1 —— 构建绿色版并安装视频组件
+
+按「构建 → 安装 → 启动」跑完整流程，修绿色版弹窗报 `Capsule Cinema is not available`
+与受管组件报 `missing`。
+
+```powershell
+.\utils\fix-green-capsule-cinema.ps1              # 构建 + 安装 + 启动
+.\utils\fix-green-capsule-cinema.ps1 -Check       # 只看将要做什么
+.\utils\fix-green-capsule-cinema.ps1 -Force       # 强制重装（默认已就位则跳过）
+.\utils\fix-green-capsule-cinema.ps1 -SkipBuild   # 跳过构建，只在现有产物上安装
+.\utils\fix-green-capsule-cinema.ps1 -NoRun       # 装完不启动
+```
+
+仓库根目录有同名转发脚本 `.\fix-green-capsule-cinema.ps1`，参数一致。
+
+**组件源目录**：默认就地使用当前仓库目录下的 `<repo>\capsule-cinema` 与 `<repo>\rea-video`
+（它们已经在这儿了，不重复复制、不覆盖）；找不到时才回退到 `C:\capsule-cinema` / `C:\rea-video`。
+要用别的目录就加 `-CapsuleSource` / `-ReaVideoSource`。
+
+**选哪个绿色版**：不给 `-GreenRoot` 时，脚本在 `desktop\src\release\` 下找候选
+（`green\Octop-desktop-windows-amd64-<版本>\` 与 `win-unpacked\`），**自动选优**：
+已装组件的优先，否则取最近修改过的。多个候选时会打印选择过程；要指定就用
+`-GreenRoot <路径>`。
+
+**它做什么**：
+1. **构建**纯绿色目录版 —— 复用 `utils\build-green.ps1`（仓库唯一的绿色版打包入口），不另起打包逻辑；
+2. 把 `<repo>\capsule-cinema` 复制到 `<绿色版>\data\components\capsule-cinema\<版本>\`；
+3. 把 `<repo>\rea-video` 复制到 `<绿色版>\data\components\rea-video\<版本>\`；
+4. 把便携 Python 复制到 `<绿色版>\data\runtime\python\`，并把第三方包挂进它的 `site-packages`；
+5. **补齐组件专属依赖** —— 仓库的 `.octop\portable\packages` 只是基线快照，组件新增的依赖
+   （如 `filelock`）只存在于它自己的 `.venv` 里，缺了会在运行期报 `ModuleNotFoundError`；
+6. 改写 `<绿色版>\data\external-apps.json`：`preset-capsule-cinema` 的入口改成支持编辑的
+   `scripts\mcp_server.py`，`preset-rea-video` 指向 `scripts\rea_video_mcp.py`，
+   两者的 path/command/cwd 全部指向应用目录内部；改前备份到 `data\fix-backups\`；
+7. **启动**绿色版（`-NoRun` 可跳过）。
+
+**为什么 path/command 必须指向应用目录内**：绿色版要求外部应用的目录、启动命令、工作目录
+**都物理位于应用目录内**（`desktop/src/main/external-apps/validate.ts` 的 `strictGreenRoot`，4 处校验）。
+「自动配置」写进去的条目指向 `C:\capsule-cinema` 与它自己的 `.venv`，在绿色版里会被判 `INVALID_CONFIG`。
+
+**这不是「MCP 的要求」** —— MCP 协议本身跟组件装在哪没关系，命令给绝对路径就能跑。
+这条约束来自 Octop 壳自己的绿色版策略：**不让绿色目录依赖机器上别处的路径**，否则拷到别的机器/U 盘就失效。
+
+**当前形态的已知问题**（正式收敛方案见 [docs/backlog.md B-010](../docs/backlog.md)）：
+- 拷贝源是仓库工作区里的应用目录，来源可追溯但版本与清单的 pinned SHA 没有强制绑定；
+- 复制进来的组件含 `.venv`（1168.7 MB）与 `output\`（343.2 MB），绿色版组件目录实测 **1543.8 MB**，其中绝大部分是冗余；
+- 组件与运行时**不随绿色包分发**，首次使用仍需跑一次本脚本。
+
+B-010 落地后，本脚本应降级为「检测是否已随包分发 + 缺失时给指引」，不再承担拷贝职责。
 
 ## linux_full_test_llm_review.py
 

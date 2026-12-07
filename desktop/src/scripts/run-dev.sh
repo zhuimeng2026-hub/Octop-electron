@@ -44,6 +44,15 @@ fi
 BACKEND_URL="${OCTOP_DESKTOP_BACKEND_URL:-https://ocbot.aixifs.com/videogen}"
 unset ELECTRON_RUN_AS_NODE OCTOP_DESKTOP_URL
 
+# Point the managed-component registry at the local source checkouts, so the
+# video components run from this working tree instead of an installed copy.
+# The overrides are only honoured by an unpackaged shell.
+DEV_MCP_ENV="$SHELL_DIR/../dev-mcp-env.sh"
+if [[ -f "$DEV_MCP_ENV" ]]; then
+  # shellcheck source=/dev/null
+  source "$DEV_MCP_ENV"
+fi
+
 watcher_args=()
 if ((!BUILD)); then watcher_args+=(--no-build); fi
 if ((!SANDBOX)); then watcher_args+=(--no-sandbox); fi

@@ -18,6 +18,10 @@ import {
   setRememberLoginPreference,
 } from "../../api";
 import {
+  desktopWechatAutoStartHeld,
+  holdDesktopWechatAutoStart,
+} from "../../api/desktopSession";
+import {
   authApi,
   type LdapStatus,
   type OauthProviderStatus,
@@ -151,6 +155,7 @@ export default function LoginPage() {
     const code = searchParams.get("oidc_error");
     if (!code) return;
     if (notifySsoOpener({ ok: false, error: code })) return;
+    if (desktopSsoBridge()) holdDesktopWechatAutoStart();
     message.error(
       t(`login.oidcError.${code}`, {
         defaultValue: t("login.oidcError.generic"),
@@ -188,84 +193,111 @@ export default function LoginPage() {
     return () => window.removeEventListener("message", onMessage);
   }, [t]);
 
-  const onSso = async (kind: string) => {
-    setSsoLoadingKind(kind);
-    setRememberLoginPreference(remember);
-    const desktop = desktopSsoBridge();
-    logLoginEvent({
-      step: "sso.start",
-      data: { kind, desktop: Boolean(desktop) },
-    });
-    if (desktop) {
-      try {
-        const code = await desktop.request(kind);
-        logLoginEvent({ step: "sso.desktop.code" });
-        const exchanged = await authApi.exchangeOidcCode(code);
-        setAuthToken(exchanged.access_token, remember);
-        logLoginEvent({ step: "sso.token.set", data: { kind, remember } });
-        window.location.replace(withBase("/chat"));
-        return;
-      } catch (err) {
-        const raw = err instanceof Error ? err.message : String(err ?? "");
-        logLoginError("sso.desktop.failed", err, { kind, raw });
-        // Electron wraps IPC rejections as
-        // "Error invoking remote method 'octop:sso:request': SsoError: cancelled".
-        // Match the wrapped code too, otherwise a normal window close is shown
-        // as a red error instead of silently resetting the button.
-        const ssoCode = /SsoError:\s*([A-Za-z]+)/.exec(raw)?.[1] ?? "";
-        if (ssoCode !== "cancelled" && raw !== "cancelled") {
-          const key =
-            ssoCode === "timeout"
-              ? "state"
-              : ssoCode === "start"
-              ? "generic"
-              : ssoCode || "generic";
-          message.error(
-            t(`login.oidcError.${key}`, {
-              defaultValue: apiErrorMessage(err, t("login.oidcStartFailed"), t),
-            }),
-          );
-        }
-        setSsoLoadingKind(null);
-        return;
-      }
-    }
-    let popup: Window | null = null;
-    if (kind !== "oidc") {
-      popup = openSsoPopup();
-    }
-    try {
-      const { authorization_url } = await authApi.startOauth(kind, "/chat");
-      logLoginEvent({ step: "sso.authorization_url" });
-      if (kind === "oidc") {
-        window.location.href = authorization_url;
-        return;
-      }
-      if (popup && !popup.closed) {
-        popup.location.href = authorization_url;
-        const timer = window.setInterval(() => {
-          if (!popup || popup.closed) {
-            window.clearInterval(timer);
-            setSsoLoadingKind((current) => (current === kind ? null : current));
+  const onSso = useCallback(
+    async (kind: string) => {
+      setSsoLoadingKind(kind);
+      setRememberLoginPreference(remember);
+      const desktop = desktopSsoBridge();
+      logLoginEvent({
+        step: "sso.start",
+        data: { kind, desktop: Boolean(desktop) },
+      });
+      if (desktop) {
+        holdDesktopWechatAutoStart();
+        try {
+          const code = await desktop.request(kind);
+          logLoginEvent({ step: "sso.desktop.code" });
+          const exchanged = await authApi.exchangeOidcCode(code);
+          setAuthToken(exchanged.access_token, remember);
+          logLoginEvent({ step: "sso.token.set", data: { kind, remember } });
+          window.location.replace(withBase("/chat"));
+          return;
+        } catch (err) {
+          const raw = err instanceof Error ? err.message : String(err ?? "");
+          logLoginError("sso.desktop.failed", err, { kind, raw });
+          // Electron wraps IPC rejections as
+          // "Error invoking remote method 'octop:sso:request': SsoError: cancelled".
+          // Match the wrapped code too, otherwise a normal window close is shown
+          // as a red error instead of silently resetting the button.
+          const ssoCode = /SsoError:\s*([A-Za-z]+)/.exec(raw)?.[1] ?? "";
+          if (ssoCode !== "cancelled" && raw !== "cancelled") {
+            const key =
+              ssoCode === "timeout"
+                ? "state"
+                : ssoCode === "start"
+                ? "generic"
+                : ssoCode || "generic";
+            message.error(
+              t(`login.oidcError.${key}`, {
+                defaultValue: apiErrorMessage(
+                  err,
+                  t("login.oidcStartFailed"),
+                  t,
+                ),
+              }),
+            );
           }
-        }, 400);
-      } else {
+          setSsoLoadingKind(null);
+          return;
+        }
+      }
+      let popup: Window | null = null;
+      if (kind !== "oidc") {
+        popup = openSsoPopup();
+      }
+      try {
+        const { authorization_url } = await authApi.startOauth(kind, "/chat");
+        logLoginEvent({ step: "sso.authorization_url" });
+        if (kind === "oidc") {
+          window.location.href = authorization_url;
+          return;
+        }
+        if (popup && !popup.closed) {
+          popup.location.href = authorization_url;
+          const timer = window.setInterval(() => {
+            if (!popup || popup.closed) {
+              window.clearInterval(timer);
+              setSsoLoadingKind((current) =>
+                current === kind ? null : current,
+              );
+            }
+          }, 400);
+        } else {
+          popup?.close();
+          logLoginError(
+            "sso.popup.blocked",
+            new Error("popup blocked or closed"),
+            { kind },
+          );
+          message.error(t("account.ssoPopupBlocked"));
+          setSsoLoadingKind(null);
+        }
+      } catch (err) {
         popup?.close();
-        logLoginError(
-          "sso.popup.blocked",
-          new Error("popup blocked or closed"),
-          { kind },
-        );
-        message.error(t("account.ssoPopupBlocked"));
+        logLoginError("sso.start.failed", err, { kind });
+        message.error(apiErrorMessage(err, t("login.oidcStartFailed"), t));
         setSsoLoadingKind(null);
       }
-    } catch (err) {
-      popup?.close();
-      logLoginError("sso.start.failed", err, { kind });
-      message.error(apiErrorMessage(err, t("login.oidcStartFailed"), t));
-      setSsoLoadingKind(null);
-    }
-  };
+    },
+    [remember, t],
+  );
+
+  const desktopWechat =
+    Boolean(desktopSsoBridge()) &&
+    authQuery === "ready" &&
+    providers.length === 1 &&
+    providers[0].kind === "wechat_open";
+  const launchDesktopWechat =
+    desktopWechat &&
+    !desktopWechatAutoStartHeld() &&
+    !searchParams.has("oidc_error");
+  const waitingForWechat =
+    desktopWechat && (launchDesktopWechat || ssoLoadingKind === "wechat_open");
+
+  useEffect(() => {
+    if (launchDesktopWechat && !desktopWechatAutoStartHeld())
+      void onSso("wechat_open");
+  }, [launchDesktopWechat, onSso]);
 
   if (isSsoPopup() && searchParams.get("oidc_error")) {
     return null;
@@ -364,21 +396,31 @@ export default function LoginPage() {
           </div>
         )}
 
-        {providers.map((provider) => (
-          <Button
-            key={provider.kind}
-            size="large"
-            block
-            icon={providerIcon(provider)}
-            loading={ssoLoadingKind === provider.kind}
-            onClick={() => void onSso(provider.kind)}
-            style={{ borderRadius: 10, height: 44, fontWeight: 500 }}
+        {waitingForWechat && (
+          <p
+            role="status"
+            style={{ margin: 0, color: "var(--fn-text-tertiary)" }}
           >
-            {t("login.oidcWith", { name: providerLabel(provider, t) })}
-          </Button>
-        ))}
+            {t("login.wechatAuthorizing")}
+          </p>
+        )}
 
-        {providers.length > 0 ? (
+        {!waitingForWechat &&
+          providers.map((provider) => (
+            <Button
+              key={provider.kind}
+              size="large"
+              block
+              icon={providerIcon(provider)}
+              loading={ssoLoadingKind === provider.kind}
+              onClick={() => void onSso(provider.kind)}
+              style={{ borderRadius: 10, height: 44, fontWeight: 500 }}
+            >
+              {t("login.oidcWith", { name: providerLabel(provider, t) })}
+            </Button>
+          ))}
+
+        {!waitingForWechat && providers.length > 0 ? (
           <Checkbox
             checked={remember}
             onChange={(e) => setRemember(e.target.checked)}
@@ -390,7 +432,7 @@ export default function LoginPage() {
           >
             {t("login.remember")}
           </Checkbox>
-        ) : authQuery === "ready" ? (
+        ) : authQuery === "ready" && providers.length === 0 ? (
           <p
             style={{
               margin: 0,

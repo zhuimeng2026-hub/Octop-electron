@@ -134,10 +134,12 @@ IPC 通道名、renderer 侧的兑换流程、预加载桥**一律不动**。
 | 窗口 | 单个 WebView2 窗口，520×720，标题「Octop 微信登录」 |
 | 进程模型 | 一次性：拿到 code 或出错即退出（退出码 0 / 2） |
 
+Windows 桌面壳启动时提前创建一个隐藏的 Go 宿主，并在同一 WebView2 会话中加载后端登录页以建立连接。宿主只服务一次授权。收到桌面壳的授权信号后才展示窗口并请求 `/api/auth/oauth/start`。启动后一分钟内没有授权请求时退出，授权的 300 秒期限从收到信号起算。预加载宿主在授权前退出时，桌面壳按需启动宿主。宿主不可用时沿用扫码回退。
+
 ### 4.2 CLI 与退出码
 
 ```
-octop-sso-host.exe --backend-base <url> [--kind wechat_open] [--timeout-seconds 300]
+octop-sso-host.exe --backend-base <url> [--kind wechat_open] [--timeout-seconds 300] [--preload]
 ```
 
 | 参数 | 必填 | 说明 |
@@ -145,6 +147,7 @@ octop-sso-host.exe --backend-base <url> [--kind wechat_open] [--timeout-seconds 
 | `--backend-base` | 是 | 后端地址，**必须**含 base path，例如 `https://ocbot.aixifs.com/videogen`（Electron 侧现有的 `backendBase` 原样传入，去掉尾部 `/`） |
 | `--kind` | 否 | 固定 `wechat_open` |
 | `--timeout-seconds` | 否 | 默认 300 |
+| `--preload` | 否 | 隐藏初始化并预热后端连接，等待 stdin 的单字节信号 `0x01` 发起授权。授权前关闭 stdin 会结束宿主 |
 
 | 退出码 | 含义 |
 |---|---|
@@ -219,7 +222,7 @@ document-start 注入，旧壳 `dev_sso_windows.go:140-147` 依赖此行为）�
 
 - code **不得**写入 stderr、**不得**写入任何日志文件（Electron 侧的 `desktopLog` 同理，见 §5.3）；
 - Electron 侧**必须**校验：行是合法 JSON、`type` 已知、`code` 长度 ≤ 4096、非空；
-- helper 进程**必须**以**最小权限**运行，且**不得**常驻——用完即退。
+- helper 进程**必须**以**最小权限**运行。预加载仅保留到一次授权完成、空闲超时或收到退出信号。
 
 ### 4.6 技术选型：Wails v3 vs go-webview2
 

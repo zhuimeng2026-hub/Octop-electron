@@ -4,6 +4,9 @@ import {
   type CapsuleWorkspaceInfo,
   type CapsuleStoryboardInfo,
   type CapsuleSceneMediaInfo,
+  type CapsuleShotInfo,
+  type CapsuleEditAction,
+  type CapsuleEditResult,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
@@ -107,6 +110,15 @@ const bridge = {
       path: string,
     ): Promise<CapsuleSceneMediaInfo | null> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleSceneMediaRead, { appId, workspaceDir, path });
+    },
+    /**
+     * The shots of a workspace.
+     *
+     * The studio regenerates one shot at a time, so the page has to know
+     * which shots a workspace holds before it can offer to repair one.
+     */
+    shots(appId: string, workspaceDir: string): Promise<CapsuleShotInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspaceShots, appId, workspaceDir);
     },
   },
   reaVideoResult: {
@@ -229,6 +241,9 @@ const bridge = {
    * renderer side.
    */
   externalApps: {
+    capsuleEdit(appId: string, workspaceDir: string, request: CapsuleEditAction): Promise<CapsuleEditResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleEdit, { appId, workspaceDir, request });
+    },
     list(): Promise<ExternalAppEntry[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsList);
     },

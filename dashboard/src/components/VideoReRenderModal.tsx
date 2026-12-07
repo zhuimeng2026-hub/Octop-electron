@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Button,
+  Checkbox,
   Input,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Tooltip,
@@ -14,10 +16,12 @@ import { useTranslation } from "react-i18next";
 
 import {
   isWorkspaceInsideStudio,
+  listCapsuleShots,
   listCapsuleWorkspaces,
   isCapsuleWorkspacePath,
   loadCapsuleCinemaEntry,
   reassembleWorkspace,
+  repairScene,
   resolveWorkspaceDir,
   unwrapCapsuleCinemaResult,
   type CapsuleCinemaEntry,
@@ -28,11 +32,15 @@ import {
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
-import type { CapsuleWorkspaceInfo } from "../utils/desktopBridge";
+import type {
+  CapsuleShotInfo,
+  CapsuleWorkspaceInfo,
+} from "../utils/desktopBridge";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 import LocalRemakeEditor from "./LocalRemakeEditor";
 import ManagedComponentInstall from "./ManagedComponentInstall";
+import CapsuleEditDialog from "./CapsuleEditDialog";
 
 const RESULT_KEY = "octop:capsule-cinema:last-result";
 const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
@@ -133,6 +141,12 @@ export default function VideoReRenderModal({
   const [entry, setEntry] = useState<CapsuleCinemaEntry | null>(null);
   const [workspaceDir, setWorkspaceDir] = useState("");
   const [workspaces, setWorkspaces] = useState<CapsuleWorkspaceInfo[]>([]);
+  const [shots, setShots] = useState<CapsuleShotInfo[]>([]);
+  const [shotId, setShotId] = useState<number | null>(null);
+  const [shotImagePrompt, setShotImagePrompt] = useState("");
+  const [shotVideoPrompt, setShotVideoPrompt] = useState("");
+  const [skipImage, setSkipImage] = useState(false);
+  const [repairing, setRepairing] = useState(false);
   const [remakeWorkspace, setRemakeWorkspace] = useState("");
   const [editorTarget, setEditorTarget] = useState<{
     appId: string;
@@ -141,6 +155,7 @@ export default function VideoReRenderModal({
     capsuleAppId: string;
   } | null>(null);
   const [resolving, setResolving] = useState(false);
+  const [capsuleEditOpen, setCapsuleEditOpen] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -316,6 +331,102 @@ export default function VideoReRenderModal({
   );
   const isRemake =
     remakeAvailable && Boolean(workspace && remakeWorkspace === workspace);
+
+  /**
+   * Load the shots of the selected workspace.
+   *
+   * The studio regenerates one shot at a time, so the page has to know which
+   * shots the workspace holds before it can offer to repair one. A workspace
+   * that is not a studio workspace has no shots, and the list stays empty.
+   */
+  useEffect(() => {
+    if (!open || !entry || !workspace) {
+      setShots([]);
+      return;
+    }
+    let cancelled = false;
+    void listCapsuleShots(entry, workspace).then((found) => {
+      if (cancelled) return;
+      setShots(found);
+      setShotId((current) =>
+        found.some((shot) => shot.id === current)
+          ? current
+          : found[0]?.id ?? null,
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [entry, open, workspace]);
+
+  const selectedShot = shots.find((shot) => shot.id === shotId) ?? null;
+
+  /**
+   * Pre-fill the prompt fields with the shot's own prompts.
+   *
+   * The studio reuses the storyboard's prompt when none is passed, so the
+   * fields show what will actually be generated and stay editable.
+   */
+  useEffect(() => {
+    if (!selectedShot) {
+      setShotImagePrompt("");
+      setShotVideoPrompt("");
+      return;
+    }
+    setShotImagePrompt(selectedShot.imagePrompt);
+    setShotVideoPrompt(selectedShot.videoPrompt);
+  }, [selectedShot]);
+
+  /**
+   * Regenerate one shot of the workspace.
+   *
+   * This calls the studio's paid providers, so it is a separate action from
+   * the free re-assembly: the user picks the shot, optionally edits the
+   * prompts, and confirms.
+   */
+  const repair = useCallback(async () => {
+    if (!entry || !workspace || shotId === null || repairing) return;
+    setRepairing(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await repairScene(entry, {
+        workspaceDir: workspace,
+        sceneId: shotId,
+        imagePrompt: shotImagePrompt.trim() || undefined,
+        videoPrompt: shotVideoPrompt.trim() || undefined,
+        skipImage,
+      });
+      const outcome = unwrapCapsuleCinemaResult(result);
+      if (!outcome) {
+        setError(t("videoReRender.repairFailed"));
+        return;
+      }
+      if (!outcome.ok) {
+        setError(outcome.error || t("videoReRender.repairFailed"));
+        return;
+      }
+      setNotice(t("videoReRender.repairDone"));
+      // The shot now points at a new clip, so the list is re-read.
+      setShots(await listCapsuleShots(entry, workspace));
+    } catch (err) {
+      reportRendererError("error", err);
+      setError(
+        err instanceof Error ? err.message : t("videoReRender.repairFailed"),
+      );
+    } finally {
+      setRepairing(false);
+    }
+  }, [
+    entry,
+    repairing,
+    shotId,
+    shotImagePrompt,
+    shotVideoPrompt,
+    skipImage,
+    t,
+    workspace,
+  ]);
 
   useEffect(() => {
     if (
@@ -553,6 +664,15 @@ export default function VideoReRenderModal({
   if (open && editorTarget) {
     return <LocalRemakeEditor request={requestLocalRemake} onClose={onClose} />;
   }
+  if (open && capsuleEditOpen && entry && workspace) {
+    return (
+      <CapsuleEditDialog
+        appId={entry.id}
+        workspaceDir={workspace}
+        onClose={() => setCapsuleEditOpen(false)}
+      />
+    );
+  }
 
   return (
     <Modal
@@ -696,6 +816,81 @@ export default function VideoReRenderModal({
             </div>
           )}
         </div>
+        {entry && workspaceDir && shell?.externalApps?.capsuleEdit && (
+          <Button
+            onClick={() => setCapsuleEditOpen(true)}
+            disabled={running || resolving}
+          >
+            {t("capsuleEdit.open")}
+          </Button>
+        )}
+        {shots.length > 0 && (
+          <div
+            style={{
+              border: "1px solid var(--fn-border-color, #e5e7eb)",
+              borderRadius: 8,
+              padding: 12,
+            }}
+          >
+            <Typography.Text strong>
+              {t("videoReRender.repairTitle")}
+            </Typography.Text>
+            <Typography.Paragraph
+              type="secondary"
+              style={{ margin: "4px 0 10px", fontSize: 12 }}
+            >
+              {t("videoReRender.repairHint")}
+            </Typography.Paragraph>
+            <Space direction="vertical" style={{ width: "100%" }}>
+              <Select
+                value={shotId ?? undefined}
+                onChange={(value) => setShotId(value)}
+                disabled={running || repairing}
+                style={{ width: "100%" }}
+                options={shots.map((shot) => ({
+                  value: shot.id,
+                  label: shot.label
+                    ? `${shot.id}. ${shot.label}`
+                    : `${t("videoReRender.repairShot")} ${shot.id}`,
+                }))}
+              />
+              <Input
+                value={shotImagePrompt}
+                onChange={(e) => setShotImagePrompt(e.target.value)}
+                placeholder={t("videoReRender.repairImagePrompt")}
+                disabled={running || repairing}
+              />
+              <Input
+                value={shotVideoPrompt}
+                onChange={(e) => setShotVideoPrompt(e.target.value)}
+                placeholder={t("videoReRender.repairVideoPrompt")}
+                disabled={running || repairing}
+              />
+              <Checkbox
+                checked={skipImage}
+                onChange={(e) => setSkipImage(e.target.checked)}
+                disabled={running || repairing}
+              >
+                {t("videoReRender.repairSkipImage")}
+              </Checkbox>
+              <Popconfirm
+                title={t("videoReRender.repairConfirm")}
+                description={t("videoReRender.repairConfirmHint")}
+                okText={t("videoReRender.repairConfirmOk")}
+                cancelText={t("videoReRender.cancel")}
+                onConfirm={() => void repair()}
+                disabled={running || repairing}
+              >
+                <Button
+                  loading={repairing}
+                  disabled={running || repairing || shotId === null}
+                >
+                  {t("videoReRender.repairAction")}
+                </Button>
+              </Popconfirm>
+            </Space>
+          </div>
+        )}
         {entry && (
           <Alert
             type="info"

@@ -303,6 +303,26 @@ export interface CapsuleSceneMediaInfo {
   playbackUrl: string;
 }
 
+/**
+ * One shot of a Capsule Cinema workspace that can be regenerated.
+ *
+ * The studio's `repair_scene` tool rewrites a single shot of a run
+ * directory, so the page needs the shot list and the prompts the studio
+ * would reuse for the shot it picked.
+ */
+export interface CapsuleShotInfo {
+  /** The shot id the studio's `repair_scene` expects. */
+  id: number;
+  /** The shot's description, when the storyboard carries one. */
+  label: string;
+  /** Whether the shot already points at a clip that is on disk. */
+  hasVideo: boolean;
+  /** The image prompt the studio would reuse for this shot. */
+  imagePrompt: string;
+  /** The video prompt the studio would reuse for this shot. */
+  videoPrompt: string;
+}
+
 /** Error codes shared by the sidebar and the shell. */
 export type ExternalAppErrorCode =
   | "NOT_FOUND"
@@ -512,6 +532,18 @@ export interface ExternalAppInvokeResult {
 }
 
 /** Snapshot of an external application, including its live validation state. */
+export type CapsuleEditAction =
+  | { action: "read" }
+  | { action: "preview"; revision: string; request_id: string; edit: CapsuleEdit }
+  | { action: "status"; job_id: string }
+  | { action: "render"; revision: string; request_id: string; preview_ids: string[] }
+  | { action: "pickReference" };
+export type CapsuleEdit =
+  | { kind: "image_region"; shot_id: string; prompt: string; rect: { x: number; y: number; width: number; height: number }; reference_path?: string }
+  | { kind: "voice" | "voice_captions"; language: "zh" | "en"; voice_id: string; dialogue: Array<{ id: string; text: string }>; erase_rect?: { x: number; y: number; width: number; height: number }; burned_in?: boolean }
+  | { kind: "video"; shot_id: string; mode: "image" | "text"; prompt: string; image_preview_id?: string };
+export interface CapsuleEditResult { ok: boolean; status: string; data?: unknown; issues: string[] }
+
 export interface ExternalAppEntry extends ExternalAppConfig {
   validation: ExternalAppValidation;
 }
@@ -586,6 +618,7 @@ export const IPC_CHANNELS = {
   externalAppsTools: "octop:external-apps:tools",
   /** Connection diagnostics: handshake + tool capability probe (E7). */
   externalAppsDiagnose: "octop:external-apps:diagnose",
+  capsuleEdit: "octop:capsule-edit:request",
   rerenderResultResolve: "octop:rerender-result:resolve",
   rerenderWorkspaceCheck: "octop:rerender-result:check-workspace",
   rerenderResultOpen: "octop:rerender-result:open",
@@ -597,6 +630,8 @@ export const IPC_CHANNELS = {
   capsuleStoryboardRead: "octop:capsule-storyboard:read",
   /** One scene's media file, so a single shot can be reviewed on its own. */
   capsuleSceneMediaRead: "octop:capsule-scene-media:read",
+  /** The shots of a workspace that the studio can regenerate one by one. */
+  capsuleWorkspaceShots: "octop:capsule-workspaces:shots",
   reaVideoResultOpen: "octop:rea-video-result:open",
   reaVideoRemakeProject: "octop:rea-video-result:remake-project",
   reaVideoLocalRemake: "octop:rea-video-result:local-remake",

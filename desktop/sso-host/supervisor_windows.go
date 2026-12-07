@@ -16,7 +16,9 @@ import (
 )
 
 const workerFlag = "--webview-worker"
+const preloadFlag = "--preload"
 const diagnosticPrefix = "octop-sso: "
+const preloadIdle = time.Minute
 
 // Wails and the native runtime also write to stderr. Forward only the
 // host's own, already-sanitized diagnostic lines.
@@ -77,7 +79,17 @@ func parseResult(raw []byte, exitCode int) (result, bool) {
 	}
 }
 
-func supervise(path string, args []string, timeout time.Duration, diagnostics io.Writer) result {
+func readActivation(input io.Reader) <-chan bool {
+	ready := make(chan bool, 1)
+	go func() {
+		var signal [1]byte
+		_, err := io.ReadFull(input, signal[:])
+		ready <- err == nil && signal[0] == 1
+	}()
+	return ready
+}
+
+func supervise(path string, args []string, timeout time.Duration, diagnostics io.Writer, activation io.Reader) result {
 	if file, err := os.Stat(path); err != nil || !file.Mode().IsRegular() {
 		fmt.Fprintln(diagnostics, "host worker executable unavailable")
 		return failure("start")
@@ -94,7 +106,9 @@ func supervise(path string, args []string, timeout time.Duration, diagnostics io
 	}
 	defer gate.Close()
 	deadline := time.Now().Add(timeout)
-	fmt.Fprintln(diagnostics, "authorization deadline", deadline.Format(time.RFC3339Nano))
+	if activation == nil {
+		fmt.Fprintln(diagnostics, "authorization deadline", deadline.Format(time.RFC3339Nano))
+	}
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(diagnostics, "could not start host worker")
 		return failure("start")
@@ -122,13 +136,9 @@ func supervise(path string, args []string, timeout time.Duration, diagnostics io
 		_ = cmd.Wait()
 		return failure("start")
 	}
-	_ = gate.Close()
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
-	timer := time.NewTimer(time.Until(deadline))
-	defer timer.Stop()
-	select {
-	case err := <-waited:
+	workerResult := func(err error) result {
 		stopDescendants(pid, started)
 		var exitError *exec.ExitError
 		if err == nil || errors.Is(err, exec.ErrWaitDelay) || errors.As(err, &exitError) {
@@ -138,13 +148,44 @@ func supervise(path string, args []string, timeout time.Duration, diagnostics io
 		}
 		fmt.Fprintln(diagnostics, "host worker returned no valid result")
 		return failure("start")
-	case <-timer.C:
+	}
+	stopWorker := func(reason string) result {
 		_ = windows.TerminateProcess(worker, 2)
 		_, _ = windows.WaitForSingleObject(worker, 250)
 		stopDescendants(pid, started)
 		<-waited
+		return failure(reason)
+	}
+	if activation != nil {
+		idle := time.NewTimer(preloadIdle)
+		defer idle.Stop()
+		select {
+		case err := <-waited:
+			return workerResult(err)
+		case <-idle.C:
+			fmt.Fprintln(diagnostics, "preload expired before authorization")
+			return stopWorker("timeout")
+		case ready := <-readActivation(activation):
+			if !ready {
+				return stopWorker("cancelled")
+			}
+		}
+		deadline = time.Now().Add(timeout)
+		fmt.Fprintln(diagnostics, "authorization activated")
+		if _, err := gate.Write([]byte{1}); err != nil {
+			return stopWorker("start")
+		}
+		fmt.Fprintln(diagnostics, "authorization deadline", deadline.Format(time.RFC3339Nano))
+	}
+	_ = gate.Close()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case err := <-waited:
+		return workerResult(err)
+	case <-timer.C:
 		fmt.Fprintf(diagnostics, "timeout after %ds\n", timeout/time.Second)
-		return failure("timeout")
+		return stopWorker("timeout")
 	}
 }
 

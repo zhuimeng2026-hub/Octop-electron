@@ -9,6 +9,7 @@
 > `docs/archive/backend-ai-storyboard-mvp.md`（历史归档）、`docs/remotion-video-pipeline.md`
 > 现有落点：`dashboard/src/pages/ProductVideoWizard/index.tsx`、`dashboard/src/pages/LocalVideoWizard/index.tsx`、`brief.ts`，桌面本地渲染桥、后端 product-library storyboard API、Remotion 本地渲染器
 > 兄弟文档：桌面端本机素材库与本机向导见 [local-library-wizard.md](./local-library-wizard.md)；
+> 胶囊影棚本地编辑与成片见 [capsule-editing.md](./capsule-editing.md)；
 > 桥接动作、状态与错误码见 [桌面视频桥接契约](../desktop-video-bridge-contract.md)
 > 平台级产品口径见 [PRD.md](../../PRD.md)
 > 规格关系：本文是[总 PRD §3.2](../../PRD.md#32-素材与视频专用应用核心)引用的视频制作权威规格，适用于桌面精简模式。桌面本机数据边界与早期向导接入记录见 [local-library-wizard.md](./local-library-wizard.md)。

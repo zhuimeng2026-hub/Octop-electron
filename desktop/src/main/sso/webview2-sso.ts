@@ -18,6 +18,8 @@ class HostUnavailable extends SsoError {
   }
 }
 
+class PreloadUnavailable extends Error {}
+
 export function isHostUnavailable(err: unknown): boolean {
   return err instanceof HostUnavailable;
 }
@@ -72,7 +74,14 @@ export function parseWebView2Result(stdout: string, exitCode: number | null, run
   throw new SsoError("start");
 }
 
-function spawnHost(executable: string, args: string[]): ChildProcess & { stdout: Readable; stderr: Readable } {
+function spawnHost(executable: string, args: string[], preload: boolean): ChildProcess & { stdout: Readable; stderr: Readable } {
+  // Two calls instead of one conditional stdio tuple: the `spawn` overloads
+  // are keyed on the literal tuple shape, so a `preload ? "pipe" : "ignore"`
+  // first element widens the tuple to the generic overload and loses the
+  // non-null stdout/stderr types.
+  if (preload) {
+    return spawn(executable, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  }
   return spawn(executable, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
 }
 
@@ -92,36 +101,44 @@ interface RunOptions extends HostLocation {
   terminate?: typeof killTree;
 }
 
-export async function runWebView2Sso(
+function startWebView2Host(
   backendBase: string,
   kind: string,
-  { signal, launch = spawnHost, terminate = killTree, ...location }: RunOptions = {},
-): Promise<SsoResult> {
+  { launch = spawnHost, terminate = killTree, ...location }: Omit<RunOptions, "signal">,
+  preload: boolean,
+) {
   if (!backendBase || kind !== DESKTOP_SSO_KIND) throw new SsoError("start");
-  if (signal?.aborted) throw new SsoError("cancelled");
   const executable = resolveWebView2Host(location);
   if (!executable || !existsSync(executable)) throw new HostUnavailable();
 
   let child: ReturnType<typeof spawnHost>;
   try {
-    child = launch(executable, [
+    const args = [
       "--backend-base", backendBase.replace(/\/+$/, ""),
       "--kind", kind,
       "--timeout-seconds", String(SSO_TIMEOUT_SECONDS),
-    ]);
+    ];
+    if (preload) args.push("--preload");
+    child = launch(executable, args, preload);
   } catch {
     throw new HostUnavailable();
   }
 
-  return new Promise((resolve, reject) => {
-    let settled = false;
+  let settled = false;
+  let requested = false;
+  let signal: AbortSignal | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop!: (reason: "cancelled" | "timeout") => void;
+  const result = new Promise<SsoResult>((resolve, reject) => {
     let started = false;
     let runtimeMissing = false;
+    let activated = false;
     let bytes = 0;
     const stdout: Buffer[] = [];
     const diagnostics = createInterface({ input: child.stderr, crlfDelay: Infinity });
     diagnostics.on("line", (line) => {
       if (line === "WebView2 version unavailable") runtimeMissing = true;
+      if (line === "authorization activated") activated = true;
       if (line) desktopLog().info(`[sso] WebView2 host: ${line}`);
     });
     child.stdout.on("data", (chunk: Buffer) => {
@@ -136,7 +153,7 @@ export async function runWebView2Sso(
       signal?.removeEventListener("abort", cancel);
       return true;
     };
-    const stop = (reason: "cancelled" | "timeout") => {
+    stop = (reason) => {
       if (!release()) return;
       desktopLog().info(`[sso] WebView2 request ${reason}`);
       const cleanup = child.pid === undefined || child.exitCode !== null || child.signalCode !== null
@@ -147,16 +164,17 @@ export async function runWebView2Sso(
         () => reject(new SsoError(reason)),
       );
     };
-    const cancel = () => stop("cancelled");
-    const timer = setTimeout(() => stop("timeout"), SSO_TIMEOUT_SECONDS * 1_000);
-    signal?.addEventListener("abort", cancel, { once: true });
-
     child.once("spawn", () => {
       started = true;
-      desktopLog().info("[sso] WebView2 host spawn");
+      desktopLog().info(preload ? "[sso] WebView2 host preload spawn" : "[sso] WebView2 host spawn");
     });
+    // A preloaded host can exit while Electron is sending the signal. Its
+    // close event decides whether it reached authorization or needs a cold retry.
+    child.stdin?.on("error", () => {});
     child.on("error", () => {
-      if (release()) reject(started ? new SsoError("start") : new HostUnavailable());
+      if (!release()) return;
+      if (preload && !activated) reject(new PreloadUnavailable());
+      else reject(started ? new SsoError("start") : new HostUnavailable());
     });
     child.once("close", (exitCode) => {
       if (!release()) return;
@@ -164,11 +182,70 @@ export async function runWebView2Sso(
       if (bytes > 0) desktopLog().info("[sso] WebView2 host stdout received");
       try {
         if (bytes > MAX_STDOUT_BYTES) throw new SsoError("start");
-        resolve(parseWebView2Result(Buffer.concat(stdout).toString("utf8"), exitCode, runtimeMissing));
+        const outcome = parseWebView2Result(Buffer.concat(stdout).toString("utf8"), exitCode, runtimeMissing);
+        if (preload && !activated) throw new SsoError("start");
+        resolve(outcome);
       } catch (err) {
-        reject(err);
+        reject(preload && !activated && !isHostUnavailable(err) ? new PreloadUnavailable() : err);
       }
     });
-    if (signal?.aborted) cancel();
   });
+  const cancel = () => stop("cancelled");
+  return {
+    result,
+    authorize(requestSignal?: AbortSignal) {
+      if (settled || requested) return result;
+      requested = true;
+      signal = requestSignal;
+      if (signal?.aborted) {
+        cancel();
+        return result;
+      }
+      signal?.addEventListener("abort", cancel, { once: true });
+      timer = setTimeout(() => stop("timeout"), SSO_TIMEOUT_SECONDS * 1_000);
+      if (preload) {
+        desktopLog().info("[sso] WebView2 host preload claimed");
+        child.stdin?.end(Buffer.from([1]));
+      }
+      return result;
+    },
+    dispose() {
+      if (preload && !settled && !requested) child.stdin?.end();
+    },
+  };
+}
+
+export async function runWebView2Sso(
+  backendBase: string,
+  kind: string,
+  { signal, ...options }: RunOptions = {},
+): Promise<SsoResult> {
+  if (signal?.aborted) throw new SsoError("cancelled");
+  return startWebView2Host(backendBase, kind, options, false).authorize(signal);
+}
+
+export function preloadWebView2Sso(backendBase: string, options: Omit<RunOptions, "signal"> = {}) {
+  try {
+    const host = startWebView2Host(backendBase, DESKTOP_SSO_KIND, options, true);
+    void host.result.catch(() => {});
+    return {
+      dispose: host.dispose,
+      async authorize(signal?: AbortSignal): Promise<SsoResult> {
+        if (signal?.aborted) {
+          host.dispose();
+          throw new SsoError("cancelled");
+        }
+        try {
+          return await host.authorize(signal);
+        } catch (err) {
+          if (!(err instanceof PreloadUnavailable)) throw err;
+          desktopLog().info("[sso] WebView2 preload unavailable; starting on demand");
+          return runWebView2Sso(backendBase, DESKTOP_SSO_KIND, { ...options, signal });
+        }
+      },
+    };
+  } catch {
+    // Missing binaries and failed spawns are handled by the normal login path.
+    return undefined;
+  }
 }

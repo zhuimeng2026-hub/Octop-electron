@@ -62,6 +62,9 @@
 | [wechat-open-login.md](./wechat-open-login.md) | 微信开放平台登录、Windows 快捷确认可行性与 OAuth 评估 |
 | [wechat-local-bridge-gate.md](./wechat-local-bridge-gate.md) | 微信本机桥的客户端准入机制（新壳免扫码阻断点、实测数据与续做入口） |
 | [wechat-webview2-sso-bridge.md](./wechat-webview2-sso-bridge.md) | 微信免扫码登录方案：Go/Wails 的 WebView2 授权宿主（新壳落地路径、接口规格、验收口径） |
+| [wechat_login.md](./wechat_login.md) | **微信登录「很慢」的结论与待办**：四笔成本（代理跳数 / 冷握手 / 白窗 / 微信侧）、本轮已落地项与剩余待办 |
+| [diagnostics/wechat-quick-login/sso-host-latency-2026-12-06.md](./diagnostics/wechat-quick-login/sso-host-latency-2026-12-06.md) | **快登「很慢」的分阶段定位报告**：日志位置、真实登录时间线、逐段实测、按收益排序的改进方案 |
+| [diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md](./diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md) | **快登「很慢」的分阶段修复记录**：直连传输层、预热、bootstrap 并行、占位页、被实测推翻的假设、下一步设计 |
 | [ldap.md](./ldap.md) | LDAP 目录登录 |
 | [magpie.md](./magpie.md) | Magpie（OpenAI 兼容 provider）接入 |
 
@@ -102,6 +105,7 @@
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
 | [design/video-production-workbench/rerender-result-preview.md](./design/video-production-workbench/rerender-result-preview.md) | 胶囊影棚重新渲染的成片预览、文件定位与验收 |
+| [design/video-production-workbench/capsule-editing.md](./design/video-production-workbench/capsule-editing.md) | 胶囊影棚编辑页、MCP 接口、成片验收和断点续跑 |
 | [design/desktop-video-bridge-contract.md](./design/desktop-video-bridge-contract.md) | 桌面视频桥接现行契约：全部桥接动作、状态机、错误码与 ZIP 安全不变量 |
 | [design/beginner-ui-refresh.md](./design/beginner-ui-refresh.md) | 新手界面优化设计，含功能保留清单、实施步骤与验收 |
 | [design/beginner-ui-audit/README.md](./design/beginner-ui-audit/README.md) | 新手界面审计（桌面首启、视频向导、本机素材库的空态与引导问题；A/B/C 已实施，D/E 未实施） |
@@ -143,6 +147,7 @@
 | [cnb-openapi.md](./cnb-openapi.md) | CNB Open API 调用方法与踩坑 |
 | [cnb-issue-bot-workflow.md](./cnb-issue-bot-workflow.md) | **向 CNB 提需求、让 Bot 承接开发的完整流程**（令牌来源 `~/.cnb_token`、Issue 正文固定骨架、`@npc/CodeBuddy` 触发、**「请开好权限」段**、复核回帖分级、9 条踩坑；配 `scripts/cnb-issue.sh`） |
 | [cnb-branch-analysis.md](./cnb-branch-analysis.md) | CNB 分支情况每日分析机制（每日 01:30 自动出带日期的快照，活文档） |
+| [branch-inventory-2026-12-07.md](./branch-inventory-2026-12-07.md) | **仓库分支盘点与清理建议**（本地 16 / origin 17 / CNB 19 的分类判定、可删清单、keep 标签实际指向、CNB 独有分支的捞回顺序；只做判定不执行删除） |
 | [gitee-release.md](./gitee-release.md) | Gitee 发布通道（**Go/Wails 时代历史记录**；当前规则见 `scripts/gitee/assets.py` 与 [RELEASE-MATRIX.md](./RELEASE-MATRIX.md)） |
 | [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
@@ -165,7 +170,7 @@
 | 文档 | 说明 |
 |---|---|
 | [eval/README.md](./eval/README.md) | 评测规范（**规范性**）：L0–L4 分层、任务集格式、判定规则、集合划分与 CI 接入；样板见 [eval/examples/](./eval/examples/product-video-multi-category.yaml) |
-| [backlog.md](./backlog.md) | 工程待办登记（**规范性**）：条目格式、优先级语义、可无人值守执行的规格要求；当前条目 B-001…B-010 |
+| [backlog.md](./backlog.md) | 工程待办登记（**规范性**）：条目格式、优先级语义、可无人值守执行的规格要求；当前条目 B-001…B-013 |
 | [todo.md](./todo.md) | 需要人 / 特定环境的待办（扫码、真机、真实账号）；与 backlog 的分流见 §文档维护规范第 7 条 |
 | [wip-branch-workflow.md](./wip-branch-workflow.md) | WIP 分支工作流（**规范性**）：未提交工作树的快照、重放规则、保留与清理判据、与镜像链路的关系 |
 | [feishu-rewrite-rules.md](./feishu-rewrite-rules.md) | 飞书通俗版改写规则（**发布口径，非产品需求**）：把 PRD.md 改写成人话版的范围、术语与事实边界 |

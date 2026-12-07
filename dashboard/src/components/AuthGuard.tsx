@@ -20,6 +20,16 @@ interface AuthGuardProps {
   children: React.ReactNode;
 }
 
+/** `/auth/me` resolved either way — the guard decides what a failure means. */
+type MeResult = { ok: true; value: OctopUser } | { ok: false; error: unknown };
+
+function settledMe(): Promise<MeResult> {
+  return authApi.me().then(
+    (value) => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
+}
+
 /**
  * Gate every protected route on (a) the initial admin existing and
  * (b) a valid JWT in localStorage. Octop always requires auth — there is
@@ -66,6 +76,11 @@ export default function AuthGuard({ children }: AuthGuardProps) {
     const check = async () => {
       setOffline(false);
       logLoginEvent({ step: "guard.check.start" });
+      // /setup/status and /auth/me do not depend on each other, so they run
+      // together: the post-login bootstrap then costs one round trip instead
+      // of two. The production login spent 2.6 s on /setup/status and
+      // another 1.2 s on /auth/me, back to back.
+      const meInFlight = getAuthToken() ? settledMe() : null;
       try {
         const status = await authApi.getAuthStatus();
         logLoginEvent({
@@ -120,22 +135,31 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         // Validate the token by hitting /auth/me. On 401 the request.ts
         // interceptor already kicks the user back to /login, so we just
         // need to swallow the throw here.
-        try {
-          const me = await authApi.me();
-          await applyUserLocale(me.locale);
+        const me = await (meInFlight ?? settledMe());
+        if (me.ok) {
+          try {
+            await applyUserLocale(me.value.locale);
+          } catch (err) {
+            // A locale failure is handled like an auth failure, as before.
+            if (cancelled) return;
+            logLoginError("guard.me.failed", err);
+            setAuthed(false);
+            navigateRef.current("/login", { replace: true });
+            return;
+          }
           logLoginEvent({
             step: "guard.me.ok",
-            data: { user: me.username, role: me.role },
+            data: { user: me.value.username, role: me.value.role },
           });
           if (!cancelled) {
-            setUser(me);
+            setUser(me.value);
             setAuthed(true);
             setChecking(false);
           }
-        } catch (err) {
+        } else {
           if (cancelled) return;
-          logLoginError("guard.me.failed", err);
-          if (isNetworkFetchError(err)) {
+          logLoginError("guard.me.failed", me.error);
+          if (isNetworkFetchError(me.error)) {
             setOffline(true);
             setChecking(false);
             setAuthed(false);

@@ -9,6 +9,23 @@ import type {
 import { resolveManagedComponentPaths } from "./managed-components";
 import { validateEntry } from "./validate";
 
+/**
+ * Two components cannot share one site-packages: capsule-cinema needs mcp 1.x
+ * (`mcp.server.fastmcp.FastMCP`) and rea-video needs mcp 2.x
+ * (`mcp.server.MCPServer`), and mcp 2.x removed the fastmcp module. Mixing
+ * the majors in one environment fails at import time, so each component points
+ * at the runtime that carries the dependency set it needs.
+ *
+ * The two runtime layouts differ, and the difference is not cosmetic:
+ *
+ * - `runtime/python/` is a standalone portable interpreter, so `python.exe`
+ *   sits at its root. capsule-cinema uses it directly; its site-packages
+ *   already carry the mcp 1.x the studio was verified against.
+ * - `runtime/python-rea-video/` is a virtual environment, so its interpreter
+ *   lives under `Scripts/` (`bin/` on POSIX). rea-video needs the mcp 2.x that
+ *   only this environment provides; `utils/fix-green-capsule-cinema.ps1`
+ *   builds it.
+ */
 export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "rea-video",
   version: "d7f01491e7a53286b6c224c71025e8215e147ce2",
@@ -17,7 +34,11 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   entry: "scripts/rea_video_mcp.py",
   runtime: {
     kind: "python",
-    executable: "runtime/python/python.exe",
+    // A virtual environment, so the interpreter lives under Scripts/bin.
+    executable:
+      process.platform === "win32"
+        ? "runtime/python-rea-video/Scripts/python.exe"
+        : "runtime/python-rea-video/bin/python",
   },
   workingDirectory: ".",
   dataDirectory: "components-data/rea-video",
@@ -25,6 +46,15 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
 };
 
 
+/**
+ * Capsule Cinema is registered as an **MCP** component.
+ *
+ * The re-render and edit surfaces drive it through MCP tool calls
+ * (`reassemble_workspace`, `read_editable_project`, …), and the MCP server
+ * was not part of the studio at the earlier pinned revision — a `run_concat.py`
+ * CLI entry could not answer a tool call at all, so the whole re-render flow
+ * failed with "外部应用执行超时" even for a healthy install.
+ */
 export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "capsule-cinema",
   version: "ffbd2788ca629b2525d5fec4f4ce6278be22e226",
@@ -33,7 +63,12 @@ export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
   entry: "scripts/mcp_server.py",
   runtime: {
     kind: "python",
-    executable: "runtime/python/python.exe",
+    // The standalone portable interpreter: python.exe sits at the directory
+    // root, not under Scripts/ (that layout belongs to a virtual environment).
+    executable:
+      process.platform === "win32"
+        ? "runtime/python/python.exe"
+        : "runtime/python/bin/python3",
   },
   workingDirectory: ".",
   dataDirectory: "components-data/capsule-cinema",

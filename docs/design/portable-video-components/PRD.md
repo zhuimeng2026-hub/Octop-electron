@@ -24,7 +24,7 @@ Octop-electron 负责用户界面、素材库、任务编排、分镜编辑、�
 |---|---|---|---|---|
 | Octop-electron | zhuimeng2026-hub/Octop-electron | develop | 53ed4000f9dd6ddda2abb1ece3b817697618300c | 主应用基线 |
 | rea-video | zhuimeng2026-hub/rea-video | main/develop | 7a623e92cae35b21879423d14092c95eba006317 | main 已同步；develop 已 fast-forward 对齐 |
-| capsule-cinema | zhuimeng2026-hub/capsule-cinema | main | 5cae00e854a6b7940a6f0a172c7e5232dc9285ae | 与上游复核一致 |
+| capsule-cinema | zhuimeng2026-hub/capsule-cinema | main | ffbd2788ca629b2525d5fec4f4ce6278be22e226 | 升级到含 MCP server（`scripts/mcp_server.py`）与四项编辑工具的 revision |
 
 专项分支：
 
@@ -156,7 +156,7 @@ Octop/
 | 组件 | 源码目录 | 可选 Python 解释器 | 固定入口 |
 |---|---|---|---|
 | rea-video | `OCTOP_DEV_REA_VIDEO_DIR` | `OCTOP_DEV_REA_VIDEO_PYTHON` | `scripts/rea_video_mcp.py`（MCP stdio） |
-| Capsule Cinema | `OCTOP_DEV_CAPSULE_CINEMA_DIR` | `OCTOP_DEV_CAPSULE_CINEMA_PYTHON` | `scripts/run_concat.py`（CLI） |
+| Capsule Cinema | `OCTOP_DEV_CAPSULE_CINEMA_DIR` | `OCTOP_DEV_CAPSULE_CINEMA_PYTHON` | `scripts/mcp_server.py`（MCP stdio） |
 
 - Without a source directory, Octop MUST resolve `<app data>/components/<id>/<manifest version>`, use the portable Python runtime, and preserve existing data/cache paths.
 - With a source directory, Octop MUST use that checkout's `.venv` interpreter by default: `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on macOS/Linux. The matching `_PYTHON` variable MAY select another interpreter.
@@ -190,13 +190,13 @@ Remove-Item Env:OCTOP_DEV_REA_VIDEO_DIR, Env:OCTOP_DEV_REA_VIDEO_PYTHON -ErrorAc
 Remove-Item Env:OCTOP_DEV_CAPSULE_CINEMA_DIR, Env:OCTOP_DEV_CAPSULE_CINEMA_PYTHON -ErrorAction SilentlyContinue
 ```
 
-确认开发版主进程收到变量后，可在 renderer DevTools 检查 preload 实际暴露的 `window.octopDesktop.externalApps.managed()`：目标组件应为 `ready`，版本字段为 `local checkout`，消息标明本地版本不报告。rea-video 可再调用 `window.octopDesktop.externalApps.tools("managed-rea-video")` 检查 MCP 握手与工具列表。Capsule Cinema 通过现有 `runCapsuleCinema` 适配器调用 manager 的 `managed-capsule-cinema` CLI；本次没有增加面向 renderer 的 Capsule 操作入口。
+确认开发版主进程收到变量后，可在 renderer DevTools 检查 preload 实际暴露的 `window.octopDesktop.externalApps.managed()`：目标组件应为 `ready`，版本字段为 `local checkout`，消息标明本地版本不报告。两个组件都是 MCP stdio，可分别调用 `window.octopDesktop.externalApps.tools("managed-rea-video")` / `tools("managed-capsule-cinema")` 检查 MCP 握手与工具列表。Capsule Cinema 通过 `runCapsuleCinema` 适配器调用 manager 的 `managed-capsule-cinema` MCP 工具 `reassemble_workspace`（`run_concat.py` 由该工具在影棚内部调用）。
 
 ### 11.3 按入口定位故障
 
 1. `missing`/`invalid` 状态首先检查源码根目录是否绝对且存在、固定入口是否存在、解释器是否存在并可执行。变量改动后必须重启应用。不要把 `_PYTHON` 写成 `python`、相对路径或仅配置解释器而漏掉源码目录。
 2. rea-video 是 MCP stdio：检查 Python 环境依赖、MCP 启动/握手错误和标准输出是否被普通日志污染（协议只走 stdout，日志应走 stderr）。可在独立终端从项目根目录用同一解释器运行 `scripts/rea_video_mcp.py` 观察 stderr；MCP 客户端协议交互仍应通过 Octop 的 `tools()`/`invoke()` 验证。
-3. Capsule Cinema 是 CLI：检查 `scripts/run_concat.py` 参数错误、stdout/stderr 与退出码。Octop 适配器传入 `--workspace_dir <taskDirectory>` 和 `--video_files <JSON array>`；它和 rea-video 的 MCP 握手排障不是同一路径。
+3. Capsule Cinema 也是 MCP stdio（入口 `scripts/mcp_server.py`）：检查 MCP 启动/握手错误与 stdout 是否被普通日志污染（协议只走 stdout，日志应走 stderr）。合成失败再往下查工具返回的 `issues`、影棚内部 `run_concat.py` 的参数/stderr 与退出码；它不是 CLI 直连路径。
 4. 入口已启动但合成失败时，分别检查源码项目依赖、所需 FFmpeg 可执行文件/版本和任务素材路径。Python 源码覆盖不会自动配置 FFmpeg，也不会改变组件的正常输出目录。
 5. 如状态为 ready 但调用异常，保留受管状态、错误消息及 stderr；用当前固定入口和同一绝对解释器复现。不要用 manifest pinned SHA 描述本地 checkout 的版本。
 
@@ -209,4 +209,4 @@ Remove-Item Env:OCTOP_DEV_CAPSULE_CINEMA_DIR, Env:OCTOP_DEV_CAPSULE_CINEMA_PYTHO
 | 错误路径可诊断且 manager 不启动无效覆盖；本地版本不伪报 pinned SHA | 已实现·已验证 | manager invoke/tools 单测断言错误与不启动；managed 状态版本值为 `local checkout`：通过 |
 | 文档说明入口差异、Windows 设置/清除、重启及定位步骤 | 已实现·已验证 | PowerShell 操作步骤、preload bridge 名称和固定入口已与实现核对 |
 
-本地验证记录：`node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/managed-registry.test.ts` — 10/10 通过；`./node_modules/.bin/tsc --noEmit`（TypeScript 5.8.3）— 通过；`git diff --check` — 通过。`pnpm run typecheck` 包装命令因环境 pnpm 11.25.0 与项目要求 pnpm 12.x 不匹配而未启动；等效 TypeScript 编译器命令已直接通过。本地结果不代表 Windows 真机、真实 MCP/FFmpeg 或完整视频链路验收。
+本地验证记录（2026-12-07）：`node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/managed-registry.test.ts main/external-apps/capsule-cinema-client.test.ts` — 16/16 通过；`node --experimental-strip-types --check main/index.ts` — 通过；`preload/index.test.ts` — 5/5 通过；`git diff --check` — 通过。本轮 `tsc --noEmit` 未运行：`desktop/src` 无 `node_modules`，`npx` 因 devEngines 要求 pnpm 12.15.0 而拒绝启动；该类型检查留给 CI。本地结果不代表 Windows 真机、真实 MCP/FFmpeg 或完整视频链路验收。
