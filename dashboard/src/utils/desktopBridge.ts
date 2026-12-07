@@ -320,6 +320,26 @@ export interface CapsuleWorkspaceInfo {
   modifiedAt: number;
 }
 
+/**
+ * One shot of a Capsule Cinema workspace that can be regenerated.
+ *
+ * The studio's `repair_scene` tool rewrites a single shot of a run
+ * directory, so the page needs the shot list and the prompts the studio
+ * would reuse for the shot it picked.
+ */
+export interface CapsuleShotInfo {
+  /** The shot id the studio's `repair_scene` expects. */
+  id: number;
+  /** The shot's description, when the storyboard carries one. */
+  label: string;
+  /** Whether the shot already points at a clip that is on disk. */
+  hasVideo: boolean;
+  /** The image prompt the studio would reuse for this shot. */
+  imagePrompt: string;
+  /** The video prompt the studio would reuse for this shot. */
+  videoPrompt: string;
+}
+
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
@@ -338,6 +358,13 @@ export interface OctopDesktopBridge {
      * checks, so the page can tell a real workspace from a bare folder.
      */
     check(appId: string, workspaceDir: string): Promise<boolean>;
+    /**
+     * The shots of a workspace.
+     *
+     * The studio regenerates one shot at a time, so the page needs the shot
+     * list before it can offer to repair one.
+     */
+    shots?(appId: string, workspaceDir: string): Promise<CapsuleShotInfo[]>;
   };
   rerenderResult?: {
     checkWorkspace?(

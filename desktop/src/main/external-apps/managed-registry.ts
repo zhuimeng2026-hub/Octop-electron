@@ -9,6 +9,23 @@ import type {
 import { resolveManagedComponentPaths } from "./managed-components";
 import { validateEntry } from "./validate";
 
+/**
+ * Two components cannot share one site-packages: capsule-cinema needs mcp 1.x
+ * (`mcp.server.fastmcp.FastMCP`) and rea-video needs mcp 2.x
+ * (`mcp.server.MCPServer`), and mcp 2.x removed the fastmcp module. Mixing
+ * the majors in one environment fails at import time, so each component points
+ * at the runtime that carries the dependency set it needs.
+ *
+ * The two runtime layouts differ, and the difference is not cosmetic:
+ *
+ * - `runtime/python/` is a standalone portable interpreter, so `python.exe`
+ *   sits at its root. capsule-cinema uses it directly; its site-packages
+ *   already carry the mcp 1.x the studio was verified against.
+ * - `runtime/python-rea-video/` is a virtual environment, so its interpreter
+ *   lives under `Scripts/` (`bin/` on POSIX). rea-video needs the mcp 2.x that
+ *   only this environment provides; `utils/fix-green-capsule-cinema.ps1`
+ *   builds it.
+ */
 export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "rea-video",
   version: "7a623e92cae35b21879423d14092c95eba006317",
@@ -17,7 +34,11 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   entry: "scripts/rea_video_mcp.py",
   runtime: {
     kind: "python",
-    executable: "runtime/python/python.exe",
+    // A virtual environment, so the interpreter lives under Scripts/bin.
+    executable:
+      process.platform === "win32"
+        ? "runtime/python-rea-video/Scripts/python.exe"
+        : "runtime/python-rea-video/bin/python",
   },
   workingDirectory: ".",
   dataDirectory: "components-data/rea-video",
@@ -25,15 +46,29 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
 };
 
 
+/**
+ * Capsule Cinema is registered as an **MCP** component.
+ *
+ * The re-render and edit surfaces drive it through MCP tool calls
+ * (`reassemble_workspace`, `read_editable_project`, …), and the MCP server
+ * was not part of the studio at the earlier pinned revision — a `run_concat.py`
+ * CLI entry could not answer a tool call at all, so the whole re-render flow
+ * failed with "外部应用执行超时" even for a healthy install.
+ */
 export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "capsule-cinema",
-  version: "5cae00e854a6b7940a6f0a172c7e5232dc9285ae",
+  version: "ffbd2788ca629b2525d5fec4f4ce6278be22e226",
   repository: "zhuimeng2026-hub/capsule-cinema",
-  source: "https://github.com/JuneYaooo/capsule-cinema/commit/5cae00e854a6b7940a6f0a172c7e5232dc9285ae",
-  entry: "scripts/run_concat.py",
+  source: "https://github.com/JuneYaooo/capsule-cinema/commit/ffbd2788ca629b2525d5fec4f4ce6278be22e226",
+  entry: "scripts/mcp_server.py",
   runtime: {
     kind: "python",
-    executable: "runtime/python/python.exe",
+    // The standalone portable interpreter: python.exe sits at the directory
+    // root, not under Scripts/ (that layout belongs to a virtual environment).
+    executable:
+      process.platform === "win32"
+        ? "runtime/python/python.exe"
+        : "runtime/python/bin/python3",
   },
   workingDirectory: ".",
   dataDirectory: "components-data/capsule-cinema",
@@ -152,13 +187,13 @@ export class ManagedComponentRegistry {
       manifest.runtime?.kind === "python";
     const isCapsuleCinema =
       manifest.id === "capsule-cinema" &&
-      manifest.entry === "scripts/run_concat.py" &&
+      manifest.entry === "scripts/mcp_server.py" &&
       manifest.runtime?.kind === "python";
     if (!isReaVideo && !isCapsuleCinema) {
       return {
         id,
         state: "invalid",
-        message: "当前受管注册器仅支持已核验的 rea-video MCP 和 capsule-cinema CLI 入口",
+        message: "当前受管注册器仅支持已核验的 rea-video 与 capsule-cinema MCP 入口",
         entry: null,
         paths: null,
         validation: null,
@@ -174,7 +209,7 @@ export class ManagedComponentRegistry {
         const entry: ExternalAppConfig = {
           id: isReaVideo ? "managed-rea-video" : "managed-capsule-cinema",
           name: isReaVideo ? "rea-video（开发源码）" : "capsule-cinema（开发源码）",
-          kind: isReaVideo ? "mcp" : "cli",
+          kind: "mcp",
           path: paths.componentDirectory,
           command: paths.runtimePath,
           args: [paths.entryPath],
@@ -249,14 +284,14 @@ export class ManagedComponentRegistry {
     const entry: ExternalAppConfig = {
       id: isReaVideo ? "managed-rea-video" : "managed-capsule-cinema",
       name: isReaVideo ? "rea-video（受管组件）" : "capsule-cinema（受管组件）",
-      kind: isReaVideo ? "mcp" : "cli",
+      kind: "mcp",
       path: paths.componentDirectory,
       command: paths.runtimePath,
       args: [paths.entryPath],
       cwd: paths.workingDirectoryPath,
       description: isReaVideo
         ? `受管 rea-video MCP（${manifest.version}）`
-        : `受管 capsule-cinema CLI（${manifest.version}）`,
+        : `受管 capsule-cinema MCP（${manifest.version}）`,
       enabled: true,
     };
 
@@ -299,7 +334,7 @@ export class ManagedComponentRegistry {
       state: "ready",
       message: isReaVideo
         ? "受管 rea-video MCP 已就绪"
-        : "受管 capsule-cinema CLI 已就绪",
+        : "受管 capsule-cinema MCP 已就绪",
       entry,
       paths,
       validation,

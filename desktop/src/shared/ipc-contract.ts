@@ -236,6 +236,26 @@ export interface CapsuleWorkspaceInfo {
   modifiedAt: number;
 }
 
+/**
+ * One shot of a Capsule Cinema workspace that can be regenerated.
+ *
+ * The studio's `repair_scene` tool rewrites a single shot of a run
+ * directory, so the page needs the shot list and the prompts the studio
+ * would reuse for the shot it picked.
+ */
+export interface CapsuleShotInfo {
+  /** The shot id the studio's `repair_scene` expects. */
+  id: number;
+  /** The shot's description, when the storyboard carries one. */
+  label: string;
+  /** Whether the shot already points at a clip that is on disk. */
+  hasVideo: boolean;
+  /** The image prompt the studio would reuse for this shot. */
+  imagePrompt: string;
+  /** The video prompt the studio would reuse for this shot. */
+  videoPrompt: string;
+}
+
 /** Error codes shared by the sidebar and the shell. */
 export type ExternalAppErrorCode =
   | "NOT_FOUND"
@@ -438,6 +458,8 @@ export const IPC_CHANNELS = {
   capsuleWorkspacesList: "octop:capsule-workspaces:list",
   /** Whether a directory is a workspace the studio can re-render. */
   capsuleWorkspaceCheck: "octop:capsule-workspaces:check",
+  /** The shots of a workspace that the studio can regenerate one by one. */
+  capsuleWorkspaceShots: "octop:capsule-workspaces:shots",
   reaVideoResultOpen: "octop:rea-video-result:open",
   reaVideoRemakeProject: "octop:rea-video-result:remake-project",
   reaVideoLocalRemake: "octop:rea-video-result:local-remake",

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, win32 as win32Path } from "node:path";
@@ -13,6 +14,33 @@ import {
   REA_VIDEO_COMPONENT_MANIFEST,
 } from "./managed-registry";
 import { ExternalAppStore } from "./store";
+
+/**
+ * Where the manifests say each component's interpreter lives.
+ *
+ * rea-video runs from a virtual environment (`Scripts/python.exe` on Windows);
+ * capsule-cinema runs from the standalone portable interpreter, whose
+ * `python.exe` sits at the directory root. The test fixtures must create the
+ * same layout the manifests describe, or they would only be testing the
+ * fixture.
+ */
+function reaVideoRuntimePath(appDataDirectory: string): string {
+  return process.platform === "win32"
+    ? join(appDataDirectory, "runtime", "python-rea-video", "Scripts", "python.exe")
+    : join(appDataDirectory, "runtime", "python-rea-video", "bin", "python");
+}
+
+function capsuleRuntimePath(appDataDirectory: string): string {
+  return process.platform === "win32"
+    ? join(appDataDirectory, "runtime", "python", "python.exe")
+    : join(appDataDirectory, "runtime", "python", "bin", "python3");
+}
+
+async function writeFixtureFile(file: string, contents = "fixture\n"): Promise<void> {
+  await mkdir(join(file, ".."), { recursive: true });
+  await writeFile(file, contents, "utf8");
+  if (process.platform !== "win32") await chmod(file, 0o755);
+}
 
 async function makeManager(appDataDirectory: string, version: string) {
   const registry = new ManagedComponentRegistry(appDataDirectory, [
@@ -45,10 +73,10 @@ test("manager returns a manifest-derived rea-video MCP entry and explicit missin
     assert.deepEqual(result[0]?.missingPaths, [
       join(appDataDirectory, "components", "rea-video", "test-version"),
       join(appDataDirectory, "components", "rea-video", "test-version", "scripts", "rea_video_mcp.py"),
-      join(appDataDirectory, "runtime", "python", "python.exe"),
+      reaVideoRuntimePath(appDataDirectory),
     ]);
     assert.equal(result[0]?.entry?.kind, "mcp");
-    assert.equal(result[0]?.entry?.command, join(appDataDirectory, "runtime", "python", "python.exe"));
+    assert.equal(result[0]?.entry?.command, reaVideoRuntimePath(appDataDirectory));
     assert.equal(
       result[0]?.entry?.args[0],
       join(appDataDirectory, "components", "rea-video", "test-version", "scripts", "rea_video_mcp.py"),
@@ -72,12 +100,9 @@ test("manager marks a manifest-derived rea-video MCP entry ready when files vali
   try {
     const componentDirectory = join(appDataDirectory, "components", "rea-video", "test-version");
     const entryPath = join(componentDirectory, "scripts", "rea_video_mcp.py");
-    const runtimePath = join(appDataDirectory, "runtime", "python", "python.exe");
     await mkdir(join(componentDirectory, "scripts"), { recursive: true });
-    await mkdir(join(appDataDirectory, "runtime", "python"), { recursive: true });
-    await writeFile(entryPath, "# MCP entry fixture\n", "utf8");
-    await writeFile(runtimePath, "runtime fixture\n", "utf8");
-    if (process.platform !== "win32") await chmod(runtimePath, 0o755);
+    await writeFixtureFile(entryPath, "# MCP entry fixture\n");
+    await writeFixtureFile(reaVideoRuntimePath(appDataDirectory), "runtime fixture\n");
 
     const result = manager.listManagedComponents()[0];
     assert.equal(result?.state, "ready");
@@ -125,9 +150,9 @@ test("reports MCP startup failure for an installed but dead managed server", asy
   try {
     const componentDirectory = join(appDataDirectory, "components", "rea-video", "dead-version");
     const entryPath = join(componentDirectory, "scripts", "rea_video_mcp.py");
-    const runtimePath = join(appDataDirectory, "runtime", "python", "python.exe");
+    const runtimePath = reaVideoRuntimePath(appDataDirectory);
     await mkdir(join(componentDirectory, "scripts"), { recursive: true });
-    await mkdir(join(appDataDirectory, "runtime", "python"), { recursive: true });
+    await mkdir(join(runtimePath, ".."), { recursive: true });
     await writeFile(entryPath, "process.exit(1);\\n", "utf8");
     await copyFile(process.execPath, runtimePath);
     if (process.platform !== "win32") await chmod(runtimePath, 0o755);
@@ -142,6 +167,67 @@ test("reports MCP startup failure for an installed but dead managed server", asy
   }
 });
 
+test("managed capsule-cinema resolves to an MCP entry driven by its mcp_server.py", async () => {
+  const appDataDirectory = await mkdtemp(join(tmpdir(), "octop-managed-capsule-"));
+  const registry = new ManagedComponentRegistry(appDataDirectory, [
+    { ...CAPSULE_CINEMA_COMPONENT_MANIFEST, version: "capsule-test-version" },
+  ]);
+  try {
+    const componentDirectory = join(appDataDirectory, "components", "capsule-cinema", "capsule-test-version");
+    const entryPath = join(componentDirectory, "scripts", "mcp_server.py");
+    const runtimePath = capsuleRuntimePath(appDataDirectory);
+    await mkdir(join(componentDirectory, "scripts"), { recursive: true });
+    await mkdir(join(runtimePath, ".."), { recursive: true });
+    await writeFile(entryPath, "# MCP entry fixture\n", "utf8");
+    await copyFile(process.execPath, runtimePath);
+    if (process.platform !== "win32") await chmod(runtimePath, 0o755);
+
+    const result = registry.resolve("capsule-cinema");
+    assert.equal(result.state, "ready");
+    // The re-render flow calls MCP tools; a CLI entry cannot answer one.
+    assert.equal(result.entry?.kind, "mcp");
+    assert.equal(result.entry?.id, "managed-capsule-cinema");
+    assert.equal(result.entry?.args[0], entryPath);
+    assert.match(result.entry?.args[0] ?? "", /mcp_server\.py$/);
+  } finally {
+    await rm(appDataDirectory, { recursive: true, force: true });
+  }
+});
+
+function componentDirectoryExists(appDataDirectory: string, id: string, version: string): boolean {
+  return existsSync(join(appDataDirectory, "components", id, version));
+}
+
+test("the two video components declare different interpreters", () => {
+  // capsule-cinema imports mcp 1.x (`mcp.server.fastmcp.FastMCP`); rea-video
+  // imports mcp 2.x (`mcp.server.MCPServer`). mcp 2.x removed the fastmcp
+  // module, so one site-packages cannot satisfy both — pointing them at the
+  // same interpreter makes one of the two fail at import time. This used to be
+  // the case and produced "MCP 服务启动失败" for rea-video only.
+  assert.notEqual(
+    REA_VIDEO_COMPONENT_MANIFEST.runtime.executable,
+    CAPSULE_CINEMA_COMPONENT_MANIFEST.runtime.executable,
+    "the components must not share an interpreter",
+  );
+  assert.match(REA_VIDEO_COMPONENT_MANIFEST.runtime.executable, /python-rea-video/);
+  assert.match(CAPSULE_CINEMA_COMPONENT_MANIFEST.runtime.executable, /runtime[\\/]python[\\/]/);
+});
+
+test("a managed capsule-cinema entry stays resolvable while its files are missing", () => {
+  const appDataDirectory = join(tmpdir(), "octop-managed-capsule-missing-fixture");
+  // The manifest version now points at a released revision, so only assert on
+  // the generated entry when this machine has no such install to read.
+  if (componentDirectoryExists(appDataDirectory, "capsule-cinema", CAPSULE_CINEMA_COMPONENT_MANIFEST.version)) return;
+  const registry = new ManagedComponentRegistry(appDataDirectory, [
+    CAPSULE_CINEMA_COMPONENT_MANIFEST,
+  ]);
+  const result = registry.resolve("capsule-cinema");
+  assert.equal(result.state, "missing");
+  // The generated entry is still reported so the UI can name the component.
+  assert.equal(result.entry?.kind, "mcp");
+  assert.equal(result.entry?.args[0]?.split(/[\\/]/).pop(), "mcp_server.py");
+});
+
 test("developer overrides resolve both checkouts independently, including Chinese and spaced paths", async () => {
   const appData = await mkdtemp(join(tmpdir(), "octop-managed-开发 数据-"));
   const reaRoot = join(appData, "rea 源码 中文");
@@ -150,7 +236,7 @@ test("developer overrides resolve both checkouts independently, including Chines
   try {
     const componentFixtures: Array<[string, string]> = [
       [reaRoot, "scripts/rea_video_mcp.py"],
-      [capsuleRoot, "scripts/run_concat.py"],
+      [capsuleRoot, "scripts/mcp_server.py"],
     ];
     for (const [root, entry] of componentFixtures) {
       await mkdir(join(root, "scripts"), { recursive: true });
@@ -178,7 +264,7 @@ test("developer overrides resolve both checkouts independently, including Chines
     assert.equal(rea.state, "ready");
     assert.equal(capsule.state, "ready");
     assert.equal(rea.entry?.kind, "mcp");
-    assert.equal(capsule.entry?.kind, "cli");
+    assert.equal(capsule.entry?.kind, "mcp");
     assert.equal(rea.entry?.path, reaRoot);
     assert.equal(rea.entry?.args[0], join(reaRoot, "scripts", "rea_video_mcp.py"));
     assert.equal(rea.entry?.command, python, "explicit interpreter override is used");

@@ -109,6 +109,7 @@ import {
   isCapsuleWorkspace,
   listCapsuleWorkspaces,
 } from "./video/capsule-workspaces";
+import { listCapsuleShots } from "./video/capsule-shots";
 import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
@@ -698,10 +699,9 @@ function registerExternalAppsIpc(): void {
     const action = request.action;
     const fail = (status: string, ...issues: string[]) => ({ ok: false, status, issues });
     if (!appId || !isAbsolute(workspaceDir)) return fail("invalid_request", "workspace_dir must be absolute");
-    const entry = externalApps.find(appId);
-    const managed = entry?.id === "managed-capsule-cinema";
+    const entry = resolveExternalApp(appId);
     const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
-    if (!entry || !entry.enabled || !isCapsuleApp(entry) || (!managed && !configuredEntry?.validation.ok)) return fail("unavailable", "Capsule Cinema is not available");
+    if (!entry || !entry.enabled || !isCapsuleApp(entry) || (configuredEntry !== undefined && !configuredEntry.validation.ok)) return fail("unavailable", "Capsule Cinema is not available");
     if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
     const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
     const workspace = await fs.realpath(workspaceDir).catch(() => null);
@@ -786,7 +786,7 @@ function registerExternalAppsIpc(): void {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const appId = typeof input.appId === "string" ? input.appId : "";
     const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
-    const entry = externalApps.find(appId);
+    const entry = resolveExternalApp(appId);
     const outputRoot = await capsuleOutputRoot(appId);
     if (!entry || !outputRoot || !isAbsolute(workspace)) return "missingWorkspace";
     return checkRerenderWorkspace(outputRoot, workspace, entry.path);
@@ -1094,18 +1094,38 @@ function registerExternalAppsIpc(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.capsuleWorkspaceCheck,
-    async (_event, args: unknown) => {
-      const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
-      const appId = typeof input.appId === "string" ? input.appId : "";
-      const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
-      if (!appId || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
-      const outputRoot = await capsuleOutputRoot(appId);
+    // The preload bridge sends two positional arguments (see preload/index.ts),
+    // not one object: reading `args.appId` here parsed the app id string as an
+    // empty object, so every check threw INVALID_CONFIG and every handoff was
+    // reported as an incomplete workspace.
+    async (_event, appId: unknown, workspaceDir: unknown) => {
+      const id = typeof appId === "string" ? appId : "";
+      const workspace = typeof workspaceDir === "string" ? workspaceDir.trim() : "";
+      if (!id || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(id);
       if (!outputRoot) throw new Error("INVALID_CONFIG");
       // The directory must sit inside the studio's own output tree, or it is
       // not the studio's workspace and the check would say nothing.
       const real = await fs.realpath(workspace).catch(() => null);
       if (!real || !isPathInside(outputRoot, real)) return false;
       return isCapsuleWorkspace(real);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.capsuleWorkspaceShots,
+    async (_event, appId: unknown, workspaceDir: unknown) => {
+      const id = typeof appId === "string" ? appId : "";
+      const workspace = typeof workspaceDir === "string" ? workspaceDir.trim() : "";
+      if (!id || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(id);
+      if (!outputRoot) throw new Error("INVALID_CONFIG");
+      // Same boundary as the check above: a directory outside the studio's
+      // output tree is not a workspace, so it has no shots to list.
+      const real = await fs.realpath(workspace).catch(() => null);
+      if (!real || !isPathInside(outputRoot, real)) return [];
+      const entry = resolveExternalApp(id);
+      return listCapsuleShots(real, entry?.path);
     },
   );
 
@@ -1158,9 +1178,24 @@ function isCapsuleApp(entry: ExternalAppConfig): boolean {
   return entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊");
 }
 
+/**
+ * Resolve an entry by id, user-configured first and managed second.
+ *
+ * The Capsule Cinema studio is normally a managed component, so it is not in
+ * the user's external-app store; looking only at `list()` made every IPC that
+ * needs its directory treat a ready studio as "not configured".
+ */
+function resolveExternalApp(appId: string): ExternalAppConfig | null {
+  const configured = externalApps.find(appId);
+  if (configured) return configured;
+  return externalApps
+    .listManagedComponents()
+    .find((item) => item.entry?.id === appId)?.entry ?? null;
+}
+
 async function capsuleOutputRoot(appId: string): Promise<string | null> {
-  const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
-  if (!entry || !isCapsuleApp(entry)) return null;
+  const entry = resolveExternalApp(appId);
+  if (!entry || !entry.enabled || !isCapsuleApp(entry)) return null;
   return fs.realpath(join(entry.path, "output")).catch(() => null);
 }
 

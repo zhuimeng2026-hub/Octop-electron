@@ -9432,7 +9432,19 @@
     "running": "正在重新渲染，请稍候…",
     "play": "播放成片",
     "showInFolder": "在文件夹中显示",
-    "fileActionFailed": "无法打开或定位成片文件。"
+    "fileActionFailed": "无法打开或定位成片文件。",
+    "repairTitle": "重生成单个分镜",
+    "repairHint": "通过胶囊影棚 MCP 服务重新生成某个分镜的图片与视频，可能会调用付费供应商。",
+    "repairShot": "分镜",
+    "repairImagePrompt": "图片提示词（留空则沿用该分镜原有的提示词）",
+    "repairVideoPrompt": "视频提示词（留空则沿用该分镜原有的提示词）",
+    "repairSkipImage": "保留当前图片，只重新生成视频",
+    "repairAction": "重生成此分镜",
+    "repairConfirm": "确认重生成此分镜？",
+    "repairConfirmHint": "影棚会调用付费供应商，并改写工作区里的这个分镜。完成后需要再次重新渲染，它才会进入成片。",
+    "repairConfirmOk": "重生成",
+    "repairDone": "分镜已重生成。再次重新渲染即可把它合进成片。",
+    "repairFailed": "重生成该分镜失败。"
   },
   "videoBreakdown": {
     "title": "视频拆解",

@@ -25,6 +25,7 @@ import {
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import { getDesktopBridge } from "../utils/desktopBridge";
 import type {
+  CapsuleShotInfo,
   CapsuleWorkspaceInfo,
   ExternalAppEntry,
   ExternalAppInvokeResult,
@@ -175,6 +176,13 @@ export interface SceneRepairRequest {
   imagePrompt?: string;
   /** Optional replacement video prompt. */
   videoPrompt?: string;
+  /**
+   * Whether to keep the existing image and only regenerate the video.
+   *
+   * The studio's own flag. A shot whose motion is wrong usually needs only
+   * the video, and skipping the image saves one paid call.
+   */
+  skipImage?: boolean;
 }
 
 /**
@@ -195,6 +203,14 @@ export interface CapsuleCinemaResult {
   error?: string;
   /** The studio's error code, when it reported one. */
   code?: string;
+  /**
+   * The studio's own report of what went wrong.
+   *
+   * A failing wrapper script writes the reason to stderr while the envelope
+   * only says "Command exited with code 1.", so this is where the actionable
+   * text lives (a missing provider key, an unknown shot id).
+   */
+  stderrTail?: string;
 }
 
 /**
@@ -243,6 +259,10 @@ export function unwrapCapsuleCinemaResult(
         code:
           (detail && typeof detail.code === "string" ? detail.code : "") ||
           (typeof payload.code === "string" ? payload.code : undefined),
+        stderrTail:
+          typeof payload.stderr_tail === "string"
+            ? payload.stderr_tail
+            : undefined,
       };
     }
   }
@@ -289,7 +309,13 @@ export async function reassembleWorkspace(
   return envelope.ok === true && data ? { ...result, data } : result;
 }
 
-/** Regenerate one scene of a run directory. */
+/**
+ * Regenerate one scene of a run directory.
+ *
+ * The studio rewrites the shot's image and video and updates the
+ * workspace's storyboard, so the repaired shot only reaches the final cut
+ * after a following `reassemble_workspace`.
+ */
 export async function repairScene(
   entry: CapsuleCinemaEntry,
   request: SceneRepairRequest,
@@ -300,11 +326,32 @@ export async function repairScene(
   };
   if (request.imagePrompt) payload.image_prompt = request.imagePrompt;
   if (request.videoPrompt) payload.video_prompt = request.videoPrompt;
+  if (request.skipImage) payload.skip_image = true;
   return invokeExternalApp(entry.id, {
     tool: REPAIR_SCENE_TOOL,
     payload,
     timeoutMs: REASSEMBLE_TIMEOUT_MS,
   });
+}
+
+/**
+ * The shots of a workspace that the studio can regenerate one by one.
+ *
+ * The renderer cannot read the storyboard, so the shell reads it and reports
+ * the shots with the prompts the studio would reuse for each of them.
+ */
+export async function listCapsuleShots(
+  entry: CapsuleCinemaEntry,
+  workspaceDir: string,
+): Promise<CapsuleShotInfo[]> {
+  const bridge = getDesktopBridge()?.capsuleWorkspaces;
+  if (!bridge?.shots) return [];
+  try {
+    return await bridge.shots(entry.id, workspaceDir);
+  } catch {
+    // A failed scan must not block the dialog; the user can still re-render.
+    return [];
+  }
 }
 
 /**

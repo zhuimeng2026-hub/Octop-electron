@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
   type CapsuleWorkspaceInfo,
+  type CapsuleShotInfo,
   type CapsuleEditAction,
   type CapsuleEditResult,
   type ClientSettings,
@@ -82,6 +83,15 @@ const bridge = {
      */
     check(appId: string, workspaceDir: string): Promise<boolean> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspaceCheck, appId, workspaceDir);
+    },
+    /**
+     * The shots of a workspace.
+     *
+     * The studio regenerates one shot at a time, so the page has to know
+     * which shots a workspace holds before it can offer to repair one.
+     */
+    shots(appId: string, workspaceDir: string): Promise<CapsuleShotInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspaceShots, appId, workspaceDir);
     },
   },
   reaVideoResult: {

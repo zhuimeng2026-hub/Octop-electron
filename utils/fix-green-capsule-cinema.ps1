@@ -103,7 +103,7 @@ $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
 # 受管组件版本，与 desktop/src/main/external-apps/managed-registry.ts 中的
 # CAPSULE_CINEMA_COMPONENT_MANIFEST / REA_VIDEO_COMPONENT_MANIFEST 保持一致。
-$CapsuleVersion = "5cae00e854a6b7940a6f0a172c7e5232dc9285ae"
+$CapsuleVersion = "ffbd2788ca629b2525d5fec4f4ce6278be22e226"
 $ReaVideoVersion = "7a623e92cae35b21879423d14092c95eba006317"
 
 function Info([string]$m) { Write-Host "[fix-capsule] " -ForegroundColor Cyan -NoNewline; Write-Host $m }

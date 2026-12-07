@@ -79,7 +79,10 @@ export function buildCapsuleStoryboard(
       video_count: videos.length,
       audio_count: audios.length,
     },
-    scenes,
+    // The studio's contract reads the shot list from `storyboard` (see
+    // lib/src/contracts/storyboard_contract.py); a `scenes` key is ignored by
+    // run_concat.py, which then reports "找不到可拼接的视频文件".
+    storyboard: scenes,
   };
 }
 
@@ -131,8 +134,8 @@ export async function runCapsuleCinema(
   request: CapsuleCinemaRequest,
 ): Promise<CapsuleCinemaResult> {
   const prepared = await prepareCapsuleTask(request);
-  const storyboard = JSON.parse(await fs.readFile(prepared.storyboardPath, "utf8")) as { scenes?: unknown[] };
-  const scenes = Array.isArray(storyboard.scenes) ? storyboard.scenes : [];
+  const storyboard = JSON.parse(await fs.readFile(prepared.storyboardPath, "utf8")) as { storyboard?: unknown[] };
+  const scenes = Array.isArray(storyboard.storyboard) ? storyboard.storyboard : [];
   const videoFiles = scenes
     .map((scene) => scene && typeof scene === "object" ? stringValue((scene as Record<string, unknown>).video_path) : "")
     .filter(Boolean);
@@ -147,11 +150,14 @@ export async function runCapsuleCinema(
     };
   }
 
+  // The managed component is an MCP server; invoke the same tool the
+  // re-render dialog uses instead of passing CLI arguments to it.
   const invocation = await manager.invoke("managed-capsule-cinema", {
-    cliArgs: [
-      "--workspace_dir", prepared.taskDirectory,
-      "--video_files", JSON.stringify(videoFiles),
-    ],
+    tool: "reassemble_workspace",
+    payload: {
+      workspace_dir: prepared.taskDirectory,
+      video_files: videoFiles,
+    },
     timeoutMs: request.timeoutMs ?? 300_000,
   });
   if (!invocation.ok) {
