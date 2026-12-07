@@ -23,7 +23,7 @@
 | §3.5.1 组件发布状态 / 节点表 | ✅ **仍然有效**，组件版本已更新到 1.4.4 |
 | §3.6 绿色版打包（`wails3 task` + Go ldflags） | ❌ 已不适用，见 §3.6「当前 Electron 壳的烘焙方式」 |
 | 组件 manifest URL / 多节点容灾 | ✅ **仍然有效**，且是当前壳的核心机制 |
-| **Windows 安装器（NSIS）** | ❌ **不再产出**（2026-12-01）：`electron-builder.config.ts` 的 `win.target` 为 `["zip"]`，`nsis` 配置块与 `desktop/src/build/installer.nsh` 已删除。Windows 只交付免安装绿色包 zip，解压双击 `Octop.exe` 即用 |
+| **Windows 安装器（NSIS 向导）** | ❌ **不再产出**（2026-12-01）：`nsis` 配置块与 `desktop/src/build/installer.nsh` 已删除，不写 Program Files / 注册表。✅ 2026-12-08 起 `build-exe.ps1 -Target exe` 额外产出**单文件 portable exe**（NSIS 自解压、双击即跑、非安装向导），与 zip 一起供用户自选 |
 | 绿色包体积（CNB 单附件上限 5 GB） | ✅ **实测 1.1 GB，在限内**：绿色包打的是整个 Electron 应用目录（含内嵌 Dashboard 静态资源约 50 MB）。CNB 附件上限 5 GB，直接作为 Release 附件上传，无需外链兜底（见 `scripts/cnb-release/assets.py` 的 `is_small`） |
 
 **当前可用的打包入口**（均在 `utils\` 目录）：
@@ -37,6 +37,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\setup-local-deps.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-once.ps1
 #   或直接调 build-exe.ps1（可加 -DirOnly 出免安装目录验证）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror
+#   压缩档位（速度 vs 体积）：默认 5；只验证能不能生成可用 -ZipCompressionLevel 0
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror -ZipCompressionLevel 0
+#   产物形态：默认 both 同时出 zip + 单文件 portable exe；-Target 可只要一种
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror -Target both
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror -Target zip
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror -Target exe
 
 # 远程薄壳（冻结形态，仅历史留存；直连远程后台，单文件 portable exe，不打包 runtime）
 #   按 PRD §4.1.1.1 不再发版、不修缺陷
@@ -490,6 +496,11 @@ bash scripts/cnb-release/publish_from_github.sh \
 
 ## 七、常见坑
 
+> ⚠️ **打包前必读**：[desktop-build-exclude-list.md](./desktop-build-exclude-list.md)
+> ——**哪些目录不该进发布版本**（`electron/dist/data` 1.29 GB、`release/video-components` 1.7 GB
+> 等），以及压缩档位（`-ZipCompressionLevel`）的速度/体积权衡。
+> 不看这份清单，打出来的包会是 3.4 GB / 70,632 个文件，压缩要 25 分钟。
+
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | `wails3: command not found` | 没装或不在 PATH | `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0-beta.13`，确认 `%GOPATH%\bin` 在 PATH |
@@ -731,7 +742,7 @@ windows-amd64**（PR 只跑 windows-amd64），见
 [交付矩阵 §7](./RELEASE-MATRIX.md#7-支持平台矩阵与冻结口径2026-12-02-定)。
 Windows 相关的两个额外动作：
 
-1. 打包走 electron-builder 的 `win.target: ["zip"]`（只出免安装绿色包，没有 NSIS 安装器）
+1. 打包默认走 electron-builder 的 `win.target: ["zip"]`（CI 不变）；`build-exe.ps1 -Target both/exe` 可追加 portable 单文件 exe，两种都没有 NSIS 安装向导
 2. 用 `windows-latest` 原生 runner（不能交叉；`windows-11-arm` 已随 arm64 冻结下线）
 
 > 该工作流目前在本 fork 跑不起来：fork 的 Actions 在 GitHub 侧被禁用

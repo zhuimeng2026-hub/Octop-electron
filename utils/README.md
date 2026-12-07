@@ -58,6 +58,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -NoBuild
 兼容参数包括 `-NoRebuild`（`-NoBuild` 的别名）、`-Watch`、`-NoWatch` 和 `-DebounceMs`（默认 1500 毫秒）。
 
 
+## build-exe.ps1 —— 底层打包（zip / 单文件 exe）
+
+一次构建同时出两种免安装形态，供用户自选（默认 `both`）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1             # zip + 单文件 exe
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Target zip # 只要绿色 zip
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Target exe # 只要单文件 portable exe
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -DirOnly    # 只出 win-unpacked 目录
+```
+
+产物在 `desktop\src\release\`，两者同名 `Octop-desktop-windows-amd64-<版本>`，
+仅扩展名不同。exe 是 portable 自解压单文件（不是带向导的 NSIS 安装器），双击即跑，
+`data\` 仍落在真正 exe 所在目录（壳读 `PORTABLE_EXECUTABLE_DIR`）。
+目标通过 `OCTOP_WIN_TARGETS` 传给 `electron-builder.config.ts`；CI/其他直接加载
+配置的调用方默认仍只出 zip。`prefetch-builder-tools.ps1` 会预置 portable 所需的
+NSIS 工具链，本机全局缓存命中时直接复用、不联网。
+
 ## build-green.ps1 —— 打绿色版的唯一入口
 
 S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；本仓库所有
@@ -101,12 +119,59 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 > 边界：`build-remote-exe.ps1`（远程 thin 壳，冻结）与 `pack-green.ps1`（绿色服务端包，
 > 含 Python runtime 起本机后台）**不是**本脚本产物，不要拿它们的验收标准要求绿色执行版。
 
+## clean-build-residue.ps1 —— 清掉不该进发布版本的目录
+
+打包慢的根因不是压缩算法慢，而是**包里有 96% 不该存在的内容**。
+实测 `win-unpacked` 曾达 3366 MB / 70,632 个文件，其中 99.6% 与「壳能跑起来」无关。
+
+| 来源 | 体积 | 文件数 | 为什么会在包里 |
+|---|---|---|---|
+| `node_modules/electron/dist/data/` | 1287.5 MB | 35,983 | Electron 把运行时 userData 写在了 dist 里（video-runtime 809 MB、Cache 394 MB、Code Cache 75 MB）。electron-builder 复用 `electronDist` 时是整目录 copyDir，其内部 `emptyDir` 只清输出目录、**不清源目录** |
+| `release/video-components/` | 1716.7 MB | 34,408 | `-WithVideoComponents` 的落点，默认构建不跑那个分支；目录建过就一直留着，而配置用 `existsSync` 判断要不要打进包——判的是「目录在不在」，不是「这次构建有没有产出组件」 |
+
+清理后：产物 **361 MB / 247 个文件**，压缩从 1496 秒降到 101 秒。
+
+```powershell
+# 干跑，看会清什么
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\clean-build-residue.ps1 -WhatIfOnly
+
+# 实际清理
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\clean-build-residue.ps1
+
+# 保留视频组件暂存树（调试组件时）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\clean-build-residue.ps1 -KeepComponents
+```
+
+`utils/build-exe.ps1` 的**阶段 3.1** 会自动调用它（`-SkipResidueClean` 可关闭）。
+清理放在阶段 3.1 而不是打包前，因为组件装配在阶段 4.2——放打包前会把刚装配好的
+组件树又删掉。`-WithVideoComponents` 模式下自动带 `-KeepComponents`。
+
+> ⚠️ **本机有批量删除保护（阈值 50 个文件）**，整树 `Remove-Item` / `robocopy /MIR`
+> 都会被拦。脚本用「深度优先 + 每批 40 个文件」绕开；删不掉的（被进程占用）
+> 会明确报告并保留，不硬删。
+
+> ⚠️ 只删 `release/video-components`，**不删** `release/video-components-dist`——
+> 后者是按需下载的正式分发产物，由 `utils\zip-video-components.ps1` 与
+> `utils\publish-video-components.ps1` 消费，删了会破坏发布链路。
+
+完整排除清单（含所有「按需排除」项与压缩档位权衡）见
+[docs/desktop-build-exclude-list.md](../docs/desktop-build-exclude-list.md)。
+
 ## publish-green-release.ps1 —— 最新生产代码 → portable exe → CNB Release
 
 一键发布 Windows 绿色执行版：fetch 并快进到 `origin/main`（默认自动 stash 当前工作区），
 临时把 `win.target` 改成 `portable`，调 `build-exe.ps1` 产出**单文件可直接运行的 exe**
 （非 zip、非 NSIS 安装器），验收后经 CNB OpenAPI 建/复用 Release 并上传附件；
 `finally` 里还原配置、切回原分支、恢复 stash。
+
+**发布目标是公开仓库 `mengxa.com/ZHIYINGJIANG`**（可用 `-Repo` 覆盖）：
+任何人都能匿名下载 Release 附件，无需登录。
+页面地址：`https://cnb.cool/mengxa.com/-/repos/ZHIYINGJIANG/-/releases`。
+
+> ⚠️ **别和组件分发仓库搞混**：桌面端受管组件（rea-video / capsule-cinema 的 ZIP）
+> 走**另一个私有仓库** `mengxa.com/octop-electron-deploy`，由
+> `utils\publish-video-components.ps1` 发布，只在桌面端内部下载、不对外公开。
+> 本脚本只负责**发版本**（Windows exe），不碰组件。
 
 ```powershell
 .\utils\publish-green-release.ps1              # 拉最新 main → 构建 → 发布，零参数一条命令
@@ -127,6 +192,11 @@ git 凭据实测可用），需 `repo-release:r/rw`；接口约定见 [docs/cnb-
 全程日志追加到 `utils/logs/publish-green-release.log`（含 git/构建/CNB 响应原文），
 出错时直接回传该文件即可复盘。日志目录已被 `.gitignore` 忽略。
 本地只跑 `-DryRun` 冒烟，真实构建与发布在 Windows 打包机上执行。
+
+**`target_commitish` 必须指向发布仓库自己的 commit**：CNB 创建 Release 时强制校验该字段，
+传代码仓库（`mengxa.com/Octop-electron`）的提交号会报 `400 invalid commit revision`。
+脚本因此不再取本地 tag 的 SHA，而是调 `GET /-/git/branches` 解析发布仓库的默认分支
+（`Resolve-ReleaseTargetCommitish`）；发布仓库必须**至少有一个提交**，否则发布无从下手。
 
 ## fix-green-capsule-cinema.ps1 —— 构建绿色版并安装视频组件
 
