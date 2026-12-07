@@ -169,8 +169,8 @@ http://dw.mengxa.com/...    （兜底）
 > 影响：分发时以 CHANGELOG/README 的 1.5.3 为对外口径，制品文件名用同一个 1.5.3。
 >
 > **tag 版本必须等于 `pyproject.toml` 的 version**：GitHub Release 说明里的下载链接与
-> Gitee 下载页的链接都按 tag 版本渲染（`scripts/release_download_links.py`、
-> `scripts/gitee/push_readme.py`），两者不一致时链接会指向不存在的文件名。
+> CNB 下载页的链接都按 tag 版本渲染（`scripts/release_download_links.py`、
+> `scripts/cnb-release/push_readme.py`），两者不一致时链接会指向不存在的文件名。
 > 发版时先提升 `pyproject.toml` 的 version，再打 tag。
 >
 > （2026-11-30 之前 `pyproject.toml` 停在 1.4.0、对外版本却是 1.5.x，属于历史状态；

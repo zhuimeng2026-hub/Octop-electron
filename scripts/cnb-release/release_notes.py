@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Build the Gitee release notes from a GitHub release.
+"""Build the CNB release notes from a GitHub release.
 
-    python3 scripts/gitee/release_notes.py --repo TencentCloud/Octop --tag v1.4.0 --out notes.md
+    python3 scripts/cnb-release/release_notes.py --repo TencentCloud/Octop --tag v1.4.0 --out notes.md
 
 The upstream release body is kept as-is and one section is appended. Which
 section depends on what the release carries:
@@ -11,11 +11,12 @@ section depends on what the release carries:
   reader needs. The slim build, the portable runtime and the Python
   packages are deliberately left out: they only add noise for the people who
   download a client;
-* otherwise the older, fuller layout is rendered, which lists every Gitee
-  attachment and links whatever exceeded the attachment limit.
+* otherwise the older, fuller layout is rendered, which lists every release
+  attachment.
 
-Gitee caps one attachment at 100 MB, so the split is not a choice — see
-docs/gitee-release.md.
+CNB accepts a release attachment up to 5 GB, so there is no size-based split
+any more — the whole Windows green package (~1.1 GB) is uploaded directly
+instead of being linked out to GitHub. See docs/cnb-release.md.
 """
 
 from __future__ import annotations
@@ -26,16 +27,16 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from assets import GITEE_ATTACHMENT_LIMIT_MB, select  # noqa: E402
+from assets import CNB_ATTACHMENT_LIMIT_MB, select  # noqa: E402
 from github import fetch_release  # noqa: E402
 
 DOWNLOAD_BASE = os.environ.get(
     "GITHUB_DOWNLOAD_BASE", "https://github.com/{repo}/releases/download/{tag}"
 )
-# Assets that fit a Gitee attachment are served from Gitee itself, so the
-# notes link to Gitee and never send the reader to GitHub for them.
-GITEE_DOWNLOAD_BASE = os.environ.get(
-    "GITEE_DOWNLOAD_BASE", "https://gitee.com/{owner}/{repo}/releases/download/{tag}"
+# Assets that fit the release are served from CNB itself, so the notes link
+# to CNB and never send the reader to GitHub for them.
+CNB_DOWNLOAD_BASE = os.environ.get(
+    "CNB_DOWNLOAD_BASE", "https://cnb.cool/{repo}/-/releases/download/{tag}"
 )
 
 # How the architecture token in a file name reads to a human.
@@ -111,10 +112,10 @@ def _thin_section(thin: list[dict], components: list[dict], base: str) -> list[s
 def _full_section(
     small: list[dict], large: list[dict], repo: str, tag: str, base: str
 ) -> list[str]:
-    """The previous layout: every attachment, plus what did not fit."""
-    lines = ["## Gitee 上的产物", ""]
+    """Every attachment on the release, plus whatever did not fit."""
+    lines = ["## Release 上的产物", ""]
     if small:
-        lines += ["以下产物已上传到 Gitee：", ""]
+        lines += ["以下产物已上传到 Release：", ""]
         for asset in sorted(small, key=lambda a: a["name"]):
             lines.append(f"- {asset['name']}（{asset['size'] / 1024 / 1024:.0f} MB）")
         lines.append("")
@@ -157,10 +158,10 @@ def _full_section(
 
     if large:
         lines += [
-            f"## 完整安装包（超过 {GITEE_ATTACHMENT_LIMIT_MB} MB，未上传到 Gitee）",
+            f"## 完整安装包（超过 {CNB_ATTACHMENT_LIMIT_MB} MB，未上传到 Release）",
             "",
-            "Gitee 单个附件上限 "
-            f"{GITEE_ATTACHMENT_LIMIT_MB} MB，以下产物只在 GitHub Release 提供：",
+            "Release 单个附件上限 "
+            f"{CNB_ATTACHMENT_LIMIT_MB} MB，以下产物只在 GitHub Release 提供：",
             "",
         ]
         download_base = DOWNLOAD_BASE.format(repo=repo, tag=tag)
@@ -179,13 +180,12 @@ def build(
     repo: str,
     tag: str,
     platform: str | None,
-    gitee_owner: str = "webheat",
-    gitee_repo: str = "octop_client",
+    cnb_repo: str = "mengxa.com/ZHIYINGJIANG",
 ) -> str:
     body = (release.get("body") or "").strip()
     assets = release.get("assets") or []
     small, large = select(assets, platform)
-    base = GITEE_DOWNLOAD_BASE.format(owner=gitee_owner, repo=gitee_repo, tag=tag)
+    base = CNB_DOWNLOAD_BASE.format(repo=cnb_repo, tag=tag)
 
     thin = sorted((a for a in small if _is_thin(a)), key=lambda a: a["name"])
     components = sorted(
@@ -218,14 +218,9 @@ def main() -> int:
         help="platform this round delivers (default: windows); 'all' keeps every asset",
     )
     parser.add_argument(
-        "--gitee-owner",
-        default="webheat",
-        help="Gitee owner the release is published under (default: webheat)",
-    )
-    parser.add_argument(
-        "--gitee-repo",
-        default="octop_client",
-        help="Gitee repo the release is published under (default: octop_client)",
+        "--cnb-repo",
+        default="mengxa.com/ZHIYINGJIANG",
+        help="CNB repo the release is published under (default: mengxa.com/ZHIYINGJIANG)",
     )
     args = parser.parse_args()
 
@@ -235,8 +230,7 @@ def main() -> int:
         args.repo,
         args.tag,
         args.platform,
-        gitee_owner=args.gitee_owner,
-        gitee_repo=args.gitee_repo,
+        cnb_repo=args.cnb_repo,
     )
     with open(args.out, "w", encoding="utf-8") as handle:
         handle.write(notes)

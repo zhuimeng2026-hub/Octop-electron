@@ -1,17 +1,24 @@
-"""A mock Gitee API (v5 subset) for exercising scripts/gitee/ end to end.
+"""A mock CNB (cnb.cool) OpenAPI for exercising scripts/cnb-release/ end to end.
 
-The Gitee publish path had never run in CI, so its failure modes were
+The CNB publish path had never run in CI, so its failure modes were
 untested: a progress line landing in stdout poisoned the release's
 ``target_commitish``, a download page still pointing at the previous release
 was published silently, and a rejected token surfaced as "release not found".
 
-``GITEE_API_BASE`` already makes the scripts talk to a configurable base, so
-pointing them at this server drives the real scripts the way a release does.
+``CNB_API_BASE`` makes the scripts talk to a configurable base, so pointing
+them at this server drives the real scripts the way a release does.
+
+The mock implements CNB's three-step attachment handshake:
+
+    POST /-/releases/{id}/asset-upload-url  -> {upload_url, verify_url}
+    PUT  <upload_url>                       -> the bytes
+    POST <verify_url>                       -> the attachment is recorded
+
+The GitHub side is mocked too, so the whole publish script can run.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import re
@@ -19,54 +26,41 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-REPO_RE = re.compile(r"^/api/v5/repos/(?P<owner>[^/]+)/(?P<repo>[^/]+)$")
-BRANCH_RE = re.compile(r"^/api/v5/repos/[^/]+/[^/]+/branches/(?P<branch>.+)$")
-CONTENT_RE = re.compile(r"^/api/v5/repos/[^/]+/[^/]+/contents/(?P<path>.+)$")
-RELEASE_BY_TAG_RE = re.compile(r"^/api/v5/repos/[^/]+/[^/]+/releases/tags/(?P<tag>.+)$")
-TAGS_RE = re.compile(r"^/api/v5/repos/[^/]+/[^/]+/tags$")
-RELEASES_RE = re.compile(r"^/api/v5/repos/[^/]+/[^/]+/releases$")
-RELEASE_ID_RE = re.compile(r"^/api/v5/repos/[^/]+/[^/]+/releases/(?P<rid>\d+)$")
-ATTACH_RE = re.compile(r"^/api/v5/repos/[^/]+/[^/]+/releases/(?P<rid>\d+)/attach_files$")
+# The CNB paths (the repo slug is one path segment).
+RELEASE_BY_TAG_RE = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/-/releases/tags/(?P<tag>.+)$")
+RELEASES_RE = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/-/releases$")
+RELEASE_ID_RE = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/-/releases/(?P<rid>\d+)$")
+UPLOAD_URL_RE = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/-/releases/(?P<rid>\d+)/asset-upload-url$")
+VERIFY_RE = re.compile(r"^/verify/(?P<token>[^/]+)/(?P<name>.+)$")
+BRANCHES_RE = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/-/git/branches$")
+HEAD_RE = re.compile(r"^/(?P<repo>[^/]+/[^/]+)/-/git/head$")
 # The GitHub side of the mock: the release metadata and the asset bytes.
 GH_RELEASE_RE = re.compile(r"^/gh/repos/[^/]+/[^/]+/releases/tags/(?P<tag>.+)$")
 GH_DOWNLOAD_RE = re.compile(r"^/gh/download/(?P<name>.+)$")
-
-
-def _page(tags: list[str], path: str) -> list[dict[str, str]]:
-    """One page of the tag list, honouring ``?per_page=&page=``."""
-    query = path.partition("?")[2]
-    params = dict(part.partition("=")[::2] for part in query.split("&") if "=" in part)
-    try:
-        per_page = max(1, int(params.get("per_page", "30")))
-        page = max(1, int(params.get("page", "1")))
-    except ValueError:
-        per_page, page = 30, 1
-    start = (page - 1) * per_page
-    return [{"name": tag} for tag in tags[start : start + per_page]]
 
 
 def _sha(seed: str) -> str:
     return hashlib.sha1(seed.encode("utf-8")).hexdigest()
 
 
-class GiteeMock:
-    """An in-memory Gitee API. Use it as a context manager.
+class CnbMock:
+    """An in-memory CNB OpenAPI. Use it as a context manager.
 
-    ``fault`` injects failures: ``"403:contents,404:releases"`` makes every
-    request whose path contains ``contents`` answer 403 and every request
-    whose path contains ``releases`` answer 404.
+    ``fault`` injects failures: ``"403:releases,404:releases"`` makes every
+    request whose path contains ``releases`` answer 403 (first match wins).
     """
 
     def __init__(self, fault: str = "") -> None:
         self.fault = fault
         self.requests: list[dict[str, Any]] = []
-        self.repo: dict[str, Any] = {
-            "default_branch": "master",
-            "full_name": "webheat/octop_client",
-        }
-        self.files: dict[str, dict[str, str]] = {}
+        self.branches: list[dict[str, str]] = [{"name": "main"}, {"name": "master"}]
         self.releases: dict[str, dict[str, Any]] = {}
-        self.tags: list[str] = []
+        # Attachments: release id -> name -> bytes.
+        self.assets: dict[int, dict[str, bytes]] = {}
+        # The pending uploads: token -> (release id, name, expected size).
+        self.pending: dict[str, tuple[int, str, int]] = {}
+        # The bytes received by the presigned PUT, keyed by upload token.
+        self.uploaded: dict[str, bytes] = {}
         # GitHub side: the asset bytes the mock serves and the sizes it reports.
         self.github_assets: dict[str, bytes] = {}
         self.github_sizes: dict[str, int] = {}
@@ -107,7 +101,7 @@ class GiteeMock:
         return {"tag_name": tag, "body": f"Octop {tag}", "assets": assets}
 
     # -- lifecycle ------------------------------------------------------------
-    def __enter__(self) -> GiteeMock:
+    def __enter__(self) -> CnbMock:
         self.start()
         return self
 
@@ -124,12 +118,33 @@ class GiteeMock:
                 pass
 
             def _read_body(self) -> bytes:
+                """Read the request body.
+
+                Handles both Content-Length and chunked transfer encoding:
+                urllib streams a file body with chunked encoding when it does
+                not know the length up front.
+                """
+                if (self.headers.get("Transfer-Encoding") or "").lower() == "chunked":
+                    chunks: list[bytes] = []
+                    while True:
+                        line = self.rfile.readline().strip()
+                        if not line:
+                            break
+                        try:
+                            size = int(line.split(b";")[0], 16)
+                        except ValueError:
+                            break
+                        if size == 0:
+                            # Consume the trailing CRLF and stop.
+                            self.rfile.readline()
+                            break
+                        chunks.append(self.rfile.read(size))
+                        self.rfile.readline()  # the CRLF after the chunk
+                    return b"".join(chunks)
                 length = int(self.headers.get("Content-Length") or 0)
                 return self.rfile.read(length) if length else b""
 
             def _send(self, status: int, payload: Any) -> None:
-                # Gitee answers 200 with the JSON literal `null` when the tag
-                # exists but has no release yet — send that, not an empty body.
                 body = b"null" if payload is None else json.dumps(payload).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -157,6 +172,12 @@ class GiteeMock:
                         return int(code)
                 return None
 
+            def _release_by_id(self, rid: str) -> dict[str, Any] | None:
+                for release in mock.releases.values():
+                    if str(release.get("id")) == rid:
+                        return release
+                return None
+
             def do_GET(self) -> None:  # noqa: N802 - http.server API
                 body = self._read_body()
                 self._record("GET", self.path, body)
@@ -166,42 +187,32 @@ class GiteeMock:
                     self._send(fault, {"message": "injected fault", "path": path})
                     return
 
-                if REPO_RE.match(path):
-                    self._send(200, mock.repo)
-                    return
-
-                match = BRANCH_RE.match(path)
-                if match:
-                    branch = match.group("branch")
-                    self._send(200, {"name": branch, "commit": {"sha": _sha(branch)}})
-                    return
-
-                match = CONTENT_RE.match(path)
-                if match:
-                    target = match.group("path")
-                    entry = mock.files.get(target)
-                    if not entry:
-                        self._send(404, {"message": "Not Found", "path": target})
-                        return
-                    self._send(
-                        200,
-                        {
-                            "type": "file",
-                            "name": target.rsplit("/", 1)[-1],
-                            "path": target,
-                            "sha": entry["sha"],
-                            "content": base64.b64encode(entry["content"].encode("utf-8")).decode(),
-                        },
-                    )
-                    return
-
                 match = RELEASE_BY_TAG_RE.match(path)
                 if match:
-                    self._send(200, mock.releases.get(match.group("tag")))
+                    release = mock.releases.get(match.group("tag"))
+                    if release is None:
+                        self._send(404, {"message": "Not Found", "path": path})
+                        return
+                    self._send(200, release)
                     return
 
-                if TAGS_RE.match(path):
-                    self._send(200, _page(mock.tags, path))
+                match = BRANCHES_RE.match(path)
+                if match:
+                    self._send(200, mock.branches)
+                    return
+
+                match = HEAD_RE.match(path)
+                if match:
+                    self._send(200, {"name": "main", "id": _sha("main")})
+                    return
+
+                match = RELEASE_ID_RE.match(path)
+                if match:
+                    release = self._release_by_id(match.group("rid"))
+                    if release is None:
+                        self._send(404, {"message": "Not Found", "path": path})
+                        return
+                    self._send(200, release)
                     return
 
                 # GitHub side, so the whole publish script can be driven.
@@ -235,24 +246,45 @@ class GiteeMock:
                     self._send(fault, {"message": "injected fault", "path": path})
                     return
 
-                match = ATTACH_RE.match(path)
+                # The verification step of the upload handshake.
+                match = VERIFY_RE.match(path)
                 if match:
-                    rid = match.group("rid")
-                    name = ""
-                    ctype = self.headers.get("Content-Type", "")
-                    if "multipart/form-data" in ctype:
-                        for chunk in body.split(b"--"):
-                            if b"filename=" in chunk:
-                                head = chunk.split(b"\r\n\r\n", 1)[0].decode("utf-8", "replace")
-                                found = re.search(r'filename="([^"]+)"', head)
-                                if found:
-                                    name = found.group(1)
-                    for release in mock.releases.values():
-                        if str(release.get("id")) == rid:
-                            release.setdefault("assets", []).append(
-                                {"name": name, "size": len(body)}
-                            )
-                    self._send(201, {"id": rid, "assets": [{"name": name}]})
+                    token = match.group("token")
+                    pending = mock.pending.get(token)
+                    if pending is None:
+                        self._send(404, {"message": "unknown upload token"})
+                        return
+                    rid, name, expected = pending
+                    data = mock.uploaded.get(token, b"")
+                    if len(data) != expected:
+                        self._send(
+                            400,
+                            {"message": (f"size mismatch: expected {expected}, got {len(data)}")},
+                        )
+                        return
+                    mock.assets.setdefault(rid, {})[name] = data
+                    release = self._release_by_id(str(rid))
+                    if release is not None:
+                        release.setdefault("assets", []).append({"name": name, "size": len(data)})
+                    self._send(200, {"name": name, "size": len(data)})
+                    return
+
+                match = UPLOAD_URL_RE.match(path)
+                if match:
+                    payload = json.loads(body or b"{}")
+                    rid = int(match.group("rid"))
+                    name = payload.get("asset_name", "")
+                    size = int(payload.get("size", 0))
+                    token = _sha(f"{rid}:{name}:{size}")
+                    mock.pending[token] = (rid, name, size)
+                    self._send(
+                        201,
+                        {
+                            "upload_url": f"{mock.web_base}/upload/{token}",
+                            "verify_url": f"{mock.web_base}/verify/{token}/{name}",
+                            "expires_in_sec": 3600,
+                        },
+                    )
                     return
 
                 if RELEASES_RE.match(path):
@@ -269,23 +301,7 @@ class GiteeMock:
                             "assets": [],
                         }
                         mock.releases[tag] = release
-                        if tag not in mock.tags:
-                            mock.tags.append(tag)
                     self._send(201, release)
-                    return
-
-                match = CONTENT_RE.match(path)
-                if match:
-                    payload = json.loads(body or b"{}")
-                    target = match.group("path")
-                    content = base64.b64decode(payload.get("content", "")).decode("utf-8")
-                    existed = target in mock.files
-                    sha = _sha(target + content)
-                    mock.files[target] = {"content": content, "sha": sha}
-                    self._send(
-                        200 if existed else 201,
-                        {"content": {"path": target, "sha": sha}, "commit": {"sha": sha}},
-                    )
                     return
 
                 self._send(404, {"message": "Not Found", "path": path})
@@ -298,16 +314,13 @@ class GiteeMock:
                 if fault:
                     self._send(fault, {"message": "injected fault", "path": path})
                     return
-                match = CONTENT_RE.match(path)
-                if match:
-                    payload = json.loads(body or b"{}")
-                    target = match.group("path")
-                    content = base64.b64decode(payload.get("content", "")).decode("utf-8")
-                    sha = _sha(target + content)
-                    mock.files[target] = {"content": content, "sha": sha}
-                    self._send(
-                        200, {"content": {"path": target, "sha": sha}, "commit": {"sha": sha}}
-                    )
+                # The presigned upload target: /upload/<token>
+                if path.startswith("/upload/"):
+                    token = path.rsplit("/", 1)[-1]
+                    mock.uploaded[token] = body
+                    self.send_response(200)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
                     return
                 self._send(404, {"message": "Not Found", "path": path})
 
@@ -321,14 +334,13 @@ class GiteeMock:
                     return
                 match = RELEASE_ID_RE.match(path)
                 if match:
-                    rid = match.group("rid")
+                    release = self._release_by_id(match.group("rid"))
+                    if release is None:
+                        self._send(404, {"message": "no such release"})
+                        return
                     payload = json.loads(body or b"{}")
-                    for release in mock.releases.values():
-                        if str(release.get("id")) == rid:
-                            release.update(payload)
-                            self._send(200, release)
-                            return
-                    self._send(404, {"message": "no such release"})
+                    release.update(payload)
+                    self._send(200, release)
                     return
                 self._send(404, {"message": "Not Found", "path": path})
 
@@ -353,7 +365,7 @@ class GiteeMock:
 
     @property
     def api_base(self) -> str:
-        return f"http://127.0.0.1:{self.port}/api/v5"
+        return f"http://127.0.0.1:{self.port}"
 
     @property
     def web_base(self) -> str:
@@ -364,11 +376,9 @@ class GiteeMock:
         """The base the scripts use for the GitHub side (``GITHUB_API_BASE``)."""
         return f"{self.web_base}/gh"
 
-    def page_text(self) -> str:
-        """The download page as it now sits in the mock repository."""
-        return "\n".join(
-            f"--- {name} ---\n{entry['content']}" for name, entry in sorted(self.files.items())
-        )
-
     def calls(self, method: str, suffix: str) -> list[dict[str, Any]]:
         return [r for r in self.requests if r["method"] == method and r["path"].endswith(suffix)]
+
+    def uploaded_names(self) -> list[str]:
+        """Every attachment name that made it through the handshake."""
+        return sorted(name for files in self.assets.values() for name in files)

@@ -27,6 +27,7 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ZipCompressionLevel 3  # 更快的 zip 压缩（体积大 ~5%）
 
     -ExportVideoComponents：把两个视频组件（rea-video 拆解 / capsule-cinema 重新渲染）
     连同各自的 Python 运行时打成 ZIP，并生成一份分发清单。
@@ -64,7 +65,9 @@ param(
     [switch]$ExportVideoComponents,  # 导出可分发的视频组件 ZIP + 清单（不进包，供按需下载用）
     [string]$ReaVideoSource = "",  # 组件源码目录；默认 <仓库>\rea-video
     [string]$CapsuleCinemaSource = "",  # 组件源码目录；默认 <仓库>\capsule-cinema
-    [string]$VideoComponentsPythonSource = ""  # 共享 base python 源目录；默认取 desktop\portable\runtimes\<plat>
+    [string]$VideoComponentsPythonSource = "",  # 共享 base python 源目录；默认取 desktop\portable\runtimes\<plat>
+    [ValidateSet("0", "1", "3", "5", "7", "9")]
+    [string]$ZipCompressionLevel = "5"  # zip 压缩档位（7z -mx）。默认 5：与 7 同体积但快 2.8 倍
 )
 
 $ErrorActionPreference = "Stop"
@@ -897,6 +900,22 @@ if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "utils\prefetch-builder-tools.ps1")
 if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
 [Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null)
+
+# Zip compression level.
+#
+# electron-builder's `compression` config option does NOT give zip a lower
+# level: app-builder-lib hardcodes -mx=7 for zip unless the option is
+# "maximum" (which switches to -mx=9 plus extra flags) or "store". The only
+# knob that reaches 7z is the ELECTRON_BUILDER_COMPRESSION_LEVEL env var.
+#
+# Measured on the real win-unpacked tree (267 MB sample, 2026-12-07):
+#   -mx=1 → 125 MB /  13 s      -mx=5 → 119 MB /  49 s
+#   -mx=3 → 125 MB /  12 s      -mx=7 → 119 MB / 135 s   (electron-builder default)
+#   -mx=9 → 119 MB / 368 s
+# Level 5 gives the SAME archive size as 7 at 2.8x the speed, so it is the
+# default. The full 3.3 GB tree takes ~25 min at level 7 and ~9 min at 5.
+$env:ELECTRON_BUILDER_COMPRESSION_LEVEL = $ZipCompressionLevel
+Info "zip 压缩档位：-mx=$ZipCompressionLevel"
 
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete
 # guard aborts electron-builder's cleanup of 50+ unused locale packs. Drop it

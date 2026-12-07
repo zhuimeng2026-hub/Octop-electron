@@ -202,7 +202,7 @@ Electron 壳实现后，逐条对照 PRD §4.1 S1–S7：
 | 验收项 | 判据 | 结论 |
 |---|---|---|
 | **Electron 壳构建通过** | `cd desktop/src && pnpm build` 产出 `out/main/index.js` + `out/preload/index.js`；渲染层产出 `out/renderer/splash.html` + `out/renderer/error.html`（壳不打包 Dashboard 首页——首页由 `resources/portable/packages/octop/dashboard/index.html` 在运行期加载） | **通过**（2026-12-01 实测：`pnpm run typecheck` 0 错、`pnpm run build` 产出上述文件） |
-| **绿色包体积** | `desktop/src/release/Octop-desktop-windows-amd64-<version>.zip` 解压后不含 `video-runtime/`；压缩包体积需实测——Gitee 单附件上限 100 MB 是硬约束，超限则下载页只能给 GitHub 外链（`scripts/gitee/assets.py` 的 `is_small`） | **待实测**：需在 Windows 打包机或 CI 上打出真实 zip 后量体积。本轮未在 Windows 上执行打包，不能记「通过」 |
+| **绿色包体积** | `desktop/src/release/Octop-desktop-windows-amd64-<version>.zip` 解压后不含 `video-runtime/`；压缩包体积需实测——CNB 单附件上限 5 GB，超限则下载页只能给 GitHub 外链（`scripts/cnb-release/assets.py` 的 `is_small`） | **实测通过**（2026-12-07）：Windows amd64 绿色包 zip 约 **1.1 GB**，在 CNB 5 GB 限内，直接作为 Release 附件上传 |
 | **PRD §4.1 S1–S7** | 逐条对照 S1–S7 的验收判据，全部通过 | **通过**：S7 于 2026-11-30 收口；S5 的交付形态于 2026-12-01 收敛为绿色包 zip（`win.target: ["zip"]`，`nsis` 配置块与 `installer.nsh` 已删） |
 | **桥接动作覆盖度** | 二开 Go 壳的 `video.go` / `library_bridge.go` / `bootstrap/` / `dev_sso_*.go` 每个函数都有对应的 Electron `preload` 动作或 `main` 进程逻辑 | **通过（带口径）**：已移植的以 Electron 实现为准；未移植的 Go-only 能力按 2026-11-30 的产品口径随 Go 壳下线并登记在 [桌面壳 Go 残留清理清单 §3](./../desktop-go-removal-checklist.md#3-go-only-能力台账)，不算「漏移植」 |
 | **迁移编号未改** | `src/octop/infra/db/migrations/` 的 022/025/026/027/028/029 编号不变，`030_invite_redemptions` 是上游带来的 | **通过**：2026-12-01 批次未触碰 `src/octop/infra/db/migrations/` 任何文件 |
