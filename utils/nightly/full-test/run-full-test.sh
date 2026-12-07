@@ -89,6 +89,10 @@ TARGET_SHA="${OCTOP_JOB_SHA:-${PINNED_SHA:-}}"
 RUN_REPORT_DIR="$FULLTEST_HOME/run-reports/$RUN_ID"
 RUN_STATE="$RUN_REPORT_DIR/run-state.json"
 write_run_state() {
+    # dry-run 没有执行任何检查：不写运行记录。否则会留下一条 dryrun-* 的终态
+    # 记录，参与当日门禁挑选（`gate_context.select_gate_state` 按 run_id 取
+    # 最大者，且 `dryrun-` 的字典序排在真实时间戳之后），把真实那一轮盖住。
+    [ "${DRY_RUN:-0}" = 1 ] && return 0
     local status="$1" sha="${2:-${TARGET_SHA:-}}" reason="${3:-}" tmp="$RUN_STATE.tmp" scope="Python backend, Dashboard, Electron desktop"
     [ "$BACKEND_ONLY" = 1 ] && scope="Python backend"
     [ "$JS_ONLY" = 1 ] && scope="Dashboard, Electron desktop"
@@ -192,7 +196,7 @@ if [ "${OCTOP_JOB_LOCK_HELD:-0}" != 1 ]; then
         exit 3
     fi
 fi
-mkdir -p "$RUN_REPORT_DIR" || die "无法创建本轮状态目录"
+[ "$DRY_RUN" = 1 ] || mkdir -p "$RUN_REPORT_DIR" || die "无法创建本轮状态目录"
 [ "$DRY_RUN" = 1 ] || write_run_state running
 command -v timeout >/dev/null 2>&1 || die "找不到 timeout 命令（JS 阶段和依赖安装需要它）"
 
@@ -300,29 +304,13 @@ for d in $(ls -d /root/.nvm/versions/node/v*/bin 2>/dev/null | sort -Vr); do
 done
 [ -n "$NODE_BIN_DIR" ] && export PATH="$NODE_BIN_DIR:$PATH"
 
-if [ "$DRY_RUN" = 1 ]; then
-    if [ "$BACKEND_ONLY" != 1 ]; then
-        [ -n "$NODE_BIN_DIR" ] || die "前端/桌面壳所需的 Node、npm 与 pnpm 不可用"
-        [ -f "$WORKTREE/dashboard/package-lock.json" ] || die "被测版本缺少 dashboard/package-lock.json"
-        [ -f "$WORKTREE/desktop/src/pnpm-lock.yaml" ] || die "被测版本缺少 desktop/src/pnpm-lock.yaml"
-    fi
-    log "--dry-run：前置检查通过，不跑测试也不调模型"
-    RUN_ID="dryrun-$(date -u +%Y%m%dT%H%M%SZ)"
-    RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    # 预检通过也写门禁文件，但 scope=dry-run —— 编排器据此判「没有执行任何检查」，
-    # 不会因为退出码 0 就放行。
-    emit_gate "skipped"
-    exit 0
-fi
-
-mkdir -p "$FULLTEST_HOME/run-reports" || die "无法创建报告根目录"
-
-RUN_LOG="$LOG_DIR/full-test-$RUN_ID.log"
-
 # ── 本轮范围 ─────────────────────────────────────────────────────────────────
 # scope 是门禁证据的一部分：--full 才算「完整范围」，其余都只是局部或预检。
+# dry-run 的 RUN_ID 也在这里改写：门禁文件的 run_id 要带 dryrun- 前缀，而
+# 门禁状态目录按 RUN_ID 命名，两者必须一起定下来（顺序在门禁设置之前）。
 if [ "$DRY_RUN" = 1 ]; then
     SCOPE="dry-run"
+    RUN_ID="dryrun-$(date -u +%Y%m%dT%H%M%SZ)"
 elif [ "$BACKEND_ONLY" = 1 ]; then
     SCOPE="backend"
 elif [ "$JS_ONLY" = 1 ]; then
@@ -351,15 +339,35 @@ gate_record_stage() {
 }
 
 # emit_gate <结论> —— 由 gate.py 负责序列化，口径只有一处实现
+# gate.py 只用标准库；`--js-only` 模式不装后端依赖、PYTHON 没有赋值，给一个
+# 系统解释器兜底（`${PYTHON:-…}` 在 set -u 下也不会因未定义变量中止脚本）。
 emit_gate() {
     [ -n "$EMIT_GATE" ] || return 0
     PYTHONPATH="$GATE_MODULE_DIR${PYTHONPATH:+:$PYTHONPATH}" \
-        "$PYTHON" -m gate emit \
+        "${PYTHON:-python3}" -m gate emit \
         --out "$EMIT_GATE" --run-id "$RUN_ID" --sha "$TARGET_SHA" --scope "$SCOPE" \
         --conclusion "$1" --target-ref "$UPSTREAM_REF" --started-at "$RUN_STARTED_AT" \
         --summary-path "${SUMMARY_MD:-}" --stages "$GATE_STAGE_FILE" \
         || log "WARN：门禁文件写入失败：$EMIT_GATE"
 }
+
+if [ "$DRY_RUN" = 1 ]; then
+    if [ "$BACKEND_ONLY" != 1 ]; then
+        [ -n "$NODE_BIN_DIR" ] || die "前端/桌面壳所需的 Node、npm 与 pnpm 不可用"
+        [ -f "$WORKTREE/dashboard/package-lock.json" ] || die "被测版本缺少 dashboard/package-lock.json"
+        [ -f "$WORKTREE/desktop/src/pnpm-lock.yaml" ] || die "被测版本缺少 desktop/src/pnpm-lock.yaml"
+    fi
+    log "--dry-run：前置检查通过，不跑测试也不调模型"
+    # 预检通过也写门禁文件，但 scope=dry-run —— 编排器据此判「没有执行任何检查」，
+    # 不会因为退出码 0 就放行。
+    emit_gate "skipped"
+    RUN_COMPLETE=1   # 预检是「跑完了」，别让 EXIT trap 记成 blocked
+    exit 0
+fi
+
+mkdir -p "$FULLTEST_HOME/run-reports" || die "无法创建报告根目录"
+
+RUN_LOG="$LOG_DIR/full-test-$RUN_ID.log"
 
 # ── 阶段收集（前端 / 桌面壳）────────────────────────────────────────────────
 # 阶段结果写成 TSV：id / 退出码 / 用时 / UTC 开始结束 / 日志 / 摘要
