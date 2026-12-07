@@ -100,7 +100,7 @@ Authorization: Bearer <token>
 ```powershell
 # 1. 导出组件 ZIP + 清单
 cd D:\Octop-electron
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -ExportVideoComponents
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ExportVideoComponents
 
 # 2. 上传到 CNB 私有仓库的 Release
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-components.ps1 `
