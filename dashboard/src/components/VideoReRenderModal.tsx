@@ -40,7 +40,8 @@ import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 import LocalRemakeEditor from "./LocalRemakeEditor";
 import ManagedComponentInstall from "./ManagedComponentInstall";
-import CapsuleEditDialog from "./CapsuleEditDialog";
+import CapsuleEditDialog, { type CapsuleEditDraft } from "./CapsuleEditDialog";
+import CapsuleAgentPanel, { type CapsuleAgentShot } from "./CapsuleAgentPanel";
 
 const RESULT_KEY = "octop:capsule-cinema:last-result";
 const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
@@ -156,6 +157,8 @@ export default function VideoReRenderModal({
   } | null>(null);
   const [resolving, setResolving] = useState(false);
   const [capsuleEditOpen, setCapsuleEditOpen] = useState(false);
+  const [agentDraft, setAgentDraft] = useState<CapsuleEditDraft | null>(null);
+  const [agentShotId, setAgentShotId] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -669,7 +672,11 @@ export default function VideoReRenderModal({
       <CapsuleEditDialog
         appId={entry.id}
         workspaceDir={workspace}
-        onClose={() => setCapsuleEditOpen(false)}
+        initialDraft={agentDraft ?? undefined}
+        onClose={() => {
+          setCapsuleEditOpen(false);
+          setAgentDraft(null);
+        }}
       />
     );
   }
@@ -817,12 +824,38 @@ export default function VideoReRenderModal({
           )}
         </div>
         {entry && workspaceDir && shell?.externalApps?.capsuleEdit && (
-          <Button
-            onClick={() => setCapsuleEditOpen(true)}
-            disabled={running || resolving}
-          >
-            {t("capsuleEdit.open")}
-          </Button>
+          <>
+            <Button
+              onClick={() => {
+                setAgentDraft(null);
+                setCapsuleEditOpen(true);
+              }}
+              disabled={running || resolving}
+            >
+              {t("capsuleEdit.open")}
+            </Button>
+            {shell.externalApps.capsuleAgentPlan && (
+              <CapsuleAgentPanel
+                appId={entry.id}
+                workspaceDir={workspace}
+                shots={shots.map(
+                  (item): CapsuleAgentShot => ({
+                    id: String(item.id),
+                    start_ms: 0,
+                    end_ms: 0,
+                    label: item.label,
+                  }),
+                )}
+                selectedShotId={agentShotId}
+                onSelectShot={setAgentShotId}
+                onAdopt={(draft) => {
+                  setAgentDraft(draft);
+                  setCapsuleEditOpen(true);
+                }}
+                disabled={running || resolving}
+              />
+            )}
+          </>
         )}
         {shots.length > 0 && (
           <div

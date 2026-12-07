@@ -240,6 +240,13 @@ export interface ExternalAppsBridge {
     workspaceDir: string,
     request: CapsuleEditRequest,
   ): Promise<CapsuleEditResult>;
+  /** Read-only intent planning; never triggers preview/render or a paid call. */
+  capsuleAgentPlan?(
+    appId: string,
+    workspaceDir: string,
+    intent: string,
+    selectedShotId?: string,
+  ): Promise<CapsuleAgentPlanResult>;
   list(): Promise<ExternalAppEntry[]>;
   save(entry: ExternalAppConfig): Promise<ExternalAppEntry[]>;
   remove(id: string): Promise<ExternalAppEntry[]>;
@@ -324,6 +331,39 @@ export interface CapsuleEditResult {
   ok: boolean;
   status: string;
   data?: unknown;
+  issues: string[];
+}
+
+/** A read-only plan produced by the Agent; nothing has been executed. */
+export interface CapsuleAgentPlanResult {
+  ok: boolean;
+  status: "ready" | "needs_disambiguation" | "invalid_request" | "failed" | string;
+  data?: {
+    revision: string;
+    proposal?: {
+      kind: "image_region" | "video" | "voice" | "voice_captions";
+      shot_id?: string;
+      shot_label?: string;
+      prompt?: string;
+      rect?: { x: number; y: number; width: number; height: number };
+      voice_id?: string;
+      language?: "en" | "zh";
+      dialogue?: Record<string, string>;
+      burned_in?: boolean;
+      mode?: "image" | "text";
+      paid: boolean;
+      provider?: string;
+      rationale: string;
+      scope?: "workspace";
+      route?: string;
+    };
+    candidates?: {
+      shot_id: string;
+      label: string;
+      start_ms: number;
+      end_ms: number;
+    }[];
+  };
   issues: string[];
 }
 

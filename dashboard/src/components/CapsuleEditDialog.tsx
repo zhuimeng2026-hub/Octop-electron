@@ -20,7 +20,24 @@ import {
   type CapsuleEditRequest,
 } from "../utils/desktopBridge";
 
-type Props = { appId: string; workspaceDir: string; onClose: () => void };
+/** Structured fields a CapsuleAgentPanel hands over for pre-filling. */
+export type CapsuleEditDraft = {
+  kind?: "image_region" | "video" | "voice" | "voice_captions";
+  shot_id?: string;
+  prompt?: string;
+  rect?: { x: number; y: number; width: number; height: number };
+  voice_id?: string;
+  language?: "en" | "zh";
+  dialogue?: Record<string, string>;
+};
+
+type Props = {
+  appId: string;
+  workspaceDir: string;
+  onClose: () => void;
+  /** Optional Agent proposal; applied once after the project snapshot loads. */
+  initialDraft?: CapsuleEditDraft;
+};
 type Shot = {
   id: string;
   start_ms: number;
@@ -54,6 +71,7 @@ export default function CapsuleEditDialog({
   appId,
   workspaceDir,
   onClose,
+  initialDraft,
 }: Props) {
   const { t } = useTranslation();
   const call = getDesktopBridge()?.externalApps?.capsuleEdit;
@@ -106,8 +124,19 @@ export default function CapsuleEditDialog({
       setCandidates([]);
       setSelected([]);
     }
+    if (initialDraft) {
+      if (initialDraft.kind) setKind(initialDraft.kind);
+      if (initialDraft.shot_id && next.shots?.some((s) => s.id === initialDraft.shot_id)) {
+        setShotId(initialDraft.shot_id);
+      }
+      if (initialDraft.prompt !== undefined) setPrompt(initialDraft.prompt);
+      if (initialDraft.rect) setRect(initialDraft.rect);
+      if (initialDraft.language) setLanguage(initialDraft.language);
+      if (initialDraft.voice_id) setVoiceId(initialDraft.voice_id);
+      if (initialDraft.dialogue) setDialogueDraft(initialDraft.dialogue);
+    }
     setLoaded(true);
-  }, [appId, invoke, workspaceDir]);
+  }, [appId, initialDraft, invoke, workspaceDir]);
 
   useEffect(() => {
     void reload().catch((e) => setError(String(e)));

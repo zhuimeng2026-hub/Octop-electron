@@ -9397,6 +9397,21 @@
       "voice_captions": "Replace voice and captions"
     }
   },
+  "capsuleAgent": {
+    "title": "Agent edit assistant",
+    "context": "Shot context",
+    "placeholder": "e.g. Fix the distortion in the third shot",
+    "plan": "Plan edit (read-only)",
+    "disambiguation": "Shot candidates",
+    "pickShot": "Which shot did you mean?",
+    "proposal": "Edit proposal",
+    "workspaceScope": "Whole workspace",
+    "paid": "Paid: {{provider}}",
+    "free": "Free",
+    "workspaceHint": "Whole-workspace changes belong in the existing plan / produce entry point.",
+    "adopt": "Adopt and fill the edit form",
+    "noShots": "No editable shot in this workspace yet"
+  },
   "videoReRender": {
     "title": "Re-render video",
     "start": "Start re-render",
