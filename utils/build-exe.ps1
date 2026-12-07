@@ -20,13 +20,13 @@
     中间产物全部落在项目内，不写 ~/.octop。
 
     用法（仓库根目录打开 PowerShell）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -DirOnly
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -DirOnly
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
 
     -ExportVideoComponents：把两个视频组件（rea-video 拆解 / capsule-cinema 重新渲染）
     连同各自的 Python 运行时打成 ZIP，并生成一份分发清单。
@@ -68,7 +68,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repo = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+$scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 $tools = Join-Path $repo ".tools"
 $env:ELECTRON_CACHE = Join-Path $tools "electron-cache"
 $env:ELECTRON_BUILDER_CACHE = Join-Path $tools "electron-builder-cache"
@@ -213,6 +215,21 @@ if ($major -lt 22) {
 Info "node      = $node (v$nodeVer)"
 Info "version   = $appVersion"
 
+# 把 node 目录置顶 PATH。
+#
+# npm 的 run-script 不会把 npm 自身的 node 目录传进子进程：@npmcli/run-script
+# 的 set-path.js 只拼 node_modules/.bin + 原始 PATH。于是 dashboard\node_modules\
+# .bin\tsc.cmd / vite.cmd 找不到同目录的 node.exe，就回退到 PATH 里的 "node"——
+# 而 WorkBuddy 托管的 Node 只在 WorkBuddy 自己的 shell 里进 PATH，用户新开的
+# PowerShell 里没有 node，npm run build 于是报 '"node" 不是内部或外部命令'。
+#
+# 置顶同时解决第二个隐患：PATH 里若已有别的 node（旧版本），tsc/vite 会用它，
+# 与壳构建用的 node 版本不一致，可能直接语法报错。
+$nodeDir = Split-Path -Parent $node
+$pathParts = @($env:PATH -split ';' | Where-Object { $_ -and ($_ -ine $nodeDir) })
+$env:PATH = (@($nodeDir) + $pathParts) -join ';'
+Info "PATH      = node 目录已置顶：$nodeDir"
+
 # ---------------------------------------------------------------- 2. 前置检查
 $checks = @(
     # Dashboard 产物由本脚本第 4 步重建，不作为前置条件：全新 clone 不该因为
@@ -349,9 +366,12 @@ if (-not $SkipDashboardSync) {
                 $buildRc = Invoke-Native $npmCmd $npmArgs
             }
             else {
-                $npmCli = Join-Path $repo ".tools\node\npm\bin\npm-cli.js"
+                # node 同目录没有 npm.cmd 时，用 npm 自带的 npm-cli.js。
+                # 真实布局是 <node>\node_modules\npm\bin\npm-cli.js（npm 11 自带）；
+                # 旧的 .tools\node\npm\bin\npm-cli.js 路径从未存在，是条死路。
+                $npmCli = Join-Path (Split-Path -Parent $node) "node_modules\npm\bin\npm-cli.js"
                 if (-not (Test-Path -LiteralPath $npmCli)) {
-                    Fail "找不到 npm（node 同目录与 dev-runtime 均缺失）：$npmCmd"
+                    Fail "找不到 npm（node 同目录与 node 内置 npm 均缺失）：$npmCmd"
                 }
                 $buildRc = Invoke-Native $node (@($npmCli) + $npmArgs)
             }
@@ -874,7 +894,7 @@ if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
 # build dies with a misleading "Timeout awaiting 'request'". Prefetch that
 # toolchain from the GitHub release into electron-builder's cache instead —
 # once cached the builder never reaches for the mirror.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "prefetch-builder-tools.ps1")
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "utils\prefetch-builder-tools.ps1")
 if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
 [Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null)
 

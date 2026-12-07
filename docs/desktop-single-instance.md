@@ -57,7 +57,7 @@ Windows 回归测试覆盖跨进程并发拒绝、启动期间通知保留、就
 
 ```powershell
 Get-Process -Name 'Octop*' | Select-Object Id,Name,StartTime,Path
-# 仅 1 个：PID 14240  D:\Octop\desktop\src\bin\Octop.exe  （由 bash 20904 拉起，存活）
+# 仅 1 个：PID 14240  D:\Octop-electron\desktop\src\bin\Octop.exe  （由 bash 20904 拉起，存活）
 ```
 
 - `Octop.exe` 实例数：**1**（PID 14240）。

@@ -59,7 +59,7 @@ $scriptDir   = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $M
 $repoRoot    = Split-Path -Parent $scriptDir
 $shellDir    = Join-Path $repoRoot "desktop\src"
 $releaseDir  = Join-Path $shellDir "release"
-$builder     = Join-Path $repoRoot "build-exe.ps1"
+$builder     = Join-Path $repoRoot "utils\build-exe.ps1"
 $builderCfg  = Join-Path $shellDir "electron-builder.config.ts"
 $pyproject   = Join-Path $repoRoot "pyproject.toml"
 

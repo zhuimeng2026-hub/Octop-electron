@@ -72,7 +72,7 @@ $ErrorActionPreference = "Stop"
 # 脚本在 utils/，仓库根在上一级；所有路径都从仓库根解析，避免 CWD 依赖。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo      = Split-Path -Parent $scriptDir
-$builder   = Join-Path $repo "build-exe.ps1"
+$builder   = Join-Path $repo "utils\build-exe.ps1"
 $shellDir  = Join-Path $repo "desktop\src"
 $release   = Join-Path $shellDir "release"
 $dirExe    = Join-Path $release "win-unpacked\Octop.exe"
