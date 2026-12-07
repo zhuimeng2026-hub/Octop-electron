@@ -21,6 +21,7 @@ test("the server's coordinates reach the shell with the auth header", async () =
       return jsonResponse({
         manifest_url: "https://api.cnb.cool/org/repo/-/git/raw/main/release-manifest.json",
         remotion_manifest_url: "https://api.cnb.cool/org/repo/-/git/raw/main/remotion-manifest.json",
+        runtime_manifest_url: "https://api.cnb.cool/org/repo/-/releases/download/runtime-shards-1.4.0/manifest.json",
         token: "cnb-secret",
       });
     },
@@ -28,6 +29,8 @@ test("the server's coordinates reach the shell with the auth header", async () =
   assert.deepEqual(config, {
     manifestURL: "https://api.cnb.cool/org/repo/-/git/raw/main/release-manifest.json",
     remotionManifestURL: "https://api.cnb.cool/org/repo/-/git/raw/main/remotion-manifest.json",
+    runtimeManifestURL:
+      "https://api.cnb.cool/org/repo/-/releases/download/runtime-shards-1.4.0/manifest.json",
     token: "cnb-secret",
   });
   assert.equal(seen.at(0)?.url, "https://octop.example/api/providers/component-download");
@@ -38,7 +41,28 @@ test("an empty server token stays empty so the shell keeps its own fallback", as
   const config = await fetchComponentDownloadConfig("https://octop.example", "tok", {
     fetchImpl: async () => jsonResponse({ manifest_url: "https://cnb.cool/m.json", token: "" }),
   });
-  assert.deepEqual(config, { manifestURL: "https://cnb.cool/m.json", remotionManifestURL: "", token: "" });
+  assert.deepEqual(config, {
+    manifestURL: "https://cnb.cool/m.json",
+    remotionManifestURL: "",
+    runtimeManifestURL: "",
+    token: "",
+  });
+});
+
+test("a runtime-only answer is enough for the shard installer", async () => {
+  const config = await fetchComponentDownloadConfig("https://octop.example", "tok", {
+    fetchImpl: async () =>
+      jsonResponse({
+        runtime_manifest_url: "https://cnb.cool/rt/manifest.json",
+        token: "cnb-secret",
+      }),
+  });
+  assert.deepEqual(config, {
+    manifestURL: "",
+    remotionManifestURL: "",
+    runtimeManifestURL: "https://cnb.cool/rt/manifest.json",
+    token: "cnb-secret",
+  });
 });
 
 test("a missing URL yields null and does not overwrite the installer", async () => {

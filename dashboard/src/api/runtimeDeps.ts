@@ -49,14 +49,22 @@ export function missingRuntimePart(rawBody: string): string | null {
 /**
  * Ask the shell to install one optional runtime part.
  *
+ * The session token travels along so the shell can ask the server where the
+ * shard lives and which repository token to use — the same handoff the managed
+ * component install already does. Without it the shell would have to fall back
+ * to a build-time coordinate, which a private repository cannot use.
+ *
  * Returns false when the page runs outside the desktop client or the install
  * failed — the caller then surfaces the original error.
  */
-export async function installRuntimePart(part: string): Promise<boolean> {
+export async function installRuntimePart(
+  part: string,
+  token?: string,
+): Promise<boolean> {
   const bridge = getRuntimeBridge();
   if (!bridge || !part) return false;
   try {
-    await bridge.request("install_part", { part });
+    await bridge.request("install_part", { part, token });
     return true;
   } catch {
     return false;

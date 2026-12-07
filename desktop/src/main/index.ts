@@ -1484,6 +1484,24 @@ function registerIpcHandlers(): void {
         if (!manager) fail("RUNTIME_UNAVAILABLE");
         const part = args.part;
         if (typeof part !== "string" || !part.trim()) fail("NOT_FOUND");
+        // The server owns the live catalog URL and repository token. Read them
+        // just before the install so an operator can repoint or rotate without
+        // a rebuild; fall back to the build-time values if the server has none.
+        const coordinates = await fetchComponentDownloadConfig(
+          backendBase,
+          typeof args.token === "string" ? args.token : "",
+        );
+        if (coordinates?.runtimeManifestURL) {
+          (manager as RuntimeManager).configure({
+            manifestURL: coordinates.runtimeManifestURL,
+            token: coordinates.token,
+          });
+          desktopLog().info(
+            "[runtime] shard install: using server-provided distribution coordinates",
+          );
+        } else if (coordinates?.token) {
+          (manager as RuntimeManager).configure({ token: coordinates.token });
+        }
         await (manager as RuntimeManager).installPart(String(part).trim());
         return (manager as RuntimeManager).snapshot();
       }
@@ -2085,6 +2103,9 @@ async function boot(): Promise<void> {
     root: runtimeInstallRoot(octopHome),
     cacheDir: runtimeCacheDir(octopHome),
     manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_RUNTIME_MANIFEST_URL, RUNTIME_MANIFEST_URL),
+    // Fallback for a shell that has no server answer; the live value comes
+    // from the server right before an install.
+    token: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_TOKEN, readCnbToken()),
     logger: (line) => desktopLog().info(line),
   });
   setRuntimeManager(runtimeInstallManager);

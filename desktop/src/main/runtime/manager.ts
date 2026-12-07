@@ -23,6 +23,8 @@ import {
   runComponentInstall,
 } from "../video/download";
 import type { ComponentManifest, ComponentPart } from "../video/types";
+import { firstNonEmpty } from "../video/urls";
+import { readCnbToken } from "../external-apps/component-installer";
 import { RuntimeInstallError, type RuntimeManifest, type RuntimePlatform, type RuntimeSnapshot } from "./types";
 import { runtimeCacheDir, runtimeInstallRoot } from "./download";
 
@@ -46,6 +48,13 @@ export interface RuntimeManagerOptions {
   cacheDir: string;
   /** Manifest URL, or a base URL to which `<platform>/manifest.json` is appended. */
   manifestURL: string;
+  /**
+   * Bearer token for a private distribution repository.
+   *
+   * The shards live in the same CNB repository as the video components, so
+   * the server hands the same token down. A public repository needs none.
+   */
+  token?: string;
   /** Optional logger; defaults to a no-op. */
   logger?: (line: string) => void;
 }
@@ -63,7 +72,8 @@ interface InstallState {
 export class RuntimeManager {
   private readonly root: string;
   private readonly cacheDir: string;
-  private readonly manifestURL: string;
+  private manifestURL: string;
+  private token: string;
   private readonly logger: (line: string) => void;
   private manifest: RuntimeManifest | null = null;
   private network: ComponentNetwork | null = null;
@@ -73,7 +83,38 @@ export class RuntimeManager {
     this.root = options.root;
     this.cacheDir = options.cacheDir;
     this.manifestURL = options.manifestURL;
+    this.token = options.token?.trim() ?? "";
     this.logger = options.logger ?? (() => undefined);
+  }
+
+  /**
+   * The headers every request to the distribution repository carries.
+   *
+   * A private repository rejects anonymous requests before it looks at the
+   * path, so the token has to travel with the manifest fetch and with every
+   * shard range request.
+   */
+  private authHeaders(): Record<string, string> | undefined {
+    return this.token ? { Authorization: `Bearer ${this.token}` } : undefined;
+  }
+
+  /**
+   * Replace the distribution coordinates at runtime.
+   *
+   * The server owns the live catalog URL and repository token. The shell
+   * reads them right before an install so an operator can repoint or rotate
+   * without a rebuild.
+   */
+  configure(coordinates: { manifestURL?: string; token?: string }): void {
+    if (coordinates.manifestURL?.trim()) {
+      this.manifestURL = coordinates.manifestURL.trim();
+      // A new catalog invalidates the cached manifest and the network probe.
+      this.manifest = null;
+      this.network = null;
+    }
+    if (coordinates.token !== undefined) {
+      this.token = coordinates.token.trim();
+    }
   }
 
   /** Resolve the manifest URL (base URL gets `<platform>/manifest.json`). */
@@ -97,7 +138,7 @@ export class RuntimeManager {
 
     const manifest = await loadComponentManifest(
       urls,
-      (url) => fetchManifestText(url, network),
+      (url) => fetchManifestText(url, network, this.authHeaders()),
       this.logger,
     ) as unknown as RuntimeManifest;
 
@@ -158,11 +199,19 @@ export class RuntimeManager {
     try {
       // The component installer expects its own manifest shape; runtime parts
       // use the same fields (urls / sha256 / size / format / target).
+      // The bearer token travels with every range request, so a private
+      // distribution repository accepts the shard download.
+      const authHeaders = this.authHeaders();
       const component: ComponentManifest = {
         schema: manifest.schema,
         version: manifest.version,
         platform: manifest.platform ?? runtimePlatform(),
-        parts: [part as unknown as ComponentPart],
+        parts: [
+          {
+            ...(part as unknown as ComponentPart),
+            headers: { ...(part.headers ?? {}), ...(authHeaders ?? {}) },
+          },
+        ],
       };
       const network = this.network ?? new ComponentNetwork(this.manifestURLs(), this.logger);
       await network.initialize();
@@ -245,6 +294,9 @@ export function getRuntimeManager(applicationDataDirectory = ""): RuntimeManager
     root: runtimeInstallRoot(home),
     cacheDir: runtimeCacheDir(home),
     manifestURL,
+    // The fallback for a shell that has no server answer: the repository
+    // token from the environment or from the user's CNB token file.
+    token: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_TOKEN, readCnbToken()),
   });
   return activeManager;
 }

@@ -38,6 +38,8 @@ export interface RuntimePart {
   stripRoot?: boolean;
   required?: boolean;
   connections?: number;
+  /** Extra request headers for this shard (the bearer token lives here). */
+  headers?: Record<string, string>;
   /** Optional feature key matching the server's `details.part` hint. */
   feature?: string;
   /** i18n key for the shell UI. */
