@@ -43,7 +43,9 @@ type Project = {
 
 const timecode = (ms: number): string => {
   const seconds = Math.floor(ms / 1000);
-  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(
+    seconds % 60,
+  ).padStart(2, "0")}.${String(ms % 1000).padStart(3, "0")}`;
 };
 
 /** Turn an Agent proposal into the exact shape CapsuleEditDialog pre-fills. */
@@ -93,7 +95,8 @@ export default function CapsuleAgentPanel({
     if (!editCall) return;
     try {
       const answer = await editCall(appId, workspaceDir, { action: "read" });
-      if (!answer.ok) throw new Error(answer.issues?.join("; ") || answer.status);
+      if (!answer.ok)
+        throw new Error(answer.issues?.join("; ") || answer.status);
       const data = (answer.data ?? {}) as unknown as Project;
       setProject(data);
       setSelectedShotId((current) =>
@@ -172,7 +175,12 @@ export default function CapsuleAgentPanel({
         {shots.length > 0 && (
           <div
             aria-label={t("capsuleAgent.context", "片段上下文")}
-            style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 4 }}
+            style={{
+              display: "flex",
+              gap: 6,
+              overflowX: "auto",
+              paddingBottom: 4,
+            }}
           >
             {shots.map((shot) => (
               <Button
@@ -192,7 +200,12 @@ export default function CapsuleAgentPanel({
               <img
                 alt={t("capsuleAgent.sourceFrame", "镜头原始画面")}
                 src={thumbnail}
-                style={{ width: "100%", maxHeight: 140, objectFit: "contain", background: "#111" }}
+                style={{
+                  width: "100%",
+                  maxHeight: 140,
+                  objectFit: "contain",
+                  background: "#111",
+                }}
               />
             )}
             <Typography.Text type="secondary">
@@ -213,7 +226,10 @@ export default function CapsuleAgentPanel({
         <Input.TextArea
           value={intent}
           onChange={(event) => setIntent(event.target.value)}
-          placeholder={t("capsuleAgent.placeholder", "例如：把第三个镜头的角色变形修一下")}
+          placeholder={t(
+            "capsuleAgent.placeholder",
+            "例如：把第三个镜头的角色变形修一下",
+          )}
           autoSize={{ minRows: 2, maxRows: 4 }}
           disabled={disabled || busy}
         />
@@ -244,11 +260,13 @@ export default function CapsuleAgentPanel({
                   key={shot.shot_id}
                   block
                   onClick={() => {
-                    if (shot.shot_id === selectedShotId) void runPlan(shot.shot_id);
+                    if (shot.shot_id === selectedShotId)
+                      void runPlan(shot.shot_id);
                     else setSelectedShotId(shot.shot_id);
                   }}
                 >
-                  {shot.label} · {timecode(shot.start_ms)}–{timecode(shot.end_ms)}
+                  {shot.label} · {timecode(shot.start_ms)}–
+                  {timecode(shot.end_ms)}
                 </Button>
               ))}
             </Space>
@@ -261,7 +279,9 @@ export default function CapsuleAgentPanel({
                 <Tag color="blue">{proposal.kind}</Tag>
                 {proposal.shot_label && <Tag>{proposal.shot_label}</Tag>}
                 {proposal.scope === "workspace" ? (
-                  <Tag color="gold">{t("capsuleAgent.workspaceScope", "整体级")}</Tag>
+                  <Tag color="gold">
+                    {t("capsuleAgent.workspaceScope", "整体级")}
+                  </Tag>
                 ) : proposal.paid ? (
                   <Tag color="red">
                     {t("capsuleAgent.paid", "付费：{{provider}}", {

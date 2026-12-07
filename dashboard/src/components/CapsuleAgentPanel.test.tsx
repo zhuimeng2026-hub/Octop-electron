@@ -58,7 +58,12 @@ const ambiguous: CapsuleAgentPlanResult = {
 describe("CapsuleAgentPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.read.mockResolvedValue({ ok: true, status: "ok", data: { revision: "r", shots }, issues: [] });
+    mocks.read.mockResolvedValue({
+      ok: true,
+      status: "ok",
+      data: { revision: "r", shots },
+      issues: [],
+    });
     mocks.plan.mockResolvedValue(ready);
     installBridge();
   });
@@ -96,7 +101,12 @@ describe("CapsuleAgentPanel", () => {
   it("plans read-only and adopts without triggering preview", async () => {
     const adopted = vi.fn();
     const preview = vi.fn();
-    mocks.read.mockResolvedValue({ ok: true, status: "ok", data: { revision: "r", shots }, issues: [] });
+    mocks.read.mockResolvedValue({
+      ok: true,
+      status: "ok",
+      data: { revision: "r", shots },
+      issues: [],
+    });
     installBridge();
     render(
       <CapsuleAgentPanel
@@ -119,7 +129,9 @@ describe("CapsuleAgentPanel", () => {
     fireEvent.click(screen.getByText("采纳并填写编辑表单"));
     expect(adopted).toHaveBeenCalledTimes(1);
     expect(adopted.mock.calls[0][0].kind).toBe("voice");
-    expect(mocks.read).toHaveBeenCalledWith("studio", WORKSPACE, { action: "read" });
+    expect(mocks.read).toHaveBeenCalledWith("studio", WORKSPACE, {
+      action: "read",
+    });
     expect(mocks.read).not.toHaveBeenCalledWith(
       "studio",
       WORKSPACE,
@@ -129,13 +141,7 @@ describe("CapsuleAgentPanel", () => {
 
   it("lists candidates and never guesses a shot", async () => {
     mocks.plan.mockResolvedValue(ambiguous);
-    render(
-      <CapsuleAgentPanel
-        appId="studio"
-        workspaceDir={WORKSPACE}
-
-      />,
-    );
+    render(<CapsuleAgentPanel appId="studio" workspaceDir={WORKSPACE} />);
     fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "橘猫端面" },
     });
@@ -146,7 +152,11 @@ describe("CapsuleAgentPanel", () => {
     expect(screen.queryByText("采纳并填写编辑表单")).toBeNull();
     expect(screen.getAllByText(/橘猫/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByText("开场 · 00:00.000–00:04.000"));
-    await waitFor(() => expect(mocks.plan.mock.calls.length).toBeGreaterThanOrEqual(2));
-    expect(mocks.plan.mock.calls.slice(1).every((call) => call[3] === "scene_01")).toBe(true);
+    await waitFor(() =>
+      expect(mocks.plan.mock.calls.length).toBeGreaterThanOrEqual(2),
+    );
+    expect(
+      mocks.plan.mock.calls.slice(1).every((call) => call[3] === "scene_01"),
+    ).toBe(true);
   });
 });

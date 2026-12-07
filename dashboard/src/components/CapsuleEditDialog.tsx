@@ -126,7 +126,10 @@ export default function CapsuleEditDialog({
     }
     if (initialDraft) {
       if (initialDraft.kind) setKind(initialDraft.kind);
-      if (initialDraft.shot_id && next.shots?.some((s) => s.id === initialDraft.shot_id)) {
+      if (
+        initialDraft.shot_id &&
+        next.shots?.some((s) => s.id === initialDraft.shot_id)
+      ) {
         setShotId(initialDraft.shot_id);
       }
       if (initialDraft.prompt !== undefined) setPrompt(initialDraft.prompt);
