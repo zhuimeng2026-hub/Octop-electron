@@ -522,9 +522,7 @@ describe("VideoReRenderModal", () => {
     expect(
       await screen.findByText("videoReRender.repairTitle"),
     ).toBeInTheDocument();
-    expect(
-      await screen.findByDisplayValue("a cat"),
-    ).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("a cat")).toBeInTheDocument();
     expect(screen.getByDisplayValue("a cat walking")).toBeInTheDocument();
     expect(mocks.listShots).toHaveBeenCalledWith(
       mocks.entry,

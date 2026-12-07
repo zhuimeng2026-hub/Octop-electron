@@ -65,7 +65,8 @@ describe("unwrapCapsuleCinemaResult", () => {
         ok: false,
         status: "failed",
         error: "Command exited with code 1.",
-        stderr_tail: "错误：图片生成失败：Missing required env var: ARK_API_KEY",
+        stderr_tail:
+          "错误：图片生成失败：Missing required env var: ARK_API_KEY",
       },
     });
     expect(outcome?.ok).toBe(false);

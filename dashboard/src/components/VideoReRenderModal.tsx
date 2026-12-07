@@ -410,7 +410,9 @@ export default function VideoReRenderModal({
       setShots(await listCapsuleShots(entry, workspace));
     } catch (err) {
       reportRendererError("error", err);
-      setError(err instanceof Error ? err.message : t("videoReRender.repairFailed"));
+      setError(
+        err instanceof Error ? err.message : t("videoReRender.repairFailed"),
+      );
     } finally {
       setRepairing(false);
     }
@@ -824,7 +826,9 @@ export default function VideoReRenderModal({
               padding: 12,
             }}
           >
-            <Typography.Text strong>{t("videoReRender.repairTitle")}</Typography.Text>
+            <Typography.Text strong>
+              {t("videoReRender.repairTitle")}
+            </Typography.Text>
             <Typography.Paragraph
               type="secondary"
               style={{ margin: "4px 0 10px", fontSize: 12 }}
