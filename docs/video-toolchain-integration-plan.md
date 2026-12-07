@@ -19,6 +19,8 @@
 > - [rea-video-integration-parameters.md](./rea-video-integration-parameters.md) —— rea-video 全参数面（17 个操作）
 > - [rea-video-feature-tasks.md](./rea-video-feature-tasks.md) —— rea-video 分步缓存 F1–F8（本文档的姊妹任务书）
 > - [desktop-external-apps-mcp.md](./desktop-external-apps-mcp.md) —— 外部应用接入手册（三段链路的权威）
+> - [video-toolchain-call-placement-analysis.md](./video-toolchain-call-placement-analysis.md) —— 调用位置（各自仓库根）与协议选择（MCP/CLI 各管一段）的核实依据
+> - [capsule-preview-checkpoints-progress.md](./capsule-preview-checkpoints-progress.md) —— 预览检查点（审阅分镜 / 单镜试做）的实施进度与落点
 > - [design/video-production-workbench/rerender-result-preview.md](./design/video-production-workbench/rerender-result-preview.md) —— 成片预览与验收
 
 ---
@@ -250,12 +252,25 @@ Octop 选择器据此给不同的标记，而不是统一标「尚无成片」�
 
 ---
 
-### B5（P2）`produce_video` 的分镜产物可被外部读取
+### B5（P2）`produce_video` 的分镜产物可被外部读取 —— ✅ 已实施（2026-12-06）
 
-**现状**：`storyboard.json` 写好了，但 Octop 侧**读不到内容**（只能判断文件在不在）。
+**原现状**：`storyboard.json` 写好了，但 Octop 侧**读不到内容**（只能判断文件在不在）。
+交接完只有一个目录路径，用户不知道拿到了什么。
 
-**建议**：影棚加 `read_storyboard` 工具，让 Octop 能展示「这次生成了哪几个镜头」
-（现在交接完只有一个目录路径，用户不知道拿到了什么）。
+**已落地**：影studio 侧**不需要**加 `read_storyboard` 工具 —— Octop 侧的桌面端
+本来就能读本机文件，直接读 `<workspace>/storyboard.json` 即可。
+
+| 项 | 内容 |
+|---|---|
+| 落点 | `desktop/src/main/video/storyboard.ts`（读 + 解析）、`dashboard/src/components/CapsuleStoryboardPanel.tsx`（展示） |
+| 判定 | 交接成功后，拆解弹窗里出现完整镜头表（序号 / 时长 / 内容 / 提示词 / 素材状态） |
+| 验收 | `desktop/src/main/video/storyboard.test.ts`（8/8）、`dashboard/src/components/CapsuleStoryboardPanel.test.tsx`（5/5） |
+
+**镜头编号规则**：影studio 的 `find_scene_by_id` 是「有 `index` 按 `index`，没有按
+1-based 位置」。Octop 侧 `capsuleSceneId()` 完整复刻了这条规则，否则界面上显示的
+编号与 `repair_scene` 认的对不上。
+
+**进度详情**：见 [capsule-preview-checkpoints-progress.md](./capsule-preview-checkpoints-progress.md)。
 
 ---
 

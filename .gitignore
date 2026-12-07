@@ -175,6 +175,9 @@ desktop/src/release-remote/
 desktop/src/.dev-runtime/
 desktop/src/resources/portable/
 
+# TypeScript 增量构建缓存（tsc -b 的产物，机器特定，会导致合并冲突）
+*.tsbuildinfo
+
 # 本地打包产物（不入库）
 desktop/src/release-portable/
 desktop/src/release-portable-v2/

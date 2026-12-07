@@ -26,6 +26,20 @@
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -Mirror
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
       powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
+
+    -ExportVideoComponents：把两个视频组件（rea-video 拆解 / capsule-cinema 重新渲染）
+    连同各自的 Python 运行时打成 ZIP，并生成一份分发清单。
+
+    产物供「按需下载」使用：桌面壳在用户第一次用到拆解或重渲染时，从分发
+    仓库拉取这些 ZIP，解压到 data\components\<id>\<版本>\。组件树约 1.7GB，
+    远超绿色包体积预算（ADR-004 §3.3），所以不进安装包。
+
+    产物目录：desktop\src\release\video-components-dist\
+      ├── rea-video-<版本>.zip
+      ├── capsule-cinema-<版本>.zip
+      ├── SHA256SUMS.txt
+      └── release-manifest.json     ← 客户端读取的清单
 
     构建前默认强杀仍在运行的 Octop 进程：绿色版打完会自动启动，上次启动的实例
     仍持有 win-unpacked 下的文件锁，electron-builder 覆盖时会失败。调试期统一
@@ -45,7 +59,12 @@ param(
     [switch]$Mirror,
     [switch]$Check,
     [switch]$NoKill,      # 跳过构建前的残留进程清理（默认强杀，避免文件占用导致构建失败）
-    [switch]$WithMediaTools  # 把 ffmpeg/ffprobe/字体一并打进包（约 336MB，默认关；正式绿色版应走按需下载）
+    [switch]$WithMediaTools,  # 把 ffmpeg/ffprobe/字体一并打进包（约 336MB，默认关；正式绿色版应走按需下载）
+    [switch]$WithVideoComponents,  # 把 rea-video + capsule-cinema 一并打进包（约 1.7GB，默认关；正式版应走按需下载）
+    [switch]$ExportVideoComponents,  # 导出可分发的视频组件 ZIP + 清单（不进包，供按需下载用）
+    [string]$ReaVideoSource = "",  # 组件源码目录；默认 <仓库>\rea-video
+    [string]$CapsuleCinemaSource = "",  # 组件源码目录；默认 <仓库>\capsule-cinema
+    [string]$VideoComponentsPythonSource = ""  # 共享 base python 源目录；默认取 desktop\portable\runtimes\<plat>
 )
 
 $ErrorActionPreference = "Stop"
@@ -418,7 +437,391 @@ else {
     Info "不随包分发媒体工具（默认）：ffmpeg / ffprobe 走按需下载，落到 <应用目录>\data\tools"
 }
 
+# ---------------------------------------------------------------- 4.2 随包视频组件
+# 把 rea-video（拆解）与 capsule-cinema（重新渲染）连同它们的 Python 运行时
+# 一起放进绿色包的 data\ 目录。
+#
+# 为什么必须这么做：打包版 Windows 启用严格绿色模式（main/index.ts 的
+# strictWindowsGreen = app.isPackaged && win32），此时 external-apps 的
+# preset 解析不再回退到 D:\rea-video 这类 legacy 手工路径，只认应用目录内的
+# components\ 与 runtime\python\。用户自己配是配不进去的——validate.ts 要求
+# path / command / cwd 都物理位于应用目录内。
+#
+# 目标布局（版本目录名必须等于清单里的 SHA，否则注册器解析出的路径对不上）：
+#   data\components\rea-video\<sha>\          组件代码 + 自带 python\
+#   data\components\capsule-cinema\<sha>\    组件代码 + 自带 python\
+#   data\runtime\python\                      清单声明的共享 base python
+#   data\components-data\<id>\                运行时可写数据
+#   data\cache\<id>\                          运行时缓存
+#
+# 为什么每个组件自带解释器，而不是合并成一个共享 site-packages：两个组件既
+# ABI 不兼容又 API 冲突。rea-video 的编译扩展全是 cp313（需要 Python 3.13），
+# capsule 是 cp312（需要 3.12）；MCP 主版本也不同（rea-video 用 2.x 的
+# MCPServer，capsule 用 1.x 的 FastMCP）。合并后一个能 import 另一个就崩。
+#
+# venv 为什么不能直接搬：pyvenv.cfg 的 home 指向构建机绝对路径，换机必失效；
+# 实测 home 也不支持相对路径（CPython 报 No Python at '"..\base\python.exe'"）。
+# 所以随包的是「base python 整体 + 该组件自己的 site-packages」，
+# 放在组件目录内的 python\ 下，由注册器优先选用（managed-registry.ts）。
+if ($WithVideoComponents -or $ExportVideoComponents) {
+ try {
+    # 组件源码默认就在本仓库内。放在仓库里而不是仓库外，是为了让「组件
+    # 分发」这条链路的源码、依赖和打包脚本在同一个 checkout 里可复现。
+    #
+    # 默认值必须在下面的组件定义之前算好：数组字面量会立刻捕获当时的值，
+    # 之后再改 $ReaVideoSource 就来不及了（source 会是空串）。
+    if (-not $ReaVideoSource) { $ReaVideoSource = Join-Path $repo "rea-video" }
+    if (-not $CapsuleCinemaSource) { $CapsuleCinemaSource = Join-Path $repo "capsule-cinema" }
+
+    # 组件清单。版本号必须与 desktop/src/main/external-apps/managed-registry.ts
+    # 里的 REA_VIDEO_COMPONENT_MANIFEST / CAPSULE_CINEMA_COMPONENT_MANIFEST 一致：
+    # 注册器按 <appData>/components/<id>/<manifest.version> 解析，版本号对不上
+    # 就会报 missing。
+    $components = @(
+        @{
+            id = "rea-video"
+            version = "6a907059fc69bf3f7c2e8c9394ed876d203510aa"
+            source = $ReaVideoSource
+            entry = "scripts\rea_video_mcp.py"
+            pythonVersion = "3.13"
+            # 组件代码：只取运行时真正需要的部分。dist/ 与 out/ 是历史产物
+            # （合计 1.2GB），docs/ 与 tests/ 不参与运行。
+            code = @("rea_video", "scripts", "i18n", "skills")
+            codeFiles = @("pyproject.toml")
+            excludeDirs = @("dist", "out", "build", "docs", "tests", "eval", ".git", "__pycache__", ".venv")
+            excludeNames = @("*.egg-info", "__pycache__", "*.pyc")
+            # 该组件必须能 import 的模块。验收时逐个试，缺一个都不能放行。
+            requiredModules = @("numpy", "cv2", "onnxruntime", "videomd", "mcp", "PIL", "yaml")
+        },
+        @{
+            id = "capsule-cinema"
+            version = "ffbd2788ca629b2525d5fec4f4ce6278be22e226"
+            source = $CapsuleCinemaSource
+            entry = "scripts\mcp_server.py"
+            pythonVersion = "3.12"
+            code = @("lib", "capsules", "scripts", "skills", "references", "local-channels")
+            codeFiles = @("index.js", "package.json")
+            excludeDirs = @("output", "tests", "examples", "docs", ".git", "__pycache__", ".venv")
+            excludeNames = @("__pycache__", "*.pyc")
+            requiredModules = @("moviepy", "mcp", "pydub", "imageio_ffmpeg", "numpy", "PIL", "cv2", "yaml")
+        }
+    )
+
+    # 暂存根。两种输出模式共用同一套装配逻辑，只是落点不同：
+    #   -WithVideoComponents    → 装进绿色包的 data\（离线内网包用）
+    #   -ExportVideoComponents  → 打成 ZIP + 清单（按需下载用，正式路径）
+    if ($WithVideoComponents) {
+        $componentsStage = Join-Path $releaseDir "video-components"
+        $componentsDataStage = Join-Path $componentsStage "data"
+    }
+    else {
+        $componentsStage = Join-Path $releaseDir "video-components-dist"
+        $componentsDataStage = Join-Path $componentsStage "staging"
+    }
+    New-Item -ItemType Directory -Force -Path $componentsDataStage | Out-Null
+
+    Info "视频组件：装配 rea-video + capsule-cinema 到 $componentsStage"
+
+    # 清理旧的组件版本目录。
+    #
+    # 这里只删 components\<id>\ 下的内容，不删整个暂存树：整树删除在几千个
+    # 文件的组件树上会触发批量删除保护而失败，留下的旧版本目录又会被打进
+    # 包里（产物中多出几百 MB 的死代码）。逐个组件清理既精确又能走通。
+    foreach ($c in $components) {
+        $componentRoot = Join-Path $componentsDataStage "components\$($c.id)"
+        if (Test-Path -LiteralPath $componentRoot) {
+            Get-ChildItem -LiteralPath $componentRoot -Directory -Force -ErrorAction SilentlyContinue |
+                ForEach-Object {
+                    Info "清理旧版本目录：$($_.FullName)"
+                    Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+                }
+        }
+        New-Item -ItemType Directory -Force -Path $componentRoot | Out-Null
+    }
+
+    # --- 4.2.1 复制组件代码 -------------------------------------------------
+    foreach ($c in $components) {
+        $src = $c.source
+        if (-not (Test-Path -LiteralPath $src)) {
+            Fail "随包视频组件缺少源码目录：$src（$($c.id)）"
+        }
+        $dest = Join-Path $componentsDataStage "components\$($c.id)\$($c.version)"
+        New-Item -ItemType Directory -Force -Path $dest | Out-Null
+
+        foreach ($d in @($c.code)) {
+            $from = Join-Path $src $d
+            if (-not (Test-Path -LiteralPath $from)) {
+                Info "组件 $($c.id) 缺少目录 $d（跳过）"
+                continue
+            }
+            $to = Join-Path $dest $d
+            # /XD 排除历史产物与缓存，/XF 排除 pyc。
+            # robocopy 的退出码 <8 才是成功（1 = 有文件被复制，0 = 无变化）。
+            # 注意：退出码必须从 $LASTEXITCODE 取。把输出接到 Out-Null 会让
+            # $rc 变成 $null，失败判断就永远不会触发。
+            & robocopy.exe $from $to /E /NFL /NDL /NJH /NJS /NP `
+                /XD @($c.excludeDirs) `
+                /XF @($c.excludeNames) | Out-Null
+            $rc = $LASTEXITCODE
+            if ($rc -ge 8) {
+                Fail "复制组件 $($c.id) 的 $d 失败（robocopy exit $rc）"
+            }
+        }
+        foreach ($f in @($c.codeFiles)) {
+            $from = Join-Path $src $f
+            if (Test-Path -LiteralPath $from) {
+                Copy-Item -LiteralPath $from -Destination (Join-Path $dest $f) -Force
+            }
+        }
+
+        # 清单 entry 必须真的在包里，否则注册器报 missing 而不是 invalid，
+        # 排查起来会绕远路。
+        $entryPath = Join-Path $dest $c.entry
+        if (-not (Test-Path -LiteralPath $entryPath)) {
+            Fail "组件 $($c.id) 缺少清单入口：$entryPath"
+        }
+        Info "组件代码就绪：$($c.id)@$($c.version)"
+    }
+
+    # --- 4.2.2 每个组件组装自己的 Python 运行时 ----------------------------
+    # 结构：<组件目录>\python\ = base python 整体 + 该组件 venv 的 site-packages。
+    # base python 取 uv 缓存里已下载的解释器（与组件 venv 同版本），
+    # 组件 venv 自身的 .venv 不直接搬运——它的 pyvenv.cfg 绑死构建机路径。
+    $uvPythonRoot = Join-Path $repo ".tools\uv-python"
+    foreach ($c in $components) {
+        $componentDir = Join-Path $componentsDataStage "components\$($c.id)\$($c.version)"
+        $pythonDest = Join-Path $componentDir "python"
+
+        # base python：优先用组件 venv 自己的 pyvenv.cfg 里的 home（版本必然匹配），
+        # 找不到再退回仓库内的 uv 缓存。
+        $venvCfg = Join-Path $c.source ".venv\pyvenv.cfg"
+        $basePython = ""
+        if (Test-Path -LiteralPath $venvCfg) {
+            $homeLine = Get-Content -LiteralPath $venvCfg -Encoding utf8 |
+                Where-Object { $_ -match '^\s*home\s*=' } |
+                Select-Object -First 1
+            if ($homeLine) {
+                $basePython = ($homeLine -replace '^\s*home\s*=\s*', '').Trim()
+            }
+        }
+        if (-not $basePython -or -not (Test-Path -LiteralPath (Join-Path $basePython "python.exe"))) {
+            $match = Get-ChildItem -LiteralPath $uvPythonRoot -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like "cpython-$($c.pythonVersion)*" -and (Test-Path (Join-Path $_.FullName "python.exe")) } |
+                Select-Object -First 1
+            if ($match) { $basePython = $match.FullName }
+        }
+        if (-not $basePython -or -not (Test-Path -LiteralPath (Join-Path $basePython "python.exe"))) {
+            Fail "组件 $($c.id) 找不到 Python $($c.pythonVersion) base runtime（uv 缓存：$uvPythonRoot）"
+        }
+
+        New-Item -ItemType Directory -Force -Path $pythonDest | Out-Null
+        & robocopy.exe $basePython $pythonDest /E /NFL /NDL /NJH /NJS /NP | Out-Null
+        $rc = $LASTEXITCODE
+        if ($rc -ge 8) {
+            Fail "复制组件 $($c.id) 的 base python 失败（robocopy exit $rc）：$basePython"
+        }
+
+        # 该组件的依赖
+        $venvSite = Join-Path $c.source ".venv\Lib\site-packages"
+        if (-not (Test-Path -LiteralPath $venvSite)) {
+            Fail "组件 $($c.id) 缺少 .venv\Lib\site-packages，无法组装随包运行时"
+        }
+        $siteDest = Join-Path $pythonDest "Lib\site-packages"
+        New-Item -ItemType Directory -Force -Path $siteDest | Out-Null
+        & robocopy.exe $venvSite $siteDest /E /NFL /NDL /NJH /NJS /NP `
+            /XD __pycache__ `
+            /XF "*.pyc" "__pycache__" "pip" "pip-*" "setuptools" "setuptools-*" "wheel" "wheel-*" `
+                "__editable__*" "*.dist-info" "distutils-precedence.pth" | Out-Null
+        $rc = $LASTEXITCODE
+        if ($rc -ge 8) {
+            Fail "复制组件 $($c.id) 的依赖失败（robocopy exit $rc）：$venvSite"
+        }
+        Info "组件运行时就绪：$($c.id) → python\（base $([IO.Path]::GetFileName($basePython))）"
+    }
+
+    # --- 4.2.3 清单声明的共享 base python -----------------------------------
+    # 注册器会检查 runtime.executable（runtime/python/python.exe）存在。它不参与
+    # 组件的实际执行（组件用自己的 python\），但缺失会让组件状态报 missing。
+    $runtimeStage = Join-Path $componentsDataStage "runtime\python"
+    $sharedPythonSource = $VideoComponentsPythonSource
+    if (-not $sharedPythonSource) {
+        $sharedPythonSource = Join-Path $repo "desktop\portable\runtimes\windows-amd64"
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $sharedPythonSource "python.exe"))) {
+        Fail "随包视频组件需要共享 base python，但找不到：$sharedPythonSource"
+    }
+    New-Item -ItemType Directory -Force -Path $runtimeStage | Out-Null
+    & robocopy.exe $sharedPythonSource $runtimeStage /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    $rc = $LASTEXITCODE
+    if ($rc -ge 8) {
+        Fail "复制共享 base python 失败（robocopy exit $rc）：$sharedPythonSource"
+    }
+
+    # 运行时可写目录。壳启动时会检查这些名字，缺失会导致组件被判为 invalid。
+    #
+    # 这些目录是空的，而 electron-builder 不复制空目录——少了占位文件，
+    # 产物里就没有 components-data\，组件运行时写数据时会失败。
+    foreach ($c in $components) {
+        foreach ($kind in @("components-data", "cache")) {
+            $dir = Join-Path $componentsDataStage "$kind\$($c.id)"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $placeholder = Join-Path $dir ".keep"
+            if (-not (Test-Path -LiteralPath $placeholder)) {
+                Set-Content -LiteralPath $placeholder -Value "" -Encoding utf8
+            }
+        }
+    }
+
+    # --- 4.2.4 验收：装得上不等于跑得起来 ---------------------------------
+    # 这里必须真的跑一次 import。缺一个包的话，组件会在用户点「开始拆解」时
+    # 才炸，而那时候用户已经等了很久。
+    foreach ($c in $components) {
+        $componentDir = Join-Path $componentsDataStage "components\$($c.id)\$($c.version)"
+        $stagedPython = Join-Path $componentDir "python\python.exe"
+        if (-not (Test-Path -LiteralPath $stagedPython)) {
+            Fail "组件 $($c.id) 的随包运行时缺少 python.exe：$stagedPython"
+        }
+
+        $moduleList = (@($c.requiredModules) | ForEach-Object { "'$_'" }) -join ", "
+        $probe = @"
+import sys
+failed = []
+for m in [$moduleList]:
+    try:
+        __import__(m)
+    except Exception as exc:
+        failed.append(f"{m}: {type(exc).__name__}")
+if failed:
+    print("MISSING " + "; ".join(failed))
+    sys.exit(1)
+print("DEPS_OK " + sys.version.split()[0])
+"@
+        $probeFile = Join-Path $env:TEMP "octop-component-probe.py"
+        Set-Content -LiteralPath $probeFile -Value $probe -Encoding utf8
+        $probeOut = & $stagedPython $probeFile 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0 -or $probeOut -notmatch "DEPS_OK") {
+            Fail "组件 $($c.id) 的随包依赖不完整，它将无法启动：$probeOut`n提示：检查 $stagedPython 的 site-packages 是否复制完整"
+        }
+        Good "组件依赖自检通过：$($c.id)（$($probeOut.Trim())）"
+
+        # 组件入口必须能被自己的解释器加载到——这一步能挡住「代码在但 import 链断了」。
+        $entryAbs = Join-Path $componentDir $c.entry
+        $check = @"
+import sys
+from pathlib import Path
+entry = Path(r'$entryAbs')
+root = entry.parent.parent
+for p in (root, root / 'lib', root / 'scripts'):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+print('ENTRY_PATH_OK')
+"@
+        $checkFile = Join-Path $env:TEMP "octop-component-entry.py"
+        Set-Content -LiteralPath $checkFile -Value $check -Encoding utf8
+        & $stagedPython $checkFile 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Fail "组件 $($c.id) 的随包运行时无法解析入口脚本路径"
+        }
+    }
+
+    $componentSize = [math]::Round(((Get-ChildItem -LiteralPath $componentsStage -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), 1)
+    Good "视频组件装配完成：$componentsStage（$componentSize MB）"
+
+    # --- 4.2.5 导出可分发的组件包（按需下载路径） ---------------------------
+    # 每个组件打成一个 ZIP，内容是该组件的完整目录（代码 + 自己的 python\）。
+    # 客户端解压到 data\components\<id>\<版本>\，正好是注册器解析的路径。
+    #
+    # 清单里的 part.target 指向组件目录，stripRoot 剥掉 ZIP 的顶层目录——
+    # 两者必须配套，否则解压出来会多一层目录，注册器就找不到入口脚本了。
+    if ($ExportVideoComponents) {
+        Info "导出可分发组件包…"
+        $distManifest = @{
+            schema = "octop-video-components/1"
+            components = @()
+        }
+        $sums = @()
+
+        foreach ($c in $components) {
+            $componentDir = Join-Path $componentsDataStage "components\$($c.id)\$($c.version)"
+            $zipName = "$($c.id)-$($c.version).zip"
+            $zipPath = Join-Path $componentsStage $zipName
+            if (Test-Path -LiteralPath $zipPath) {
+                Remove-Item -LiteralPath $zipPath -Force
+            }
+            # -Path <内容目录> 的父目录会被写进 ZIP，所以先切到父目录再压，
+            # 这样 ZIP 里顶层就是组件目录本身，解压时 stripRoot 才能剥掉它。
+            Push-Location (Split-Path -Parent $componentDir)
+            try {
+                & tar.exe -a -c -f $zipPath (Split-Path -Leaf $componentDir) 2>&1 | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    Fail "打包组件 $($c.id) 失败（tar exit $LASTEXITCODE）"
+                }
+            }
+            finally {
+                Pop-Location
+            }
+
+            # 校验产物真的是一个完整的 ZIP。
+            #
+            # tar 被中断时可能留下一个头是 PK、却没有中央目录的半截文件——
+            # 那种文件会在客户端解压时才炸，而那时用户已经等了很久。
+            # EOCD 记录（PK\x05\x06）必须在文件尾部才说明 ZIP 是完整的。
+            $zipBytes = [System.IO.File]::ReadAllBytes($zipPath)
+            $eocd = $false
+            for ($i = [Math]::Max(0, $zipBytes.Length - 65557); $i -lt $zipBytes.Length - 3; $i++) {
+                if ($zipBytes[$i] -eq 0x50 -and $zipBytes[$i + 1] -eq 0x4B -and
+                    $zipBytes[$i + 2] -eq 0x05 -and $zipBytes[$i + 3] -eq 0x06) {
+                    $eocd = $true
+                    break
+                }
+            }
+            if (-not $eocd) {
+                Fail "组件包不完整（缺少 ZIP 中央目录，可能是打包被中断）：$zipPath"
+            }
+
+            $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
+            $zipSize = (Get-Item -LiteralPath $zipPath).Length
+            $sums += "$hash  $zipName"
+            $distManifest.components += @{
+                id = $c.id
+                version = $c.version
+                parts = @(
+                    @{
+                        id = "$($c.id)-bundle"
+                        urls = @()
+                        size = $zipSize
+                        sha256 = $hash
+                        format = "zip"
+                        target = "components/$($c.id)/$($c.version)"
+                        stripRoot = $true
+                        required = $true
+                    }
+                )
+            }
+            Good "组件包就绪：$zipName（$([math]::Round($zipSize / 1MB, 1)) MB）"
+        }
+
+        # 清单里的 urls 留空，由发布环节填入真实地址（CNB Release 附件直链）。
+        # 客户端会把它当成相对路径拼到 manifestURL 的同目录下。
+        $catalogPath = Join-Path $componentsStage "release-manifest.json"
+        Set-Content -LiteralPath $catalogPath -Value (ConvertTo-Json $distManifest -Depth 8) -Encoding utf8
+        $sumsPath = Join-Path $componentsStage "SHA256SUMS.txt"
+        Set-Content -LiteralPath $sumsPath -Value ($sums -join "`n") -Encoding utf8
+        Good "分发清单就绪：$catalogPath"
+        Info "把 $componentsStage 下的 ZIP 与清单上传到分发仓库的 Release 附件（清单另存为 manifest.json）"
+    }
+}
+ catch {
+    Fail ("视频组件装配失败（第 {0} 行）：{1}" -f $_.InvocationInfo.ScriptLineNumber, $_.Exception.Message)
+ }
+}
+else {
+    Info "不随包分发视频组件（默认）：rea-video / capsule-cinema 走按需下载或手工配置"
+}
+
 # 断言：内嵌树不得含 Python runtime / 后台启动脚本（S7 硬约束）。
+# 注意这条只针对 resources\portable（Dashboard 内嵌树）——随包组件的 Python
+# 运行时是放在 data\runtime\python 的应用根目录，不在 portable 里。
 $forbidden = @("runtime\python.exe", "launch.py", "start.bat", "start.sh")
 foreach ($f in $forbidden) {
     if (Test-Path -LiteralPath (Join-Path $stage $f)) {

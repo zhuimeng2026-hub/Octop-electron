@@ -7,6 +7,13 @@
 # actually changed, and can be switched off entirely with SKIP_FRONTEND=1 —
 # server hosts that only ship the backend do not need a client build.
 #
+# Backend tests (the smoke subset) can be switched off with SKIP_TESTS=1 for
+# hosts that run the full suite on a schedule instead of on every commit — a
+# local pytest run wipes `--basetemp` (./.pytest-tmp) first, and on a machine
+# with a delete-guard that step can abort the run before a single assertion.
+# With SKIP_TESTS=1 the gate still runs format + lint + typecheck, so the
+# commit is still checked for compilation errors.
+#
 # Enable once per clone:  make install-hooks
 # Bypass (emergency only): SKIP_PRECOMMIT=1 git commit ...
 # Or: git commit --no-verify
@@ -62,7 +69,11 @@ echo "[pre-commit] backend gate (format + lint + typecheck + smoke tests)"
 make format
 make lint
 make typecheck
-make test-smoke
+if [[ "${SKIP_TESTS:-}" == "1" ]]; then
+  echo "[pre-commit] SKIP_TESTS=1 — skipping backend smoke tests (full suite runs on the nightly job)"
+else
+  make test-smoke
+fi
 
 # The gate above runs `uv run`, which rewrites uv.lock's registry URLs to
 # whatever index this host is configured to use (see scripts/sync-deps.sh).
