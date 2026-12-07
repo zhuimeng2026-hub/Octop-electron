@@ -569,6 +569,63 @@ cd desktop/src && npm run typecheck
 - 若确认 nightly 也要覆盖 Windows，另立条目改 `utils/nightly/full-test/`，**不在本条内顺手做**。
 ---
 
+### B-010 · 「改文案 → 只回灌 audio」的重新配音链路（new-api 契约收口 + 端到端验收）
+
+**状态**：进行中（登记日期：2026-12-01；MVP 已实现，服务端 `new-api` 契约仍是占位）
+**优先级**：P1 重要不紧急
+**跟踪**：CNB issue [#13](https://cnb.cool/mengxa.com/Octop-electron/-/issues/13)
+**语义来源**：本条目自身（口径由派发方在 issue #13 拍板：数据源 A = 工作区 `script.json`；
+先做「字幕 + 配音文案」一刀；`new-api` 走后台，前端用占位实现）。行为落在
+[design/video-production-workbench/PRD.md §2](./design/video-production-workbench/PRD.md) 的第 3 阶段（分镜生产）。
+**可无人值守执行**：否——第 3 步需要 `new-api` 的接口契约（地址、鉴权、模型名、规格与计费），
+契约未到之前只能停在占位实现。
+
+**背景**：桌面端的「重新渲染视频」只能重跑胶囊影棚的 `reassemble_workspace`，改不了文案；
+而改文案必须重渲染画面（文案烧进画幅）。仓内唯一「可改文案 + 可确认 + 只回灌 audio」的数据源是
+product-library 的分镜草稿（`PUT/GET .../storyboard` + `storyboard-package` 里的 `audio.json`）。
+本次把这条链路做成 MVP：改文案 → 确认 → 服务端每镜出一段配音 → 桌面端把片段写成
+`assets/voice-*.mp3` + `audio.json`，用**同一份 `script.json`** 重渲染，画面逐像素不变。
+
+**已完成（MVP，2026-12-01）**：
+- 服务端 `POST /api/product-library/projects/{id}/narration`：只读**已确认**草稿，每镜一轨，
+  返回 `clips[]` + `audio_plan` + `plan_digest`；未确认返回 409 `PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED`。
+- `GET /api/product-library/projects/{id}/narration/{filename}`：按白名单服务片段。
+- 占位实现 `src/octop/infra/product_library/narration_clips.py`：`OCTOP_NEW_API_BASE_URL` /
+  `OCTOP_NEW_API_KEY` / `OCTOP_NEW_API_TTS_MODEL` 三者齐全时走 `new-api` 的 OpenAI 兼容
+  `/v1/audio/speech`；缺一即回落到服务端既有 TTS（付费档出包用的同一条链）；都没有则不报错，
+  返回空 `clips` 并标记 `degraded`。
+- 桌面壳 `renderLocal` 载荷新增 `narrationClips[]`：写入 `assets/`（`audio.json` 只允许引用随包带上的片段，
+  否则按 `LIBRARY_INVALID` 拒绝），`script.json` 不变。
+- 侧栏动作行「修改配音」（`video-narration`），四处 key 已同步；弹窗 `VideoNarrationModal`。
+
+**剩余步骤**：
+1. 收 `new-api` 接口契约（地址 / 鉴权头 / 模型名 / 计费口径 / 失败语义），改 `narration_clips.py` 的
+   `synthesize_line` 与 `new_api_settings`；配置是否改成 `settings` 表面向管理员，与契约一起定。
+2. 弹窗内的音色选择：接 `/product-library/narration-options`（当前用草稿里的 `narration_voice`）。
+3. Windows 发行包端到端复验：改文案 → 确认 → 出片，第 ④ 条要听到新音轨且画面不变。
+
+**验收命令**：
+```bash
+uv run pytest tests/unit/product_library/test_narration_clips.py -q
+cd dashboard && npx tsc -b
+cd dashboard && npx vitest run src/components/VideoNarrationModal.test.tsx src/layouts/sidebarNavLayout.test.ts
+cd desktop/src && pnpm run typecheck   # 桌面壳改动
+```
+通过标准：以上全绿；且 `render.ts` 的 `writeNarration` 在「plan 引用了没带的片段」时拒绝。
+
+**停止条件**：
+- `new-api` 契约与本文 §剩余步骤 1 冲突（例如要求前端直连）→ 停，报告，先改契约；
+- 需要改 `script.json` 的语义或让画面重生成 → 停，报告（违反工作台 PRD §0.1 不变量 3）；
+- 需要在浏览器环境实现（没有本机渲染器）→ 记 blocked，**不得**假装可用。
+
+**完成后回写**：
+- 本文：本条目 → 已完成，写完成日期与 commit；
+- `docs/design/video-production-workbench/PRD.md` §6/§7 的对应验收行；
+- `docs/design/desktop-video-bridge-contract.md` §2.2 的 `renderLocal` 行（已在本次先行写入）；
+- 若新增 eval 任务，登记到 `docs/eval/README.md` 的计数行。
+
+---
+
 ## 5. 与其它文档的关系
 
 - 需求条目自身待实施 → 该需求文档的「实现状态」+ eval 任务 `status: planned`（见 [eval/README.md §3](./eval/README.md)）

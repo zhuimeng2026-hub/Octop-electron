@@ -83,6 +83,65 @@ describe("rea-video api", () => {
     await expect(loadReaVideoEntry()).resolves.toBeNull();
   });
 
+  it("finds the shell-managed component when the user configured none", async () => {
+    // The shell registers and versions the component itself, so it is not in
+    // the user's entry list. A loader that only reads that list reports
+    // "not installed" for a component the shell reports as ready.
+    window.octopDesktop = fakeBridge({
+      list: vi.fn().mockResolvedValue([]),
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "abc",
+          state: "ready",
+          message: "",
+          entryId: "managed-rea-video",
+          missingPaths: [],
+        },
+      ]),
+      invoke: vi.fn(),
+    });
+    const found = await loadReaVideoEntry();
+    expect(found?.id).toBe("managed-rea-video");
+  });
+
+  it("does not use a managed component that is not ready", async () => {
+    window.octopDesktop = fakeBridge({
+      list: vi.fn().mockResolvedValue([]),
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "abc",
+          state: "missing",
+          message: "缺少依赖",
+          entryId: null,
+          missingPaths: ["x"],
+        },
+      ]),
+      invoke: vi.fn(),
+    });
+    await expect(loadReaVideoEntry()).resolves.toBeNull();
+  });
+
+  it("prefers the user's own entry over the managed one", async () => {
+    window.octopDesktop = fakeBridge({
+      list: vi.fn().mockResolvedValue([mcpEntry({ id: "mine" })]),
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "abc",
+          state: "ready",
+          message: "",
+          entryId: "managed-rea-video",
+          missingPaths: [],
+        },
+      ]),
+      invoke: vi.fn(),
+    });
+    const found = await loadReaVideoEntry();
+    expect(found?.id).toBe("mine");
+  });
+
   it("unwraps a successful envelope", () => {
     const result = unwrapReaVideoResult({
       ok: true,

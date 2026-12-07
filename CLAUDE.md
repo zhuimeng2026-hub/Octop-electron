@@ -104,14 +104,14 @@ Layering and hard bans are defined in `AGENTS.md` §5; the short version — dep
 | `docs/eval/README.md` | **Eval spec** — L0–L4 layers, task-set format, judging rules, CI wiring; the normative companion to `AGENTS.md` §12 |
 | `docs/backlog.md` | **Engineering backlog** — where a to-do that the agent can execute lives (P1 = unattended night-batch work); entry format, acceptance commands, stop conditions |
 | `plugins/` | Example plugin packages (`demo-toolkit`, `bilibili-anime`, `server-status`, …) — plugin authoring reference |
-| `desktop/` | Wails v3 desktop client shell + portable packaging (distinct from `infra/desktop/`, which is remote-screen streaming) |
+| `desktop/` | Electron desktop client shell + portable/green packaging (distinct from `infra/desktop/`, which is remote-screen streaming). `desktop/sso-host/` holds the **Go/Wails WebView2 auth host** for WeChat quick login (see `docs/wechat-webview2-sso-bridge.md`) |
 | `fnos/` | fnOS (飞牛) `.fpk` packaging and install scripts |
 | `scripts/` | Install scripts, CI helpers, release link generation |
 | `remotion/` | Remotion video renderer sources; the wheel force-includes them as `octop/infra/product_library/render_template/` (see `pyproject.toml` `[tool.hatch.build.targets.wheel.force-include]`) |
 | `bootstrap/` | Lightweight GUI download bootstrapper (`Octop-Bootstrap.cmd/.ps1`, `bootstrap.sh`) — no Python runtime bundled |
 | `skills/remotion-video/` | Bundled skill that turns assets into `script.json` for local Remotion rendering |
 | `.cursor/skills/publish/SKILL.md` | Agent-facing release/publish flow — read it before tagging or publishing |
-| `.githooks/pre-commit` | Local commit gate: `make format` + `lint` + `typecheck` + `test-smoke` + `restore-lock`（**还原必须在刷新暂存区之前**，失败即中止提交）；dashboard build only when `dashboard/` changed; docs-only commits skip (bypass: `SKIP_PRECOMMIT=1`)。**刷新暂存区（re-stage）必须是最后一步**——排在 prettier 之前的话，prettier 的改写只落在工作区、进不了索引，HEAD 永远不是 prettier-clean 的 |
+| `.githooks/pre-commit` | Local commit gate: `make format` + `lint` + `typecheck` + `test-smoke` + `restore-lock`（**还原必须在刷新暂存区之前**，失败即中止提交）；dashboard build only when `dashboard/` changed. Only root `README*.md`-only commits skip the code checks — a `docs/**`-only commit **still runs** the full backend gate (bypass: `SKIP_PRECOMMIT=1`, emergencies only)。**刷新暂存区（re-stage）必须是最后一步**——排在 prettier 之前的话，prettier 的改写只落在工作区、进不了索引，HEAD 永远不是 prettier-clean 的 |
 | `src/octop/dashboard/` | **Build artifact** — edit `dashboard/` and rebuild, never this directory |
 
 ## Where to look first

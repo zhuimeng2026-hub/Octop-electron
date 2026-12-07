@@ -29,6 +29,9 @@
 **当前可用的打包入口**（仓库根目录）：
 
 ```powershell
+# 准备本仓库的本机依赖。工具、依赖缓存和安装临时文件都在仓库内。
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-deps.ps1 -NoBuild
+
 # 绿色执行版（默认/唯一主推交付物，内嵌静态 Dashboard + 外部后台 + 本机渲染，免安装绿色包 zip）
 #   pack-once.ps1 是 build-exe.ps1 -Mirror 的包装，等价
 powershell -NoProfile -ExecutionPolicy Bypass -File .\pack-once.ps1

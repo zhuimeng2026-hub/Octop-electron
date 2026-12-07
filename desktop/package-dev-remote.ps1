@@ -33,6 +33,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$tools = Join-Path $Repo ".tools"
+$env:npm_config_cache = Join-Path $tools "npm-cache"
+$env:ELECTRON_CACHE = Join-Path $tools "electron-cache"
 $debugLogin = $env:OCTOP_DEV_SKIP_WECHAT_LOGIN -eq "1"
 
 if ($debugLogin) {
@@ -52,6 +55,10 @@ if ($debugLogin) {
 }
 
 $shellDir = Join-Path $Repo "desktop\src"
+$npmExe = Join-Path $tools "node\npm.cmd"
+if (-not (Test-Path -LiteralPath $npmExe)) {
+    throw "Project-local npm is missing at $npmExe. Run setup-local-deps.ps1 first."
+}
 $electronExe = Join-Path $shellDir "node_modules\electron\dist\electron.exe"
 if (-not (Test-Path $electronExe)) {
     throw "Electron is not installed in desktop/src. Run 'cd desktop/src && pnpm install' first."
@@ -77,7 +84,7 @@ if (-not $Direct) {
     $env:VITE_API_TARGET = $origin
     $env:VITE_DEV_PORT = "$VitePort"
     $env:OCTOP_DEV_SKIP_WECHAT_LOGIN = $(if ($debugLogin) { "1" } else { "0" })
-    $vite = Start-Process -FilePath "npm.cmd" -ArgumentList "run", "dev" -WorkingDirectory $dashboard -PassThru -NoNewWindow
+    $vite = Start-Process -FilePath $npmExe -ArgumentList "run", "dev" -WorkingDirectory $dashboard -PassThru -NoNewWindow
 
     $health = "http://127.0.0.1:$VitePort$basePath/api/health"
     $ready = $false

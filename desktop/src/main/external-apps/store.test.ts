@@ -205,3 +205,104 @@ test("the store writes valid JSON that can be read back", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// ── E6: manifest / instance split ──────────────────────────────────────────
+
+test("E6: a legacy flat entry still reads as ok", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "octop-external-apps-"));
+  try {
+    const file = join(dir, "external-apps.json");
+    await writeFile(
+      file,
+      JSON.stringify([
+        {
+          id: "managed-rea-video",
+          name: "Rea Video",
+          kind: "mcp",
+          path: "/apps/rea-video",
+          command: "python",
+          args: ["server.py"],
+          enabled: true,
+        },
+      ]),
+      "utf8",
+    );
+    const loaded = new ExternalAppStore(file).load();
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0]?.id, "managed-rea-video");
+    assert.equal(loaded[0]?.command, "python");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("E6: saving writes the new instance structure", async () => {
+  const { store, dir } = await tempStore();
+  try {
+    store.upsert({
+      id: "ext_1",
+      name: "My Tool",
+      kind: "mcp",
+      path: "/apps/my-tool",
+      command: "python",
+      args: ["server.py"],
+      cwd: null,
+      description: null,
+      enabled: true,
+    });
+    const raw = JSON.parse(
+      await readFile(join(dir, "external-apps.json"), "utf8"),
+    ) as Array<Record<string, unknown>>;
+    assert.equal(raw.length, 1);
+    const instance = raw[0]!;
+    assert.equal(instance.id, "ext_1");
+    assert.equal(instance.manifestId, "ext_1");
+    assert.equal(instance.enabled, true);
+    assert.ok(instance.inlineManifest && typeof instance.inlineManifest === "object");
+    // The flattened command/args are no longer top-level fields.
+    assert.equal(instance.command, undefined);
+    assert.equal(instance.args, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("E6: overrides cannot change id, kind or transport.type", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "octop-external-apps-"));
+  try {
+    const file = join(dir, "external-apps.json");
+    await writeFile(
+      file,
+      JSON.stringify([
+        {
+          id: "ext_1",
+          manifestId: "ext_1",
+          enabled: true,
+          inlineManifest: {
+            schemaVersion: 1,
+            id: "ext_1",
+            name: { en: "Original" },
+            kind: "mcp",
+            transport: { type: "stdio", command: "python", args: [] },
+            workingDirectory: ".",
+            capabilities: { tools: true, resources: false, prompts: false },
+          },
+          overrides: {
+            id: "hacked-id",
+            kind: "cli",
+            "transport.type": "streamable_http",
+            name: "Renamed",
+          },
+        },
+      ]),
+      "utf8",
+    );
+    const loaded = new ExternalAppStore(file).load();
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0]?.id, "ext_1");
+    assert.equal(loaded[0]?.kind, "mcp");
+    assert.equal(loaded[0]?.name, "Renamed");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

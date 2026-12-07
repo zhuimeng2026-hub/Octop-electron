@@ -19,6 +19,7 @@ import { VideoJobError, type VideoTargetRequest } from "./job-types";
 import { ComponentNetwork } from "./network";
 import { firstNonEmpty } from "./urls";
 import { videoWorkerEnv } from "./worker-env";
+import { fetchComponentDownloadConfig } from "../external-apps/component-download";
 export { videoWorkerEnv } from "./worker-env";
 import { verifiedLibraryOwner } from "../library/owner-cache";
 import { LibraryError } from "../library/library-types";
@@ -52,6 +53,11 @@ export interface WorkerMessage {
 export interface VideoBridgeOptions {
   /** Build-time baked URL plus a runtime override resolved by the caller. */
   manifestURL: string;
+  /**
+   * Bearer token for a private manifest repository. Attached to the catalog
+   * request and to every part download; empty for a public repository.
+   */
+  manifestToken?: string;
   octopHome: string;
   runtimeDir: string;
   greenTemp?: string;
@@ -123,7 +129,8 @@ function errorMessage(error: unknown): string {
 }
 
 export class VideoEnvironmentManager {
-  private readonly manifestURL: string;
+  private manifestURL: string;
+  private manifestToken: string;
   private readonly octopHome: string;
   private readonly runtimeDir: string;
   private readonly greenTemp?: string;
@@ -140,6 +147,7 @@ export class VideoEnvironmentManager {
 
   constructor(options: VideoBridgeOptions) {
     this.manifestURL = options.manifestURL;
+    this.manifestToken = options.manifestToken ?? "";
     this.octopHome = options.octopHome;
     this.runtimeDir = options.runtimeDir;
     this.greenTemp = options.greenTemp;
@@ -148,6 +156,21 @@ export class VideoEnvironmentManager {
     this.minimalMode = options.minimalMode ?? process.env.OCTOP_DESKTOP_MINIMAL !== "0";
     this.logger = options.logger;
     this.jobs = options.jobs ?? null;
+  }
+
+  /**
+   * Replace the renderer catalog coordinates at runtime.
+   *
+   * The shell reads these from the server after login so an operator can move
+   * the private repository or rotate its token without rebuilding clients.
+   */
+  configureManifest(coordinates: { manifestURL?: string; token?: string }): void {
+    if (coordinates.manifestURL?.trim()) {
+      this.manifestURL = coordinates.manifestURL.trim();
+    }
+    if (coordinates.token !== undefined) {
+      this.manifestToken = coordinates.token.trim();
+    }
   }
 
   bridgeInfo(): VideoBridgeInfo {
@@ -181,6 +204,24 @@ export class VideoEnvironmentManager {
   }
 
   /**
+   * Read the renderer catalog coordinates from the server before an install.
+   *
+   * A private manifest needs a bearer token; the same setting that hands the
+   * MCP components their coordinates also carries the Remotion catalog. A
+   * missing answer keeps the build-time URL and token, so this stays optional.
+   */
+  private async applyServerCoordinates(token: unknown): Promise<void> {
+    if (typeof token !== "string" || !token) return;
+    const coords = await fetchComponentDownloadConfig(this.authBaseURL(), token);
+    if (!coords?.remotionManifestURL) return;
+    this.configureManifest({
+      manifestURL: coords.remotionManifestURL,
+      token: coords.token,
+    });
+    this.logger("video install: using server-provided renderer catalog");
+  }
+
+  /**
    * Dispatch a bridge action.
    *
    * The environment actions answer with a status; the job actions answer with
@@ -198,6 +239,7 @@ export class VideoEnvironmentManager {
         case "environment_verify":
           return this.startEnvironment(action === "environment_verify" ? "verify" : "check");
         case "environment_install":
+          await this.applyServerCoordinates(payload.token);
           return this.startInstall();
         default:
           throw new VideoBridgeError("RUNTIME_UNAVAILABLE");
@@ -383,7 +425,10 @@ export class VideoEnvironmentManager {
 
   private startInstall(): VideoEnvironmentStatus {
     if (this.installRunning || this.running) throw new VideoBridgeError("BUSY");
-    const raw = firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, this.manifestURL);
+    // The server-downloaded URL (set via configureManifest) takes precedence;
+    // the environment variable and the build-time value are development
+    // fallbacks that must not override a live operator setting.
+    const raw = this.manifestURL || firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, "");
     const urls = manifestURLs(raw, this.requireHttps);
     if (urls.length === 0) throw new VideoBridgeError("NO_INSTALLER");
 
@@ -402,13 +447,24 @@ export class VideoEnvironmentManager {
   private async runInstall(urls: string[]): Promise<void> {
     const started = Date.now();
     try {
+      const authHeaders = this.manifestToken
+        ? { Authorization: `Bearer ${this.manifestToken}` }
+        : undefined;
       const manifestNetwork = new ComponentNetwork(urls, (line) => this.logger(line));
       await manifestNetwork.initialize();
       const manifest = await loadComponentManifest(
         urls,
-        (url) => fetchManifestText(url, manifestNetwork),
+        (url) => fetchManifestText(url, manifestNetwork, authHeaders),
         (line) => this.logger(line),
       );
+      // A private repository needs the token on every part request too. Attach
+      // it here rather than expecting it in the manifest, so a manifest hosted
+      // elsewhere cannot redirect the token to a different host.
+      if (authHeaders) {
+        for (const part of manifest.parts) {
+          part.headers = { ...authHeaders, ...part.headers };
+        }
+      }
       if (this.requireHttps) {
         for (const part of manifest.parts) {
           part.urls = manifestURLs(part.urls.join(","), true);

@@ -90,4 +90,72 @@ describe("external app presets", () => {
     });
     await expect(listUnconfiguredPresets()).resolves.toEqual([]);
   });
+
+  it("hides a preset whose directory is already configured under another id", async () => {
+    // A hand-added entry carries its own id, so the preset id never matches.
+    // The directory is the identity of the application, so the preset must
+    // not be offered again — otherwise it adds a second copy of it.
+    window.octopDesktop = fakeBridge({
+      presets: vi.fn().mockResolvedValue([preset()]),
+      list: vi.fn().mockResolvedValue([
+        {
+          id: "ext_rea_video",
+          kind: "mcp",
+          enabled: true,
+          path: "D:\\rea-video",
+        },
+      ]),
+      save: vi.fn(),
+    });
+    await expect(listUnconfiguredPresets()).resolves.toEqual([]);
+  });
+
+  it("hides a preset whose directory differs only in case and separator", async () => {
+    window.octopDesktop = fakeBridge({
+      presets: vi.fn().mockResolvedValue([preset()]),
+      list: vi.fn().mockResolvedValue([
+        {
+          id: "ext_rea_video",
+          kind: "mcp",
+          enabled: true,
+          path: "d:/Rea-Video/",
+        },
+      ]),
+      save: vi.fn(),
+    });
+    await expect(listUnconfiguredPresets()).resolves.toEqual([]);
+  });
+
+  it("offers a preset when a disabled entry points at the same directory", async () => {
+    // A disabled entry is not in use, so the preset may still be configured.
+    window.octopDesktop = fakeBridge({
+      presets: vi.fn().mockResolvedValue([preset()]),
+      list: vi.fn().mockResolvedValue([
+        {
+          id: "ext_rea_video",
+          kind: "mcp",
+          enabled: false,
+          path: "D:\\rea-video",
+        },
+      ]),
+      save: vi.fn(),
+    });
+    await expect(listUnconfiguredPresets()).resolves.toHaveLength(1);
+  });
+
+  it("offers a preset for a different application", async () => {
+    window.octopDesktop = fakeBridge({
+      presets: vi.fn().mockResolvedValue([preset()]),
+      list: vi.fn().mockResolvedValue([
+        {
+          id: "ext_capsule",
+          kind: "mcp",
+          enabled: true,
+          path: "D:\\capsule-cinema",
+        },
+      ]),
+      save: vi.fn(),
+    });
+    await expect(listUnconfiguredPresets()).resolves.toHaveLength(1);
+  });
 });

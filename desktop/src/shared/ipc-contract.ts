@@ -173,6 +173,15 @@ export interface ExternalAppConfig {
   description?: string | null;
   /** When false the entry is hidden from the sidebar but keeps its config. */
   enabled: boolean;
+  /**
+   * MCP transport, when the entry was created from a manifest.
+   * Legacy entries omit it and continue to use stdio.
+   */
+  transport?: "stdio" | "streamable_http";
+  /** Remote MCP URL, present only for `streamable_http` entries. */
+  remoteUrl?: string;
+  /** Remote MCP headers (values may carry `${ENV_VAR}` placeholders). */
+  remoteHeaders?: Record<string, string>;
 }
 
 /** Result of validating one configured path/command pair. */
@@ -217,6 +226,83 @@ export interface ExternalAppPresetInfo {
   available: boolean;
 }
 
+/**
+ * One Capsule Cinema workspace that can be re-rendered.
+ *
+ * The studio only accepts directories under its own `output/` tree, and
+ * `run_concat.py` reads the shot order from `<workspace>/storyboard.json`.
+ * A directory without that file is not a workspace, so the shell lists only
+ * the ones a re-render can actually use.
+ */
+export interface CapsuleWorkspaceInfo {
+  /** Absolute path of the workspace directory. */
+  path: string;
+  /** Directory name, e.g. `run_20260101_120000`. */
+  name: string;
+  /** Whether the workspace already holds a rendered final video. */
+  hasVideo: boolean;
+  /** When the workspace was last written, in epoch milliseconds. */
+  modifiedAt: number;
+}
+
+/**
+ * One scene of a Capsule Cinema storyboard.
+ *
+ * The studio keeps the canonical shot list in `<workspace>/storyboard.json`.
+ * The renderer cannot read files, so the shell reports the shots — this is
+ * what lets the user review the plan before anything is paid for.
+ */
+export interface CapsuleSceneInfo {
+  /**
+   * The id the studio's `repair_scene` expects.
+   *
+   * A scene that carries an `index` is addressed by it, and one without is
+   * addressed by its 1-based position. The id shown in the UI has to be the
+   * one the studio accepts, so the rule is applied when the file is read.
+   */
+  sceneId: number;
+  /** What the scene shows, in the studio's own words. */
+  description: string;
+  /** Planned length of the scene, in seconds. */
+  duration: number;
+  /** The image prompt the studio would send to the model. */
+  imagePrompt: string;
+  /** The video prompt the studio would send to the model. */
+  videoPrompt: string;
+  /** Whether the studio already generated a still for this scene. */
+  hasImage: boolean;
+  /** Whether the studio already generated a clip for this scene. */
+  hasVideo: boolean;
+}
+
+/** The shot list of one workspace. */
+export interface CapsuleStoryboardInfo {
+  /** The shots, in the order the studio will render them. */
+  scenes: CapsuleSceneInfo[];
+  /** How many shots the storyboard holds in total. */
+  total: number;
+}
+
+/**
+ * One media file of a single scene.
+ *
+ * A "try this shot" run makes the studio write a still and a clip into the
+ * workspace. The renderer cannot look at the filesystem, so the shell
+ * reports what the file is and hands over a URL it can load.
+ */
+export interface CapsuleSceneMediaInfo {
+  /** File name, e.g. `scene_01_v2.png`. */
+  filename: string;
+  /** Whether the file is a still or a clip. */
+  kind: "image" | "video";
+  /** File size in bytes. */
+  size: number;
+  /** When the file was last written, in epoch milliseconds. */
+  modifiedAt: number;
+  /** A URL the renderer can load the file from. */
+  playbackUrl: string;
+}
+
 /** Error codes shared by the sidebar and the shell. */
 export type ExternalAppErrorCode =
   | "NOT_FOUND"
@@ -230,7 +316,29 @@ export type ExternalAppErrorCode =
   | "MCP_TIMEOUT"
   | "INVALID_CONFIG"
   | "UNKNOWN_APP"
+  | "MANIFEST_INVALID"
+  | "MANIFEST_VERSION_UNSUPPORTED"
+  | "MANIFEST_NOT_FOUND"
+  | "TRANSPORT_UNSUPPORTED"
+  | "MCP_HTTP_FAILED"
+  | "MCP_HTTP_FORBIDDEN"
   | "INTERNAL";
+
+/** One check in a connection diagnostic report. */
+export interface ExternalAppDiagnosisCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** Structured result of the `diagnose` channel, rendered directly by the UI. */
+export interface ExternalAppDiagnosis {
+  ok: boolean;
+  checks: ExternalAppDiagnosisCheck[];
+  /** Tool names, truncated to the first 50. */
+  tools: string[];
+  protocolVersion: string;
+}
 
 /** A tool exposed by an MCP-backed external application. */
 export interface ExternalAppTool {
@@ -238,6 +346,131 @@ export interface ExternalAppTool {
   description?: string | null;
   /** JSON Schema of the tool arguments, when the server declares one. */
   inputSchema?: Record<string, unknown> | null;
+}
+
+/** A component version pinned by Octop's portable component manifest. */
+export interface ManagedComponentManifest {
+  /** Stable component key, used under the application data directory. */
+  id: string;
+  /** Immutable component version directory name. */
+  version: string;
+  /** Source repository, for example owner/repository. */
+  repository: string;
+  /** Source revision, release tag, or immutable artifact URL. */
+  source: string;
+  /** Entry path relative to the component version directory. */
+  entry: string;
+  /** Runtime executable path relative to the Octop application data directory. */
+  runtime: {
+    kind: "python" | "node" | "executable";
+    executable: string;
+  };
+  /** Working directory relative to the component version directory. */
+  workingDirectory: string;
+  /** Data directory relative to the Octop application data directory. */
+  dataDirectory: string;
+  /** Cache directory relative to the Octop application data directory. */
+  cacheDirectory: string;
+}
+
+/** Absolute paths derived from a managed component manifest. */
+export interface ResolvedManagedComponent {
+  manifest: ManagedComponentManifest;
+  componentDirectory: string;
+  entryPath: string;
+  runtimePath: string;
+  workingDirectoryPath: string;
+  dataDirectoryPath: string;
+  cacheDirectoryPath: string;
+}
+
+export type ManagedComponentState = "ready" | "missing" | "invalid" | "unregistered";
+
+/** Renderer-safe status for a manifest-backed component. */
+export interface ManagedComponentInfo {
+  id: string;
+  version: string;
+  state: ManagedComponentState;
+  message: string;
+  entryId: string | null;
+  missingPaths: string[];
+}
+
+/**
+ * The installation state of one managed video component.
+ *
+ * The components are fetched on demand rather than shipped in the package, so
+ * the UI has to show what is happening: absent, downloading, done, or failed.
+ */
+export interface ManagedComponentInstallState {
+  id: string;
+  /** `ready` | `missing` | `installing` | `failed`. */
+  state: "ready" | "missing" | "installing" | "failed";
+  /** 0..1 across the whole component, or null when nothing is known. */
+  progress: number | null;
+  /** The part currently being fetched. */
+  partId: string | null;
+  /** Machine-readable failure reason, for the error code mapping. */
+  errorCode: string | null;
+  /** Human-readable detail; safe to show. */
+  message: string;
+}
+
+/**
+ * Declarative extension manifest — the application describes itself.
+ *
+ * This is the canonical declaration from `octop-extension.json`; the user
+ * never edits it and the store never copies it. Only the fields from the
+ * agreed protocol are represented here.
+ */
+export interface ExtensionManifest {
+  schemaVersion: 1;
+  id: string;
+  name: { zh?: string; en?: string };
+  description?: { zh?: string; en?: string };
+  version?: string;
+  icon?: string;
+  /** Extension manifests declare `mcp`; inlined legacy configs may be `cli`. */
+  kind: ExternalAppKind;
+  transport:
+    | { type: "stdio"; command: string; args: string[] }
+    | {
+        type: "streamable_http";
+        url: string;
+        /** Values may carry `${ENV_VAR}` placeholders resolved at runtime. */
+        headers: Record<string, string>;
+      };
+  workingDirectory: string;
+  capabilities: { tools: boolean; resources: boolean; prompts: boolean };
+}
+
+/**
+ * User-owned instance of an extension.
+ *
+ * The store persists instances, not manifests: an entry references a manifest
+ * id and carries only overrides the user is allowed to set. Identity fields
+ * (`id`, `kind`, `transport.type`) are never overridable.
+ */
+export interface ExtensionInstance {
+  /** Instance id (the id the IPC surface addresses). */
+  id: string;
+  /** Id of the manifest this instance refers to. */
+  manifestId: string;
+  enabled: boolean;
+  /** Whitelisted user overrides. */
+  overrides?: {
+    path?: string;
+    name?: string;
+    "transport.url"?: string;
+    "transport.headers"?: Record<string, string>;
+  };
+  /**
+   * Legacy flat config inlined as a manifest, for entries written before the
+   * split. Present only on migrated entries.
+   */
+  inlineManifest?: ExtensionManifest;
+  /** Transport of the inlined manifest, preserved across reads. */
+  inlineTransport?: "stdio" | "streamable_http";
 }
 
 /** How one external application is invoked. */
@@ -253,6 +486,14 @@ export interface ExternalAppInvokeOptions {
    * default one.
    */
   timeoutMs?: number;
+  /**
+   * The caller's access token.
+   *
+   * The shell uses it to read the server's active model and hand the
+   * credentials to a local tool that calls the model itself. The token never
+   * reaches the tool.
+   */
+  token?: string;
 }
 
 /** Outcome of invoking an external application. */
@@ -343,9 +584,87 @@ export const IPC_CHANNELS = {
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
   externalAppsTools: "octop:external-apps:tools",
+  /** Connection diagnostics: handshake + tool capability probe (E7). */
+  externalAppsDiagnose: "octop:external-apps:diagnose",
   rerenderResultResolve: "octop:rerender-result:resolve",
+  rerenderWorkspaceCheck: "octop:rerender-result:check-workspace",
   rerenderResultOpen: "octop:rerender-result:open",
+  /** Workspaces of the configured Capsule Cinema install that can be re-rendered. */
+  capsuleWorkspacesList: "octop:capsule-workspaces:list",
+  /** Whether a directory is a workspace the studio can re-render. */
+  capsuleWorkspaceCheck: "octop:capsule-workspaces:check",
+  /** The shot list of a workspace, so the user can review before rendering. */
+  capsuleStoryboardRead: "octop:capsule-storyboard:read",
+  /** One scene's media file, so a single shot can be reviewed on its own. */
+  capsuleSceneMediaRead: "octop:capsule-scene-media:read",
   reaVideoResultOpen: "octop:rea-video-result:open",
+  reaVideoRemakeProject: "octop:rea-video-result:remake-project",
+  reaVideoLocalRemake: "octop:rea-video-result:local-remake",
+  reaVideoFindRemakeWorkspace: "octop:rea-video-result:find-remake-workspace",
   /** Where the known applications live on this machine. */
   externalAppsPresets: "octop:external-apps:presets",
+  externalAppsManaged: "octop:external-apps:managed",
+  /** Install a managed video component from the distribution repository. */
+  externalAppsManagedInstall: "octop:external-apps:managed-install",
+  /** The installation state of the managed video components. */
+  externalAppsManagedInstallStatus: "octop:external-apps:managed-install-status",
+  reaVideoStart: "octop:rea-video:start",
+  reaVideoStatus: "octop:rea-video:status",
+  reaVideoCancel: "octop:rea-video:cancel",
 } as const;
+export interface LocalRemakeDraft {
+  aspect: "9:16" | "16:9" | "1:1";
+  resolution: 720 | 1080;
+  fit: "crop" | "pad";
+  /** Dialogue loudness for the whole video, 0–1. */
+  dialogueVolume: number;
+  /** Background-sound loudness for the whole video, 0–1. */
+  musicVolume: number;
+  musicSource: "none" | "original" | "reference" | "local";
+  shots: Array<{
+    id: number;
+    duration: number;
+    caption: string;
+    video: "none" | "source" | "local";
+    dialogue: string;
+    dialogueSource: "original" | "reference" | "local" | "none";
+    /** Per-shot dialogue loudness, 0–1. Missing values inherit dialogueVolume. */
+    dialogueVolume?: number;
+    /** Per-shot background source. Missing values inherit musicSource. */
+    musicSource?: "none" | "original" | "reference" | "local";
+    /** Per-shot background loudness, 0–1. Missing values inherit musicVolume. */
+    musicVolume?: number;
+  }>;
+}
+
+export type LocalRemakeEditorAction =
+  | { action: "load" | "open" }
+  | { action: "save" | "render"; draft: LocalRemakeDraft }
+  | { action: "pick"; kind: "video" | "voice"; shotId: number }
+  | { action: "pick"; kind: "music" };
+
+export interface LocalRemakeEditorState {
+  draft: LocalRemakeDraft;
+  sourceAvailable: boolean;
+  videoIds: number[];
+  voiceIds: number[];
+  hasMusic: boolean;
+  hasReferenceDialogue: boolean;
+  hasReferenceMusic: boolean;
+  preview?: { playbackUrl: string; filename: string };
+}
+
+export type LocalRemakeEditorResult =
+  | { status: "ready"; state: LocalRemakeEditorState; picked?: true }
+  | {
+      status: "missingProject" | "invalidDraft" | "missingMedia" | "missingRuntime" | "busy" | "failed";
+      /**
+       * Diagnostic detail for a failure.
+       *
+       * A runtime problem is only actionable when the user knows *which* tool
+       * was missing and *where* the shell looked — "FFmpeg 不可用" alone reads
+       * as "this machine has no FFmpeg", even when the shell simply looked in
+       * the wrong place.
+       */
+      detail?: string;
+    };

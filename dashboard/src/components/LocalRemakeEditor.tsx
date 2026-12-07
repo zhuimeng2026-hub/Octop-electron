@@ -1,0 +1,624 @@
+import { useEffect, useState } from "react";
+import {
+  Alert,
+  Button,
+  Card,
+  Input,
+  InputNumber,
+  Modal,
+  Select,
+  Space,
+  Spin,
+  Typography,
+} from "antd";
+import { useTranslation } from "react-i18next";
+import type {
+  LocalRemakeDraft,
+  LocalRemakeEditorAction,
+  LocalRemakeEditorResult,
+  LocalRemakeEditorState,
+} from "../utils/desktopBridge";
+
+const key = "videoBreakdown.localRemake";
+type Shot = LocalRemakeDraft["shots"][number];
+
+export default function LocalRemakeEditor({
+  onClose,
+  request,
+}: {
+  onClose: () => void;
+  request: (
+    action: LocalRemakeEditorAction,
+  ) => Promise<LocalRemakeEditorResult>;
+}) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<LocalRemakeEditorState | null>(null);
+  const [busy, setBusy] = useState<LocalRemakeEditorAction["action"] | null>(
+    "load",
+  );
+  const [error, setError] = useState("");
+  const [errorDetail, setErrorDetail] = useState("");
+  const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void request({ action: "load" })
+      .then((result) => {
+        if (!active) return;
+        if (result.status === "ready") setState(result.state);
+        else setError(result.status);
+      })
+      .catch(() => {
+        if (active) setError("failed");
+      })
+      .finally(() => {
+        if (active) setBusy(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [request]);
+
+  const draft = state?.draft;
+  const update = (patch: Partial<LocalRemakeDraft>) => {
+    setNotice("");
+    setState(
+      (current) =>
+        current && { ...current, draft: { ...current.draft, ...patch } },
+    );
+  };
+  const patchShot = (id: number, patch: Partial<Shot>) => {
+    if (draft)
+      update({
+        shots: draft.shots.map((shot) =>
+          shot.id === id ? { ...shot, ...patch } : shot,
+        ),
+      });
+  };
+  const move = (index: number, step: number) => {
+    if (!draft) return;
+    const shots = [...draft.shots];
+    const [shot] = shots.splice(index, 1);
+    if (!shot) return;
+    shots.splice(index + step, 0, shot);
+    update({ shots });
+  };
+  const complete = (shot: Shot) =>
+    Boolean(
+      state &&
+        (shot.video === "source"
+          ? state.sourceAvailable
+          : shot.video === "local" && state.videoIds.includes(shot.id)) &&
+        (shot.dialogueSource !== "local" || state.voiceIds.includes(shot.id)) &&
+        (shot.dialogueSource !== "reference" || state.hasReferenceDialogue),
+    );
+  const missing = draft?.shots.filter((shot) => !complete(shot)).length ?? 0;
+  const dialogueSources = new Set(
+    draft?.shots.map((shot) => shot.dialogueSource),
+  );
+  const sharedDialogueSource =
+    dialogueSources.size === 1 ? [...dialogueSources][0] : "mixed";
+  const musicOptions = state
+    ? [
+        { value: "none" as const, label: t(`${key}.noTrack`) },
+        ...(state.sourceAvailable
+          ? [
+              {
+                value: "original" as const,
+                label: t(`${key}.originalAmbience`),
+              },
+            ]
+          : []),
+        ...(state.hasReferenceMusic
+          ? [
+              {
+                value: "reference" as const,
+                label: t(`${key}.referenceMusic`),
+              },
+            ]
+          : []),
+        ...(state.hasMusic
+          ? [{ value: "local" as const, label: t(`${key}.importedMusic`) }]
+          : []),
+      ]
+    : [];
+
+  const submit = async (action: LocalRemakeEditorAction) => {
+    if (busy) return;
+    setBusy(action.action);
+    setNotice("");
+    setError("");
+    setErrorDetail("");
+    try {
+      const result = await request(action);
+      if (result.status !== "ready") {
+        setError(result.status);
+        // The shell names the tool and the place it looked; showing it turns
+        // "FFmpeg 不可用" into something the user can act on.
+        setErrorDetail(result.detail ?? "");
+        return;
+      }
+      if (action.action === "pick" || action.action === "open") {
+        setState((current) => {
+          if (!current) return result.state;
+          const shots = current.draft.shots.map((shot) => {
+            if (
+              action.action !== "pick" ||
+              action.kind === "music" ||
+              !result.picked ||
+              action.shotId !== shot.id
+            )
+              return shot;
+            return action.kind === "video"
+              ? { ...shot, video: "local" as const }
+              : { ...shot, dialogueSource: "local" as const };
+          });
+          const musicSource =
+            action.action === "pick" && action.kind === "music" && result.picked
+              ? "local"
+              : current.draft.musicSource;
+          return {
+            ...result.state,
+            draft: { ...current.draft, shots, musicSource },
+          };
+        });
+      } else {
+        setState(result.state);
+      }
+      if (action.action === "save") setNotice("saved");
+      if (action.action === "render") setNotice("rendered");
+    } catch {
+      setError("failed");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      // Editing needs room for every control, so the dialog fills the app
+      // window instead of hiding half the settings behind a small scrollbox.
+      width="100vw"
+      style={{ top: 0, height: "100vh", margin: 0, paddingBottom: 0 }}
+      styles={{
+        header: { padding: "14px 24px" },
+        body: {
+          height: "calc(100vh - 116px)",
+          overflowY: "auto",
+          padding: "16px 24px",
+        },
+        footer: { padding: "12px 24px", margin: 0 },
+      }}
+      title={t(`${key}.title`)}
+      onCancel={busy ? undefined : onClose}
+      closable={!busy}
+      maskClosable={!busy}
+      keyboard={!busy}
+      footer={
+        <Space wrap>
+          <Button disabled={Boolean(busy)} onClick={onClose}>
+            {t("common.close")}
+          </Button>
+          <Button
+            loading={busy === "save"}
+            disabled={!draft || Boolean(busy)}
+            onClick={() => draft && void submit({ action: "save", draft })}
+          >
+            {t(`${key}.save`)}
+          </Button>
+          <Button
+            type="primary"
+            loading={busy === "render"}
+            disabled={!draft || missing > 0 || Boolean(busy)}
+            onClick={() => draft && void submit({ action: "render", draft })}
+          >
+            {t(`${key}.render`)}
+          </Button>
+        </Space>
+      }
+    >
+      <Space direction="vertical" size={14} style={{ width: "100%" }}>
+        {error && (
+          <Alert
+            type="error"
+            showIcon
+            message={t(`${key}.${error}`)}
+            description={errorDetail || undefined}
+          />
+        )}
+        {notice && (
+          <Alert type="success" showIcon message={t(`${key}.${notice}`)} />
+        )}
+        {busy === "load" && <Spin />}
+        {busy === "render" && (
+          <Alert type="info" showIcon message={t(`${key}.rendering`)} />
+        )}
+        {state?.preview && (
+          <Space direction="vertical" style={{ width: "100%" }}>
+            <Typography.Text strong>{t(`${key}.lastVideo`)}</Typography.Text>
+            <video
+              controls
+              preload="metadata"
+              src={state.preview.playbackUrl}
+              style={{ width: "100%", maxHeight: "36vh", background: "#111" }}
+            />
+            <Button
+              disabled={Boolean(busy)}
+              onClick={() => void submit({ action: "open" })}
+            >
+              {t(`${key}.openVideo`)}
+            </Button>
+          </Space>
+        )}
+        {state && draft && (
+          <>
+            <Card size="small" title={t(`${key}.outputGroup`)}>
+              <Space wrap align="start">
+                <label>
+                  {t(`${key}.aspect`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.aspect`)}
+                    disabled={Boolean(busy)}
+                    value={draft.aspect}
+                    options={["9:16", "16:9", "1:1"].map((value) => ({
+                      value,
+                      label: value,
+                    }))}
+                    onChange={(aspect) => update({ aspect })}
+                  />
+                </label>
+                <label>
+                  {t(`${key}.resolution`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.resolution`)}
+                    disabled={Boolean(busy)}
+                    value={draft.resolution}
+                    options={[720, 1080].map((value) => ({
+                      value,
+                      label: `${value}p`,
+                    }))}
+                    onChange={(resolution) => update({ resolution })}
+                  />
+                </label>
+                <label>
+                  {t(`${key}.fit`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.fit`)}
+                    disabled={Boolean(busy)}
+                    value={draft.fit}
+                    options={(["pad", "crop"] as const).map((value) => ({
+                      value,
+                      label: t(`${key}.${value}`),
+                    }))}
+                    onChange={(fit) => update({ fit })}
+                  />
+                </label>
+              </Space>
+            </Card>
+            <Card size="small" title={t(`${key}.dialogueGroup`)}>
+              <Space wrap>
+                <label>
+                  {t(`${key}.dialogueSourceAll`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.dialogueSourceAll`)}
+                    disabled={Boolean(busy)}
+                    value={sharedDialogueSource}
+                    options={[
+                      ...(sharedDialogueSource === "mixed"
+                        ? [
+                            {
+                              value: "mixed",
+                              label: t(`${key}.mixedSources`),
+                              disabled: true,
+                            },
+                          ]
+                        : []),
+                      { value: "none", label: t(`${key}.noTrack`) },
+                      { value: "original", label: t(`${key}.originalAudio`) },
+                      ...(state.hasReferenceDialogue
+                        ? [
+                            {
+                              value: "reference",
+                              label: t(`${key}.referenceDialogue`),
+                            },
+                          ]
+                        : []),
+                      ...(state.voiceIds.length
+                        ? [
+                            {
+                              value: "local",
+                              label: t(`${key}.importedDialogue`),
+                            },
+                          ]
+                        : []),
+                    ]}
+                    onChange={(value) => {
+                      if (value === "mixed") return;
+                      const dialogueSource = value as Shot["dialogueSource"];
+                      update({
+                        shots: draft.shots.map((shot) => ({
+                          ...shot,
+                          dialogueSource,
+                        })),
+                      });
+                    }}
+                  />
+                </label>
+                <label>
+                  {t(`${key}.dialogueVolume`)}{" "}
+                  <InputNumber
+                    aria-label={t(`${key}.dialogueVolume`)}
+                    disabled={Boolean(busy)}
+                    min={0}
+                    max={100}
+                    value={Math.round(draft.dialogueVolume * 100)}
+                    onChange={(value) =>
+                      value !== null && update({ dialogueVolume: value / 100 })
+                    }
+                  />
+                </label>
+              </Space>
+            </Card>
+            <Card size="small" title={t(`${key}.backgroundGroup`)}>
+              <Space wrap>
+                <Button
+                  disabled={Boolean(busy)}
+                  onClick={() => void submit({ action: "pick", kind: "music" })}
+                >
+                  {t(`${key}.${state.hasMusic ? "replaceMusic" : "pickMusic"}`)}
+                </Button>
+                <label>
+                  {t(`${key}.backgroundSource`)}{" "}
+                  <Select
+                    aria-label={t(`${key}.backgroundSource`)}
+                    disabled={Boolean(busy)}
+                    value={draft.musicSource}
+                    options={musicOptions}
+                    onChange={(musicSource) => update({ musicSource })}
+                  />
+                </label>
+                {draft.musicSource !== "none" && (
+                  <label>
+                    {t(`${key}.musicVolume`)}{" "}
+                    <InputNumber
+                      aria-label={t(`${key}.musicVolume`)}
+                      disabled={Boolean(busy)}
+                      min={0}
+                      max={100}
+                      value={Math.round(draft.musicVolume * 100)}
+                      onChange={(value) =>
+                        value !== null && update({ musicVolume: value / 100 })
+                      }
+                    />
+                  </label>
+                )}
+              </Space>
+            </Card>
+            {missing > 0 && (
+              <Alert
+                type="info"
+                showIcon
+                message={t(`${key}.missingCount`, { count: missing })}
+              />
+            )}
+            <Typography.Title level={5} style={{ margin: "4px 0 0" }}>
+              {t(`${key}.shotList`)}
+            </Typography.Title>
+            {draft.shots.map((shot, index) => (
+              <Card
+                key={shot.id}
+                size="small"
+                title={t(`${key}.shot`, { id: shot.id })}
+                extra={
+                  <Space>
+                    <Button
+                      size="small"
+                      disabled={Boolean(busy) || index === 0}
+                      onClick={() => move(index, -1)}
+                    >
+                      {t(`${key}.up`)}
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={
+                        Boolean(busy) || index === draft.shots.length - 1
+                      }
+                      onClick={() => move(index, 1)}
+                    >
+                      {t(`${key}.down`)}
+                    </Button>
+                  </Space>
+                }
+              >
+                <Space wrap>
+                  <label>
+                    {t(`${key}.duration`)}{" "}
+                    <InputNumber
+                      aria-label={t(`${key}.duration`)}
+                      disabled={Boolean(busy)}
+                      min={0.1}
+                      max={120}
+                      step={0.1}
+                      value={shot.duration}
+                      onChange={(value) =>
+                        value !== null &&
+                        patchShot(shot.id, { duration: value })
+                      }
+                    />
+                  </label>
+                  <Select
+                    aria-label={t(`${key}.picture`)}
+                    disabled={Boolean(busy)}
+                    value={shot.video}
+                    onChange={(video) => patchShot(shot.id, { video })}
+                    options={[
+                      { value: "none", label: t(`${key}.noPicture`) },
+                      ...(state.sourceAvailable
+                        ? [
+                            {
+                              value: "source",
+                              label: t(`${key}.sourcePicture`),
+                            },
+                          ]
+                        : []),
+                      ...(state.videoIds.includes(shot.id)
+                        ? [{ value: "local", label: t(`${key}.localPicture`) }]
+                        : []),
+                    ]}
+                  />
+                  <Button
+                    disabled={Boolean(busy)}
+                    onClick={() =>
+                      void submit({
+                        action: "pick",
+                        kind: "video",
+                        shotId: shot.id,
+                      })
+                    }
+                  >
+                    {t(`${key}.pickVideo`)}
+                  </Button>
+                  {!complete(shot) && (
+                    <Typography.Text type="danger">
+                      {t(`${key}.missingMedia`)}
+                    </Typography.Text>
+                  )}
+                </Space>
+                <div style={{ marginTop: 10 }}>
+                  <Space wrap>
+                    <Typography.Text strong>
+                      {t(`${key}.dialogueTrack`)}
+                    </Typography.Text>
+                    <Select
+                      aria-label={t(`${key}.dialogueTrack`)}
+                      disabled={Boolean(busy)}
+                      value={shot.dialogueSource}
+                      options={[
+                        { value: "none", label: t(`${key}.noTrack`) },
+                        { value: "original", label: t(`${key}.originalAudio`) },
+                        ...(state.hasReferenceDialogue
+                          ? [
+                              {
+                                value: "reference",
+                                label: t(`${key}.referenceDialogue`),
+                              },
+                            ]
+                          : []),
+                        ...(state.voiceIds.includes(shot.id)
+                          ? [
+                              {
+                                value: "local",
+                                label: t(`${key}.importedDialogue`),
+                              },
+                            ]
+                          : []),
+                      ]}
+                      onChange={(dialogueSource) =>
+                        patchShot(shot.id, { dialogueSource })
+                      }
+                    />
+                    <Button
+                      disabled={Boolean(busy)}
+                      onClick={() =>
+                        void submit({
+                          action: "pick",
+                          kind: "voice",
+                          shotId: shot.id,
+                        })
+                      }
+                    >
+                      {t(`${key}.pickVoice`)}
+                    </Button>
+                  </Space>
+                  <Input.TextArea
+                    disabled={Boolean(busy)}
+                    style={{ marginTop: 8 }}
+                    aria-label={t(`${key}.dialogueText`)}
+                    placeholder={t(`${key}.dialogueText`)}
+                    value={shot.dialogue}
+                    maxLength={1000}
+                    autoSize={{ minRows: 1, maxRows: 3 }}
+                    onChange={(event) =>
+                      patchShot(shot.id, { dialogue: event.target.value })
+                    }
+                  />
+                </div>
+                <Typography.Text
+                  strong
+                  style={{ display: "block", marginTop: 10 }}
+                >
+                  {t(`${key}.shotAudioGroup`)}
+                </Typography.Text>
+                <Space wrap style={{ marginTop: 6 }}>
+                  <label>
+                    {t(`${key}.shotDialogueVolume`)}{" "}
+                    <InputNumber
+                      aria-label={t(`${key}.shotDialogueVolume`)}
+                      disabled={Boolean(busy)}
+                      min={0}
+                      max={100}
+                      value={Math.round(
+                        (shot.dialogueVolume ?? draft.dialogueVolume) * 100,
+                      )}
+                      onChange={(value) =>
+                        value !== null &&
+                        patchShot(shot.id, { dialogueVolume: value / 100 })
+                      }
+                    />
+                  </label>
+                  <label>
+                    {t(`${key}.shotMusicSource`)}{" "}
+                    <Select
+                      aria-label={t(`${key}.shotMusicSource`)}
+                      disabled={Boolean(busy)}
+                      value={shot.musicSource ?? draft.musicSource}
+                      options={musicOptions}
+                      onChange={(musicSource) =>
+                        patchShot(shot.id, { musicSource })
+                      }
+                    />
+                  </label>
+                  <label>
+                    {t(`${key}.shotMusicVolume`)}{" "}
+                    <InputNumber
+                      aria-label={t(`${key}.shotMusicVolume`)}
+                      disabled={Boolean(busy)}
+                      min={0}
+                      max={100}
+                      value={Math.round(
+                        (shot.musicVolume ?? draft.musicVolume) * 100,
+                      )}
+                      onChange={(value) =>
+                        value !== null &&
+                        patchShot(shot.id, { musicVolume: value / 100 })
+                      }
+                    />
+                  </label>
+                </Space>
+                <Typography.Text
+                  strong
+                  style={{ display: "block", marginTop: 10 }}
+                >
+                  {t(`${key}.caption`)}
+                </Typography.Text>
+                <Input.TextArea
+                  disabled={Boolean(busy)}
+                  style={{ marginTop: 10 }}
+                  aria-label={t(`${key}.caption`)}
+                  placeholder={t(`${key}.caption`)}
+                  value={shot.caption}
+                  maxLength={300}
+                  autoSize={{ minRows: 1, maxRows: 3 }}
+                  onChange={(event) =>
+                    patchShot(shot.id, { caption: event.target.value })
+                  }
+                />
+              </Card>
+            ))}
+          </>
+        )}
+      </Space>
+    </Modal>
+  );
+}

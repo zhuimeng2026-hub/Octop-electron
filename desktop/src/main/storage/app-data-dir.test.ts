@@ -10,6 +10,7 @@ import {
   resolveAppDataDir,
   resolveUserDataRedirect,
   windowsGreenPaths,
+  windowsGreenEnvironment,
   APP_DATA_DIR_NAME,
 } from "./app-data-dir";
 import { ClientSettingsStore } from "./client-settings";
@@ -103,6 +104,16 @@ test("strict Windows paths stay beside the executable and are created together",
   for (const path of [paths.data, paths.sessionData, paths.temp, paths.logs, paths.crashDumps]) {
     assert.ok(existsSync(path), path);
   }
+});
+
+test("green child-tool caches stay beside the executable", async () => {
+  const exeDir = await tempDir();
+  const paths = windowsGreenPaths(exeDir);
+  const env = windowsGreenEnvironment(paths);
+  assert.equal(env.TEMP, paths.temp);
+  assert.equal(env.UV_CACHE_DIR, join(paths.data, "cache", "uv"));
+  assert.equal(env.PIP_CACHE_DIR, join(paths.data, "cache", "pip"));
+  assert.equal(env.npm_config_cache, join(paths.data, "cache", "npm"));
 });
 
 test("strict Windows preparation reports an unwritable root", async () => {

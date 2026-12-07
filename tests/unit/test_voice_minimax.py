@@ -115,7 +115,7 @@ async def test_minimax_known_voice_is_kept(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_minimax_unknown_voice_falls_back_to_the_default(monkeypatch) -> None:
+async def test_minimax_v2_official_voice_is_kept(monkeypatch) -> None:
     captured: dict = {}
 
     class _Client:
@@ -136,10 +136,36 @@ async def test_minimax_unknown_voice_falls_back_to_the_default(monkeypatch) -> N
     _ = [
         chunk
         async for chunk in adapters.synthesize_minimax(
-            _row(), "hello", voice_id="not-a-voice", speed=1.0
+            _row(), "hello", voice_id="Chinese (Mandarin)_Warm_Girl", speed=1.0
         )
     ]
-    assert captured["voice_setting"]["voice_id"] == adapters.MINIMAX_DEFAULT_VOICE
+    assert captured["voice_setting"]["voice_id"] == "Chinese (Mandarin)_Warm_Girl"
+
+
+@pytest.mark.asyncio
+async def test_minimax_unknown_voice_is_rejected(monkeypatch) -> None:
+    """An id outside the catalogue is an error, never a silent 少女音."""
+
+    class _Client:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        async def __aenter__(self) -> _Client:
+            raise AssertionError("no request may be sent for an unknown voice")
+
+        async def __aexit__(self, *args) -> None:
+            return None
+
+    monkeypatch.setattr(adapters.httpx, "AsyncClient", _Client)
+    with pytest.raises(OctopError) as excinfo:
+        _ = [
+            chunk
+            async for chunk in adapters.synthesize_minimax(
+                _row(), "hello", voice_id="female-yuexian", speed=1.0
+            )
+        ]
+    assert excinfo.value.code == ErrorCode.VOICE_PRESET_UNSUPPORTED
+    assert excinfo.value.details["voice_id"] == "female-yuexian"
 
 
 @pytest.mark.asyncio

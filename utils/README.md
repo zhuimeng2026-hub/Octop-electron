@@ -19,13 +19,13 @@
 ## bootstrap-local.ps1 —— 一键自举本机依赖（打包前的入口）
 
 依赖坏掉（node_modules 被换成占位文件、系统找不到 Node/npm/pnpm/uv）时先跑它。
-所有依赖、工具与缓存都落在**应用目录内** `<repo>\.tools\`，不写全局、不依赖系统 PATH / 注册表：
+工具与缓存放在 `<repo>\.tools\`，项目依赖放在仓库内的 `.venv` 和 `node_modules`。工具解析使用仓库内的路径。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -Check  # 只检测，不改任何文件
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1         # 一键修复+安装+验证
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -NoBuild # 只装依赖，跳过前端/壳构建
-powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -UseSystemNode  # 复用系统 Node（默认用项目内）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -UseSystemNode  # 将已有 Node 复制到仓库后使用
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -ForceNode     # 强制重下项目内 Node
 ```
 
@@ -37,25 +37,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 
 
 ## dev-hot.ps1 / dev-hot.cmd —— 热加载调试启动器
 
-启动**未打包**的 Electron 直跑 `desktop/src` 源码，Dashboard 走本地 Vite HMR：
-改 dashboard 源码浏览器即时更新，无需 build / 重新打包。日志落在 `<repo>\logs\desktop.log`。
+Windows 开发默认入口。保存 Electron main、preload、shared、外壳 renderer 源码后会自动构建并重启应用；Dashboard 源码继续由 Vite HMR 更新。首次构建失败时启动器继续监视，修正并保存后会重试。开发模式连接外部 Octop 后台，不启动本地 Python 后台。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -Check  # 只查前置，不启动
-powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1         # 启动
-powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -SyncBackend -RebuildShell
-# 或直接双击 utils\dev-hot.cmd
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1         # 启动并监视
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -NoBuild # 用现有 out/ 启动后监视
+# 也可直接双击 utils\dev-hot.cmd
 ```
 
-可选参数：`-SyncBackend`（改了 `src/octop` 后同步到绿色 runtime）、`-RebuildShell`
-（改了 `desktop/src/main` 后先 `electron-vite build`）、`-Port 5174`（换 Vite 端口，默认 5173）。
+`-SyncBackend` 仍可选：把 `src/octop` 同步到 `.octop/portable/packages/octop`；它只复制源码，不启动本地后台。`-RebuildShell` 为兼容旧调用保留；默认启动已自动构建。`-Port 5174` 可设置 Dashboard Vite 端口（默认 5173）。POSIX 开发使用 `cd desktop/src && pnpm run dev`，同样自动监视外壳源码。
 
-> **必须是未打包模式**：壳里写死了 `app.isPackaged ? null : readDashboardDev(...)`，
-> Vite HMR 只在未打包的 Electron 里生效。
-> **后台仍是远程**：壳不自托 Python 后台，`https://ocbot.aixifs.com/videogen` 在构建时
-> 烘焙进 `BACKEND_URL`，Vite dev server 的 `VITE_API_TARGET` 也指向同一地址。
-> 脚本路径按自身位置推导（`$repo` = 脚本目录的上一级），不依赖当前工作目录。
+完整验收要求见 [桌面端开发热重载方案](../docs/desktop-development-hot-reload.md)。
+
+> **仅在未打包模式**下，Electron 才读取上述开发配置；打包版本不会启用 Vite HMR 或外壳源码监视。
+> **后台连接远端**：桌面壳不启动 Python 后台；`https://ocbot.aixifs.com/videogen` 在构建时写入 `BACKEND_URL`，Vite dev server 的 `VITE_API_TARGET` 也指向同一地址。
+> 脚本路径与启动位置无关：`$repo` = 脚本目录的上一级，不依赖当前工作目录。
 > 日志说明见 [docs/desktop-login-logging.md](../docs/desktop-login-logging.md) §7。
+
+兼容参数包括 `-NoRebuild`（`-NoBuild` 的别名）、`-Watch`、`-NoWatch` 和 `-DebounceMs`（默认 1500 毫秒）。
+
 
 ## build-green.ps1 —— 打绿色版的唯一入口
 
@@ -85,7 +86,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 | 连远程真实后台 | 构建期把 `BACKEND_URL` 烘焙为 `https://ocbot.aixifs.com/videogen`（`-BackendUrl` 可覆盖），并校验字符串进 main bundle；S7 禁壳内本机后台 |
 | 本机视频渲染 | `octopDesktopVideo` + `octop:video-bridge:request` + runtime 分片通道全部进包 |
 | 本机素材管理 | `octopDesktopLibrary` + `octop:library-bridge:request` 进包 |
-| 微信开放平台登录 | `octopDevSso` + `octop:sso:request` + code 回调拦截进包；桌面桥 code 交换，登录页只显示微信一种途径。快速登录按官方 `wxLogin.js` 内嵌 iframe 接入（`login_type=jssdk` + `fast_login=1` + iframe `allow=local-network-access`），授权窗伪装标准 Chrome UA，并授予 `local-network-access`；本机已登录微信时免扫码。SSO 全流程写入 `%USERPROFILE%\.octop\logs\desktop\desktop.log`（授权窗、导航、权限授予、`localhost.weixin.qq.com` 探测结果、关闭原因），登录异常先查此日志 |
+| 微信开放平台登录 | `octopDevSso` + `octop:sso:request` + code 回调拦截进包；桌面桥 code 交换，登录页只显示微信一种途径。快速登录按官方 `wxLogin.js` 内嵌 iframe 接入（`login_type=jssdk` + `fast_login=1` + iframe `allow=local-network-access`），授权窗伪装标准 Chrome UA，并授予 `local-network-access`；本机已登录微信时免扫码。绿色版 SSO 诊断写入应用目录的 `data\logs\desktop\desktop.log`。 |
 | 不误打远程 thin 壳 | 只走 `build-exe.ps1`；后台必须 `https://`；Dashboard 首屏 + S7 红线校验 |
 
 后台地址默认值与覆盖优先级：`-BackendUrl` → 壳内 `OCTOP_DESKTOP_BACKEND_URL` → 固化默认

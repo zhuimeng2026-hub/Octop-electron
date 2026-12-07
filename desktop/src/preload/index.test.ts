@@ -174,6 +174,18 @@ test("invoke-based bridge methods forward to their exact IPC_CHANNELS", async ()
     args: ["tok-1"],
   });
 
+  await desktop.capsuleWorkspaces.list("studio-1");
+  assert.deepEqual(state.invokeCalls.at(-1), {
+    channel: IPC_CHANNELS.capsuleWorkspacesList,
+    args: ["studio-1"],
+  });
+
+  await desktop.capsuleWorkspaces.check("studio-1", "/studio/output/run_01");
+  assert.deepEqual(state.invokeCalls.at(-1), {
+    channel: IPC_CHANNELS.capsuleWorkspaceCheck,
+    args: ["studio-1", "/studio/output/run_01"],
+  });
+
   await desktop.session.renew();
   assert.deepEqual(state.invokeCalls.at(-1), {
     channel: IPC_CHANNELS.sessionRenew,

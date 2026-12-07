@@ -3,29 +3,18 @@
     Octop 本机开发依赖安装（Windows，PowerShell）
 
 .DESCRIPTION
-    幂等安装以下内容，全部落在本机 / 仓库内，不需要管理员权限（除非 -InstallNode24）：
-      1. uv + Python 3.12 + 后端 Python 依赖（uv sync --frozen）
-      2. Dashboard：npm ci + 静态构建到 src/octop/dashboard
-      3. Electron shell：corepack 锁定 pnpm 12.15.0、pnpm install、Electron 二进制、shell 构建
-      4. Windows 开发运行时 desktop/src/.dev-runtime
-         （仓库自带的 pnpm dev 运行器明确不支持 win32，见 desktop/src/scripts/dev-process.mjs）
-      5. 绿色数据根目录 <repo>\.octop（OCTOP_HOME）：日志 / DB / 配置全部落在仓库内，
-         不再写 ~/.octop；旧数据首次运行时复制小文件 + junction 大目录，保留原件
+    在仓库目录内安装 Node、uv、Python 3.12、npm/pnpm、Dashboard 和 Electron 依赖。
+    工具与缓存使用 .tools，Python 项目环境使用 .venv。应用开发数据位于 .octop。
 
-    用法（在仓库根目录打开 PowerShell）：
+    用法：
       powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-deps.ps1
 
     可选参数：
-      -WithBrowser    额外下载 Playwright Chromium（约 150 MB，浏览器自动化用）
-      -NoBuild        只装依赖，跳过 Dashboard / Electron 构建
-      -InstallNode24  用 winget 安装 Node 24（默认复用现有 Node >= 22.12）
-      -NodePath       手动指定 node.exe（或所在目录），自动发现失败时用
-      -CheckNode      只检查 Node/npm 解析结果后退出（不安装、不构建）
-
-    注意：本脚本只安装依赖，不启动应用；启动请用同目录的 start-local.ps1。
-         首次运行会把 ~/.octop 的轻量状态（config/db/settings/security 等）复制进 <repo>\.octop，
-         大目录（portable / 视频素材库等）用目录联接指回旧位置，原数据不删除。
-         真正对话还需要配置一个 LLM provider（API key 或本地 Ollama）。
+      -WithBrowser    将 Playwright Chromium 装进仓库
+      -NoBuild        跳过 Dashboard 和 Electron 构建
+      -InstallNode24  重新准备仓库内的 Node 24
+      -NodePath       将已选的 node.exe 导入仓库 .tools\node
+      -CheckNode      检查本地 Node/npm，退出前无需写文件
 #>
 [CmdletBinding()]
 param(
@@ -88,68 +77,105 @@ foreach ($f in @("pyproject.toml", "uv.lock", "dashboard\package-lock.json", "de
     if (-not (Test-Path (Join-Path $repo $f))) { Fail "missing $f - wrong repo root?" }
 }
 
+if ($CheckNode) {
+    $checkNodeExe = Join-Path $repo ".tools\node\node.exe"
+    if ($NodePath) { $checkNodeExe = $NodePath }
+    if (Test-Path -LiteralPath $checkNodeExe -PathType Container) { $checkNodeExe = Join-Path $checkNodeExe "node.exe" }
+    if (-not (Test-Path -LiteralPath $checkNodeExe -PathType Leaf)) { Fail "project-local Node missing: $checkNodeExe" }
+    $checkVersion = @(& $checkNodeExe --version 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $checkVersion.Count -eq 0) { Fail "Node check failed: $checkNodeExe" }
+    $checkNpm = Join-Path (Split-Path -Parent $checkNodeExe) "npm.cmd"
+    $checkNpmCli = Join-Path (Split-Path -Parent $checkNodeExe) "node_modules\npm\bin\npm-cli.js"
+    if (-not (Test-Path -LiteralPath $checkNpm) -and -not (Test-Path -LiteralPath $checkNpmCli)) { Fail "project-local npm missing beside Node: $checkNodeExe" }
+    Info "check-only OK: Node $($checkVersion[0]) and project-local npm resolved; no files changed."
+    exit 0
+}
+
+foreach ($protectedRel in @(
+    ".tools", ".tools\node", ".tools\uv", ".tools\uv-python", ".tools\uv-python-bin",
+    ".tools\uv-cache", ".tools\npm-cache", ".tools\npm-prefix", ".tools\pnpm-store",
+    ".tools\pnpm", ".tools\electron-cache", ".tools\electron-builder-cache", ".tools\playwright",
+    ".tools\tmp", ".venv", "desktop\src\.dev-runtime", "desktop\src\.dev-runtime\runtime",
+    "desktop\src\.dev-runtime\Lib", "desktop\src\node_modules", "dashboard\node_modules"
+)) {
+    $protectedPath = Join-Path $repo $protectedRel
+    if (Test-Path -LiteralPath $protectedPath) {
+        $protectedItem = Get-Item -LiteralPath $protectedPath -Force
+        if (($protectedItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            Fail "refusing to write through reparse point: $protectedPath"
+        }
+    }
+}
+
 # ---------------------------------------------------------------- 1.5 green home (OCTOP_HOME inside repo)
 # Octop 原生用 OCTOP_HOME 决定日志/DB/配置/插件等的根目录（PathLayout.from_env）。
 # 把它固定在仓库内，日志就写到 <repo>\.octop\logs\octop.log，Electron 壳写
 # <repo>\.octop\logs\desktop\desktop.log，完全不碰 ~/.octop。
 $octopHome = Join-Path $repo ".octop"
-$oldHome = Join-Path $HOME ".octop"
-$greenHomeNew = -not (Test-Path -LiteralPath $octopHome)
-New-Item -ItemType Directory -Force -Path (Join-Path $octopHome "logs") | Out-Null
-
-if ($greenHomeNew -and (Test-Path -LiteralPath $oldHome)) {
-    Info "first run: seeding green home from $oldHome (originals are kept)"
-    # 轻量状态直接复制：配置、账号 DB、桌面设置、全局 env、安全规则等。
-    # 有 -wal/-shm 时一并带上，避免 SQLite 状态不一致。
-    foreach ($name in @("config.json", "desktop-settings.json", "octop.db", "memory-slim-control.json", "env", "octop-login.txt")) {
-        foreach ($suffix in @("", "-wal", "-shm")) {
-            $src = Join-Path $oldHome ($name + $suffix)
-            if (Test-Path -LiteralPath $src -PathType Leaf) {
-                Copy-Item -LiteralPath $src -Destination (Join-Path $octopHome ($name + $suffix)) -Force
-            }
-        }
+if (Test-Path -LiteralPath $octopHome) {
+    $homeItem = Get-Item -LiteralPath $octopHome -Force
+    if (($homeItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        Fail "refusing to use reparse-point OCTOP_HOME: $octopHome (detach it explicitly, without deleting its target)"
     }
-    foreach ($name in @("security", "plugins", "product-library")) {
-        $src = Join-Path $oldHome $name
-        if (Test-Path -LiteralPath $src -PathType Container) {
-            Copy-Item -LiteralPath $src -Destination (Join-Path $octopHome $name) -Recurse -Force
-        }
-    }
-    # 大目录用 junction 指回旧位置：不复制 1GB+ 缓存/素材，未来做完全绿色版时再实体化。
-    foreach ($name in @("bgm-library", "desktop-library", "desktop-video-environment", "desktop-video-jobs", "portable", "portable-cache")) {
-        $src = Join-Path $oldHome $name
-        $dst = Join-Path $octopHome $name
-        if ((Test-Path -LiteralPath $src -PathType Container) -and -not (Test-Path -LiteralPath $dst)) {
-            try {
-                New-Item -ItemType Junction -Path $dst -Target $src | Out-Null
-                Info "  linked $name -> $src"
-            }
-            catch { Warn "  junction failed for $name : $_" }
+    foreach ($child in @("portable", "portable-cache", "desktop-data", "logs", "desktop", "data", "desktop-library", "desktop-video-jobs", "desktop-video-environment", "bgm-library")) {
+        $childPath = Join-Path $octopHome $child
+        if (Test-Path -LiteralPath $childPath) {
+            $childItem = Get-Item -LiteralPath $childPath -Force
+            if (($childItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { Fail "refusing to write through reparse point: $childPath" }
         }
     }
 }
+New-Item -ItemType Directory -Force -Path (Join-Path $octopHome "logs") | Out-Null
+
 $env:OCTOP_HOME = $octopHome
 Info "OCTOP_HOME = $octopHome (logs: $octopHome\logs\octop.log)"
 
-# ---------------------------------------------------------------- 2. uv / Python 3.12
-$uv = Get-Command uv -ErrorAction SilentlyContinue
-if (-not $uv) {
-    Info "uv not found - installing via official installer"
-    try {
-        $installer = Invoke-RestMethod -Uri "https://astral.sh/uv/install.ps1" -TimeoutSec 30
-        Invoke-Expression $installer
-    }
-    catch { Fail "failed to install uv: $_" }
-    foreach ($c in @("$HOME\.local\bin", "$env:LOCALAPPDATA\uv")) {
-        if (Test-Path (Join-Path $c "uv.exe")) { $env:PATH = "$c;$env:PATH" }
-    }
-    $uv = Get-Command uv -ErrorAction SilentlyContinue
+# Keep tooling, caches, downloads, and temporary package state under the repo.
+$tools = Join-Path $repo ".tools"
+$env:UV_INSTALL_DIR = Join-Path $tools "uv"
+$env:UV_UNMANAGED_INSTALL = $env:UV_INSTALL_DIR
+$env:UV_PYTHON_INSTALL_DIR = Join-Path $tools "uv-python"
+$env:UV_PYTHON_BIN_DIR = Join-Path $tools "uv-python-bin"
+$env:UV_CACHE_DIR = Join-Path $tools "uv-cache"
+$env:UV_PROJECT_ENVIRONMENT = Join-Path $repo ".venv"
+$env:UV_NO_CONFIG = "1"
+$env:UV_PYTHON_PREFERENCE = "only-managed"
+$env:ELECTRON_CACHE = Join-Path $tools "electron-cache"
+$env:ELECTRON_BUILDER_CACHE = Join-Path $tools "electron-builder-cache"
+$env:npm_config_cache = Join-Path $tools "npm-cache"
+$env:npm_config_prefix = Join-Path $tools "npm-prefix"
+$env:npm_config_userconfig = Join-Path $tools "npmrc"
+$env:npm_config_globalconfig = Join-Path $tools "npm-globalrc"
+$env:PNPM_HOME = Join-Path $tools "pnpm-home"
+$env:PNPM_STORE_DIR = Join-Path $tools "pnpm-store"
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $tools "playwright"
+foreach ($d in @($tools, $env:UV_PYTHON_INSTALL_DIR, $env:UV_PYTHON_BIN_DIR, $env:UV_CACHE_DIR, $env:ELECTRON_CACHE, $env:ELECTRON_BUILDER_CACHE, $env:npm_config_cache, $env:npm_config_prefix, $env:PNPM_HOME, $env:PNPM_STORE_DIR, $env:PLAYWRIGHT_BROWSERS_PATH)) {
+    New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
-if (-not $uv) { Fail "uv unavailable - install manually: https://docs.astral.sh/uv/" }
-Info "uv = $((Get-ToolVersion $uv.Source))"
+$env:OCTOP_LOCAL_TEMP = Join-Path $tools "tmp"
+New-Item -ItemType Directory -Force -Path $env:OCTOP_LOCAL_TEMP | Out-Null
+$env:TEMP = $env:OCTOP_LOCAL_TEMP
+$env:TMP = $env:OCTOP_LOCAL_TEMP
 
-Run $uv.Source @("python", "install", "3.12") $repo
-Run $uv.Source @("sync", "--frozen") $repo
+# ---------------------------------------------------------------- 2. uv / Python 3.12
+$uvExe = Join-Path $tools "uv\uv.exe"
+$projectNode = Join-Path $tools "node\node.exe"
+if ($InstallNode24 -or $NodePath -or -not (Test-Path -LiteralPath $uvExe) -or -not (Test-Path -LiteralPath $projectNode)) {
+    $bootstrap = Join-Path $repo "utils\bootstrap-local.ps1"
+    if (-not (Test-Path -LiteralPath $bootstrap)) { Fail "missing toolchain bootstrap: $bootstrap" }
+    Info "preparing project-local Node/uv toolchain"
+    $bootstrapArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $bootstrap, "-PrepareOnly")
+    if ($InstallNode24) { $bootstrapArgs += "-ForceNode" }
+    if ($NodePath) { $bootstrapArgs += @("-NodePath", $NodePath) }
+    & powershell @bootstrapArgs
+    if ($LASTEXITCODE -ne 0) { Fail "bootstrap-local.ps1 failed (exit $LASTEXITCODE)" }
+}
+if (-not (Test-Path -LiteralPath $uvExe)) { Fail "project-local uv unavailable: $uvExe" }
+$env:PATH = ((Join-Path $tools "uv") + ";" + $env:PATH)
+Info "uv = $(& $uvExe --version) ($uvExe)"
+
+Run $uvExe @("python", "install", "3.12") $repo
+Run $uvExe @("sync", "--frozen", "--managed-python", "--python", "3.12") $repo
 $venvPython = Join-Path $repo ".venv\Scripts\python.exe"
 if (-not (Test-Path $venvPython)) { Fail "venv python not created: $venvPython" }
 Info "venv python = $venvPython"
@@ -158,7 +184,7 @@ Info "venv python = $venvPython"
 # WorkBuddy 管理的 Node 只在 WorkBuddy 自己的 shell 里进 PATH；用户新开的 PowerShell 里没有。
 # 不能只靠 Get-Command 判断（WindowsApps 里可能有跑不起来的 node 占位符），必须实际执行 --version。
 $shellDir = Join-Path $repo "desktop\src"
-$nodeTools = Join-Path $shellDir ".dev-runtime\node"
+$nodeTools = Join-Path $tools "node"
 
 # 项目内工具链兜底：Node 旁边没有 npm 时，把 npm 下载到 .dev-runtime\node\npm，
 # 之后用这个 Node 直接执行 bin\npm-cli.js，不再依赖外部 Node 安装。
@@ -201,96 +227,8 @@ function Test-UsableNode([string]$nodeExe) {
     try { return ([version]$v -ge [version]"22.12.0") } catch { return $false }
 }
 
-$candidates = New-Object System.Collections.Generic.List[string]
-function Add-NodeCandidate([string]$path) {
-    if ($path -and -not ($candidates -contains $path)) { $candidates.Add($path) | Out-Null }
-}
-
-# 0) 手动指定（支持 exe 或目录）
-if ($NodePath) {
-    if (Test-Path -LiteralPath $NodePath -PathType Container) {
-        Add-NodeCandidate (Join-Path $NodePath "node.exe")
-    }
-    else { Add-NodeCandidate $NodePath }
-}
-
-# 1) WorkBuddy 自带 Node（版本目录按版本号降序）
-$homeDir = if ($HOME) { $HOME } else { $env:USERPROFILE }
-$wbVersions = Join-Path $homeDir ".workbuddy\binaries\node\versions"
-if (Test-Path -LiteralPath $wbVersions) {
-    Get-ChildItem -LiteralPath $wbVersions -Directory |
-        Sort-Object { try { [version](($_.Name -split '-')[0]) } catch { [version]"0.0" } } -Descending |
-        ForEach-Object { Add-NodeCandidate (Join-Path $_.FullName "node.exe") }
-}
-
-# 2) 常见安装位置（官方 installer / nvm-windows / Volta / scoop / 自定义盘）
-foreach ($dir in @(
-        (Join-Path $env:ProgramFiles "nodejs"),
-        (Join-Path ${env:ProgramFiles(x86)} "nodejs"),
-        (Join-Path $env:LOCALAPPDATA "Programs\nodejs"),
-        (Join-Path $env:LOCALAPPDATA "Volta\bin"),
-        (Join-Path $env:USERPROFILE "scoop\apps\nodejs\current"),
-        $env:NVM_SYMLINK,
-        $env:NVM_HOME,
-        "C:\nvm4w\nodejs",
-        "D:\nvm4w\nodejs",
-        "D:\nodejs",
-        "D:\Program Files\nodejs"
-    )) {
-    if ($dir) { Add-NodeCandidate (Join-Path $dir.TrimEnd('\') "node.exe") }
-}
-
-# 3) 注册表（官方 installer / nvm-windows 会写 InstallPath）
-foreach ($key in @("HKLM:\SOFTWARE\Node.js", "HKCU:\SOFTWARE\Node.js", "HKLM:\SOFTWARE\WOW6432Node\Node.js")) {
-    try {
-        $installPath = (Get-ItemProperty -Path $key -Name InstallPath -ErrorAction Stop).InstallPath
-        if ($installPath) { Add-NodeCandidate (Join-Path $installPath.TrimEnd('\') "node.exe") }
-    }
-    catch { }
-}
-
-# 4) PATH 里所有 node.exe（where 会列出全部，包括坏别名；统一实测过滤）
-try {
-    foreach ($p in @(& where.exe node 2>$null)) {
-        if ($p -and $p.Trim()) { Add-NodeCandidate $p.Trim() }
-    }
-}
-catch { }
-
-# 5) 项目内 Playwright 自带 Node（最后兜底；uv sync 保证存在）。
-#    Playwright 只带 node.exe，不带 npm，所以 npm 会在下一步落到 .dev-runtime\node。
-Add-NodeCandidate (Join-Path $repo ".venv\Lib\site-packages\playwright\driver\node.exe")
-
-$nodeCmd = Get-Command node -ErrorAction SilentlyContinue
-$nodeExe = $null
-if ($nodeCmd) {
-    if ($nodeCmd.CommandType -eq "Application" -and (Test-UsableNode $nodeCmd.Source)) {
-        $nodeExe = $nodeCmd.Source
-    }
-    else {
-        Warn "PATH node is not a usable node.exe ($($nodeCmd.CommandType)): $($nodeCmd.Source)"
-    }
-}
-if (-not $nodeExe) {
-    foreach ($c in $candidates) {
-        if (-not (Test-Path -LiteralPath $c -PathType Leaf)) { continue }
-        if (Test-UsableNode $c) { $nodeExe = $c; break }
-        Warn "node candidate rejected (need >=22.12 and runnable): $c"
-    }
-}
-
-if ($InstallNode24) {
-    Info "installing Node 24 via winget (may prompt for UAC)"
-    & winget install --id OpenJS.NodeJS.24 -e --accept-source-agreements --accept-package-agreements
-    if ($LASTEXITCODE -ne 0) { Warn "winget Node 24 install failed; continuing with existing Node" }
-    $pfNode = Join-Path $env:ProgramFiles "nodejs\node.exe"
-    if (Test-UsableNode $pfNode) { $nodeExe = $pfNode }
-}
-
-if (-not $nodeExe) {
-    Warn "no usable Node >= 22.12 found. Checked: $($candidates -join '; ')"
-    Fail "Node.js not found - install Node 24 (https://nodejs.org/), or re-run with -NodePath 'C:\path\to\node.exe'"
-}
+$nodeExe = $projectNode
+if (-not (Test-UsableNode $nodeExe)) { Fail "project-local Node 22.12+ unavailable: $nodeExe" }
 
 $nodeDir = Split-Path -Parent $nodeExe
 $nodeVer = Get-NodeVer $nodeExe
@@ -315,23 +253,14 @@ if (Test-Path -LiteralPath $npmLocal) {
     $npmCmdLine = @($npmLocal)
 }
 else {
-    if ($CheckNode) {
-        Warn "npm not bundled with this Node; project-local npm will be provisioned on full run"
-    }
-    else {
-        $npmCli = Get-NodeToolEntry "npm" "10.9.7" "bin\npm-cli.js"
-        $npmCmdLine = @($nodeExe, $npmCli)
-    }
+    $npmCli = Join-Path $nodeDir "node_modules\npm\bin\npm-cli.js"
+    if (-not (Test-Path -LiteralPath $npmCli -PathType Leaf)) { $npmCli = Get-NodeToolEntry "npm" "10.9.7" "bin\npm-cli.js" }
+    $npmCmdLine = @($nodeExe, $npmCli)
 }
 if ($npmCmdLine) {
     $npmVer = Get-ToolVersion $npmCmdLine
     if (-not $npmVer) { Fail "npm --version failed: $($npmCmdLine -join ' ')" }
     Info "npm = $npmVer"
-}
-
-if ($CheckNode) {
-    Info "check-only OK: Node resolved, nothing installed."
-    exit 0
 }
 
 $dashboard = Join-Path $repo "dashboard"
@@ -385,7 +314,7 @@ if ($pnpmVer -ne "12.15.0") {
 }
 Info "pnpm = $pnpmVer"
 
-Run $pnpmExe @("install", "--frozen-lockfile") $shellDir
+Run $pnpmExe @("install", "--frozen-lockfile", "--store-dir", $env:PNPM_STORE_DIR) $shellDir
 # Electron 45 ships no postinstall; binary is fetched on first use. Do it explicitly.
 Run $pnpmExe @("exec", "install-electron") $shellDir
 if (-not $NoBuild) { Run $pnpmExe @("run", "build") $shellDir }
@@ -403,14 +332,7 @@ Copy-Item (Join-Path $repo "desktop\portable\templates\launch.py") (Join-Path $d
 
 $libLink = Join-Path $devRuntime "Lib"
 if (-not (Test-Path $libLink)) {
-    try {
-        New-Item -ItemType Junction -Path $libLink -Target (Join-Path $repo ".venv\Lib") | Out-Null
-    }
-    catch {
-        Info "falling back to mklink /J for Lib junction"
-        & cmd /c mklink /J "`"$libLink`"" "`"$((Join-Path $repo '.venv\Lib'))`""
-        if ($LASTEXITCODE -ne 0) { Warn "Lib junction failed; sidecar may not see Python packages" }
-    }
+    Copy-Item -LiteralPath (Join-Path $repo ".venv\Lib") -Destination $libLink -Recurse -Force
 }
 
 $pyproject = Get-Content (Join-Path $repo "pyproject.toml") -Raw
@@ -449,23 +371,5 @@ Write-Host ('    -Mode web        # 默认，浏览器打开 http://127.0.0.1:80
 Write-Host ('    -Mode electron   # Electron 桌面壳')
 Write-Host ("  日志: $octopHome\logs\octop.log" )
 Write-Host ""
-Write-Host "手动启动 Web 控制台时，务必先设置 OCTOP_HOME，否则日志又会写回 ~/.octop:"
-Write-Host ('  $env:OCTOP_HOME = ' + [char]39 + $octopHome + [char]39)
-Write-Host "  cd $repo"
-Write-Host "  uv run octop run"
-Write-Host ""
-Write-Host "手动启动 Electron 桌面壳（pnpm dev 在 win32 下会拒绝运行）:"
-Write-Host ('  $env:OCTOP_HOME = ' + [char]39 + $octopHome + [char]39)
-Write-Host ('  $env:OCTOP_PORTABLE_DIR = ' + [char]39 + $devRuntime + [char]39)
-Write-Host ('  $env:OCTOP_DASHBOARD_DIR = ' + [char]39 + (Join-Path $repo 'src\octop\dashboard') + [char]39)
-Write-Host ('  $env:OCTOP_DASHBOARD_DEV = ' + [char]39 + '0' + [char]39)
-Write-Host '  Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue'
-Write-Host ('  & ' + [char]39 + (Join-Path $shellDir 'node_modules\electron\dist\electron.exe') + [char]39 + ' ' + [char]39 + $shellDir + [char]39)
-Write-Host ""
-Write-Host "需要 Dashboard 热更新时，再额外设置："
-Write-Host ('  $env:OCTOP_DASHBOARD_DEV = ' + [char]39 + '1' + [char]39)
-Write-Host ('  $env:OCTOP_DASHBOARD_SOURCE = ' + [char]39 + (Join-Path $repo 'dashboard') + [char]39)
-Write-Host ('  $env:OCTOP_DASHBOARD_DEV_PORT = ' + [char]39 + '5173' + [char]39)
-Write-Host ""
-Write-Host "注意：首次对话还需在控制台配置 LLM provider（API key 或本地 Ollama）。" -ForegroundColor Yellow
+Write-Host "Dashboard 热更新请运行 utils\dev-hot.cmd。"
 Info "done."

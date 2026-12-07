@@ -28,10 +28,13 @@ import {
   type ExternalAppConfig,
   type ExternalAppEntry,
   type IssuedSession,
+  type LocalRemakeEditorResult,
   type PlatformInfo,
   type UpdateCheckResult,
 } from "../shared/ipc-contract";
 import { resolveAppVersion } from "./app-version";
+import { DEV_PARENT_PID_ENV, isProcessAlive, watchParentProcess } from "./dev/parent-watch";
+import { DEV_RELAUNCH_EXIT_CODE, DEV_RESTART_MARKER_ENV, watchDevRestart } from "./dev/dev-restart";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
 import { sanitizeRendererLog } from "./log/renderer-log";
 import { DeviceCredentialStore } from "./session/device-credential";
@@ -41,12 +44,28 @@ import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-sto
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
 import {
   prepareWindowsGreenPaths,
+  windowsGreenEnvironment,
   resolveAppDataDir,
   resolveUserDataRedirect,
   windowsGreenPaths,
 } from "./storage/app-data-dir";
 import { ExternalAppManager } from "./external-apps/manager";
+import { ComponentInstaller, readCnbToken } from "./external-apps/component-installer";
+import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
+import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
+import { ReaVideoClient } from "./external-apps/rea-video-client";
+import {
+  CAPSULE_CINEMA_COMPONENT_MANIFEST,
+  ManagedComponentRegistry,
+  readManagedComponentDeveloperOverrides,
+  REA_VIDEO_COMPONENT_MANIFEST,
+} from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
+import { fetchComponentDownloadConfig } from "./external-apps/component-download";
+import {
+  fetchRuntimeModelEnv,
+  isCapsuleCinemaEntry,
+} from "./external-apps/runtime-model";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
 import { readLoginShellEnv, resolveOctopHome } from "./supervisor/shell-env";
@@ -57,7 +76,7 @@ import {
   type LocalRuntime,
 } from "./supervisor/runtime-extractor";
 import { RuntimeInstallError, type RuntimeErrorCode } from "./runtime/types";
-import { runtimeReady } from "./runtime/download";
+import { runtimeCacheDir, runtimeInstallRoot, runtimeReady } from "./runtime/download";
 import { bundledActive, resolveActiveDashboard } from "./dashboard-update/resolver";
 import { DashboardUpdateManager, INITIAL_CHECK_DELAY_MS } from "./dashboard-update/manager";
 import { readState } from "./dashboard-update/state";
@@ -85,7 +104,13 @@ import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
-import { resolveRerenderResult } from "./video/rerender-result";
+import { checkRerenderWorkspace, isPathInside, resolveRerenderResult } from "./video/rerender-result";
+import {
+  isCapsuleWorkspace,
+  listCapsuleWorkspaces,
+} from "./video/capsule-workspaces";
+import { readCapsuleStoryboard } from "./video/storyboard";
+import { resolveSceneMedia } from "./video/scene-media";
 import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
@@ -113,7 +138,10 @@ import {
   type WindowsMenuCommandId,
 } from "./windows/app-menu";
 import { createEarlyWindow } from "./windows/early-window";
-import { runDesktopSso, SsoError } from "./sso/desktop-sso";
+import { hasRendererCrashed, isQuitRequestedByUser } from "./windows/crash-watch";
+import { runDesktopSso } from "./sso/desktop-sso";
+import { DESKTOP_SSO_KIND, SsoError } from "./sso/sso-url";
+import { isHostUnavailable, runWebView2Sso } from "./sso/webview2-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
@@ -145,6 +173,8 @@ import {
 
 /** Baked at build time; a runtime env var may still override it. */
 declare const VIDEO_COMPONENTS_URL: string;
+/** The Remotion renderer catalog, baked at build time. */
+declare const REMOTION_COMPONENTS_URL: string;
 /** Runtime shard manifest URL (or base URL). Version-decoupled by design. */
 declare const RUNTIME_MANIFEST_URL: string;
 
@@ -154,6 +184,10 @@ const UPDATE_ENDPOINT = "https://octop.cloud/api/downloads";
 const WINDOW_ORIGIN = "octop://app";
 const PRELOAD_PATH = join(__dirname, "../preload/index.js");
 const rerenderVideoCapabilities = new Map<string, { path: string; fileName: string; size: number; modifiedAt: number; expiresAt: number }>();
+// Media of a single scene (a still or a clip from a "try this shot" run).
+// It gets its own table because it may be an image, and because it lives
+// under the studio's work/ tree rather than next to a finished cut.
+const sceneMediaCapabilities = new Map<string, { path: string; fileName: string; size: number; modifiedAt: number; contentType: string; expiresAt: number }>();
 // Remote thin-shell pages need the video bridge but must not receive the local
 // shell bridge, so they get a dedicated preload with only that surface.
 const VIDEO_PRELOAD_PATH = join(__dirname, "../preload/video.js");
@@ -169,6 +203,11 @@ let settingsStore: ClientSettingsStore;
 // Configured external applications (CLI / MCP). Built during boot, once the
 // user-data directory is known.
 let externalApps: ExternalAppManager;
+let reaVideoClient: ReaVideoClient;
+// Downloads the managed video components. They are too large to ship inside
+// the package, so they are fetched on demand into the layout the managed
+// registry resolves.
+let componentInstaller: ComponentInstaller | null = null;
 // The directory the shell writes its own data to. Resolved during boot: it is
 // next to the executable, so a green copy of the application keeps its
 // configuration when it is moved to another machine.
@@ -267,6 +306,7 @@ if (strictGreen) {
     app.setPath("crashDumps", strictGreen.crashDumps);
     process.env.TEMP = strictGreen.temp;
     process.env.TMP = strictGreen.temp;
+    Object.assign(process.env, windowsGreenEnvironment(strictGreen));
     delete process.env.OCTOP_LOG_DIR;
     installDesktopLog(strictGreen.data);
   }
@@ -433,6 +473,36 @@ async function serveVideoStream(pathname: string, request: Request): Promise<Res
       return new Response("not found", { status: 404 });
     }
     return streamVideoFile(item.path, item.fileName, request, rangeFromRequest(request));
+  }
+  if (route[0] === "scene" && route.length === 2) {
+    const capability = route[1]!;
+    const item = sceneMediaCapabilities.get(capability);
+    if (!item || item.expiresAt < Date.now()) {
+      sceneMediaCapabilities.delete(capability);
+      return new Response("not found", { status: 404 });
+    }
+    const actual = await fs.realpath(item.path).catch(() => "");
+    const stat = actual ? await fs.stat(actual).catch(() => null) : null;
+    if (actual !== item.path || !stat?.isFile() || stat.size !== item.size || stat.mtimeMs !== item.modifiedAt) {
+      sceneMediaCapabilities.delete(capability);
+      return new Response("not found", { status: 404 });
+    }
+    const headers = new Headers({ "content-type": item.contentType });
+    // A still is small enough to read at once; a clip gets the same range
+    // support as a finished cut so the page can seek in it.
+    const range = rangeFromRequest(request);
+    if (range) {
+      headers.set("accept-ranges", "bytes");
+      headers.set("content-length", String(range.end - range.start + 1));
+      const buffer = await fs.readFile(item.path);
+      return new Response(buffer.subarray(range.start, range.end + 1), {
+        status: 206,
+        headers,
+      });
+    }
+    headers.set("content-length", String(item.size));
+    const buffer = await fs.readFile(item.path);
+    return new Response(buffer, { status: 200, headers });
   }
   if (route.length !== 2 && route.length !== 3) return new Response("not found", { status: 404 });
   const [jobId, capability, targetId] = route;
@@ -651,7 +721,26 @@ async function runShellUpdate(
  * stable error code so the sidebar can show a readable message.
  */
 function registerExternalAppsIpc(): void {
-  ipcMain.handle(IPC_CHANNELS.externalAppsList, () => externalApps.list());
+  ipcMain.handle(IPC_CHANNELS.rerenderWorkspaceCheck, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const entry = externalApps.find(appId);
+    const outputRoot = await capsuleOutputRoot(appId);
+    if (!entry || !outputRoot || !isAbsolute(workspace)) return "missingWorkspace";
+    return checkRerenderWorkspace(outputRoot, workspace, entry.path);
+  });
+  ipcMain.handle(IPC_CHANNELS.externalAppsList, () => {
+    const entries = externalApps.list();
+    // The "应用未找到" dialog is shown when no entry matches, and the user
+    // has no way to tell "not configured" from "the shell could not read its
+    // configuration" — so both facts are logged here.
+    desktopLog().info(
+      `[external-apps] list entries=${entries.length} ` +
+        `ids=${entries.map((entry) => `${entry.id}:${entry.kind}:${entry.enabled ? "on" : "off"}`).join(",") || "-"}`,
+    );
+    return entries;
+  });
 
   ipcMain.handle(
     IPC_CHANNELS.externalAppsSave,
@@ -695,19 +784,38 @@ function registerExternalAppsIpc(): void {
             tool?: unknown;
             payload?: unknown;
             timeoutMs?: unknown;
+            token?: unknown;
           })
         : {};
-      return externalApps.invoke(id, {
-        tool: typeof options.tool === "string" ? options.tool : undefined,
-        payload:
-          options.payload && typeof options.payload === "object"
-            ? (options.payload as Record<string, unknown>)
-            : {},
-        timeoutMs:
-          typeof options.timeoutMs === "number" && options.timeoutMs > 0
-            ? options.timeoutMs
-            : undefined,
-      });
+      const tool = typeof options.tool === "string" ? options.tool : undefined;
+      const timeoutMs =
+        typeof options.timeoutMs === "number" && options.timeoutMs > 0
+          ? options.timeoutMs
+          : undefined;
+      // An external app is a separate process: it can fail to start, hang, or
+      // exit with a code of its own, and none of that reaches the shell's log
+      // unless it is written here.
+      desktopLog().info(`[external-apps] invoke id=${id} tool=${tool ?? "-"} timeoutMs=${timeoutMs ?? "-"}`);
+      try {
+        const result = await externalApps.invoke(id, {
+          tool,
+          payload:
+            options.payload && typeof options.payload === "object"
+              ? (options.payload as Record<string, unknown>)
+              : {},
+          timeoutMs,
+          token: typeof options.token === "string" ? options.token : undefined,
+        });
+        desktopLog().info(
+          `[external-apps] invoke done id=${id} tool=${tool ?? "-"} ok=${result?.ok ?? "?"}`,
+        );
+        return result;
+      } catch (err) {
+        desktopLog().error(
+          `[external-apps] invoke failed id=${id} tool=${tool ?? "-"} error=${err instanceof Error ? err.message : String(err)}`,
+        );
+        throw err;
+      }
     },
   );
 
@@ -718,6 +826,17 @@ function registerExternalAppsIpc(): void {
         throw new Error("INVALID_CONFIG");
       }
       return externalApps.listTools(id);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsDiagnose,
+    async (_event, id: unknown) => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      // Diagnostics are read-only: no store write, no session kept alive.
+      return externalApps.diagnose(id);
     },
   );
 
@@ -738,12 +857,7 @@ function registerExternalAppsIpc(): void {
     });
     if (!result) return null;
     if (baselineOnly) return { ...result, playbackUrl: "" };
-    const capability = randomBytes(32).toString("hex");
-    rerenderVideoCapabilities.set(capability, {
-      path: result.path, fileName: result.filename, size: result.size,
-      modifiedAt: result.modifiedAt, expiresAt: Date.now() + 12 * 60 * 60 * 1000,
-    });
-    return { ...result, playbackUrl: `octop://app/video/rerender/${capability}` };
+    return { ...result, playbackUrl: issueRerenderPlayback(result) };
   });
 
   ipcMain.handle(IPC_CHANNELS.rerenderResultOpen, async (_event, args: unknown) => {
@@ -763,34 +877,13 @@ function registerExternalAppsIpc(): void {
   });
   ipcMain.handle(IPC_CHANNELS.reaVideoResultOpen, async (_event, args: unknown) => {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
-    const appId = typeof input.appId === "string" ? input.appId : "";
-    const jobId = typeof input.jobId === "string" ? input.jobId : "";
-    const output = typeof input.outDir === "string" ? input.outDir.trim() : "";
     const requestedReport = typeof input.reportPath === "string" ? input.reportPath.trim() : "";
     const action = input.action === "folder" ? "folder" : "report";
-    const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
-    if (!entry || !(entry.path.toLowerCase().includes("rea-video") || entry.name.toLowerCase().includes("rea-video") || entry.name.includes("视频拆解")) || !jobId || !isAbsolute(output)) throw new Error("INVALID_CONFIG");
-    // Trust the output path only after the configured MCP confirms it for this
-    // exact job id. This supports the tool's caller-selected output directories
-    // without allowing the renderer to ask the shell to open an arbitrary path.
-    const status = await externalApps.invoke(appId, { tool: "get_job", payload: { job_id: jobId }, timeoutMs: 120_000 });
-    if (!status.ok || !status.data || typeof status.data !== "object") throw new Error("NOT_FOUND");
-    const statusData = status.data as Record<string, unknown>;
-    if (statusData.ok === false) throw new Error("NOT_FOUND");
-    const reported = statusData.data && typeof statusData.data === "object" ? statusData.data as Record<string, unknown> : statusData;
-    // Opening the artifacts of a stopped job is legitimate: cancelling keeps
-    // whatever already finished. A still-running job is refused — its report
-    // is not written yet and the paths would be guesses.
-    if (reported.status !== "completed" && reported.status !== "cancelled") throw new Error("NOT_FOUND");
-    const confirmedOutput = typeof reported.out_dir === "string" ? reported.out_dir : typeof reported.out === "string" ? reported.out : "";
-    if (!isAbsolute(confirmedOutput)) throw new Error("NOT_FOUND");
-    const outDir = await fs.realpath(output).catch(() => null);
-    const confirmedDir = await fs.realpath(confirmedOutput).catch(() => null);
+    const { outDir } = await confirmReaVideoOutput(input, true);
     const isInside = (base: string, target: string) => {
       const rel = relative(base, target);
       return rel === "" || (!rel.startsWith(`..${sep}`) && rel !== ".." && !isAbsolute(rel));
     };
-    if (!outDir || !confirmedDir || outDir !== confirmedDir || !(await fs.stat(outDir)).isDirectory()) throw new Error("NOT_FOUND");
     if (action === "folder") {
       const failure = await shell.openPath(outDir);
       if (failure) throw new Error("OPEN_FAILED");
@@ -810,14 +903,319 @@ function registerExternalAppsIpc(): void {
     if (failure) throw new Error("OPEN_FAILED");
     return { path: reportPath, filename: reportPath.slice(reportPath.lastIndexOf(sep) + 1) };
   });
-  ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
+  ipcMain.handle(IPC_CHANNELS.reaVideoRemakeProject, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const action = input.action;
+    if (action !== "create" && action !== "open") throw new Error("INVALID_CONFIG");
+    const source = await confirmReaVideoOutput(input, false).catch(() => null);
+    if (!source) return { status: "packageMissing" };
+    try {
+      const runner = await resolveCapsuleRemakeRunner();
+      if (!runner) return { status: "capsuleMissing" };
+      if (action === "create") {
+        const files = await Promise.all(["VIDEO.md", "breakdown.json"].map((name) => fs.stat(join(source.outDir, name)).catch(() => null)));
+        if (!files.every((file) => file?.isFile())) return { status: "packageMissing" };
+      }
+      const directory = await capsuleRemakeProject(runner, source.outDir, source.jobId, action);
+      if (!directory || (action === "open" && await shell.openPath(directory))) return { status: "failed" };
+      return { status: "ready", directory };
+    } catch (error) {
+      desktopLog().warn(`[capsule-remake] ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return { status: "failed" };
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoFindRemakeWorkspace, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    if (!isAbsolute(workspace)) return null;
+    const entries = externalApps.list();
+    const runner = appId ? await resolveCapsuleRemakeRunner(appId) : null;
+    if (!runner) return null;
+    for (const entry of entries.filter((item) => item.validation.ok && isReaVideoApp(item))) {
+      const result = await externalApps.invoke(entry.id, { tool: "list_jobs" });
+      const payload = result.data as { ok?: boolean; jobs?: unknown; data?: { jobs?: unknown } } | undefined;
+      const jobs = payload?.data?.jobs ?? payload?.jobs;
+      if (!result.ok || payload?.ok === false || !Array.isArray(jobs)) continue;
+      const match = await findCapsuleRemakeWorkspaceJob(runner, workspace, jobs);
+      if (match) return { appId: entry.id, ...match };
+    }
+    return null;
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoLocalRemake, async (event, args: unknown): Promise<LocalRemakeEditorResult> => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const request = input.request && typeof input.request === "object" ? input.request as Record<string, unknown> : {};
+    const { action } = request;
+    if (action !== "load" && action !== "open" && action !== "pick" && action !== "save" && action !== "render") return { status: "invalidDraft" };
+    try {
+      const capsuleAppId = typeof input.capsuleAppId === "string" ? input.capsuleAppId : undefined;
+      const [source, runner] = await Promise.all([confirmReaVideoOutput(input, false).catch(() => null), resolveCapsuleRemakeRunner(capsuleAppId)]);
+      if (!source || !runner) return { status: "missingProject" };
+      const project = await capsuleRemakeProject(runner, source.outDir, source.jobId, "open");
+      if (!project) return { status: "missingProject" };
 
+      const changingDraft = action === "save" || action === "render";
+      if (changingDraft && (!request.draft || typeof request.draft !== "object")) return { status: "invalidDraft" };
+      let { state, shots } = await readLocalRemake(project, source.video, changingDraft ? request.draft : undefined, source.outDir);
+      let picked: true | undefined;
+      if (action === "pick") {
+        const { kind, shotId } = request;
+        if (kind !== "music" && ((kind !== "video" && kind !== "voice") || !shots.some((shot) => shot.shot === shotId))) return { status: "invalidDraft" };
+        const options = {
+          properties: ["openFile"] as "openFile"[],
+          filters: kind === "video"
+            ? [{ name: "Video", extensions: ["mp4", "mov", "mkv", "webm", "m4v", "avi"] }]
+            : [{ name: "Audio", extensions: ["wav", "mp3", "aac", "m4a", "flac", "ogg", "opus"] }],
+        };
+        const win = BrowserWindow.fromWebContents(event.sender);
+        const chosen = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+        if (!chosen.canceled && chosen.filePaths[0]) {
+          await importLocalRemakeAsset(project, kind, kind === "music" ? 0 : Number(shotId), chosen.filePaths[0]);
+          picked = true;
+          ({ state } = await readLocalRemake(project, source.video, undefined, source.outDir));
+        }
+      }
+      if (action === "save") await saveLocalRemake(project, state.draft);
+      if (action === "render") {
+        await renderLocalRemake(
+          project,
+          source.video,
+          state,
+          shots,
+          source.outDir,
+          strictGreen?.root ?? dirname(process.execPath),
+          strictWindowsGreen,
+        );
+      }
+      const outputRoot = await fs.realpath(join(runner.root, "output"));
+      const result = await resolveRerenderResult(outputRoot, project, localRemakeOutput(project));
+      if (result) {
+        if (action === "open" && await shell.openPath(result.path)) return { status: "failed" };
+        state.preview = { playbackUrl: issueRerenderPlayback(result), filename: result.filename };
+      } else if (action === "open" || action === "render") {
+        return { status: "failed" };
+      }
+      return { status: "ready", state, picked };
+    } catch (error) {
+      if (error instanceof LocalRemakeError) {
+        // The detail names the tool and the place that was searched, so the
+        // user can act on it instead of guessing what "FFmpeg 不可用" means.
+        if (error.detail) desktopLog().warn(`[local-remake] ${error.status}: ${error.detail}`);
+        return error.detail ? { status: error.status, detail: error.detail } : { status: error.status };
+      }
+      desktopLog().warn(`[local-remake] ${action} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return { status: "failed" };
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.externalAppsPresets, () => externalApps.listPresets());
+  ipcMain.handle(IPC_CHANNELS.externalAppsManaged, () => {
+    const managed = externalApps.listManagedComponentInfo();
+    // The managed components live in their own channel, apart from the
+    // user-configured entries: a feature that looks for its component here
+    // and finds nothing must be able to say *why* in the log.
+    desktopLog().info(
+      `[external-apps] managed components: ` +
+        managed
+          .map((item) => `${item.id}=${item.state}${item.message ? ` (${item.message})` : ""}`)
+          .join("; ") || "(none)",
+    );
+    return managed;
+  });
+
+  // Installing a managed component is a long download; the renderer asks for
+  // it once and then polls the status channel for progress.
+  ipcMain.handle(IPC_CHANNELS.externalAppsManagedInstallStatus, () => {
+    return componentInstaller?.snapshot() ?? [];
+  });
+  ipcMain.handle(IPC_CHANNELS.externalAppsManagedInstall, async (_event, id: unknown, token?: unknown) => {
+    if (!componentInstaller) throw new Error("NO_INSTALLER");
+    if (typeof id !== "string" || !id) throw new Error("INVALID_CONFIG");
+    const expected: Record<string, string> = {
+      "rea-video": REA_VIDEO_COMPONENT_MANIFEST.version,
+      "capsule-cinema": CAPSULE_CINEMA_COMPONENT_MANIFEST.version,
+    };
+    if (!expected[id]) throw new Error("INVALID_CONFIG");
+    // The server owns the live catalog URL and repository token. Read them
+    // just before the install so an operator can repoint or rotate without a
+    // rebuild; fall back to the build-time values if the server has none.
+    const coordinates = await fetchComponentDownloadConfig(
+      backendBase,
+      typeof token === "string" ? token : "",
+    );
+    if (coordinates) {
+      componentInstaller.configure(coordinates);
+      desktopLog().info(
+        `[external-apps] component install ${id}: using server-provided distribution coordinates`,
+      );
+    }
+    const state = await componentInstaller.install(id, expected);
+    desktopLog().info(
+      `[external-apps] component install ${id} -> ${state.state}${state.errorCode ? ` (${state.errorCode})` : ""}`,
+    );
+    return state;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
+    if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");
+    return reaVideoClient.start(input as Parameters<ReaVideoClient["start"]>[0]);
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoStatus, async (_event, taskId: unknown) => {
+    if (typeof taskId !== "string" || !taskId) throw new Error("INVALID_CONFIG");
+    return reaVideoClient.status(taskId);
+  });
+  ipcMain.handle(IPC_CHANNELS.reaVideoCancel, async (_event, taskId: unknown) => {
+    if (typeof taskId !== "string" || !taskId) throw new Error("INVALID_CONFIG");
+    return reaVideoClient.cancel(taskId);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.capsuleWorkspacesList, async (_event, appId: unknown) => {
+    if (typeof appId !== "string" || !appId) throw new Error("INVALID_CONFIG");
+    const outputRoot = await capsuleOutputRoot(appId);
+    if (!outputRoot) throw new Error("INVALID_CONFIG");
+    return listCapsuleWorkspaces(outputRoot);
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.capsuleWorkspaceCheck,
+    async (_event, args: unknown) => {
+      const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+      const appId = typeof input.appId === "string" ? input.appId : "";
+      const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+      if (!appId || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(appId);
+      if (!outputRoot) throw new Error("INVALID_CONFIG");
+      // The directory must sit inside the studio's own output tree, or it is
+      // not the studio's workspace and the check would say nothing.
+      const real = await fs.realpath(workspace).catch(() => null);
+      if (!real || !isPathInside(outputRoot, real)) return false;
+      return isCapsuleWorkspace(real);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.capsuleStoryboardRead,
+    async (_event, args: unknown) => {
+      const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+      const appId = typeof input.appId === "string" ? input.appId : "";
+      const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+      if (!appId || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(appId);
+      const studioRoot = await capsuleStudioRoot(appId);
+      if (!outputRoot || !studioRoot) throw new Error("INVALID_CONFIG");
+      // A directory outside the studio's own output tree holds no workspace
+      // the studio could render, so there is nothing to report.
+      const real = await fs.realpath(workspace).catch(() => null);
+      if (!real || !isPathInside(outputRoot, real)) return null;
+      return readCapsuleStoryboard(outputRoot, real, studioRoot);
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.capsuleSceneMediaRead,
+    async (_event, args: unknown) => {
+      const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+      const appId = typeof input.appId === "string" ? input.appId : "";
+      const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+      const mediaPath = typeof input.path === "string" ? input.path.trim() : "";
+      if (!appId || !workspace || !mediaPath) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(appId);
+      const studioRoot = await capsuleStudioRoot(appId);
+      if (!outputRoot || !studioRoot) throw new Error("INVALID_CONFIG");
+      const real = await fs.realpath(workspace).catch(() => null);
+      if (!real || !isPathInside(outputRoot, real)) return null;
+      const media = await resolveSceneMedia(outputRoot, real, studioRoot, mediaPath);
+      if (!media) return null;
+      return { ...media, playbackUrl: issueSceneMediaPlayback(media) };
+    },
+  );
+
+}
+
+async function confirmReaVideoOutput(input: Record<string, unknown>, allowCancelled: boolean) {
+  const appId = typeof input.appId === "string" ? input.appId : "";
+  const jobId = typeof input.jobId === "string" ? input.jobId : "";
+  const output = typeof input.outDir === "string" ? input.outDir.trim() : "";
+  const entry = externalApps.find(appId);
+  if (!entry || !isReaVideoApp(entry) || !jobId || !isAbsolute(output)) throw new Error("INVALID_CONFIG");
+  // Trust the path only after the configured MCP confirms it for this job.
+  const status = await externalApps.invoke(appId, { tool: "get_job", payload: { job_id: jobId }, timeoutMs: 120_000 });
+  if (!status.ok || !status.data || typeof status.data !== "object") throw new Error("NOT_FOUND");
+  const statusData = status.data as Record<string, unknown>;
+  if (statusData.ok === false) throw new Error("NOT_FOUND");
+  const reported = statusData.data && typeof statusData.data === "object" ? statusData.data as Record<string, unknown> : statusData;
+  if (reported.status !== "completed" && !(allowCancelled && reported.status === "cancelled")) throw new Error("NOT_FOUND");
+  const confirmedOutput = typeof reported.out_dir === "string" ? reported.out_dir : typeof reported.out === "string" ? reported.out : "";
+  if (!isAbsolute(confirmedOutput)) throw new Error("NOT_FOUND");
+  const [outDir, confirmedDir] = await Promise.all([fs.realpath(output), fs.realpath(confirmedOutput)]);
+  if (outDir !== confirmedDir || !(await fs.stat(outDir)).isDirectory()) throw new Error("NOT_FOUND");
+  const video = typeof reported.video === "string" && isAbsolute(reported.video) ? reported.video : "";
+  return { outDir, jobId, video };
+}
+
+function isReaVideoApp(entry: ExternalAppConfig): boolean {
+  return entry.enabled && entry.kind === "mcp" &&
+    (entry.path.toLowerCase().includes("rea-video") || entry.name.toLowerCase().includes("rea-video") || entry.name.includes("视频拆解"));
+}
+
+function issueRerenderPlayback(result: NonNullable<Awaited<ReturnType<typeof resolveRerenderResult>>>): string {
+  const capability = randomBytes(32).toString("hex");
+  rerenderVideoCapabilities.set(capability, {
+    path: result.path, fileName: result.filename, size: result.size,
+    modifiedAt: result.modifiedAt, expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+  });
+  return `octop://app/video/rerender/${capability}`;
+}
+
+/**
+ * Mint a URL the renderer can load one scene's media from.
+ *
+ * The renderer has no filesystem access, so the bytes are served by the
+ * shell under an unguessable token. The token names exactly one file and
+ * is invalidated when the file changes, so a stale preview cannot be
+ * mistaken for the current one.
+ */
+function issueSceneMediaPlayback(
+  result: { path: string; filename: string; kind: "image" | "video"; size: number; modifiedAt: number },
+): string {
+  const capability = randomBytes(32).toString("hex");
+  sceneMediaCapabilities.set(capability, {
+    path: result.path, fileName: result.filename, size: result.size,
+    modifiedAt: result.modifiedAt,
+    contentType: result.kind === "image" ? "image/png" : "video/mp4",
+    expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+  });
+  return `octop://app/video/scene/${capability}`;
+}
+
+function resolveCapsuleRemakeRunner(appId?: string) {
+  const configured = externalApps.list().filter((entry) =>
+    entry.enabled && entry.kind === "mcp" && entry.validation.ok && isCapsuleApp(entry));
+  const managed = externalApps.listManagedComponents().find((item) => item.id === "capsule-cinema" && item.state === "ready")?.entry;
+  const entries = managed ? [...configured, managed] : configured;
+  return findCapsuleRemakeRunner(appId ? entries.filter((entry) => entry.id === appId) : entries);
+}
+
+function isCapsuleApp(entry: ExternalAppConfig): boolean {
+  return entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊");
 }
 
 async function capsuleOutputRoot(appId: string): Promise<string | null> {
   const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
-  if (!entry || !(entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊"))) return null;
+  if (!entry || !isCapsuleApp(entry)) return null;
   return fs.realpath(join(entry.path, "output")).catch(() => null);
+}
+
+/**
+ * The root of the configured Capsule Cinema install.
+ *
+ * The studio resolves the media paths it writes into the storyboard against
+ * its own root, so the shell has to resolve them against the same place to
+ * tell a generated clip from one that was only planned.
+ */
+async function capsuleStudioRoot(appId: string): Promise<string | null> {
+  const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
+  if (!entry || !isCapsuleApp(entry)) return null;
+  return fs.realpath(entry.path).catch(() => null);
 }
 
 /**
@@ -1083,7 +1481,9 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.runtimeRequest,
     async (_event, action: unknown, payload: unknown): Promise<unknown> => {
-      const manager = getRuntimeManager() ?? runtimeInstallManager;
+      // The shards go into the application data directory, so a green build
+      // keeps them inside the application folder.
+      const manager = getRuntimeManager(appDataDir) ?? runtimeInstallManager;
       const args = (payload ?? {}) as Record<string, unknown>;
       const fail = (code: RuntimeErrorCode): never => {
         throw new RuntimeInstallError(code);
@@ -1095,6 +1495,24 @@ function registerIpcHandlers(): void {
         if (!manager) fail("RUNTIME_UNAVAILABLE");
         const part = args.part;
         if (typeof part !== "string" || !part.trim()) fail("NOT_FOUND");
+        // The server owns the live catalog URL and repository token. Read them
+        // just before the install so an operator can repoint or rotate without
+        // a rebuild; fall back to the build-time values if the server has none.
+        const coordinates = await fetchComponentDownloadConfig(
+          backendBase,
+          typeof args.token === "string" ? args.token : "",
+        );
+        if (coordinates?.runtimeManifestURL) {
+          (manager as RuntimeManager).configure({
+            manifestURL: coordinates.runtimeManifestURL,
+            token: coordinates.token,
+          });
+          desktopLog().info(
+            "[runtime] shard install: using server-provided distribution coordinates",
+          );
+        } else if (coordinates?.token) {
+          (manager as RuntimeManager).configure({ token: coordinates.token });
+        }
         await (manager as RuntimeManager).installPart(String(part).trim());
         return (manager as RuntimeManager).snapshot();
       }
@@ -1119,10 +1537,53 @@ function registerIpcHandlers(): void {
   // WeChat SSO (S7): the shell owns the OAuth window and returns only the
   // one-time exchange code. The renderer then calls /auth/oidc/exchange itself;
   // no token, cookie or cross-origin postMessage crosses this bridge.
-  ipcMain.handle(IPC_CHANNELS.ssoRequest, (_event, kind: unknown): Promise<string> => {
-    if (typeof kind !== "string") return Promise.reject(new SsoError("start"));
-    if (!backendBase) return Promise.reject(new SsoError("start"));
-    return runDesktopSso(backendBase, kind).then((result) => result.code);
+  ipcMain.handle(IPC_CHANNELS.ssoRequest, async ({ sender }, kind: unknown): Promise<string> => {
+    if (kind !== DESKTOP_SSO_KIND || !backendBase) throw new SsoError("start");
+    const base = backendBase;
+    const request = new AbortController();
+    const cancel = () => request.abort();
+    const onNavigation = ({ isMainFrame, isSameDocument }: Electron.WebContentsDidStartNavigationEventParams) => {
+      if (isMainFrame && !isSameDocument) cancel();
+    };
+    if (sender.isDestroyed()) throw new SsoError("cancelled");
+    sender.once("destroyed", cancel);
+    sender.once("render-process-gone", cancel);
+    sender.on("did-start-navigation", onNavigation);
+    app.once("before-quit", cancel);
+    try {
+      const result = await runWebView2Sso(base, kind, {
+        appPath: app.getAppPath(),
+        isPackaged: app.isPackaged,
+        signal: request.signal,
+      });
+      return result.code;
+    } catch (err) {
+      if (request.signal.aborted) throw new SsoError("cancelled");
+      if (!isHostUnavailable(err)) throw err;
+      desktopLog().warn("[sso] WebView2 host unavailable; switching to QR login");
+      const options = {
+        type: "info" as const,
+        message: app.getLocale().toLowerCase().startsWith("zh")
+          ? "本机不可用微信快速登录，已切换到扫码登录"
+          : "WeChat quick login is unavailable on this device. Switching to QR code login.",
+        signal: request.signal,
+      };
+      const parent = BrowserWindow.fromWebContents(sender);
+      try {
+        if (parent) await dialog.showMessageBox(parent, options);
+        else await dialog.showMessageBox(options);
+      } catch {
+        desktopLog().warn("[sso] fallback notice failed; continuing to QR login");
+      }
+      if (request.signal.aborted) throw new SsoError("cancelled");
+      const result = await runDesktopSso(base, kind);
+      return result.code;
+    } finally {
+      sender.removeListener("destroyed", cancel);
+      sender.removeListener("render-process-gone", cancel);
+      sender.removeListener("did-start-navigation", onNavigation);
+      app.removeListener("before-quit", cancel);
+    }
   });
 
   ipcMain.handle(IPC_CHANNELS.devSsoRequest, (event, kind: unknown): Promise<string> =>
@@ -1527,6 +1988,61 @@ function destroySystemTray(): void {
   trayIcon = null;
 }
 
+let devRestartWatcher: { stop: () => void } | null = null;
+/** True only when the launcher asked for a restart; a user close stays exit 0. */
+let devRestartRequested = false;
+let devParentWatcher: { stop: () => void } | null = null;
+
+/**
+ * Dev-only: quit with {@link DEV_RELAUNCH_EXIT_CODE} once the launcher leaves
+ * its marker file, so the launcher can rebuild and start a fresh process.
+ *
+ * `app.quit()` runs the normal close path (tray destroyed, single-instance
+ * lock released) instead of `app.exit(0)`, which would tear the process down
+ * with the lock still held. The exit code is pinned in `before-quit` because
+ * `app.quit()` exits 0 on its own.
+ */
+function armDevRestartHandshake(): void {
+  if (app.isPackaged) return;
+  const markerPath = (process.env[DEV_RESTART_MARKER_ENV] ?? "").trim();
+  if (!markerPath) return;
+  devRestartWatcher = watchDevRestart({
+    markerPath,
+    markerExists: existsSync,
+    quit: () => {
+      desktopLog().info(`[dev] restart requested by ${markerPath}`);
+      devRestartRequested = true;
+      app.quit();
+    },
+  });
+  if (!devRestartWatcher) return;
+  desktopLog().info(`[dev] watching ${markerPath} for a rebuild restart`);
+}
+
+/**
+ * Dev-only: quit when the launcher that spawned us is gone.
+ *
+ * Without this, killing the launcher (closed console, Ctrl+C, Task Manager)
+ * leaves an orphan shell holding port 5173 and the single-instance lock with no
+ * watcher behind it — the UI looks fine while main stays on an old bundle
+ * forever. Polling `process.kill(pid, 0)` is enough; no job object needed.
+ */
+function armParentWatch(): void {
+  if (app.isPackaged) return;
+  const parentPid = (process.env[DEV_PARENT_PID_ENV] ?? "").trim();
+  if (!parentPid) return;
+  devParentWatcher = watchParentProcess({
+    parentPid,
+    isAlive: isProcessAlive,
+    quit: () => {
+      desktopLog().info(`[dev] launcher pid ${parentPid} is gone, quitting`);
+      app.quit();
+    },
+  });
+  if (!devParentWatcher) return;
+  desktopLog().info(`[dev] watching launcher pid ${parentPid}`);
+}
+
 async function boot(): Promise<void> {
   if (strictGreenStartupFailure) return;
   const gotLock = app.requestSingleInstanceLock();
@@ -1534,6 +2050,13 @@ async function boot(): Promise<void> {
     app.quit();
     return;
   }
+
+  // Let the development launcher wait for this process to release its
+  // single-instance lock before it starts the successor.
+  armDevRestartHandshake();
+  // Same launcher contract, opposite direction: if it dies, we follow it down
+  // rather than lingering as a watcher-less orphan.
+  armParentWatch();
 
   if (process.platform === "win32") {
     app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
@@ -1584,6 +2107,20 @@ async function boot(): Promise<void> {
   if (!strictWindowsGreen) installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
 
+  // Bind optional runtime installs to this boot's resolved home. In
+  // particular, a packaged Windows build must never fall back to
+  // %USERPROFILE% when the renderer requests a shard.
+  runtimeInstallManager = new RuntimeManager({
+    root: runtimeInstallRoot(octopHome),
+    cacheDir: runtimeCacheDir(octopHome),
+    manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_RUNTIME_MANIFEST_URL, RUNTIME_MANIFEST_URL),
+    // Fallback for a shell that has no server answer; the live value comes
+    // from the server right before an install.
+    token: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_TOKEN, readCnbToken()),
+    logger: (line) => desktopLog().info(line),
+  });
+  setRuntimeManager(runtimeInstallManager);
+
   // S7: the shell hosts no backend. The green build talks to this external
   // service; it is read once here so every bridge below closes over the same
   // value. The remote branch returns before the bridges are wired.
@@ -1607,6 +2144,58 @@ async function boot(): Promise<void> {
   externalApps = new ExternalAppManager({
     store: externalAppStore,
     logger: desktopLog(),
+    // Presets are looked up in the application directory first: a green build
+    // keeps its components inside the application folder, so it must not fall
+    // back to a machine-wide path to find them.
+    applicationDirectory: strictGreen?.root ?? dirname(process.execPath),
+    // Manifest resolution uses the same appDataDir as the portable component
+    // layout; this does not rewrite or migrate user-managed external-app entries.
+    managedComponentRegistry: new ManagedComponentRegistry(appDataDir, [
+      REA_VIDEO_COMPONENT_MANIFEST,
+      CAPSULE_CINEMA_COMPONENT_MANIFEST,
+    ], readManagedComponentDeveloperOverrides(process.env, app.isPackaged)),
+    strictGreenRoot: strictGreen?.root,
+    // The studio calls the model itself, so the shell hands it the server's
+    // active model when it starts. The studio then follows the server's
+    // model settings without a copy of them in its own files.
+    envForEntry: async (entry, token) => {
+      if (!isCapsuleCinemaEntry(entry)) return undefined;
+      const env = await fetchRuntimeModelEnv(backendBase, token);
+      if (!env) {
+        desktopLog().info(
+          `desktop ${appVersion} no runtime model for ${entry.id}; the studio keeps its own configuration`,
+        );
+        return undefined;
+      }
+      desktopLog().info(
+        `desktop ${appVersion} runtime model for ${entry.id}: ${env.CREW_MODEL_NAME}`,
+      );
+      return env;
+    },
+  });
+  reaVideoClient = new ReaVideoClient(externalApps);
+
+  // The video components are fetched on demand rather than shipped: the two
+  // Python trees together are around 1.7GB, which would break the green
+  // package budget (ADR-004 §3.3). The distribution repository holds the
+  // component archives and a catalog; the installer puts each component
+  // under <appData>/components/<id>/<version>, where the managed registry
+  // already looks for it.
+  componentInstaller = new ComponentInstaller({
+    appDataDirectory: appDataDir,
+    manifestURL: firstNonEmpty(
+      process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL,
+      VIDEO_COMPONENTS_URL,
+    ),
+    requireHttps: app.isPackaged,
+    cacheDirectory: join(appDataDir, "cache", "components"),
+    // A private distribution repository rejects anonymous requests before it
+    // looks at the path, so the token has to travel with every request.
+    token: firstNonEmpty(
+      process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_TOKEN,
+      readCnbToken(),
+    ),
+    logger: (line) => desktopLog().info(line),
   });
 
   // Restore the video-environment bridge. The old Go shell injected it into
@@ -1633,7 +2222,13 @@ async function boot(): Promise<void> {
   videoJobs = jobManager;
   await jobManager.loadRuntimeManifest();
   videoEnvironment = new VideoEnvironmentManager({
-    manifestURL: firstNonEmpty(process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL, VIDEO_COMPONENTS_URL),
+    // The Remotion renderer catalog. It is a different schema from the MCP
+    // component catalog, so it gets its own baked-in value; the server's
+    // remotion_manifest_url overrides it at install time.
+    manifestURL: firstNonEmpty(
+      process.env.OCTOP_DESKTOP_REMOTION_COMPONENTS_URL,
+      REMOTION_COMPONENTS_URL,
+    ),
     octopHome,
     runtimeDir,
     greenTemp: strictGreen?.temp,
@@ -1946,6 +2541,17 @@ app.on("second-instance", () => {
   revealAppWindow();
 });
 
+// Dev relaunch: report the restart request to the launcher through the exit
+// code, which is the only channel it has. Fires after the normal quit path has
+// destroyed the tray and dropped the single-instance lock, so the successor
+// starts against a clean slate. A user closing the window exits 0 and is not
+// restarted; only a marker-driven quit carries the relaunch code.
+app.on("will-quit", () => {
+  devRestartWatcher?.stop();
+  devParentWatcher?.stop();
+  if (devRestartRequested) app.exit(DEV_RELAUNCH_EXIT_CODE);
+});
+
 // macOS emits this for a Dock click. With no listener the process stays in the
 // Dock after the window is closed or hidden, and the click does nothing.
 app.on("activate", () => {
@@ -1959,13 +2565,11 @@ app.on("before-quit", (event) => {
   videoEnvironment?.shutdown();
   // Close the MCP sessions so no server process outlives the shell.
   externalApps?.dispose();
-  if (!relay) return;
-  // The relay listens on a loopback socket, which would keep the process
-  // alive. Give it the grace window, then really quit.
+  // Wait for the development server to release its port before quitting.
   event.preventDefault();
   quitting = true;
   void (async () => {
-    stopDashboardDevServer();
+    await stopDashboardDevServer();
     await relay?.stop();
   })()
     .catch((err) =>
@@ -1977,6 +2581,15 @@ app.on("before-quit", (event) => {
 });
 
 app.on("window-all-closed", () => {
+  // A crashed renderer closes its window, which lands here — and quitting now
+  // would destroy the evidence of *why* it crashed before anyone can read it.
+  // The shell stays up so the crash line is in the log, and the user can
+  // restart the window from the tray. A deliberate exit is a different
+  // matter: the user asked for it, so it is honoured.
+  if (hasRendererCrashed() && !isQuitRequestedByUser()) {
+    desktopLog().error("[crash] the last window closed after a renderer crash — staying alive");
+    return;
+  }
   // darwin + tray keeps the process so the Dock icon can open the window again.
   // Windows and Linux hide the dashboard window instead of closing it, so this
   // does not fire for that button. A real close (the splash, or closeBehavior
@@ -2005,7 +2618,7 @@ async function shutdownFromSignal(signal: NodeJS.Signals): Promise<void> {
   quitting = true;
   destroySystemTray();
   try {
-    stopDashboardDevServer();
+    await stopDashboardDevServer();
     videoEnvironment?.shutdown();
     await wsRelay?.stop();
   } catch (err) {

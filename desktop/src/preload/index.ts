@@ -1,16 +1,24 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
+  type CapsuleWorkspaceInfo,
+  type CapsuleStoryboardInfo,
+  type CapsuleSceneMediaInfo,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
+  type ExternalAppDiagnosis,
   type ExternalAppEntry,
   type ExternalAppInvokeOptions,
   type ExternalAppInvokeResult,
   type ExternalAppPresetInfo,
   type ExternalAppTool,
+  type ManagedComponentInfo,
+  type ManagedComponentInstallState,
   type ExternalAppValidation,
   type IssuedSession,
+  type LocalRemakeEditorAction,
+  type LocalRemakeEditorResult,
   type PlatformInfo,
   type UpdateCheckResult,
   type VideoBridgeAction,
@@ -48,6 +56,9 @@ const bridge = {
     return ipcRenderer.invoke(IPC_CHANNELS.openFilePicker);
   },
   rerenderResult: {
+    checkWorkspace(appId: string, workspaceDir: string) {
+      return ipcRenderer.invoke(IPC_CHANNELS.rerenderWorkspaceCheck, { appId, workspaceDir });
+    },
     resolve(appId: string, workspaceDir: string, outputPath: string | undefined, startedAt: number, checks?: { baselineFingerprint?: string; expectedFingerprint?: string; baselineOnly?: boolean }): Promise<{ path: string; filename: string; size: number; modifiedAt: number; fingerprint: string; playbackUrl: string } | null> {
       return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultResolve, { appId, workspaceDir, outputPath, startedAt, ...checks });
     },
@@ -55,9 +66,61 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.rerenderResultOpen, { appId, workspaceDir, path, action });
     },
   },
+  /**
+   * The Capsule Cinema workspaces on this machine that can be re-rendered.
+   *
+   * The renderer cannot look at the filesystem, so the shell scans the studio's
+   * own `output/` tree and reports the workspaces that carry a storyboard.
+   */
+  capsuleWorkspaces: {
+    list(appId: string): Promise<CapsuleWorkspaceInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspacesList, appId);
+    },
+    /**
+     * Whether a directory is a workspace the studio can re-render.
+     *
+     * A handoff may report a directory that holds no storyboard; the shell
+     * checks, so the page can tell a real workspace from a bare folder.
+     */
+    check(appId: string, workspaceDir: string): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspaceCheck, appId, workspaceDir);
+    },
+    /**
+     * The shot list of a workspace.
+     *
+     * The renderer cannot look at the filesystem, so the shell reads the
+     * storyboard and reports the shots. The user reviews them before the
+     * studio spends anything on a render.
+     */
+    readStoryboard(appId: string, workspaceDir: string): Promise<CapsuleStoryboardInfo | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleStoryboardRead, { appId, workspaceDir });
+    },
+    /**
+     * One scene's media file.
+     *
+     * The renderer cannot look at the filesystem, so the shell resolves the
+     * file inside the studio's output tree and hands over a URL for it.
+     */
+    readSceneMedia(
+      appId: string,
+      workspaceDir: string,
+      path: string,
+    ): Promise<CapsuleSceneMediaInfo | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleSceneMediaRead, { appId, workspaceDir, path });
+    },
+  },
   reaVideoResult: {
+    findRemakeWorkspace(appId: string, workspaceDir: string): Promise<{ appId: string; jobId: string; outDir: string } | null> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoFindRemakeWorkspace, { appId, workspaceDir });
+    },
     open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null> {
       return ipcRenderer.invoke(IPC_CHANNELS.reaVideoResultOpen, { appId, jobId, outDir, reportPath, action });
+    },
+    remakeProject(appId: string, jobId: string, outDir: string, action: "create" | "open") {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoRemakeProject, { appId, jobId, outDir, action });
+    },
+    localRemake(appId: string, jobId: string, outDir: string, request: LocalRemakeEditorAction, capsuleAppId?: string): Promise<LocalRemakeEditorResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoLocalRemake, { appId, jobId, outDir, request, capsuleAppId });
     },
   },
   onBackendReady(callback: (ready: { ok: boolean }) => void): () => void {
@@ -189,9 +252,35 @@ const bridge = {
     tools(id: string): Promise<ExternalAppTool[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
     },
+    /** Connection diagnostics: handshake + tool capability probe. */
+    diagnose(id: string): Promise<ExternalAppDiagnosis> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsDiagnose, id);
+    },
     /** Where the known applications live on this machine. */
     presets(): Promise<ExternalAppPresetInfo[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsPresets);
+    },
+    managed(): Promise<ManagedComponentInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManaged);
+    },
+    /** Fetch a managed component from the distribution repository. */
+    installManaged(id: string, token?: string): Promise<ManagedComponentInstallState> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManagedInstall, id, token);
+    },
+    /** The installation state of the managed components, for progress. */
+    managedInstallStatus(): Promise<ManagedComponentInstallState[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManagedInstallStatus);
+    },
+    reaVideo: {
+      start(input: Record<string, unknown>): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoStart, input);
+      },
+      status(taskId: string): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoStatus, taskId);
+      },
+      cancel(taskId: string): Promise<unknown> {
+        return ipcRenderer.invoke(IPC_CHANNELS.reaVideoCancel, taskId);
+      },
     },
   },
   /**
@@ -272,6 +361,14 @@ contextBridge.exposeInMainWorld("octopDesktopLibrary", libraryBridge);
 contextBridge.exposeInMainWorld("octopShell", {
   restart(): void {
     ipcRenderer.send("octop:early-restart");
+  },
+  /**
+   * A real, orderly exit. The crash page needs it because the shell stays
+   * alive after a renderer crash — otherwise "退出应用" would only close the
+   * window and leave the process running with nothing on screen.
+   */
+  quit(): void {
+    ipcRenderer.send("octop:early-quit");
   },
 });
 

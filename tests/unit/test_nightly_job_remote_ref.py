@@ -60,7 +60,17 @@ def _run_bash(program: str, env: dict[str, str]) -> dict[str, str]:
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "PATH": os.environ.get("PATH", ""), **env},
+        env={
+            **os.environ,
+            "PATH": os.environ.get("PATH", ""),
+            # 夜间启动器会导出这两个变量（OCTOP_JOB_REF=origin/develop）。
+            # 不清掉就会漏进子进程，让「未设置时的默认值」用例实际测到被覆盖后的值——
+            # 这正是 2026-12-03 夜间全量测试唯一红点的成因。
+            # 空串下 ${VAR:-default} 仍会回落到默认值，所以清空即等价于「未设置」。
+            "OCTOP_JOB_REF": "",
+            "OCTOP_JOB_REMOTE": "",
+            **env,
+        },
     )
     assert proc.returncode == 0, f"执行失败：\n{proc.stderr}"
     out: dict[str, str] = {}
@@ -116,7 +126,7 @@ def test_launcher_exports_resolved_remote_and_ref() -> None:
 @pytest.mark.parametrize(
     ("env", "expected_remote", "expected_ref"),
     [
-        ({}, "cnb", "cnb/develop"),
+        ({}, "origin", "origin/develop"),
         ({"OCTOP_JOB_REF": "origin/develop"}, "origin", "origin/develop"),
         ({"OCTOP_JOB_REF": "origin/main"}, "origin", "origin/main"),
     ],

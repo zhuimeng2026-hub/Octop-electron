@@ -19,11 +19,13 @@
 | 症状 | 最可能的根因 | 一句话判据 |
 |---|---|---|
 | 侧栏**完全没有**这个入口 | 打包吃进了**旧的前端产物** | `grep video-rerender <exe 内嵌 dashboard>/assets/*.js` → 0 处 |
-| 入口在，但**点了提示「未找到 XX 外部应用」** | 外部应用**未配置** | `%APPDATA%\octop-desktop\external-apps.json` 不存在或无匹配条目 |
+| 入口在，但**点了提示「未找到 XX 外部应用」** | 外部应用未配置 | Windows 绿色版检查 `<应用目录>\data\external-apps.json` 及受管组件安装状态 |
 | 入口在，点了**报 MCP 握手失败** | 配置的**命令/参数错**，或解释器没装依赖 | 直接用配置里的 command+args 手动跑一遍 |
 | 入口在，点了**超时** | 渲染类调用耗时 > 默认预算 | 确认走的是 `timeoutMs` 长预算（渲染 1 小时） |
 | 入口在，点了**路径报错 workspace_dir does not exist** | 工作区路径解析口径不一致 | 见 §4.3 |
 | 入口在，但**老用户看不到** | 存量侧栏布局把新 key 当隐藏项 | `NEWLY_ADDED_NAV_KEYS` 是否含该 key |
+| 抽屉里**没有「检测到可自动配置的应用」** | preset 未命中本机目录，或壳太老没有 `presets?()` | 见 §3.5「排查：提示没出现」 |
+| 想**加一个新的外部应用** | 只改壳侧 preset 定义，前端零改动 | 见 §3.5 |
 
 ---
 
@@ -73,12 +75,12 @@
 |---|---|---|
 | 有 `path` | ✅ | ❌（**必须没有**） |
 | 点击行为 | 路由跳转 | 执行 `onAction(action)` |
-| 典型例子 | 「视频制作」「本机素材库」 | 「重新渲染视频」 |
+| 典型例子 | 「视频制作」「本机素材库」 | 「重新渲染视频」「视频拆解」「修改配音」 |
 | 定义位置 | `sidebarNav.tsx` 的 `NavItem` | 同上，额外带 `action` 字段 |
 
 ```ts
 // dashboard/src/layouts/sidebarNav.tsx
-export type NavAction = "video-rerender";
+export type NavAction = "video-rerender" | "video-breakdown" | "video-narration";
 
 export interface NavItem {
   key: string;
@@ -104,7 +106,7 @@ export interface NavItem {
 > **第 3 条是最隐蔽的**：`sidebarNavLayout.ts` 的 `editorFromCatalog()` 把「存储的布局里没提到的
 > key」一律视为隐藏。**新版本新增的 key 必须显式加进 `NEWLY_ADDED_NAV_KEYS`**，
 > 才会回落到默认位置而不是消失。
-> 现成例子：`export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender"] as const;`
+> 现成例子：`export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender", "video-breakdown", "video-narration"] as const;`
 
 ### ⚠️ 临时隐藏名单
 
@@ -122,21 +124,22 @@ export const TEMP_HIDDEN_NAV_KEYS: readonly string[] = [
 
 ## 3. 外部应用配置（最常见的「入口在但用不了」）
 
+> **口径说明（feat/portable-video-components）**：本节的 JSON 示例和 `external-apps.json`
+> 是旧的手工外部应用配置路径。当前绿色版受管组件另有开发期源码覆盖入口，配置变量、
+> 解析顺序和验证方式见[视频组件本地源码调试](./design/portable-video-components/PRD.md#11-开发期本地源码调试)。
+> 该覆盖只影响受管 `managed-rea-video` MCP 与 `managed-capsule-cinema` CLI，不会改写本节的手工条目。
+
 ### 3.1 配置文件在哪
 
-**不在仓库里，不在 `~/.octop/`**。位置是 Electron 的 userData 目录：
+Windows 绿色版中，配置位于 `Octop.exe` 同级的 `data/`。其他平台按 Electron 的数据目录规则解析。
 
 | 平台 | 路径 |
 |---|---|
-| Windows | `%APPDATA%\octop-desktop\external-apps.json` |
+| Windows 绿色版 | `<应用目录>\data\external-apps.json` |
 | macOS | `~/Library/Application Support/octop-desktop/external-apps.json` |
 | Linux | `~/.config/octop-desktop/external-apps.json` |
 
-> 目录名 `octop-desktop` 来自 Electron 应用的 `name` 字段。
-> 代码落点：`desktop/src/main/external-apps/store.ts` → `defaultExternalAppsPath(app.getPath("userData"))`。
->
-> **注意**：这台机器上还存在 `Octopus8/`、`Octop.exe/`、`Octop (1).exe/` 等历史目录，
-> 那是旧版本残留，**不是**当前配置的落点。写错目录 = 配置不生效。
+Windows 绿色版的组件路径、缓存和搬移验收见 [Windows 绿色版目录隔离](./windows-green-directory.md)。
 
 ### 3.2 配置格式
 
@@ -192,6 +195,65 @@ export const TEMP_HIDDEN_NAV_KEYS: readonly string[] = [
   **裸名 `python3.12` 很可能解析不到**。用绝对路径最稳。
 - **先手动验证命令能跑**：把 `command` + `args` 拼起来在终端执行，
   应该看到 MCP server 的 stderr 启动横幅（或 `--check` 的 ready 消息），而不是报错。
+
+### 3.5 一键配置（preset）与「如何新增一个外部应用 preset」
+
+除了手填表单，「外部应用」抽屉顶部还有一块**自动配置**提示：shell 探测到本机装了的
+外部应用时，逐个列出应用名 + 目录，点「自动配置」就写进 `external-apps.json`。
+配置完提示自动消失（该 preset 已配置），条目出现在下方列表。
+
+链路（前端只有一层胶水，没有第二套配置逻辑）：
+
+| 层 | 落点 | 职责 |
+|---|---|---|
+| 壳（事实来源） | `desktop/src/main/external-apps/preset-paths.ts` → `PRESET_APPS` | 声明「有哪些应用、可能装在哪些目录、脚本、解释器」 |
+| 壳（探测） | `resolvePreset()` / `externalApps.presets?()` | 逐个候选目录 `existsSync`，命中就返回 `available: true` 的 preset |
+| 前端（API） | `dashboard/src/api/externalAppPresets.ts` | `listUnconfiguredPresets()` 按 **id + 规范化 path** 双重去重；`applyExternalAppPreset()` 落盘 |
+| 前端（UI） | `dashboard/src/components/ExternalAppPresets.tsx` | 通用组件，只渲染 shell 下发的列表；挂在抽屉与视频对话框里 |
+
+#### 新增一个外部应用 preset = 只改壳，前端零改动
+
+这是可扩展性的硬约束（**前端不得硬编码任何应用名/路径**）。
+**现在还有 manifest 这条路（连壳都不用改）**：应用自带一份
+`octop-extension.json` 即可被发现、列出工具并调用，见 §9。preset 适合
+官方随包分发的应用；manifest 适合第三方 / 用户自装的应用。步骤：
+
+1. **在 `desktop/src/main/external-apps/preset-paths.ts` 的 `PRESET_APPS` 里加一项**：
+
+   ```ts
+   {
+     id: "preset-my-tool",              // 稳定 id，同时作为条目 id；≤64 字符，定了就别改
+     name: "我的工具",                   // 展示名
+     candidates: ["D:\\my-tool", "C:\\my-tool"], // 候选目录，最可能的排前面
+     script: "scripts/mcp_server.py",    // MCP 服务脚本，相对应用目录
+     interpreters: [".venv\\Scripts\\python.exe"],   // 候选解释器，相对应用目录
+     description: "干什么用（MCP）",       // 条目备注
+   }
+   ```
+
+   字段含义（`PresetApp` 接口）：`candidates` 按顺序试，第一个存在的目录胜出；
+   `interpreters` 同理；两者都相对应用目录，所以项目放在哪都能用。
+
+2. **重新构建桌面壳**（`build-exe.ps1`，注意 §5.1：它**不构建前端**）。
+
+3. **前端什么都不用改**：抽屉和视频对话框读的是同一个 `externalApps.presets?()`，
+   新 preset 会自动出现在「检测到可自动配置的应用」里，点一下即可配置。
+
+> 只要宿主 shell 暴露 `externalApps.presets?()`，前端就认；老壳没有这个通道时列表为空、
+> 提示整块不渲染。也就是说**降级是安全的**，不会出现半个入口。
+
+#### 为什么路径必须由壳来解析
+
+渲染进程没有文件系统权限，前端写死一个目录，项目换个盘符就静默失效。
+所以 preset 里存的是**候选目录**，由壳探测后把真实路径下发给前端；前端只负责展示和落盘。
+
+#### 排查：提示没出现
+
+| 现象 | 原因 |
+|---|---|
+| 整块提示都不见了 | 老 shell 无 `presets?()` 通道；或本机没有任何 preset 命中候选目录（`available: false`） |
+| 某个应用没列出 | 该应用不在 `candidates` 里找到；或**已配置**（id 相同，或 `path` 规范化后相同） |
+| 点了「自动配置」条目仍为红 | 壳校验失败，条目上会显示 `validation.message`（多为解释器/脚本路径不存在） |
 
 ---
 
@@ -265,6 +327,14 @@ MCP 层与 CLI 层用**同一套 envelope**（`ok` / `status` / `data` / `issues
 对 Agent 来说很难恢复。
 
 ---
+
+### 4.6 从拆解结果创建复刻项目
+
+拆解完成页通过 `octopDesktop.reaVideoResult.remakeProject` 创建和打开复刻项目。Electron 根据 rea-video `get_job` 确认任务已完成、结果目录一致，并检查 `VIDEO.md` 和 `breakdown.json`。Capsule Cinema 的 `remake_reference.py start` 读取拆解包并生成复刻简报、配方选项和镜头参考表，此步骤无付费生成调用。
+
+项目保存在 Capsule Cinema `output/remake-<id>` 下。重复提交同一个拆解任务返回同一项目。渲染进程仅传递任务 ID 和拆解结果目录，由主进程选择本地规划入口和项目路径。
+
+复刻编辑器通过 `octopDesktop.reaVideoResult.localRemake` 载入及保存 `local-draft.json`、选择本机素材和渲染。草稿包含镜头顺序、时长、字幕、画幅、分辨率和适配方式。镜头可以使用原片对应片段或本机导入的素材。每个镜头可编辑对白台词并独立选择对白音轨，整片单独选择背景配乐。拆解包有分离产物时，编辑器提供人声 `stems/vocals.wav` 和伴奏 `stems/music.wav`，保持参考时间轴。用户也可导入自己的对白音频和配乐。编辑台词只保存文本，音频由所选音轨提供。提交后由本机 FFmpeg 生成 `release/local-remake.mp4`，校验非空成片后提供桌面预览。原片复用由用户选择，渲染无需付费模型。
 
 ## 5. 打包：最容易踩的坑（务必读）
 
@@ -373,7 +443,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
   └─ 入口在但点了报错
        │
        ├─ 「未找到 XX 外部应用」
-       │    └─ 查 %APPDATA%\octop-desktop\external-apps.json 是否存在、是否匹配
+       │    └─ 查应用目录\data\external-apps.json 是否匹配，并检查受管组件安装状态
        │       （注意目录名，不是 ~/.octop/，也不是历史的 Octopus8/）
        │
        ├─ MCP 握手失败
@@ -410,6 +480,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
 | 布局合并（新老 key 处理） | `dashboard/src/layouts/sidebarNavLayout.ts` |
 | MCP 客户端（前端侧） | `dashboard/src/api/capsuleCinema.ts` |
 | 外部应用 API 封装 | `dashboard/src/api/externalApps.ts`、`dashboard/src/utils/desktopBridge.ts` |
+| 外部应用抽屉（含一键配置入口） | `dashboard/src/components/ExternalAppsDrawer.tsx` |
+| 一键配置 preset（前端胶水 + UI） | `dashboard/src/api/externalAppPresets.ts`、`dashboard/src/components/ExternalAppPresets.tsx` |
+| **新增 preset 只改这里** | `desktop/src/main/external-apps/preset-paths.ts`（§3.5） |
+| **manifest 格式 / 解析** | `desktop/src/main/external-apps/extension-manifest.ts`（§9） |
+| **通用注册表（不认应用名）** | `desktop/src/main/external-apps/extension-registry.ts` |
+| **内置 manifest 提供者** | `desktop/src/main/external-apps/managed-registry.ts` |
+| **扩展发现（只读扫描）** | `desktop/src/main/external-apps/extension-discovery.ts` |
+| **远程 MCP（streamable_http）** | `desktop/src/main/external-apps/mcp-http-client.ts` |
+| **连接诊断** | `desktop/src/main/external-apps/manager.ts`（`diagnose()`）、`dashboard/src/components/ExtensionDiagnostics.tsx` |
+| **通用工具目录 UI** | `dashboard/src/components/ExtensionToolCatalog.tsx`、`dashboard/src/api/extensions.ts` |
 | 动作对话框 | `dashboard/src/components/VideoReRenderModal.tsx` |
 | 桌面端 MCP 代理 | `desktop/src/main/external-apps/mcp-client.ts`、`manager.ts` |
 | 配置校验 / 存储 | `desktop/src/main/external-apps/validate.ts`、`store.ts` |
@@ -417,3 +497,106 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build-exe.ps1
 | 后端侧栏键 | `src/octop/infra/users/preferences.py` |
 | 打包脚本 | `build-exe.ps1`（**注意不构建前端**） |
 | 外部应用自身文档 | `D:\capsule-cinema\docs\mcp.md` |
+
+---
+
+## 9. 扩展架构：manifest 接入（2026-12-07 建档，实施中）
+
+> **状态**：需求已定稿，实施中。完整需求与验收见
+> **[MCP 扩展架构需求](./mcp-extension-architecture-requirements.md)**。
+> 本节是给后续开发者的**速览**，规格以那份文档为准。
+
+### 9.1 为什么要有这条
+
+§3.5 说「新增一个外部应用 preset = 只改壳」。**那条路仍然有效，但要求改壳的
+TypeScript 源码并重新打包**——加第三个应用就不是「加个配置」而是「改产品代码」。
+
+扩展架构要把它变成**两条路**：
+
+| 接入方式 | 要改什么 | 适合 |
+|---|---|---|
+| **preset**（§3.5，已有） | 壳的 `preset-paths.ts` + 重新打包 | 官方随包分发的应用 |
+| **manifest**（本节，新增） | **什么都不用改** —— 应用自带一份清单 | 第三方 / 用户自装的应用 |
+
+**判据**：加一个新应用后，**不需要改 `desktop/src/main/` 下的任何 TypeScript 源码**
+就能被发现、列出工具并调用 —— 这是这套架构的核心验收（AC-13）。
+
+### 9.2 manifest 是什么
+
+应用目录根下一个 `octop-extension.json`，**应用自己描述自己**：
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "my-tool",
+  "name": { "zh": "我的工具", "en": "My Tool" },
+  "description": { "zh": "干什么用的" },
+  "version": "1.2.0",
+  "kind": "mcp",
+  "transport": {
+    "type": "stdio",
+    "command": ".venv/Scripts/python.exe",
+    "args": ["scripts/mcp_server.py"]
+  }
+}
+```
+
+远程 MCP 用 `"transport": { "type": "streamable_http", "url": "https://..." }`。
+
+### 9.3 目录布局
+
+| 位置 | 用途 |
+|---|---|
+| `<appData>/components/<id>/` | 受管组件根目录 |
+| `<appData>/components/<id>/octop-extension.json` | 该组件的 manifest |
+| `<appData>/components/<id>/python/python.exe` | 组件自带解释器（优先） |
+| `<appData>/runtime/python/python.exe` | 共享解释器（兜底） |
+| `<appData>/extensions/<id>/` | 用户自装扩展根目录 |
+
+### 9.4 与现有链路的关系
+
+- **三段链路不变**：前端 → preload IPC → 桌面端 MCP 代理 → 外部应用进程。
+  manifest 只影响「**桌面端怎么找到并理解这个应用**」。
+- **桌面端不硬编码工具名**这条铁律不变：工具名来自 `tools/list`，
+  通用工具目录 UI 直接按 `inputSchema` 生成表单。
+- **`mcp-client.ts` 继续手写 JSON-RPC**，不引入 MCP SDK —— 壳不能依赖
+  用户外部应用可能没装的运行时。
+- **后端 `src/octop/` 的 `custom_mcp` 连接器是另一条链路**（服务端 OAuth MCP），
+  与本节的桌面端本地扩展**不要混**。
+
+### 9.5 排障
+
+| 现象 | 检查 |
+|---|---|
+| 装了扩展但列表里没有 | manifest 文件名是不是 `octop-extension.json`；`id` 是否符合 `^[a-z0-9][a-z0-9-]{1,63}$` |
+| 提示「不支持的版本」 | `schemaVersion` 只接受 `1` |
+| 远程 MCP 连不上 | URL 必须是 `https://`（本机 `http://` 除外）；看握手失败原因 |
+| 工具目录是空的 | 先用「测试连接」看握手与 `tools/list` 是否成功 |
+
+### 9.6 如何新增一个扩展（不改桌面壳的 TypeScript）
+
+1. 在应用目录根放一份 `octop-extension.json`，按 §9.2 的字段声明 `id`、
+   `transport`、`capabilities`。
+2. 把目录放到下面任一位置（发现顺序即优先级，见 §9.3）：
+   - `<appData>/components/<id>/`（受管布局，优先）
+   - `<appData>/extensions/<id>/`（用户自装布局）
+   - 已配置 external-app 条目的应用目录（兜底）
+3. 重启桌面端。`extension-discovery.ts` 只读扫描这些根目录，解析 manifest，
+   `extension-registry.ts` 按协议解析出启动命令与工具能力；桌面壳里**没有任何
+   应用名分支**，所以不需要改 TypeScript，也不需要重新打包。
+4. 在抽屉里点该条目的「查看工具」→ `ExtensionToolCatalog` 直接从 `tools/list`
+   渲染工具与参数表单并调用。工具名、参数 schema 全部来自服务端。
+
+**注册链路**：`discoverExtensions()` → `registerManifest()` → `entryFromManifest()`
+→ `ExternalAppManager.listTools()` / `invoke()`。注册表收到的是 manifest 数据
+而不是应用名，`managed-registry.ts` 只产出两份内置 manifest，不再判应用名。
+
+**远程 MCP**：`transport.type = "streamable_http"` 时由 `mcp-http-client.ts`
+接管，POST JSON-RPC 到 `url`，支持 `application/json` 与 `text/event-stream`，
+并回传 `Mcp-Session-Id`。前端走同一套 `listTool` / `invoke` API，不区分本地与远程。
+headers 里的 `${ENV_VAR}` 在运行时从环境读取，不写进 `external-apps.json`。
+
+**连接诊断**：抽屉里的「测试连接」走 `octop:external-apps:diagnose`，返回
+结构化的 `checks[]`（路径 / 命令 / 握手 / 协议版本 / 工具数量 / 工具清单 /
+能力一致）。诊断不落配置、不改变任何状态；失败项给出可读原因（含 stderr 尾部），
+成功项可一键带入工具目录。

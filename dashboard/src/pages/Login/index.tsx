@@ -192,7 +192,10 @@ export default function LoginPage() {
     setSsoLoadingKind(kind);
     setRememberLoginPreference(remember);
     const desktop = desktopSsoBridge();
-    logLoginEvent({ step: "sso.start", data: { kind, desktop: Boolean(desktop) } });
+    logLoginEvent({
+      step: "sso.start",
+      data: { kind, desktop: Boolean(desktop) },
+    });
     if (desktop) {
       try {
         const code = await desktop.request(kind);
@@ -248,7 +251,11 @@ export default function LoginPage() {
         }, 400);
       } else {
         popup?.close();
-        logLoginError("sso.popup.blocked", new Error("popup blocked or closed"), { kind });
+        logLoginError(
+          "sso.popup.blocked",
+          new Error("popup blocked or closed"),
+          { kind },
+        );
         message.error(t("account.ssoPopupBlocked"));
         setSsoLoadingKind(null);
       }

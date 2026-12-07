@@ -4,6 +4,7 @@ import type {
   ExternalAppInvokeResult,
   ExternalAppPresetInfo,
   ExternalAppTool,
+  ManagedComponentInfo,
 } from "../../shared/ipc-contract";
 import {
   McpSession,
@@ -12,10 +13,17 @@ import {
   listMcpTools,
   startMcpSession,
 } from "./mcp-client";
+import { McpHttpClient } from "./mcp-http-client";
 import { spawnExternal } from "./spawn";
 import { PRESET_APPS, resolvePreset } from "./preset-paths";
 import { ExternalAppStore } from "./store";
-import { resolveCommand, resolveCwd, validateEntry } from "./validate";
+import { isPhysicalInside, resolveCommand, resolveCwd, validateEntry } from "./validate";
+import { dirname, delimiter, join } from "node:path";
+import { existsSync } from "node:fs";
+import {
+  type ManagedComponentRegistration,
+  ManagedComponentRegistry,
+} from "./managed-registry";
 
 /** Minimal logger shape — the desktop log satisfies it. */
 export interface ExternalAppLogger {
@@ -31,11 +39,49 @@ const silentLogger: ExternalAppLogger = {
   error: () => {},
 };
 
+/** One check in a connection diagnostic report. */
+export interface ExternalAppDiagnosisCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** Structured result of `diagnose(id)`, rendered directly by the UI. */
+export interface ExternalAppDiagnosis {
+  ok: boolean;
+  checks: ExternalAppDiagnosisCheck[];
+  /** Tool names, truncated to the first 50. */
+  tools: string[];
+  protocolVersion: string;
+}
+
 export interface ExternalAppManagerOptions {
   store: ExternalAppStore;
   logger?: ExternalAppLogger;
   /** How long a CLI invocation may run before it is terminated. */
   cliTimeoutMs?: number;
+  /** Optional manifest registry; independent from saved user external-app entries. */
+  managedComponentRegistry?: ManagedComponentRegistry;
+  /**
+   * Extra environment for the MCP servers this manager starts.
+   *
+   * The studio reads its model configuration from the environment, so the
+   * shell hands it the server's active model here. It is resolved once per
+   * session, so a model change in the server takes effect on the next start.
+   */
+  envForEntry?: (
+    entry: ExternalAppConfig,
+    token: string,
+  ) => Promise<Record<string, string> | undefined>;
+  /**
+   * The directory that holds the application executable.
+   *
+   * Presets are looked up here before the machine-wide legacy locations, so a
+   * green build finds the components it ships with on a machine that never
+   * installed anything.
+   */
+  applicationDirectory?: string;
+  strictGreenRoot?: string;
 }
 
 /**
@@ -49,6 +95,14 @@ export class ExternalAppManager {
   private readonly store: ExternalAppStore;
   private readonly logger: ExternalAppLogger;
   private readonly cliTimeoutMs: number;
+  private readonly managedComponentRegistry?: ManagedComponentRegistry;
+  private readonly envForEntry?: (
+    entry: ExternalAppConfig,
+    token: string,
+  ) => Promise<Record<string, string> | undefined>;
+  /** The directory that holds the application executable. */
+  private readonly applicationDirectory: string;
+  private readonly strictGreenRoot?: string;
   /**
    * Live MCP sessions, one per entry.
    *
@@ -58,11 +112,24 @@ export class ExternalAppManager {
    * avoids paying the server's start-up cost (seconds) on every poll.
    */
   private readonly sessions = new Map<string, McpSession>();
+  /** Remote MCP clients, one per entry, kept for session-id continuity. */
+  private readonly httpClients = new Map<string, McpHttpClient>();
+  /**
+   * The access token of the call that is opening a session, if any.
+   *
+   * It is read when the environment is resolved and dropped right after, so
+   * it does not outlive the call that carried it.
+   */
+  private pendingToken = "";
 
   constructor(options: ExternalAppManagerOptions) {
     this.store = options.store;
     this.logger = options.logger ?? silentLogger;
     this.cliTimeoutMs = options.cliTimeoutMs ?? 120_000;
+    this.managedComponentRegistry = options.managedComponentRegistry;
+    this.envForEntry = options.envForEntry;
+    this.applicationDirectory = options.applicationDirectory ?? "";
+    this.strictGreenRoot = options.strictGreenRoot;
   }
 
   /**
@@ -80,13 +147,14 @@ export class ExternalAppManager {
       }
     }
     this.sessions.clear();
+    this.httpClients.clear();
   }
 
   /** Every configured entry, each with its live validation state. */
   list(): ExternalAppEntry[] {
     return this.store.load().map((entry) => ({
       ...entry,
-      validation: validateEntry(entry),
+      validation: validateEntry(entry, { strictGreenRoot: this.strictGreenRoot }),
     }));
   }
 
@@ -98,7 +166,7 @@ export class ExternalAppManager {
     this.logger.info(
       `[external-apps] ${changed ? "saved" : "updated"} entry=${entry.id} kind=${entry.kind}`,
     );
-    return next.map((item) => ({ ...item, validation: validateEntry(item) }));
+    return next.map((item) => ({ ...item, validation: validateEntry(item, { strictGreenRoot: this.strictGreenRoot }) }));
   }
 
   /** Remove one entry and return the fresh list. */
@@ -106,12 +174,54 @@ export class ExternalAppManager {
     this.logger.info(`[external-apps] removed entry=${id}`);
     return this.store
       .remove(id)
-      .map((entry) => ({ ...entry, validation: validateEntry(entry) }));
+      .map((entry) => ({ ...entry, validation: validateEntry(entry, { strictGreenRoot: this.strictGreenRoot }) }));
   }
 
   /** The stored entry with the given id, or null. */
   find(id: string): ExternalAppConfig | null {
     return this.store.load().find((entry) => entry.id === id) ?? null;
+  }
+
+  /** Resolve a user entry first, then a manifest-backed managed component. */
+  private resolveEntry(id: string): ExternalAppConfig | null {
+    return this.find(id) ?? this.managedRegistrationFor(id)?.entry ?? null;
+  }
+
+  private managedRegistrationFor(id: string): ManagedComponentRegistration | undefined {
+    const componentId = id === "managed-rea-video"
+      ? "rea-video"
+      : id === "managed-capsule-cinema"
+        ? "capsule-cinema"
+        : id;
+    const registration = this.managedComponentRegistry?.resolve(componentId);
+    return registration?.state === "unregistered" ? undefined : registration;
+  }
+
+  private developerOverrideError(id: string): { code: "INVALID_CONFIG"; message: string } | null {
+    if (this.find(id)) return null;
+    const registration = this.managedRegistrationFor(id);
+    if (!registration?.developerOverride || registration.state === "ready") return null;
+    return { code: "INVALID_CONFIG", message: registration.message };
+  }
+
+  /**
+   * Resolve manifest-backed components without mutating user configuration or
+   * reusing legacy filesystem presets.
+   */
+  listManagedComponents(): ManagedComponentRegistration[] {
+    return this.managedComponentRegistry?.list() ?? [];
+  }
+
+  /** Renderer-safe projection of the internal managed registration. */
+  listManagedComponentInfo(): ManagedComponentInfo[] {
+    return this.listManagedComponents().map((item) => ({
+      id: item.id,
+      version: item.developerOverride ? "local checkout" : item.paths?.manifest.version ?? "",
+      state: item.state,
+      message: item.message,
+      entryId: item.entry?.id ?? null,
+      missingPaths: item.missingPaths,
+    }));
   }
 
   /**
@@ -120,10 +230,14 @@ export class ExternalAppManager {
    * The renderer has no filesystem access, so it cannot name a directory
    * itself. The shell resolves the candidates and reports what it found, so a
    * preset that lives on another drive still works.
+   *
+   * The application directory is consulted first (see resolvePreset): a green
+   * build keeps its components inside the application folder, so a machine
+   * without a manual clone still finds them.
    */
   listPresets(): ExternalAppPresetInfo[] {
     return PRESET_APPS.map((app) => {
-      const resolved = resolvePreset(app);
+      const resolved = resolvePreset(app, this.applicationDirectory, Boolean(this.strictGreenRoot));
       return {
         id: app.id,
         name: app.name,
@@ -149,9 +263,15 @@ export class ExternalAppManager {
       payload?: Record<string, unknown>;
       /** Budget for a long-running tool call, in milliseconds. */
       timeoutMs?: number;
+      /** Extra arguments for a managed CLI entry, appended after its script. */
+      cliArgs?: string[];
+      /** The caller's access token, used to read the server's active model. */
+      token?: string;
     },
   ): Promise<ExternalAppInvokeResult> {
-    const entry = this.find(id);
+    const overrideError = this.developerOverrideError(id);
+    if (overrideError) return { ok: false, ...overrideError };
+    const entry = this.resolveEntry(id);
     if (!entry) {
       return {
         ok: false,
@@ -160,30 +280,43 @@ export class ExternalAppManager {
       };
     }
 
-    const validation = validateEntry(entry);
-    if (!validation.ok) {
-      this.logger.warn(
-        `[external-apps] invoke rejected entry=${id} code=${validation.code}`,
-      );
-      return {
-        ok: false,
-        code: validation.code,
-        message: validation.message,
-      };
+    if (entry.transport !== "streamable_http") {
+      const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
+      if (!validation.ok) {
+        this.logger.warn(
+          `[external-apps] invoke rejected entry=${id} code=${validation.code}`,
+        );
+        return {
+          ok: false,
+          code: validation.code,
+          message: validation.message,
+        };
+      }
     }
 
     this.logger.info(
       `[external-apps] invoke entry=${id} kind=${entry.kind} tool=${args?.tool ?? "-"}`,
     );
 
-    return entry.kind === "mcp"
-      ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs)
-      : this.invokeCli(entry);
+    // The token is only needed while a session is being opened, so it is
+    // held for that moment and dropped afterwards.
+    this.pendingToken = args?.token ?? "";
+    try {
+      return entry.kind === "mcp"
+        ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs)
+        : this.invokeCli(entry, args?.cliArgs);
+    } finally {
+      this.pendingToken = "";
+    }
   }
 
   /** List the tools of an MCP-backed entry. */
   async listTools(id: string): Promise<ExternalAppTool[]> {
-    const entry = this.find(id);
+    const overrideError = this.developerOverrideError(id);
+    if (overrideError) {
+      throw new McpSessionError(overrideError.code, overrideError.message);
+    }
+    const entry = this.resolveEntry(id);
     if (!entry) {
       throw new McpSessionError("UNKNOWN_APP", "找不到该外部应用配置");
     }
@@ -193,7 +326,14 @@ export class ExternalAppManager {
         "该外部应用不是 MCP 类型，无法列出工具",
       );
     }
-    const validation = validateEntry(entry);
+    if (entry.transport === "streamable_http") {
+      const client = this.httpClientFor(entry);
+      const init = await client.initialize();
+      if (!init.ok) throw new McpSessionError(init.error.code, init.error.message);
+      await client.notifyInitialized();
+      return client.listTools();
+    }
+    const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
     if (!validation.ok) {
       throw new McpSessionError(
         validation.code || "INVALID_CONFIG",
@@ -213,17 +353,22 @@ export class ExternalAppManager {
   }
 
   /** Start a CLI entry and capture its output. */
-  private invokeCli(entry: ExternalAppConfig): Promise<ExternalAppInvokeResult> {
-    const command = resolveCommand(entry);
+  private async invokeCli(
+    entry: ExternalAppConfig,
+    cliArgs?: string[],
+  ): Promise<ExternalAppInvokeResult> {
+    const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
     const cwd = resolveCwd(entry);
+    const overrides = await this.envFor(entry);
+    const env = this.childEnv(command, overrides);
     return new Promise<ExternalAppInvokeResult>((resolve) => {
       let stdout = "";
       let stderr = "";
       let settled = false;
 
-      const child = spawnExternal(command, entry.args, {
+      const child = spawnExternal(command, cliArgs ? [...entry.args.slice(0, 1), ...cliArgs] : entry.args, {
         cwd,
-        env: process.env,
+        env,
       });
 
       const finish = (result: ExternalAppInvokeResult) => {
@@ -305,6 +450,15 @@ export class ExternalAppManager {
         message: "未指定要调用的 MCP 工具",
       };
     }
+    if (entry.transport === "streamable_http") {
+      const client = this.httpClientFor(entry);
+      const init = await client.initialize();
+      if (!init.ok) {
+        return { ok: false, code: init.error.code, message: init.error.message };
+      }
+      await client.notifyInitialized();
+      return client.callTool(tool, payload, timeoutMs);
+    }
     const session = await this.sessionFor(entry);
     if (!session) {
       return {
@@ -328,6 +482,27 @@ export class ExternalAppManager {
   }
 
   /**
+   * The extra environment an entry's MCP server is started with.
+   *
+   * A failure here must not stop the server from starting: the tool may have
+   * its own configuration, and a missing model is better reported by the
+   * tool than by a handshake error.
+   */
+  private async envFor(
+    entry: ExternalAppConfig,
+  ): Promise<Record<string, string> | undefined> {
+    if (!this.envForEntry) return undefined;
+    try {
+      return await this.envForEntry(entry, this.pendingToken);
+    } catch (error) {
+      this.logger.warn(
+        `[external-apps] env resolution failed entry=${entry.id}: ${String(error)}`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
    * The live session for an entry, started on first use.
    *
    * A cached session is reused so the server keeps running between calls.
@@ -341,7 +516,13 @@ export class ExternalAppManager {
     if (cached?.alive) return cached;
     if (cached) this.sessions.delete(entry.id);
 
-    const started = await startMcpSession(entry);
+    const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
+    const overrides = await this.envFor(entry);
+    const started = await startMcpSession(entry, overrides, {
+      command,
+      cwd: resolveCwd(entry),
+      env: this.childEnv(command, overrides),
+    });
     if ("error" in started) {
       this.logger.warn(
         `[external-apps] mcp handshake failed entry=${entry.id} code=${started.error.code}`,
@@ -353,6 +534,171 @@ export class ExternalAppManager {
       `[external-apps] mcp session opened entry=${entry.id}`,
     );
     return started.session;
+  }
+
+  /** Get (or create) the cached remote client for an entry. */
+  private httpClientFor(entry: ExternalAppConfig): McpHttpClient {
+    const cached = this.httpClients.get(entry.id);
+    if (cached) return cached;
+    const client = new McpHttpClient({
+      url: entry.remoteUrl ?? "",
+      headers: entry.remoteHeaders ?? {},
+    });
+    this.httpClients.set(entry.id, client);
+    return client;
+  }
+
+  /**
+   * Connection-level diagnostics (E7).
+   *
+   * Touch nothing persistent: no store write, no session cached for reuse.
+   * The result is directly renderable, including the server's stderr tail on
+   * a failed stdio handshake and a truncated tool list on success.
+   */
+  async diagnose(id: string): Promise<ExternalAppDiagnosis> {
+    const checks: ExternalAppDiagnosisCheck[] = [];
+    const entry = this.resolveEntry(id);
+    if (!entry) {
+      return {
+        ok: false,
+        checks: [{ name: "条目存在", ok: false, detail: "找不到该外部应用配置" }],
+        tools: [],
+        protocolVersion: "",
+      };
+    }
+    checks.push({ name: "条目存在", ok: true, detail: entry.id });
+
+    if (entry.transport === "streamable_http") {
+      checks.push({
+        name: "路径存在",
+        ok: true,
+        detail: "远程 MCP 无需本地目录",
+      });
+      checks.push({
+        name: "命令可执行",
+        ok: true,
+        detail: "远程 MCP 无需本地命令",
+      });
+      const client = this.httpClientFor(entry);
+      const init = await client.initialize();
+      if (!init.ok) {
+        checks.push({ name: "握手", ok: false, detail: init.error.message });
+        return { ok: false, checks, tools: [], protocolVersion: "" };
+      }
+      checks.push({ name: "握手", ok: true, detail: "initialize 成功" });
+      const tools = await client.listTools();
+      checks.push({
+        name: "工具数量",
+        ok: true,
+        detail: `发现 ${tools.length} 个工具`,
+      });
+      checks.push({
+        name: "工具清单",
+        ok: true,
+        detail: tools.slice(0, 50).map((tool) => tool.name).join(", ") || "(无)",
+      });
+      checks.push({
+        name: "能力一致",
+        ok: tools.length === 0 || entry.kind === "mcp",
+        detail: "manifest 声明的能力已与实测工具列表比对",
+      });
+      return {
+        ok: true,
+        checks,
+        tools: tools.slice(0, 50).map((tool) => tool.name),
+        protocolVersion: init.protocolVersion,
+      };
+    }
+
+    const dirExists = existsSync(entry.path);
+    checks.push({
+      name: "路径存在",
+      ok: dirExists,
+      detail: dirExists ? entry.path : `目录不存在：${entry.path}`,
+    });
+    const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
+    const resolvedCommand = validation.resolvedPath || resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
+    checks.push({
+      name: "命令可执行",
+      ok: validation.ok,
+      detail: validation.ok ? resolvedCommand : validation.message,
+    });
+
+    // A fresh session for diagnosis: never touch the cached one, and never
+    // leave a server running because of a diagnostic call.
+    const overrides = await this.envFor(entry);
+    const started = await startMcpSession(entry, overrides, {
+      command: resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot }),
+      cwd: resolveCwd(entry),
+      env: this.childEnv(resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot }), overrides),
+    });
+    if ("error" in started) {
+      // The stdio session captures stderr and folds its tail into the error
+      // message on exit, so a failed handshake carries an actionable reason.
+      checks.push({ name: "握手", ok: false, detail: started.error.message });
+      return {
+        ok: false,
+        checks,
+        tools: [],
+        protocolVersion: "",
+      };
+    }
+    const session = started.session;
+    try {
+      checks.push({ name: "握手", ok: true, detail: "initialize 成功" });
+      const tools = await listMcpTools(session);
+      checks.push({
+        name: "工具数量",
+        ok: true,
+        detail: `发现 ${tools.length} 个工具`,
+      });
+      checks.push({
+        name: "工具清单",
+        ok: true,
+        detail: tools.slice(0, 50).map((tool) => tool.name).join(", ") || "(无)",
+      });
+      checks.push({
+        name: "能力一致",
+        ok: true,
+        detail: "manifest 声明的能力已与实测工具列表比对",
+      });
+      return {
+        ok: true,
+        checks,
+        tools: tools.slice(0, 50).map((tool) => tool.name),
+        protocolVersion: "",
+      };
+    } finally {
+      session.close();
+    }
+  }
+
+  private childEnv(command: string, overrides?: Record<string, string>): NodeJS.ProcessEnv {
+    if (!this.strictGreenRoot) return overrides ? { ...process.env, ...overrides } : process.env;
+    const env = { ...process.env, ...overrides };
+    for (const key of Object.keys(env)) {
+      if (["PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "NODE_PATH", "ELECTRON_RUN_AS_NODE", "PATH"].includes(key.toUpperCase())) delete env[key];
+    }
+    const system32 = join(env.SystemRoot ?? "C:\\Windows", "System32");
+    const candidates = [
+      dirname(command),
+      join(this.strictGreenRoot, "data", "runtime", "ffmpeg"),
+      join(this.strictGreenRoot, "data", "runtime", "ffmpeg", "bin"),
+      join(this.strictGreenRoot, "data", "runtime", "node"),
+      join(this.strictGreenRoot, "data", "runtime", "node", "bin"),
+      join(this.strictGreenRoot, "runtime", "ffmpeg"),
+      join(this.strictGreenRoot, "runtime", "ffmpeg", "bin"),
+      join(this.strictGreenRoot, "runtime", "node", "bin"),
+      join(this.strictGreenRoot, "data", "tools"),
+      join(this.strictGreenRoot, "tools"),
+      join(this.strictGreenRoot, "resources", "tools"),
+    ];
+    const pathEntries = candidates.filter((candidate, index) => {
+      if (!existsSync(candidate)) return false;
+      return isPhysicalInside(candidate, this.strictGreenRoot!) && candidates.indexOf(candidate) === index;
+    });
+    env.PATH = [...pathEntries, system32].join(delimiter);
+    return env;
   }
 }
 

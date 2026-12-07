@@ -21,13 +21,13 @@ import {
   Shield,
   PanelsTopLeft,
   Wrench,
-  FileVideo,
   Clapperboard,
   RefreshCw,
   ScanLine,
+  Mic,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
-import { isPaidTierUser, navAllowed, userCan } from "../utils/permissions";
+import { navAllowed, userCan } from "../utils/permissions";
 
 export const EXPANDED_WIDTH = 220;
 export const COLLAPSED_WIDTH = 56;
@@ -58,7 +58,13 @@ function personalizationNavPath(user: OctopUser | null): string {
  * clicked — re-rendering a video through the Capsule Cinema MCP server, for
  * example. They carry no `path`, so the router never sees them.
  */
-export type NavAction = "video-rerender" | "video-breakdown";
+// Sidebar action rows are product-defined capabilities, not extension points.
+// Generic MCP extensions surface through the tool catalog (E4), never by
+// auto-generating a new NavAction — so this stays a closed literal union.
+export type NavAction =
+  | "video-rerender"
+  | "video-breakdown"
+  | "video-narration";
 
 export interface NavItem {
   key: string;
@@ -104,6 +110,7 @@ export const SIDEBAR_NAV_KEYS = [
   "video-wizard",
   "video-rerender",
   "video-breakdown",
+  "video-narration",
   "video-environment",
   "video-analysis",
   "admin-users",
@@ -170,6 +177,7 @@ export const SIDEBAR_GROUPED_NAV_KEYS = [
   "video-wizard",
   "video-rerender",
   "video-breakdown",
+  "video-narration",
   "video-environment",
   "video-analysis",
   "admin-users",
@@ -298,6 +306,14 @@ export function buildNavSections(
       labelKey: "nav.videoBreakdown",
       action: "video-breakdown",
     });
+    // Action row: it rewrites the narration of a finished video and re-renders
+    // it locally. The picture never regenerates, so only the voice changes.
+    videoItems.push({
+      key: "video-narration",
+      icon: <Mic size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.videoNarration",
+      action: "video-narration",
+    });
   }
   videoItems.push(
     {
@@ -306,15 +322,20 @@ export function buildNavSections(
       icon: <Wrench size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.videoEnvironment",
     },
-    {
-      key: "video-analysis",
-      path: "/video-analysis",
-      icon: <FileVideo size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.videoAnalysis",
-      badge: "PRO",
-      disabled: !isPaidTierUser(user),
-      disabledReasonKey: "nav.videoAnalysisLockedHint",
-    },
+    // The paid "analyse target video" entry is retired from the sidebar: the
+    // breakdown that used to sit behind it is now the "video breakdown" action
+    // row above, which runs the same rea-video MCP server. The key stays in
+    // SIDEBAR_NAV_KEYS so a layout saved by an older build does not fail with
+    // "unknown sidebar nav item".
+    // {
+    //   key: "video-analysis",
+    //   path: "/video-analysis",
+    //   icon: <FileVideo size={iconSize} strokeWidth={iconStroke} />,
+    //   labelKey: "nav.videoAnalysis",
+    //   badge: "PRO",
+    //   disabled: !isPaidTierUser(user),
+    //   disabledReasonKey: "nav.videoAnalysisLockedHint",
+    // },
   );
   sections.push({ id: "video", groupKey: "nav.video", items: videoItems });
 

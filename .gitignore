@@ -175,6 +175,9 @@ desktop/src/release-remote/
 desktop/src/.dev-runtime/
 desktop/src/resources/portable/
 
+# TypeScript 增量构建缓存（tsc -b 的产物，机器特定，会导致合并冲突）
+*.tsbuildinfo
+
 # 本地打包产物（不入库）
 desktop/src/release-portable/
 desktop/src/release-portable-v2/
@@ -189,3 +192,17 @@ desktop/src/release-portable-v2/
 # 不忽略的话别人装依赖时容易误提交（体积大且是机器特定的缓存）。
 .pnpm-store/
 **/.pnpm-store/
+
+# Local debug scratch from the rea-video / capsule-cinema toolchain probe
+.tmp-probe/
+.tmp-wxlogin/
+
+# 视频组件源码：独立 Git 仓库，物理嵌套在本工作区里。
+# 它们各有自己的远程、CI 和版本锁定（见 desktop/src/main/external-apps/managed-registry.ts
+# 的 manifest SHA 与 build-exe.ps1 的 $ReaVideoSource / $CapsuleCinemaSource）。
+# 前导 "/" 只匹配工作区根目录这一层，避免误伤组件仓库内部的同名路径。
+# 不加这两条的话，`git add .` 会把两个目录记成 gitlink（mode 160000），
+# 等于半个坏 submodule：父仓库只存一行 commit SHA，没有 .gitmodules 声明，
+# 别人 clone 下来得到两个空目录，submodule update 也拉不回来。
+/capsule-cinema/
+/rea-video/

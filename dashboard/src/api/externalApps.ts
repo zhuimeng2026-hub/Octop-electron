@@ -1,4 +1,5 @@
 import { getDesktopBridge } from "../utils/desktopBridge";
+import { getAuthToken } from "./request";
 import type {
   ExternalAppConfig,
   ExternalAppEntry,
@@ -6,6 +7,7 @@ import type {
   ExternalAppInvokeResult,
   ExternalAppTool,
   ExternalAppValidation,
+  ManagedComponentInfo,
 } from "../utils/desktopBridge";
 
 /**
@@ -30,6 +32,27 @@ export async function listExternalApps(): Promise<ExternalAppEntry[]> {
   const api = bridge();
   if (!api) return [];
   return api.list();
+}
+
+/**
+ * The components the shell manages itself.
+ *
+ * They are registered, versioned and rolled back by the shell, so they are
+ * reported through their own channel and do not appear in `list()`. A feature
+ * that drives a managed component has to ask for them here — otherwise it
+ * reports "not installed" for a component the shell says is ready.
+ *
+ * Returns an empty list outside the desktop app.
+ */
+export async function listManagedComponents(): Promise<ManagedComponentInfo[]> {
+  const api = bridge();
+  if (!api?.managed) return [];
+  try {
+    return await api.managed();
+  } catch {
+    // A shell without the channel (an older one) is not an error.
+    return [];
+  }
 }
 
 /** Insert or update one entry. */
@@ -66,7 +89,14 @@ export async function invokeExternalApp(
 ): Promise<ExternalAppInvokeResult | null> {
   const api = bridge();
   if (!api) return null;
-  return api.invoke(id, options);
+  // The shell reads the server's active model with this token and hands the
+  // credentials to a local tool that calls the model itself. The token stops
+  // at the shell.
+  const token = getAuthToken();
+  return api.invoke(id, {
+    ...options,
+    ...(token ? { token } : {}),
+  });
 }
 
 /** Tools exposed by an MCP-backed entry. */

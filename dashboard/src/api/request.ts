@@ -520,7 +520,7 @@ async function requestWithRuntimeParts<T>(
     if (allowRuntimePart) {
       const text = await readErrorText(response);
       const part = missingRuntimePart(text);
-      if (part && (await installRuntimePart(part))) {
+      if (part && (await installRuntimePart(part, getAuthToken()))) {
         return requestWithRuntimeParts<T>(path, options, false);
       }
     }

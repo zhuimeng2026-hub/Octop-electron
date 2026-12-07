@@ -20,23 +20,43 @@ import {
   cancelReaVideoJob,
   getReaVideoCapabilities,
   getReaVideoJob,
+  listReaVideoJobs,
   loadReaVideoEntry,
   probeReaVideo,
   startReaVideoBreakdown,
   type ReaVideoCapabilities,
   type ReaVideoEntry,
   type ReaVideoJob,
+  type ReaVideoJobListEntry,
   type ReaVideoStage,
 } from "../api/reaVideo";
 import { message } from "../utils/antdMessage";
-import { getDesktopBridge } from "../utils/desktopBridge";
+import {
+  getDesktopBridge,
+  type CapsuleSceneInfo,
+  type LocalRemakeEditorAction,
+} from "../utils/desktopBridge";
+import { handoffBreakdown } from "../api/capHandoff";
 import ExternalAppPresets from "./ExternalAppPresets";
+import ManagedComponentInstall from "./ManagedComponentInstall";
+import LocalRemakeEditor from "./LocalRemakeEditor";
 import VideoBreakdownResult from "./VideoBreakdownResult";
+import CapsuleStoryboardPanel from "./CapsuleStoryboardPanel";
+import CapsuleSceneTryPanel from "./CapsuleSceneTryPanel";
 
 const POLL_INTERVAL_MS = 5_000;
 const POLL_DEADLINE_MS = 30 * 60_000;
 const VIDEO_KEY = "octop:rea-video:last-video";
 const JOB_KEY = "octop:rea-video:last-job";
+
+/**
+ * Where a handed-over workspace is left for the re-render dialog.
+ *
+ * The two dialogs are siblings, so the workspace is passed through storage
+ * rather than through props: whichever entry opened the breakdown, the
+ * re-render dialog finds the workspace the same way.
+ */
+const HANDOFF_WORKSPACE_KEY = "octop:capsule-cinema:handoff-workspace";
 const STAGE_LABEL: Record<ReaVideoStage, string> = {
   probing: "stageProbing",
   scanning: "stageScanning",
@@ -143,6 +163,12 @@ export default function VideoBreakdownModal({
   const [saved, setSaved] = useState<SavedJob | null>(null);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
+  const [remakeBusy, setRemakeBusy] = useState(false);
+  const [editingRemake, setEditingRemake] = useState(false);
+  const [remakeProject, setRemakeProject] = useState<{
+    jobId: string;
+    directory: string;
+  } | null>(null);
   const [now, setNow] = useState(Date.now());
   const [report, setReport] = useState<{
     path: string;
@@ -160,6 +186,13 @@ export default function VideoBreakdownModal({
   );
   const [capabilitiesChecked, setCapabilitiesChecked] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [handoffRunning, setHandoffRunning] = useState(false);
+  const [handoffError, setHandoffError] = useState("");
+  const [handoffDone, setHandoffDone] = useState("");
+  /** The external app that served the studio, needed to read it back. */
+  const [handoffAppId, setHandoffAppId] = useState("");
+  /** The shot the user asked to try on its own. */
+  const [tryingScene, setTryingScene] = useState<CapsuleSceneInfo | null>(null);
   const [flags, setFlags] = useState<Record<ExtraFlag, boolean>>({
     noOcr: false,
     noPackaging: false,
@@ -168,6 +201,10 @@ export default function VideoBreakdownModal({
   });
   const [ocrLang, setOcrLang] = useState("");
   const [useVlm, setUseVlm] = useState(false);
+  const [history, setHistory] = useState<ReaVideoJobListEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [switchingJobId, setSwitchingJobId] = useState("");
   const shell = getDesktopBridge();
   const shellAvailable = Boolean(shell?.externalApps);
   const job = saved?.job ?? null;
@@ -192,12 +229,79 @@ export default function VideoBreakdownModal({
     return found;
   }, []);
 
+  /**
+   * Load the breakdowns the tool still remembers.
+   *
+   * The tool keeps every job it ever ran, but the dialog only restores the
+   * one that was started here — a breakdown run from the command line is
+   * invisible otherwise, even though its result is on disk and perfectly
+   * usable. This is what makes an old job selectable again.
+   */
+  const loadHistory = useCallback(async (target: ReaVideoEntry) => {
+    setHistoryLoading(true);
+    try {
+      const jobs = await listReaVideoJobs(target);
+      // The newest first: the list is read top-down, and the last run is the
+      // one most likely to be wanted.
+      setHistory(
+        [...jobs].sort((a, b) => {
+          const left = a.outDir ? 0 : 1;
+          const right = b.outDir ? 0 : 1;
+          return left - right;
+        }),
+      );
+    } catch {
+      setHistory([]);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  /**
+   * Switch to another breakdown.
+   *
+   * The saved job is replaced wholesale so every part of the dialog — the
+   * result panel, the remake button, the handoff — follows the selected
+   * breakdown instead of mixing two of them.
+   */
+  const switchToJob = useCallback(
+    async (target: ReaVideoEntry, listed: ReaVideoJobListEntry) => {
+      setSwitchingJobId(listed.id);
+      setError("");
+      try {
+        const full = await getReaVideoJob(target, listed.id);
+        if (!full) {
+          setError(t("videoBreakdown.history.unavailable", { id: listed.id }));
+          return;
+        }
+        persist({
+          entry: target,
+          job: full,
+          videoPath: listed.video ?? "",
+          deadlineAt: Date.now() + POLL_DEADLINE_MS,
+        });
+        setReport(null);
+        setEditingRemake(false);
+        setRemakeProject(null);
+        if (listed.video) storageSet(videoKey, listed.video);
+        setVideoPath(listed.video ?? "");
+        setHistoryOpen(false);
+      } finally {
+        setSwitchingJobId("");
+      }
+    },
+    [persist, t],
+  );
+
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
     setResolving(true);
     setError("");
     setReport(null);
+    setEditingRemake(false);
+    setHistory([]);
+    setHistoryOpen(false);
     setVideoPath(storageGet(videoKey));
     const restored = readJob(jobKey);
     persist(restored);
@@ -210,6 +314,10 @@ export default function VideoBreakdownModal({
         setEntry(found);
         setResolving(false);
         if (!found) return;
+        // The history is loaded next to the entry, not on demand: an old
+        // breakdown is what the user came for, and it must be visible
+        // before they can choose it.
+        void loadHistory(found);
         // The machine report explains an "empty" result (no transcript, no
         // VLM judgement) before the user reads it as a bug.
         void getReaVideoCapabilities(found)
@@ -228,7 +336,7 @@ export default function VideoBreakdownModal({
     return () => {
       cancelled = true;
     };
-  }, [open, jobKey, videoKey, persist]);
+  }, [open, jobKey, videoKey, persist, loadHistory]);
 
   // A single timeout schedules a single request; slow calls never overlap.
   // Closing the modal does not stop the background job watcher.
@@ -415,6 +523,96 @@ export default function VideoBreakdownModal({
     }
   };
 
+  /**
+   * Hand this breakdown over to Capsule Cinema.
+   *
+   * The studio writes a workspace under its own `output/` tree — one the
+   * re-render dialog can actually pick — and reports where it landed. The
+   * new workspace is remembered for that dialog, so the user can render
+   * straight away instead of hunting for the folder.
+   */
+  const handoffToStudio = useCallback(async () => {
+    if (handoffRunning) return;
+    setHandoffRunning(true);
+    setHandoffError("");
+    try {
+      const result = await handoffBreakdown({
+        verdict:
+          saved?.job.summary?.trim() ||
+          t("videoBreakdown.handoff.defaultRequirement"),
+      });
+      if (!result.ok || !result.workspaceDir) {
+        setHandoffError(
+          result.error === "CAPSULE_NOT_CONFIGURED"
+            ? t("videoBreakdown.handoff.studioMissing")
+            : result.error === "WORKSPACE_INCOMPLETE"
+            ? t("videoBreakdown.handoff.incomplete")
+            : result.error || t("videoBreakdown.handoff.failed"),
+        );
+        return;
+      }
+      // The re-render dialog reads this when it opens.
+      storageSet(HANDOFF_WORKSPACE_KEY, result.workspaceDir);
+      message.success(
+        t("videoBreakdown.handoff.ok", { dir: result.workspaceDir }),
+      );
+      setHandoffDone(result.workspaceDir);
+      setHandoffAppId(result.appId ?? "");
+    } catch (err) {
+      setHandoffError(
+        err instanceof Error ? err.message : t("videoBreakdown.handoff.failed"),
+      );
+    } finally {
+      setHandoffRunning(false);
+    }
+  }, [handoffRunning, saved?.job.summary, t]);
+
+  const handleRemakeProject = async (action: "create" | "open") => {
+    const bridge = shell?.reaVideoResult;
+    if (
+      !saved ||
+      saved.job.status !== "completed" ||
+      !bridge?.remakeProject ||
+      remakeBusy
+    )
+      return;
+    setRemakeBusy(true);
+    setError("");
+    try {
+      const result = await bridge.remakeProject(
+        saved.entry.id,
+        saved.job.id,
+        saved.job.outDir,
+        action,
+      );
+      if (result.status === "ready") {
+        setRemakeProject({ jobId: saved.job.id, directory: result.directory });
+        if (action === "create" && bridge.localRemake) setEditingRemake(true);
+      } else {
+        setError(t(`videoBreakdown.remake.${result.status}`));
+      }
+    } catch {
+      setError(t("videoBreakdown.remake.failed"));
+    } finally {
+      setRemakeBusy(false);
+    }
+  };
+
+  const requestLocalRemake = useCallback(
+    async (request: LocalRemakeEditorAction) => {
+      const bridge = shell?.reaVideoResult;
+      if (!saved || !bridge?.localRemake)
+        return { status: "missingProject" } as const;
+      return bridge.localRemake(
+        saved.entry.id,
+        saved.job.id,
+        saved.job.outDir,
+        request,
+      );
+    },
+    [saved, shell],
+  );
+
   const cancelJob = useCallback(async () => {
     if (!saved || cancelling) return;
     setCancelling(true);
@@ -456,6 +654,7 @@ export default function VideoBreakdownModal({
   const stageText = job ? t(`videoBreakdown.${STAGE_LABEL[job.stage]}`) : "";
   const percent = job?.status === "completed" ? 100 : job?.progress;
   const summary = job?.summary?.trim();
+  const currentRemake = remakeProject?.jobId === job?.id ? remakeProject : null;
 
   return (
     <Modal
@@ -471,6 +670,31 @@ export default function VideoBreakdownModal({
       okButtonProps={{ disabled: !entry || !videoPath || running || resolving }}
     >
       <Space direction="vertical" size={12} style={{ width: "100%" }}>
+        {handoffDone && (
+          <>
+            <Alert
+              type="success"
+              showIcon
+              message={t("videoBreakdown.handoff.done", { dir: handoffDone })}
+              description={t("videoBreakdown.handoff.doneHint")}
+            />
+            {handoffAppId && (
+              <CapsuleStoryboardPanel
+                appId={handoffAppId}
+                workspaceDir={handoffDone}
+                onTryScene={(scene) => setTryingScene(scene)}
+              />
+            )}
+            {handoffAppId && handoffDone && tryingScene && (
+              <CapsuleSceneTryPanel
+                appId={handoffAppId}
+                workspaceDir={handoffDone}
+                scene={tryingScene}
+                onClose={() => setTryingScene(null)}
+              />
+            )}
+          </>
+        )}
         {!shellAvailable && (
           <Alert
             type="warning"
@@ -486,8 +710,80 @@ export default function VideoBreakdownModal({
               message={t("videoBreakdown.appMissing")}
               description={t("videoBreakdown.appMissingHint")}
             />
+            <ManagedComponentInstall
+              componentId="rea-video"
+              title={t("videoBreakdown.toolName")}
+              onInstalled={reloadEntry}
+            />
             <ExternalAppPresets onConfigured={reloadEntry} />
           </>
+        )}
+
+        {entry && historyLoading && (
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t("videoBreakdown.history.loading")}
+          </Typography.Text>
+        )}
+
+        {entry && history.length > 0 && (
+          <Collapse
+            ghost
+            size="small"
+            activeKey={historyOpen ? ["history"] : []}
+            onChange={(keys) => setHistoryOpen(keys.includes("history"))}
+            items={[
+              {
+                key: "history",
+                label: t("videoBreakdown.history.title", {
+                  count: history.length,
+                }),
+                children: (
+                  <Space
+                    direction="vertical"
+                    size={4}
+                    style={{ width: "100%" }}
+                  >
+                    {history.map((item) => {
+                      const current = item.id === job?.id;
+                      return (
+                        <Button
+                          key={item.id}
+                          type="link"
+                          block
+                          disabled={current || Boolean(switchingJobId)}
+                          loading={switchingJobId === item.id}
+                          onClick={() => void switchToJob(entry, item)}
+                          style={{
+                            height: "auto",
+                            padding: "4px 8px",
+                            textAlign: "left",
+                            whiteSpace: "normal",
+                          }}
+                        >
+                          <Typography.Text
+                            strong={current}
+                            style={{ fontSize: 13 }}
+                          >
+                            {item.video
+                              ? item.video.split(/[\\/]/).pop()
+                              : item.outDir.split(/[\\/]/).pop() || item.id}
+                          </Typography.Text>
+                          {current && (
+                            <Typography.Text
+                              type="secondary"
+                              style={{ fontSize: 12 }}
+                            >
+                              {t("videoBreakdown.history.current")}
+                            </Typography.Text>
+                          )}
+                        </Button>
+                      );
+                    })}
+                  </Space>
+                ),
+              },
+            ]}
+          />
         )}
 
         {finished && saved ? (
@@ -531,6 +827,53 @@ export default function VideoBreakdownModal({
               </>
             ) : (
               <>
+                {saved.job.outDir &&
+                  shell?.reaVideoResult?.remakeProject &&
+                  (currentRemake ? (
+                    <Alert
+                      type="success"
+                      showIcon
+                      message={t("videoBreakdown.remake.ready")}
+                      description={
+                        <Typography.Text copyable>
+                          {currentRemake.directory}
+                        </Typography.Text>
+                      }
+                      action={
+                        <Space wrap>
+                          {shell.reaVideoResult.localRemake && (
+                            <Button
+                              type="primary"
+                              onClick={() => setEditingRemake(true)}
+                            >
+                              {t("videoBreakdown.localRemake.title")}
+                            </Button>
+                          )}
+                          <Button
+                            loading={remakeBusy}
+                            onClick={() => void handleRemakeProject("open")}
+                          >
+                            {t("videoBreakdown.remake.open")}
+                          </Button>
+                        </Space>
+                      }
+                    />
+                  ) : (
+                    <Button
+                      type="primary"
+                      loading={remakeBusy}
+                      onClick={() => void handleRemakeProject("create")}
+                    >
+                      {t("videoBreakdown.remake.create")}
+                    </Button>
+                  ))}
+                {open && editingRemake && (
+                  <LocalRemakeEditor
+                    key={saved.job.id}
+                    request={requestLocalRemake}
+                    onClose={() => setEditingRemake(false)}
+                  />
+                )}
                 {summary && !job?.outDir && (
                   <Typography.Paragraph
                     style={{ whiteSpace: "pre-wrap", marginBottom: 0 }}
@@ -544,6 +887,10 @@ export default function VideoBreakdownModal({
                   openReport={() => void openResult("report")}
                   openFolder={() => void openResult("folder")}
                   onOpenReportPath={(path) => void openResult("report", path)}
+                  onHandoff={() => void handoffToStudio()}
+                  handoffRunning={handoffRunning}
+                  handoffError={handoffError}
+                  onDismissHandoffError={() => setHandoffError("")}
                   onStartAnother={() => {
                     persist(null);
                     setVideoPath("");

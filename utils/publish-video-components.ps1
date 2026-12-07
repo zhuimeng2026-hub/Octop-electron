@@ -1,0 +1,140 @@
+﻿<#
+.SYNOPSIS
+    把导出的视频组件 ZIP 上传到 CNB 私有仓库的 Release。
+
+.DESCRIPTION
+    走 CNB OpenAPI 的三步上传：创建 Release → 取预签名上传地址 → PUT + 确认。
+    凭据读 ~/.cnb_token（格式 cnb:<token>，密码部分用作 Bearer token）。
+
+    用法（仓库根目录）：
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-components.ps1 `
+        -Slug mengxa.com/octop-electron-deploy -Tag components-v2 `
+        -Files "desktop\src\release\video-components-dist\rea-video-<sha>.zip"
+#>
+[CmdletBinding()]
+param(
+    # 仓库 slug，例如 mengxa.com/octop-electron-deploy
+    [Parameter(Mandatory = $true)]
+    [string]$Slug,
+    # Release 的 tag。组件分发建议用 components-<版本> 这类固定前缀。
+    [string]$Tag = "components",
+    # 要上传的文件（相对仓库根或绝对路径）
+    [Parameter(Mandatory = $true)]
+    [string[]]$Files,
+    # Release 说明
+    [string]$Body = "",
+    # 已存在的同 tag Release 是删除重建，还是复用
+    [switch]$Replace
+)
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"  # 关闭进度条，避免日志被刷屏
+
+function Info([string]$m) { Write-Host "[publish] " -ForegroundColor Cyan -NoNewline; Write-Host $m }
+function Good([string]$m) { Write-Host "[publish] " -ForegroundColor Green -NoNewline; Write-Host $m }
+function Fail([string]$m) { Write-Host "[publish] ERROR: $m" -ForegroundColor Red; exit 1 }
+
+# --- 凭据 ---------------------------------------------------------------
+$tokenFile = Join-Path $HOME ".cnb_token"
+if (-not (Test-Path -LiteralPath $tokenFile)) {
+    Fail "找不到 $tokenFile（里面应存 cnb:<token> 形式）"
+}
+$raw = (Get-Content -LiteralPath $tokenFile -Raw).Trim()
+$separator = $raw.IndexOf(":")
+$token = if ($separator -ge 0) { $raw.Substring($separator + 1).Trim() } else { $raw }
+if (-not $token) { Fail "$tokenFile 是空的" }
+
+$headers = @{
+    Authorization  = "Bearer $token"
+    Accept         = "application/json"
+    "Content-Type" = "application/json"
+}
+$api = "https://api.cnb.cool/$Slug"
+
+# --- 校验文件 -----------------------------------------------------------
+$resolved = @()
+foreach ($f in $Files) {
+    $path = if ([IO.Path]::IsPathRooted($f)) { $f } else { Join-Path (Get-Location) $f }
+    if (-not (Test-Path -LiteralPath $path)) { Fail "找不到文件：$path" }
+    $resolved += (Resolve-Path -LiteralPath $path).Path
+}
+
+# --- 取仓库 HEAD（target_commitish 必填） --------------------------------
+$env:GIT_TERMINAL_PROMPT = "0"
+$user = if ($separator -ge 0) { $raw.Substring(0, $separator) } else { "cnb" }
+$headLine = & git -c "credential.helper=" ls-remote "https://${user}:${token}@cnb.cool/$Slug.git" HEAD 2>&1 | Select-Object -First 1
+$head = ($headLine -split "`t")[0].Trim()
+if ($head -notmatch "^[0-9a-f]{40}$") {
+    Fail "取不到仓库 HEAD（无法作为 target_commitish）：$headLine"
+}
+Info "repo = $Slug"
+Info "head = $head"
+
+# --- 同 tag 的 Release 是否已存在 ------------------------------------------
+$existing = $null
+try {
+    $existing = Invoke-RestMethod -Uri "$api/-/releases/tags/$Tag" -Headers $headers -TimeoutSec 30
+} catch {
+    $existing = $null
+}
+if ($existing) {
+    if (-not $Replace) {
+        Fail "tag=$Tag 的 Release 已存在（id=$($existing.id)）。加 -Replace 可删除重建。"
+    }
+    Info "删除已存在的 Release（id=$($existing.id)）"
+    Invoke-RestMethod -Uri "$api/-/releases/$($existing.id)" -Method Delete -Headers $headers -TimeoutSec 30 | Out-Null
+}
+
+# --- 创建 Release ---------------------------------------------------------
+$releaseBody = @{
+    tag_name         = $Tag
+    target_commitish = $head
+    name             = $Tag
+    body             = if ($Body) { $Body } else { "视频组件分发产物" }
+} | ConvertTo-Json
+$release = Invoke-RestMethod -Uri "$api/-/releases" -Method Post -Headers $headers -Body $releaseBody -TimeoutSec 30
+Good "Release 已创建：id=$($release.id) tag=$($release.tag_name)"
+
+# --- 上传每个文件 ---------------------------------------------------------
+foreach ($path in $resolved) {
+    $name = Split-Path -Leaf $path
+    $size = (Get-Item -LiteralPath $path).Length
+
+    $uploadBody = @{ asset_name = $name; size = $size; overwrite = $true } | ConvertTo-Json
+    $slot = Invoke-RestMethod -Uri "$api/-/releases/$($release.id)/asset-upload-url" -Method Post -Headers $headers -Body $uploadBody -TimeoutSec 30
+
+    # 预签名地址不需要鉴权头。
+    # 大文件（400MB+）用 Invoke-WebRequest -InFile 容易在中途断连，改用 curl.exe
+    # 并重试：每次重试都重新取上传槽位，避免用失效的预签名 URL。
+    $putOk = $false
+    $putError = ""
+    for ($attempt = 1; $attempt -le 3 -and -not $putOk; $attempt++) {
+        if ($attempt -gt 1) {
+            Info ("  重试上传 {0}（第 {1}/3 次）" -f $name, $attempt)
+            $slot = Invoke-RestMethod -Uri "$api/-/releases/$($release.id)/asset-upload-url" -Method Post -Headers $headers -Body $uploadBody -TimeoutSec 30
+        }
+        $curl = "C:\Windows\system32\curl.exe"
+        if (-not (Test-Path -LiteralPath $curl)) { $curl = "curl.exe" }
+        & $curl -sS -L -X PUT -T $path --max-time 900 --retry 2 -o NUL -w "%{http_code}" $slot.upload_url 2>&1 | ForEach-Object { $putError = $_.Trim() }
+        $putStatus = 0
+        [int]::TryParse($putError, [ref]$putStatus) | Out-Null
+        if ($putStatus -ge 200 -and $putStatus -lt 300) { $putOk = $true }
+    }
+    if (-not $putOk) { Fail "上传 $name 失败（PUT $putError，已重试 3 次）" }
+    # 确认要带鉴权头。
+    $verifyStatus = (Invoke-WebRequest -Uri $slot.verify_url -Method Post -Headers $headers -TimeoutSec 60 -UseBasicParsing).StatusCode
+    if ($verifyStatus -lt 200 -or $verifyStatus -ge 300) {
+        Fail "确认 $name 失败（POST $verifyStatus）"
+    }
+    Good ("已上传 {0}（{1:N1} MB）" -f $name, ($size / 1MB))
+}
+
+# --- 打印下载地址 ---------------------------------------------------------
+Info ""
+Info "下载地址（客户端用 Bearer token 访问）："
+foreach ($path in $resolved) {
+    $name = Split-Path -Leaf $path
+    Info "  $api/-/releases/download/$Tag/$name"
+}
+Info ""
+Info "清单文件请另行提交到仓库 main 分支根目录：release-manifest.json"

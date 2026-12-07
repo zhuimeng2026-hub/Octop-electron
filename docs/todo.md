@@ -20,6 +20,7 @@
 | T-004 | 清理 WIP 分支 `wip/product-library-batch-import`（三处 ref + 文档回写） | 生产服务器 + GitHub/CNB 仓库权限 | ✅ 已完成 | [wip-branch-workflow.md §5/§7](./wip-branch-workflow.md) |
 | T-005 | 修复 fork 的 Actions「Mirror to CNB」令牌过期，并复核镜像链路 | CNB 访问令牌 + fork 仓库设置权限 | 🚧 进行中（人处理令牌） | [cnb-openapi.md](./cnb-openapi.md) |
 | T-006 | 前端产物重建：替换线上「手工改前缀」的产物 | 前端构建环境（Windows / Node） | ✅ 已完成 | [deployment-pitfalls.md §1.1](./deployment-pitfalls.md) |
+| T-007 | 后端 Docker 发布与桌面包 COS 分发（冻结，不阻塞 Windows 前端发包） | GitHub Actions + 发布渠道配置权限 | ⏳ 待安排（冻结） | [PRD.md §5](./PRD.md#5-交付形态产品视角)、[发布矩阵](./RELEASE-MATRIX.md) |
 
 ---
 
@@ -104,7 +105,7 @@ Remove-NetFirewallRule -DisplayName 'Chrome CDP 9223'
 
 ## T-002 · 真实微信扫码 → 远程回调 → 桌面会话恢复 → 只读业务 API 复验
 
-**状态**：⏳ 待安排（2026-11-24 登记）
+**状态**：⏳ 待安排（2026-11-24 登记；2026-12-04 扩为免扫码宿主验收项 A1/A2/A4/A6/A10 的唯一落点）
 **跟踪**：无需 issue（本条由 todo.md 自身承载）
 
 ### 要做什么
@@ -132,24 +133,38 @@ Remove-NetFirewallRule -DisplayName 'Chrome CDP 9223'
 - 2026-11-23：开发模式启动、构建与 Go 侧检查已记录（见 [PRD.md §4.2](./PRD.md#42-桌面端开发模式developer-mode)）；
 - 2026-11-24：远程探活与 React 小组件热更新已记录；**扫码 → 回调 → 会话恢复 → 只读 API 这一段仍待真人复验**；
 - 此前记录中的模拟扫码（回调参数构造、JWT 签发）**不等于**真人扫码验收。
+- 2026-12-03：开发壳的扫码与快登定位证据、旧壳同机对照的接续命令见 [Windows 真机调试断点](./wechat-open-login.md#2026-12-03-windows-真机调试断点)。
+- 2026-12-04：免扫码的承载已换成独立的 **WebView2 授权宿主**（Go/Wails，`desktop/sso-host/`），
+  Step 0–Step 3 已落地并本地验证；宿主侧两级判定（桥接 `errcode 0` + 回调拿到 code）已两轮复现。
+  **仍缺一次真人端到端走查**：快登按钮 → 电脑确认 → 拿到 JWT → 进主界面，以及宿主缺失、开代理、
+  取消重试三种退化形态。逐条判定与证据口径见
+  [wechat-webview2-sso-bridge.md §10](./wechat-webview2-sso-bridge.md#10-验收标准可判定逐条可复现)。
 
 ### 验收标准
 
-| 项 | 判定 |
-|---|---|
-| 免扫码 | 在 Windows 已登录且未锁定的受支持微信客户端环境下，以无 Octop 登录态启动绿色版。点击微信登录，在电脑完成确认后进入应用，并记录微信、Electron 版本及脱敏结果。 |
-| 扫码回退 | 保持无 Octop 登录态，测试微信未登录及锁定的情形。官方二维码可见且扫码后能进入应用。若锁定时微信先提示解锁，用户仍可选择二维码。 |
-| 取消与重试 | 在授权窗关闭前取消或关闭授权窗，主界面结束等待，再次发起微信登录可以成功。 |
-| 回调 | 远程后端收到回调并成功换取会话（服务端日志有对应记录） |
-| 会话恢复 | 勾选记住登录，关闭后重启。已记住且有效的 Octop 会话能恢复。会话失效后回到微信授权入口，远端设备会话续期不会被调用。 |
-| 只读 API | 用该会话调用至少一个授权只读业务接口返回 200 且数据属当前账号 |
-| 隔离性 | 全程只使用隔离测试账号与隔离数据，不触碰真实用户数据 |
+> 本条是 [wechat-webview2-sso-bridge.md §10](./wechat-webview2-sso-bridge.md#10-验收标准可判定逐条可复现)
+> 里 **A1、A2、A4、A6、A10** 五项的**唯一落点**——一次走查一并判定，不另开条目
+> （`docs/README.md` §文档维护规范第 7 条：一条待办只能有一个落点）。
+
+| 项 | 判定 | 对应验收条目 |
+|---|---|---|
+| 免扫码 | 在 Windows 已登录且未锁定的受支持微信客户端环境下，以无 Octop 登录态启动绿色版。点击微信登录，在电脑完成确认后进入应用，并记录微信、Electron 版本及脱敏结果。 | A1、A2 |
+| 扫码回退 | 保持无 Octop 登录态，测试微信未登录及锁定的情形。官方二维码可见且扫码后能进入应用。若锁定时微信先提示解锁，用户仍可选择二维码。 | — |
+| 宿主缺失兜底 | 删除 `resources/sso-host/octop-sso-host.exe`（或把 `OCTOP_SSO_HOST` 指向不存在的路径）后走一次登录：必须仍能走二维码，不报错、不崩溃。 | A4 |
+| 代理形态 | 开启本机**假 IP 代理**（`127.0.0.1:7897` 形态）后重跑一次免扫码：快登按钮仍须出现，不得只剩二维码。 | A6 |
+| 取消与重试 | 在授权窗关闭前取消或关闭授权窗，主界面结束等待，**不得再弹第二个窗口**；再次发起微信登录可以成功。 | A10 |
+| 回调 | 远程后端收到回调并成功换取会话（服务端日志有对应记录） | — |
+| 会话恢复 | 勾选记住登录，关闭后重启。已记住且有效的 Octop 会话能恢复。会话失效后回到微信授权入口，远端设备会话续期不会被调用。 | — |
+| 只读 API | 用该会话调用至少一个授权只读业务接口返回 200 且数据属当前账号 | — |
+| 隔离性 | 全程只使用隔离测试账号与隔离数据，不触碰真实用户数据 | — |
 
 附候选提交全 SHA、应用包 SHA-256、外部后台环境、Windows / 微信 / Electron 版本、交互分支和通过或失败的阶段。日志与截图隐去授权码、state、会话凭据及个人信息。
 
 ### 完成后回写
 
 - [PRD.md §4.2](./PRD.md#42-桌面端开发模式developer-mode) 的「当前验收口径」段落：把「待真人复验」改为已复验并附日期与结论；
+- [wechat-webview2-sso-bridge.md](./wechat-webview2-sso-bridge.md) §10 表里 A1、A2、A4、A6、A10 五行补上结论与证据，
+  §12 的 **Step 4（端到端回归）** 行与「§10 验收 A1–A11」行同步状态（并回写 §10.1 的收口口径计数）；
 - 本条目状态 → ✅ 已完成（附日期）；
 - 若复验发现缺陷 → 登记为新条目（bugfix 进 [backlog.md](./backlog.md)，环境问题留本文件），**不得**在本条里顺手改代码。
 
@@ -470,3 +485,20 @@ bash scripts/deploy-dashboard.sh
 
 - [deployment-pitfalls.md §1.1](./deployment-pitfalls.md)：本条对应的实录与应急修法
 - [deployment-boundary.md](./deployment-boundary.md)：前端/后端部署边界
+
+---
+
+## T-007 · 后端 Docker 发布与桌面包 COS 分发（冻结）
+
+**状态**：⏳ 待安排（冻结）。等产品负责人明确重启相关渠道再处理。不纳入夜间执行或当前发版门槛。
+
+**范围**：当前 Windows 发包只交付桌面前端，使用现有远程后台。后台 Docker 镜像是独立部署产物；COS 是桌面包的可选分发渠道。两项都不影响 v1.5.5 已上传至 [GitHub Release](https://github.com/zhuimeng2026-hub/Octop-electron/releases/tag/v1.5.5) 的 Windows 包。本条只留档，不改代码、配置，不重跑发布。
+
+### 重启时分别复核
+
+- **后台 Docker 发布**：先复核候选版本。`v1.5.5` 的 [Docker 构建](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/46974950442) 没有把 Dashboard 构建读取的 `desktop/src/shared/ipc-contract.ts` 放进容器构建环境。若仍复现，补齐构建输入；验收以目标架构镜像及其发布结果为准。
+- **桌面包 COS 分发**：仅在恢复此渠道时处理。由有发布权限的维护者确认并配置 `RELEASE_COS_BUCKET`、`RELEASE_COS_REGION` 和 `RELEASE_COS_ENDPOINT`；复核测试版本上传且能下载正确产物。参见 [v1.5.5 上传日志](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/46974950396/job/143808447920)。
+
+### 完成后回写
+
+- 分别记录两个渠道的启用决定及验收链接；如交付口径改变，回写 [发布矩阵](./RELEASE-MATRIX.md)。

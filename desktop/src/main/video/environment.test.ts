@@ -112,6 +112,34 @@ test("bridgeInfo exposes the contract the dashboard checks", () => {
   });
 });
 
+test("configureManifest replaces the build-time catalog before an install", () => {
+  const manager = new VideoEnvironmentManager({
+    manifestURL: "https://dw.example.com/legacy/manifest.json",
+    octopHome: "D:/home",
+    runtimeDir: "D:/runtime",
+    authBaseURL: () => null,
+    logger: () => undefined,
+  });
+  assert.equal(
+    manager.bridgeInfo().environmentInstallerURL,
+    "https://dw.example.com/legacy/manifest.json",
+  );
+  manager.configureManifest({
+    manifestURL: "https://api.cnb.cool/org/repo/-/git/raw/main/remotion-manifest.json",
+    token: "cnb-secret",
+  });
+  assert.equal(
+    manager.bridgeInfo().environmentInstallerURL,
+    "https://api.cnb.cool/org/repo/-/git/raw/main/remotion-manifest.json",
+  );
+  // An empty URL must not clear a live setting.
+  manager.configureManifest({ manifestURL: "" });
+  assert.equal(
+    manager.bridgeInfo().environmentInstallerURL,
+    "https://api.cnb.cool/org/repo/-/git/raw/main/remotion-manifest.json",
+  );
+});
+
 test("snapshot reports outputBatchSupported from runtime.json only", async () => {
   const temp = await mkdtemp(join(tmpdir(), "octop-video-env-"));
   try {

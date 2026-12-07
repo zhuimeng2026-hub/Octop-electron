@@ -14,7 +14,12 @@
  * See {@link rea_video/docs/api.md} for the full contract.
  */
 
-import { invokeExternalApp, listExternalApps } from "./externalApps";
+import {
+  invokeExternalApp,
+  listExternalApps,
+  listManagedComponents,
+} from "./externalApps";
+import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import type {
   ExternalAppEntry,
   ExternalAppInvokeResult,
@@ -95,7 +100,34 @@ export function findReaVideoEntry(
 /** Load the configured rea-video entry, or null when none is set up. */
 export async function loadReaVideoEntry(): Promise<ReaVideoEntry | null> {
   try {
-    return findReaVideoEntry(await listExternalApps());
+    const configured = findReaVideoEntry(await listExternalApps());
+    if (configured) return configured;
+
+    // The shell-managed registration is the normal way the component is
+    // installed: the shell registers and versions it itself, so it is *not*
+    // part of the user's entry list. Looking only at that list reported
+    // "not installed" for a component the shell had ready — the same gap the
+    // studio had before its loader learned to ask the managed channel.
+    const managed = await listManagedComponents();
+    const component = managed.find((item) => item.id.includes("rea-video"));
+    if (!component) {
+      reportRendererError(
+        "error",
+        new Error(
+          `[rea-video] no managed component; the shell reports: ` +
+            (managed.length
+              ? managed.map((item) => `${item.id}=${item.state}`).join(", ")
+              : "(no managed components at all)"),
+        ),
+      );
+      return null;
+    }
+    if (component.state !== "ready") return null;
+    return {
+      id: component.entryId ?? "managed-rea-video",
+      name: "rea-video",
+      path: "",
+    };
   } catch {
     // A failed load must not break the sidebar; the entry stays absent.
     return null;

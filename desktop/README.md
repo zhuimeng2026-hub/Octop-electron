@@ -38,7 +38,7 @@ cd desktop/src
 pnpm install --frozen-lockfile
 pnpm run typecheck     # tsc --noEmit
 pnpm run test          # node --test over main/ preload/ shared/ renderer/ scripts/
-pnpm run dev           # Vite + Electron, hot reload against a running backend
+pnpm run dev           # auto-rebuild/restart shell; Dashboard uses Vite HMR
 pnpm run build         # electron-vite build → out/
 ```
 
@@ -101,6 +101,9 @@ The shell never starts a local Python backend (PRD §4.1 S7). Without a backend
 address it reports the error and stops rather than falling back to `127.0.0.1`.
 
 ## Developer mode (remote backend, local UI)
+
+For automatic Electron shell rebuild/restart after source saves, see the
+[desktop development hot-reload plan](../docs/desktop-development-hot-reload.md).
 
 `pnpm run dev` runs the local Dashboard from Vite and points the shell at an
 external backend, so a frontend edit is visible immediately while auth, API and

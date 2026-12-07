@@ -11,6 +11,7 @@ import { promises as fs } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { Transform } from "node:stream";
 import { finished, pipeline } from "node:stream/promises";
+import * as tar from "tar";
 import {
   ComponentNetwork,
   drain,
@@ -132,8 +133,9 @@ export async function loadComponentManifest(
 export async function fetchManifestText(
   url: string,
   network: ComponentNetwork,
+  headers?: Record<string, string>,
 ): Promise<{ status: number; body: string }> {
-  const response = await requestWithRedirects(url, { redirect: "follow" }, network);
+  const response = await requestWithRedirects(url, { headers, redirect: "follow" }, network);
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of response.body) {
@@ -277,7 +279,13 @@ async function downloadSingle(
   } catch {
     // No partial file yet.
   }
-  const headers: Record<string, string> = offset > 0 ? { Range: `bytes=${offset}-` } : {};
+  // The part's own headers come first so a Range header can override them,
+  // but the authorization header a private distribution repository needs
+  // travels with every request.
+  const headers: Record<string, string> = {
+    ...(part.headers ?? {}),
+    ...(offset > 0 ? { Range: `bytes=${offset}-` } : {}),
+  };
   const response = await requestWithRedirects(url, { headers, redirect: "follow" }, network);
   if (response.status === 200) offset = 0;
   else if (response.status === 206) {
@@ -331,10 +339,14 @@ async function downloadRange(
   maxBytes: number,
   add: (bytes: number) => number,
   publish: (done: number) => void,
+  headers?: Record<string, string>,
 ): Promise<void> {
   const response = await requestWithRedirects(
     url,
-    { headers: { Range: `bytes=${chunk.start}-${chunk.end}` }, redirect: "follow" },
+    {
+      headers: { ...(headers ?? {}), Range: `bytes=${chunk.start}-${chunk.end}` },
+      redirect: "follow",
+    },
     network,
   );
   if (response.status === 200) {
@@ -413,6 +425,7 @@ async function downloadParallel(
               return done;
             },
             report,
+            part.headers,
           );
           return;
         } catch (error) {
@@ -479,30 +492,80 @@ async function fetchPart(
   );
 }
 
+/**
+ * Unpack a tar.gz archive.
+ *
+ * The runtime shards ship as tarballs rather than zips, so the installer needs
+ * a second format. The tar library does the decompression; the path check is
+ * ours, and it reuses the same rule as the zip branch: an entry that would
+ * land outside the destination is dropped, and `stripRoot` removes the first
+ * path segment.
+ */
+async function extractTarGz(
+  archive: string,
+  dest: string,
+  part: ComponentPart,
+): Promise<void> {
+  await fs.mkdir(dest, { recursive: true });
+  await tar.extract({
+    file: archive,
+    cwd: dest,
+    // Only plain files and directories are part of a runtime shard. Anything
+    // else (a symlink, a device node) is skipped, so a crafted archive cannot
+    // create links that point outside the destination.
+    filter: (name) => {
+      const target = safeEntryPath(dest, name, part.stripRoot === true);
+      return target !== null;
+    },
+    // `strip` removes the first path segment, which is what `stripRoot` means
+    // for the zip branch.
+    strip: part.stripRoot === true ? 1 : 0,
+    preservePaths: false,
+    onwarn: () => undefined,
+  });
+}
+
+/**
+ * Unpack one archive into its destination.
+ *
+ * The format comes from the manifest: the video components are zips, the
+ * Python runtime shards are tarballs. An unknown format is an error rather
+ * than a guess — silently extracting nothing leaves a broken install that
+ * only shows up much later.
+ */
 async function extractArchive(
   archive: string,
   dest: string,
   part: ComponentPart,
 ): Promise<void> {
-  const zip = new AdmZip(archive);
-  const entries = zip.getEntries();
-  for (const entry of entries) {
-    const target = safeEntryPath(dest, entry.entryName, part.stripRoot === true);
-    if (!target) continue;
-    if (entry.isDirectory) {
-      await fs.mkdir(target, { recursive: true });
-      continue;
+  const format = (part.format ?? "zip").toLowerCase();
+  if (format === "zip") {
+    const zip = new AdmZip(archive);
+    const entries = zip.getEntries();
+    for (const entry of entries) {
+      const target = safeEntryPath(dest, entry.entryName, part.stripRoot === true);
+      if (!target) continue;
+      if (entry.isDirectory) {
+        await fs.mkdir(target, { recursive: true });
+        continue;
+      }
+      await fs.mkdir(dirname(target), { recursive: true });
+      const mode = (entry.header.fileAttr >>> 16) & 0o777;
+      if ((entry.header.fileAttr & 0o170000) === 0o120000) {
+        if (process.platform === "win32") continue;
+        const linkTarget = entry.getData().toString("utf8");
+        await fs.symlink(linkTarget, target).catch(() => undefined);
+        continue;
+      }
+      await fs.writeFile(target, entry.getData(), { mode: mode || 0o644 });
     }
-    await fs.mkdir(dirname(target), { recursive: true });
-    const mode = (entry.header.fileAttr >>> 16) & 0o777;
-    if ((entry.header.fileAttr & 0o170000) === 0o120000) {
-      if (process.platform === "win32") continue;
-      const linkTarget = entry.getData().toString("utf8");
-      await fs.symlink(linkTarget, target).catch(() => undefined);
-      continue;
-    }
-    await fs.writeFile(target, entry.getData(), { mode: mode || 0o644 });
+    return;
   }
+  if (format === "tar.gz" || format === "tgz") {
+    await extractTarGz(archive, dest, part);
+    return;
+  }
+  throw new ComponentDownloadError("PACKAGE_INVALID", `unsupported archive format: ${format}`);
 }
 
 async function unpackPart(part: ComponentPart, archive: string, root: string): Promise<void> {

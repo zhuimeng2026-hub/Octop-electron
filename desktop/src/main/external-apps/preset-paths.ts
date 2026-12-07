@@ -1,19 +1,16 @@
-import { existsSync } from "node:fs";
+import { isPhysicalInside } from "./validate";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * Where the known video tools may live on this machine.
+ * Legacy filesystem discovery for manually installed external applications.
  *
- * The renderer cannot look at the filesystem, so a preset that hard-codes one
- * directory silently breaks when the project sits somewhere else. The shell
- * resolves the candidates instead: the first directory that actually exists
- * wins, and the interpreter is looked up inside it.
- *
- * The candidates are ordered by how likely they are to be the real one: a
- * drive-letter root first (the usual place a project is cloned), then the
- * common data locations.
+ * These candidates are a compatibility fallback for users who cloned the
+ * applications themselves into the old C:/D: locations. They are not the
+ * portable/green component layout. Managed components must be resolved from
+ * their injected manifest by managed-components.ts, rooted at Octop's app
+ * data directory.
  */
-
 /** A known application, described by the folders it may be installed in. */
 export interface PresetApp {
   /** Stable id used as the external-application entry id. */
@@ -30,34 +27,27 @@ export interface PresetApp {
   description: string;
 }
 
-/**
- * The applications this build knows how to configure.
- *
- * The interpreter is relative to the application directory, so the entry works
- * wherever the project was cloned to.
- */
 export const PRESET_APPS: readonly PresetApp[] = [
   {
-    id: "preset-capsule-cinema",
-    name: "胶囊影棚",
-    candidates: [
-      "D:\\capsule-cinema",
-      "C:\\capsule-cinema",
-    ],
-    script: "scripts/mcp_server.py",
-    interpreters: [".venv\\Scripts\\python.exe"],
-    description: "视频合成与重新渲染（MCP）",
-  },
-  {
+    // Keep this id stable for existing UI references. The candidates below
+    // are legacy manual-clone locations, never managed component locations.
     id: "preset-rea-video",
-    name: "rea-video",
+    name: "rea-video（legacy 手工安装）",
     candidates: [
       "D:\\rea-video",
       "C:\\rea-video",
     ],
     script: "scripts/rea_video_mcp.py",
     interpreters: [".venv\\Scripts\\python.exe"],
-    description: "逐镜头视频拆解（MCP）",
+    description: "逐镜头视频拆解（legacy 手工安装回退；非绿色版受管组件）",
+  },
+  {
+    id: "preset-capsule-cinema",
+    name: "胶囊影棚",
+    candidates: ["D:\\capsule-cinema", "C:\\capsule-cinema"],
+    script: "scripts/mcp_server.py",
+    interpreters: [".venv\\Scripts\\python.exe"],
+    description: "使用本机胶囊影棚重新渲染视频",
   },
 ];
 
@@ -72,19 +62,57 @@ export interface ResolvedPreset {
 }
 
 /**
- * Find where a preset lives on this machine.
+ * Resolve a legacy manual-install preset on this machine.
  *
- * Returns null when no candidate directory exists, so the caller can report a
- * readable reason instead of writing an entry that can never work.
+ * This resolver is intentionally separate from managed-components.ts. It only
+ * checks legacy user clone locations and must not be used for portable component
+ * manifests. Returns null when no candidate directory exists.
+ *
+ * `applicationDirectory` is searched first: a green build keeps its components
+ * inside the application folder, and a preset that resolves to `D:\...` on a
+ * machine where nothing was installed there is exactly the machine-wide
+ * dependency the green layout is meant to avoid. The legacy candidates stay
+ * as a development-machine fallback.
  */
-export function resolvePreset(app: PresetApp): ResolvedPreset | null {
+export function resolvePreset(
+  app: PresetApp,
+  applicationDirectory = "",
+  strictGreen = false,
+): ResolvedPreset | null {
+  const root = applicationDirectory.trim();
+  if (root) {
+    const shipped = resolveInsideApplication(app, root);
+    if (shipped && (!strictGreen || [
+      shipped.path, shipped.command, join(shipped.path, shipped.script),
+    ].every((candidate) => isPhysicalInside(candidate, root)))) return shipped;
+  }
+  if (strictGreen) return null;
   for (const candidate of app.candidates) {
-    if (!existsSync(candidate)) continue;
+    if (!statSync(join(candidate, app.script), { throwIfNoEntry: false })?.isFile()) continue;
     const command = pickInterpreter(candidate, app.interpreters);
     if (!command) continue;
     return { path: candidate, command, script: app.script };
   }
   return null;
+}
+
+/**
+ * Look for the preset inside the application directory.
+ *
+ * The layout mirrors the managed-component one: the component lives under
+ * `components/<id>/`, and the shared interpreter under `runtime/python/`.
+ * Both are inside the application folder, so the whole thing travels with it.
+ */
+function resolveInsideApplication(
+  app: PresetApp,
+  applicationDirectory: string,
+): ResolvedPreset | null {
+  const componentDirectory = join(applicationDirectory, "components", app.id);
+  const entry = join(componentDirectory, app.script);
+  if (!statSync(entry, { throwIfNoEntry: false })?.isFile()) return null;
+  const interpreter = join(applicationDirectory, "runtime", "python", "python.exe");
+  if (!existsSync(interpreter)) return null;
+  return { path: componentDirectory, command: interpreter, script: app.script };
 }
 
 /**

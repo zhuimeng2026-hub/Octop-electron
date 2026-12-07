@@ -56,6 +56,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
+# The admin router carries the provider-management endpoints. It is declared
+# here so the desktop-handoff route below can register on it.
+admin_router = APIRouter()
+
 
 class ProviderCreateBody(BaseModel):
     name: str
@@ -408,9 +412,149 @@ async def list_providers(
     return [_public_row(r) for r in server.services.provider_repo.list_all()]
 
 
-# ── Admin endpoints ─────────────────────────────────────────────────────────
+# ── Desktop handoff ─────────────────────────────────────────────────────────
 
-admin_router = APIRouter()
+# Settings keys the desktop shell reads through /api/providers/component-download.
+#
+# The catalog URL points at the distribution repository; the token is only
+# needed when that repository is private. Both live in the settings table so
+# an operator can change them without shipping a new client.
+COMPONENT_MANIFEST_URL_SETTINGS_KEY = "component_download_manifest_url"
+COMPONENT_DOWNLOAD_TOKEN_SETTINGS_KEY = "component_download_token"
+# The Remotion renderer ships as a second manifest (core + headless browser).
+# Same repository and token, a separate catalog so the two can be versioned
+# independently and fetched on different schedules.
+REMOTION_MANIFEST_URL_SETTINGS_KEY = "remotion_download_manifest_url"
+# The Python runtime shards (the render worker's dependencies) are a third
+# catalog. They live in the same repository and use the same token, but they
+# ship as tar.gz archives rather than zips, so the shell unpacks them
+# differently.
+RUNTIME_MANIFEST_URL_SETTINGS_KEY = "runtime_download_manifest_url"
+
+
+class RuntimeModelConfig(BaseModel):
+    """The model coordinates a local tool needs to reach this server's model."""
+
+    provider_name: str = Field(description="Name of the provider the model belongs to.")
+    model: str = Field(description="Model id to request.")
+    base_url: str = Field(description="OpenAI-compatible base URL of the provider.")
+    api_key: str = Field(description="API key for the provider.")
+
+
+@router.get(
+    "/runtime-model",
+    summary="Read the model coordinates for a local tool",
+    description=(
+        "Return the base URL, API key and model id of the currently active "
+        "provider. This is the one route that hands out a stored key: the "
+        "desktop shell needs it to start a local tool (a video studio) that "
+        "calls the model itself. The key never reaches the browser — the "
+        "shell reads it and injects it into the tool's environment."
+    ),
+    response_model=RuntimeModelConfig,
+)
+async def get_runtime_model_config(
+    _: Any = Depends(require_permission("providers")),
+    server: Any = Depends(get_server),
+) -> RuntimeModelConfig:
+    """Resolve the active provider into credentials a local tool can use."""
+    provider_name, model_id = server.services.settings_repo.get_active_model()
+    if not provider_name or not model_id:
+        raise OctopError(
+            ErrorCode.NOT_FOUND,
+            "no active model is configured; pick one under Models first",
+        )
+    row = server.services.provider_repo.get_by_name(provider_name)
+    if row is None:
+        raise OctopError(ErrorCode.NOT_FOUND, f"provider not found: {provider_name}")
+    base_url = (row.base_url or "").strip().rstrip("/")
+    if not base_url:
+        raise OctopError(
+            ErrorCode.NOT_FOUND,
+            f"provider {provider_name} has no base URL configured",
+        )
+    api_key = (row.api_key or "").strip()
+    if not api_key:
+        raise OctopError(
+            ErrorCode.NOT_FOUND,
+            f"provider {provider_name} has no API key configured",
+        )
+    return RuntimeModelConfig(
+        provider_name=provider_name,
+        model=model_id,
+        base_url=base_url,
+        api_key=api_key,
+    )
+
+
+class ComponentDownloadConfig(BaseModel):
+    """Where the desktop shell fetches the video components from."""
+
+    manifest_url: str = Field(
+        description="URL of the component catalog the shell reads before installing.",
+    )
+    remotion_manifest_url: str = Field(
+        default="",
+        description=(
+            "URL of the Remotion renderer catalog (core + headless browser). "
+            "Empty when the shell should keep its build-time value."
+        ),
+    )
+    runtime_manifest_url: str = Field(
+        default="",
+        description=(
+            "URL of the Python runtime shard catalog (the render worker's "
+            "optional dependencies). Empty when the shell should keep its "
+            "build-time value."
+        ),
+    )
+    token: str = Field(
+        default="",
+        description=(
+            "Access token for a private distribution repository. Empty when the "
+            "repository is public and serves its archives anonymously."
+        ),
+    )
+
+
+@router.get(
+    "/component-download",
+    summary="Read the component distribution coordinates for the desktop shell",
+    description=(
+        "Return the catalog URL and the access token the desktop shell needs "
+        "to download the video components (the breakdown tool and the studio). "
+        "The components are too large to ship inside the package, so the shell "
+        "fetches them on demand. Like the runtime model route above, this is "
+        "the one place that hands out a stored secret to a local tool: the "
+        "token never reaches the browser, the shell reads it and attaches it "
+        "to its own requests. Any logged-in user may install the components — "
+        "the token is a read-only, repo-scoped deploy key, so no module "
+        "permission is required to receive it."
+    ),
+    response_model=ComponentDownloadConfig,
+)
+async def get_component_download_config(
+    _: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> ComponentDownloadConfig:
+    """Resolve the distribution coordinates for the video components."""
+    settings_repo = server.services.settings_repo
+    manifest_url = (settings_repo.get(COMPONENT_MANIFEST_URL_SETTINGS_KEY) or "").strip()
+    remotion_url = (settings_repo.get(REMOTION_MANIFEST_URL_SETTINGS_KEY) or "").strip()
+    runtime_url = (settings_repo.get(RUNTIME_MANIFEST_URL_SETTINGS_KEY) or "").strip()
+    token = (settings_repo.get(COMPONENT_DOWNLOAD_TOKEN_SETTINGS_KEY) or "").strip()
+    if not manifest_url and not remotion_url and not runtime_url:
+        raise OctopError(
+            ErrorCode.NOT_FOUND,
+            "no component distribution URL is configured; "
+            f"set the {COMPONENT_MANIFEST_URL_SETTINGS_KEY} setting first",
+        )
+    return ComponentDownloadConfig(
+        manifest_url=manifest_url,
+        remotion_manifest_url=remotion_url,
+        runtime_manifest_url=runtime_url,
+        token=token,
+    )
 
 
 class MagpieDiscoveryResponse(BaseModel):

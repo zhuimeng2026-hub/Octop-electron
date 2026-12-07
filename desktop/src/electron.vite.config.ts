@@ -41,19 +41,32 @@ export default defineConfig({
         process.env.OCTOP_DESKTOP_BACKEND_URL ??
           "https://ocbot.aixifs.com/videogen",
       ),
-      // Video component manifest. Two schemes are intentional: dw.mengxa.com
-      // resolves to several nodes with different TLS/HTTP health, and the
-      // installer probes them per scheme before opening parallel Range chunks.
+      // Video component manifest. Served from the private CNB distribution
+      // repository; the shell attaches the Bearer token it receives from the
+      // server at install time. The build-time value is only a fallback.
+      //
+      // This is the MCP component catalog (schema octop-video-components/1,
+      // one entry per component). The Remotion renderer ships a second catalog
+      // (schema octop-desktop-video-components/1) that the server hands over
+      // through remotion_manifest_url — the two are not interchangeable.
       VIDEO_COMPONENTS_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL ??
-          "https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json",
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/components-v2/manifest.json",
+      ),
+      // The Remotion renderer catalog, used when the server does not hand one
+      // down. Same repository and token, a separate release.
+      REMOTION_COMPONENTS_URL: JSON.stringify(
+        process.env.OCTOP_DESKTOP_REMOTION_COMPONENTS_URL ??
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/video-components-1.4.4/manifest.json",
       ),
       // Python runtime shard manifest. Version-decoupled: the manifest carries
-      // its own version, and the shell appends <platform>/manifest.json when a
-      // base URL (rather than a full manifest URL) is configured.
+      // its own version. The shards live in the same private CNB repository as
+      // the video components, so the shell attaches the Bearer token it
+      // receives from the server at install time; this value is the fallback
+      // for a shell that has no server answer.
       RUNTIME_MANIFEST_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_RUNTIME_MANIFEST_URL ??
-          "https://dw.mengxa.com/runtime-shards/1.4.0",
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/runtime-shards-1.4.0/manifest.json",
       ),
     },
     plugins: [externalizeDepsPlugin()],

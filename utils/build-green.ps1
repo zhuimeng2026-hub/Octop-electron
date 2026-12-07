@@ -259,23 +259,14 @@ Good "S7 红线通过：壳内无本机 Python 后台"
 if ($doRun -and -not $Verify -and -not $Check) {
     if (-not (Test-Path -LiteralPath $dirExe)) { Fail "启动需要免安装目录版，但找不到：$dirExe" }
     Info "打完直接启动：$dirExe"
-    $taskName = "OctopGreenVerify"
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    $action = New-ScheduledTaskAction -Execute $dirExe -WorkingDirectory (Split-Path -Parent $dirExe)
-    $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddSeconds(-1)
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-        -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
-    Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-    Start-ScheduledTask -TaskName $taskName
+    $started = Start-Process -FilePath $dirExe -WorkingDirectory (Split-Path -Parent $dirExe) -PassThru
     Start-Sleep -Seconds 14
-    $procs = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'Octop*' })
-    if ($procs.Count -gt 0) {
-        $mem = [math]::Round((($procs | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB))
-        Good "exe 运行中（$($procs.Count) 进程，合计 $mem MB）"
-        Info "清理：Stop-ScheduledTask -TaskName '$taskName'; Unregister-ScheduledTask -TaskName '$taskName' -Confirm:`$false; Get-Process Octop | Stop-Process -Force"
-    } else {
-        Fail "exe 启动后无 Octop 进程存活（计划任务状态：$( (Get-ScheduledTask -TaskName $taskName).State )）"
-    }
+    $started.Refresh()
+    if ($started.HasExited) { Fail "Smoke EXE exited early (PID $($started.Id), exit $($started.ExitCode))" }
+    Good "exe running (PID $($started.Id))"
+    if ($started.HasExited) { Fail "exe �������� Octop �ѳ������̳� PID $($started.Id)��exit $($started.ExitCode)��" }
+    Good "exe 运行中（PID $($started.Id)）"
+    Info "清理：Stop-Process -Id $($started.Id) -Force"
 }
 
 Write-Host ""

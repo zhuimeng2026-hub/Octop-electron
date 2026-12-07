@@ -28,7 +28,12 @@ export interface DesktopUpdateCheckResult {
  * just looks broken.
  */
 export interface DesktopDashboardUpdateResult {
-  status: "updated" | "up-to-date" | "contract-mismatch" | "suspended" | "failed";
+  status:
+    | "updated"
+    | "up-to-date"
+    | "contract-mismatch"
+    | "suspended"
+    | "failed";
   version: string | null;
   current: string | null;
   detail: string;
@@ -105,6 +110,12 @@ export interface ExternalAppConfig {
   cwd?: string | null;
   description?: string | null;
   enabled: boolean;
+  /** MCP transport from a manifest; legacy entries omit it and use stdio. */
+  transport?: "stdio" | "streamable_http";
+  /** Remote MCP URL, present only for `streamable_http` entries. */
+  remoteUrl?: string;
+  /** Remote MCP headers (values may carry `${ENV_VAR}` placeholders). */
+  remoteHeaders?: Record<string, string>;
 }
 
 /** Machine-readable reason an entry could not be used. */
@@ -132,6 +143,21 @@ export interface ExternalAppValidation {
   ready: boolean;
 }
 
+/** One check in a connection diagnostic report. */
+export interface ExternalAppDiagnosisCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** Structured result of the `diagnose` channel, rendered directly by the UI. */
+export interface ExternalAppDiagnosis {
+  ok: boolean;
+  checks: ExternalAppDiagnosisCheck[];
+  tools: string[];
+  protocolVersion: string;
+}
+
 /** A tool exposed by an MCP-backed external application. */
 export interface ExternalAppTool {
   name: string;
@@ -152,6 +178,14 @@ export interface ExternalAppInvokeOptions {
    * default one.
    */
   timeoutMs?: number;
+  /**
+   * The caller's access token.
+   *
+   * The shell uses it to read the server's active model and hand the
+   * credentials to a local tool that calls the model itself. The token never
+   * reaches the tool.
+   */
+  token?: string;
 }
 
 /** Outcome of invoking an external application. */
@@ -211,14 +245,190 @@ export interface ExternalAppsBridge {
   ): Promise<ExternalAppInvokeResult>;
   /** Tools exposed by an MCP-backed entry. */
   tools(id: string): Promise<ExternalAppTool[]>;
+  /** Connection diagnostics: handshake + tool capability probe. */
+  diagnose?(id: string): Promise<ExternalAppDiagnosis>;
   /** Where the known applications live on this machine. */
   presets?(): Promise<ExternalAppPresetInfo[]>;
+  /**
+   * The components the shell manages itself (the studio, the video
+   * breakdown tool). They live in their own channel because they are
+   * registered, versioned and rolled back by the shell rather than
+   * configured by the user — so they are *not* part of `list()`.
+   */
+  managed?(): Promise<ManagedComponentInfo[]>;
+  /**
+   * Fetch a managed component from the distribution repository.
+   *
+   * The components are too large to ship inside the package, so the shell
+   * downloads them on demand. Absent on a shell from before this channel
+   * existed — the page then tells the user to configure the application by
+   * hand instead of offering an install button that cannot work.
+   */
+  installManaged?(
+    id: string,
+    token?: string,
+  ): Promise<ManagedComponentInstallState>;
+  /** The installation state of the managed components, for progress. */
+  managedInstallStatus?(): Promise<ManagedComponentInstallState[]>;
+}
+
+/** One shell-managed component, as the shell reports it. */
+export interface ManagedComponentInfo {
+  id: string;
+  version: string;
+  state: "ready" | "missing" | "invalid" | "unregistered";
+  message: string;
+  /** Id of the user-configured entry this component is bound to, if any. */
+  entryId: string | null;
+  missingPaths: string[];
+}
+
+/**
+ * The installation state of one managed component.
+ *
+ * The components are downloaded on demand, so the page has to be able to
+ * show that a download is running and how far it got.
+ */
+export interface ManagedComponentInstallState {
+  id: string;
+  state: "ready" | "missing" | "installing" | "failed";
+  progress: number | null;
+  partId: string | null;
+  errorCode: string | null;
+  message: string;
+}
+
+/**
+ * One Capsule Cinema workspace that can be re-rendered.
+ *
+ * The studio only accepts directories under its own `output/` tree, and
+ * `run_concat.py` reads the shot order from `<workspace>/storyboard.json`.
+ * A directory without that file is not a workspace, so the shell lists only
+ * the ones a re-render can actually use.
+ */
+export interface CapsuleWorkspaceInfo {
+  /** Absolute path of the workspace directory. */
+  path: string;
+  /** Directory name, e.g. `run_20260101_120000`. */
+  name: string;
+  /** Whether the workspace already holds a rendered final video. */
+  hasVideo: boolean;
+  /** When the workspace was last written, in epoch milliseconds. */
+  modifiedAt: number;
+}
+
+/**
+ * One scene of a Capsule Cinema storyboard.
+ *
+ * The studio keeps the canonical shot list in `<workspace>/storyboard.json`.
+ * The renderer cannot read files, so the shell reports the shots — this is
+ * what lets the user review the plan before anything is paid for.
+ */
+export interface CapsuleSceneInfo {
+  /**
+   * The id the studio's `repair_scene` expects.
+   *
+   * A scene that carries an `index` is addressed by it, and one without is
+   * addressed by its 1-based position. The id shown in the UI has to be the
+   * one the studio accepts, so the rule is applied when the file is read.
+   */
+  sceneId: number;
+  /** What the scene shows, in the studio's own words. */
+  description: string;
+  /** Planned length of the scene, in seconds. */
+  duration: number;
+  /** The image prompt the studio would send to the model. */
+  imagePrompt: string;
+  /** The video prompt the studio would send to the model. */
+  videoPrompt: string;
+  /** Whether the studio already generated a still for this scene. */
+  hasImage: boolean;
+  /** Whether the studio already generated a clip for this scene. */
+  hasVideo: boolean;
+}
+
+/** The shot list of one workspace. */
+export interface CapsuleStoryboardInfo {
+  /** The shots, in the order the studio will render them. */
+  scenes: CapsuleSceneInfo[];
+  /** How many shots the storyboard holds in total. */
+  total: number;
+}
+
+/**
+ * One media file of a single scene.
+ *
+ * A "try this shot" run makes the studio write a still and a clip into the
+ * workspace. The renderer cannot look at the filesystem, so the shell
+ * reports what the file is and hands over a URL it can load.
+ */
+export interface CapsuleSceneMediaInfo {
+  /** File name, e.g. `scene_01_v2.png`. */
+  filename: string;
+  /** Whether the file is a still or a clip. */
+  kind: "image" | "video";
+  /** File size in bytes. */
+  size: number;
+  /** When the file was last written, in epoch milliseconds. */
+  modifiedAt: number;
+  /** A URL the renderer can load the file from. */
+  playbackUrl: string;
 }
 
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
+  /**
+   * The Capsule Cinema workspaces on this machine that can be re-rendered.
+   *
+   * Absent on a shell from before this channel existed — the page then falls
+   * back to typing a path.
+   */
+  capsuleWorkspaces?: {
+    list(appId: string): Promise<CapsuleWorkspaceInfo[]>;
+    /**
+     * Whether a directory is a workspace the studio can re-render.
+     *
+     * A handoff may report a directory that holds no storyboard; the shell
+     * checks, so the page can tell a real workspace from a bare folder.
+     */
+    check(appId: string, workspaceDir: string): Promise<boolean>;
+    /**
+     * The shot list of a workspace.
+     *
+     * A handoff produces a storyboard but no visible plan; this is how the
+     * page shows the shots before the user spends anything on a render.
+     *
+     * Absent on a shell from before this channel existed — the page then
+     * keeps showing the workspace path only.
+     */
+    readStoryboard?(
+      appId: string,
+      workspaceDir: string,
+    ): Promise<CapsuleStoryboardInfo | null>;
+    /**
+     * One scene's media file.
+     *
+     * The shell resolves the file inside the studio's output tree and hands
+     * over a URL the page can load — the page never sees a path.
+     */
+    readSceneMedia?(
+      appId: string,
+      workspaceDir: string,
+      path: string,
+    ): Promise<CapsuleSceneMediaInfo | null>;
+  };
   rerenderResult?: {
+    checkWorkspace?(
+      appId: string,
+      workspaceDir: string,
+    ): Promise<
+      | "ready"
+      | "missingWorkspace"
+      | "planningOnly"
+      | "missingStoryboard"
+      | "missingClips"
+    >;
     resolve(
       appId: string,
       workspaceDir: string,
@@ -245,6 +455,17 @@ export interface OctopDesktopBridge {
     ): Promise<boolean>;
   };
   reaVideoResult?: {
+    findRemakeWorkspace?(
+      appId: string,
+      workspaceDir: string,
+    ): Promise<{ appId: string; jobId: string; outDir: string } | null>;
+    localRemake?(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      request: LocalRemakeEditorAction,
+      capsuleAppId?: string,
+    ): Promise<LocalRemakeEditorResult>;
     open(
       appId: string,
       jobId: string,
@@ -252,6 +473,15 @@ export interface OctopDesktopBridge {
       reportPath: string | undefined,
       action: "report" | "folder",
     ): Promise<{ path: string; filename: string } | boolean | null>;
+    remakeProject?(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      action: "create" | "open",
+    ): Promise<
+      | { status: "ready"; directory: string }
+      | { status: "capsuleMissing" | "packageMissing" | "failed" }
+    >;
   };
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the
@@ -342,3 +572,63 @@ export function isLinuxDesktopShell(
 export function getDesktopBridge(): OctopDesktopBridge | null {
   return isDesktopShell() ? window.octopDesktop! : null;
 }
+export interface LocalRemakeDraft {
+  aspect: "9:16" | "16:9" | "1:1";
+  resolution: 720 | 1080;
+  fit: "crop" | "pad";
+  dialogueVolume: number;
+  musicVolume: number;
+  musicSource: "none" | "original" | "reference" | "local";
+  shots: Array<{
+    id: number;
+    duration: number;
+    caption: string;
+    video: "none" | "source" | "local";
+    dialogue: string;
+    dialogueSource: "original" | "reference" | "local" | "none";
+    /** Per-shot dialogue loudness, 0–1. Missing values inherit dialogueVolume. */
+    dialogueVolume?: number;
+    /** Per-shot background source. Missing values inherit musicSource. */
+    musicSource?: "none" | "original" | "reference" | "local";
+    /** Per-shot background loudness, 0–1. Missing values inherit musicVolume. */
+    musicVolume?: number;
+  }>;
+}
+
+export type LocalRemakeEditorAction =
+  | { action: "load" | "open" }
+  | { action: "save" | "render"; draft: LocalRemakeDraft }
+  | { action: "pick"; kind: "video" | "voice"; shotId: number }
+  | { action: "pick"; kind: "music" };
+
+export interface LocalRemakeEditorState {
+  draft: LocalRemakeDraft;
+  sourceAvailable: boolean;
+  videoIds: number[];
+  voiceIds: number[];
+  hasMusic: boolean;
+  hasReferenceDialogue: boolean;
+  hasReferenceMusic: boolean;
+  preview?: { playbackUrl: string; filename: string };
+}
+
+export type LocalRemakeEditorResult =
+  | { status: "ready"; state: LocalRemakeEditorState; picked?: true }
+  | {
+      status:
+        | "missingProject"
+        | "invalidDraft"
+        | "missingMedia"
+        | "missingRuntime"
+        | "busy"
+        | "failed";
+      /**
+       * Diagnostic detail for a failure.
+       *
+       * A runtime problem is only actionable when the user knows *which* tool
+       * was missing and *where* the shell looked — "FFmpeg 不可用" alone reads
+       * as "this machine has no FFmpeg", even when the shell simply looked in
+       * the wrong place.
+       */
+      detail?: string;
+    };

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { macPrivacyExtendInfo, writeMacPrivacyLocalizations } from "./mac-privacy-plist";
@@ -48,9 +48,41 @@ export default {
     { from: "resources/icon.ico", to: "icon.ico" },
     { from: "resources/icon.png", to: "icon.png" },
     { from: "resources/portable", to: "portable" },
+    // The media tools the local render pipeline needs, when the build asked
+    // for them (-WithMediaTools). They live in the application folder, not on
+    // the machine: a green build must render on a machine that never
+    // installed FFmpeg. The shell looks here first and only then falls back
+    // to PATH (see main/external-apps/tool-paths.ts). The default build does
+    // not ship them — 320MB of ffmpeg would break the package-size budget —
+    // so the directory is usually absent and this entry is skipped.
+    ...(existsSync(join(__dirname, "resources", "tools", "ffmpeg.exe"))
+      ? [{ from: "resources/tools", to: "tools" }]
+      : []),
     // deb postinst sources this after files are unpacked. postrm inlines a copy
     // because dpkg deletes the install tree first.
     { from: "build/linux-desktop-shortcut.sh", to: "linux-desktop-shortcut.sh" },
+    ...(process.platform === "win32" && process.arch === "x64" &&
+      process.env.OCTOP_PLATFORM !== "windows-arm64" &&
+      statSync(resolve(__dirname, "../sso-host/build/octop-sso-host.exe"), { throwIfNoEntry: false })?.isFile()
+      ? [{ from: "../sso-host/build/octop-sso-host.exe", to: "sso-host/octop-sso-host.exe" }]
+      : []),
+  ],
+  // The video components, when the build asked for them (-WithVideoComponents).
+  //
+  // They are copied next to the executable rather than into extraResources,
+  // because the shell resolves a managed component against the application
+  // data directory, which in a packaged Windows build is `<exe>/data`
+  // (main/index.ts: strictGreen.data). The managed registry then looks for
+  // `<exe>/data/components/<id>/<manifest version>/` and
+  // `<exe>/data/runtime/python/python.exe`.
+  //
+  // extraResources would land them in `resources/`, where nothing looks for
+  // them. The staged tree is produced by build-exe.ps1; without that flag the
+  // directory does not exist and this entry is skipped.
+  extraFiles: [
+    ...(existsSync(join(__dirname, "release", "video-components", "data"))
+      ? [{ from: join(__dirname, "release", "video-components", "data"), to: "data" }]
+      : []),
   ],
   // video-runtime/ is the locally installed renderer (Node + Remotion +
   // Chromium, ~500 MB). It is fetched on demand after login and never

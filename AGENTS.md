@@ -54,6 +54,26 @@ Navigation guide for AI coding agents working in this repository.
 - If a change is broad enough that a smoke test cannot prove it, **say so** and let CI decide —
   do not quietly expand into a full local run.
 
+> **This host does not run the test suite locally.** The full suite is scheduled on the
+> nightly job; local commits only need to prove the code **compiles**. That means
+> `make format` + `make lint` + `make typecheck` (backend), `npx tsc -b` (dashboard),
+> and `tsc --noEmit` (desktop) — no pytest, no vitest, no `node --test`.
+>
+> `.githooks/local.env` sets `SKIP_TESTS=1` so the pre-commit gate skips
+> `make test-smoke` while keeping format + lint + typecheck. Do not remove that
+> switch to "make the gate stricter" — the gate would then fail for reasons that
+> have nothing to do with the change (see §6, `make test-smoke` wipes
+> `--basetemp=./.pytest-tmp`, and a delete-guard on the host aborts the run in
+> fixture setup, turning every case into an ERROR).
+>
+> If a local pytest run is genuinely needed, clear the base temp directory
+> first — otherwise the same abort happens:
+>
+> ```bash
+> find .pytest-tmp -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+> uv run pytest <one file> -q
+> ```
+
 ## 2. What this is
 
 **Octop** — self-hosted AI assistant platform (multi-user, multi-agent).
@@ -254,7 +274,7 @@ bash scripts/deploy-dashboard.sh        # [frontend-env only] sync built artifac
 > [Local verification is a smoke test, not the full suite](#local-verification-is-a-smoke-test-not-the-full-suite).
 > `make all` and the whole-suite pytest are **not** local steps; CI owns the full release gate.
 
-**Git hooks (required for local commits):** after cloning, run **`make install-hooks`** once. That sets `core.hooksPath=.githooks` so each commit runs `.githooks/pre-commit`: backend `make format`, `make lint`, `make typecheck`, `make test-smoke`, then `make restore-lock`; staged dashboard changes additionally run frontend formatting and `npm run build`, unless `SKIP_FRONTEND=1` is set. A commit containing only root `README.md` / `README.*.md` changes skips these checks. Once the backend gate **and** the dashboard formatter have both run, only the original staged ACMR paths that still exist are re-staged, so the commit carries the formatted content; the re-stage must stay **last**, otherwise prettier's rewrite never reaches the index and HEAD stays non-prettier-clean. Bypass only in emergencies: `SKIP_PRECOMMIT=1 git commit …` or `git commit --no-verify`. Do **not** skip hooks to land red tests — fix the suite first (CI runs on Linux **and** Windows).
+**Git hooks (required for local commits):** after cloning, run **`make install-hooks`** once. That sets `core.hooksPath=.githooks` so each commit runs `.githooks/pre-commit`: backend `make format`, `make lint`, `make typecheck`, `make test-smoke`, then `make restore-lock`; staged dashboard changes additionally run frontend formatting and `npm run build`, unless `SKIP_FRONTEND=1` is set. `make test-smoke` is skipped when `SKIP_TESTS=1` is set — the gate still runs format + lint + typecheck, so the commit is still checked for compilation errors. A commit containing only root `README.md` / `README.*.md` changes skips these checks. Once the backend gate **and** the dashboard formatter have both run, only the original staged ACMR paths that still exist are re-staged, so the commit carries the formatted content; the re-stage must stay **last**, otherwise prettier's rewrite never reaches the index and HEAD stays non-prettier-clean. Bypass only in emergencies: `SKIP_PRECOMMIT=1 git commit …` or `git commit --no-verify`. Do **not** skip hooks to land red tests — fix the suite first (CI runs on Linux **and** Windows).
 
 `make restore-lock` is not optional bookkeeping: the gate's `uv run` rewrites `uv.lock`'s registry URLs to this host's configured index (see `scripts/sync-deps.sh` and `docs/deployment-pitfalls.md` §12). The step restores the lock's canonical form and **fails the commit** when the staged lock carries a real dependency change under a non-canonical index — committing that publishes the index URL to the repo.
 
@@ -529,6 +549,7 @@ hotfix/* ──PR──► main (+ tag) and ──PR──► develop
 - Day-to-day feature work: branch from `develop`, open PR **into `develop`** (not `main`).
 - A worktree with uncommitted in-flight work is snapshotted onto `wip/<topic>` — never merged wholesale into `develop`; replay item by item. Rules and the delete criteria: `docs/wip-branch-workflow.md`.
 - Production deployments come from a **`v*` tag on `main`** — never from a WIP snapshot, an unmerged branch, or a dirty worktree. `develop` is the always-present integration branch: after tests pass it flows `release/*` → `main` → `v*` tag, and production checks out that tag.
+- **Protected branches (GitHub branch protection, 2026-12-04)**: `develop` and `feature/wechat-webview2-sso-host` have *no deletion*, *no force push*, and *admins included*. Deleting them requires lifting the rule in the repo settings first; never work around it with `--force`. `feature/wechat-webview2-sso-host` carries the Go/Wails WebView2 WeChat login host (`desktop/sso-host/`); its content is also preserved by the merge in `develop` and by tag `keep/wechat-webview2-sso-host-2026-12-04`.
 - Human detail: `CONTRIBUTING.md`. Agent publish flow: `.cursor/skills/publish`.
 
 ## 11. Communication
