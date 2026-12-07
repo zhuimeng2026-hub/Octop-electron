@@ -82,6 +82,8 @@ import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager }
 import { sha256File } from "./supervisor/sha256";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
 import { isApiPath, sanitizeForwardHeaders, toBackendUrl } from "./protocol/stream-proxy";
+import { createBackendTransport } from "./protocol/backend-session";
+import type { BackendTransport } from "./protocol/backend-transport";
 import { serveDrop } from "./drop/protocol";
 import { parseWsUpstream, WsRelay } from "./protocol/ws-relay";
 import {
@@ -137,7 +139,7 @@ import { createEarlyWindow } from "./windows/early-window";
 import { hasRendererCrashed, isQuitRequestedByUser } from "./windows/crash-watch";
 import { runDesktopSso } from "./sso/desktop-sso";
 import { DESKTOP_SSO_KIND, SsoError } from "./sso/sso-url";
-import { isHostUnavailable, runWebView2Sso } from "./sso/webview2-sso";
+import { isHostUnavailable, preloadWebView2Sso, runWebView2Sso } from "./sso/webview2-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
@@ -219,6 +221,7 @@ function dashboardActiveVersion(): string | null {
 // §6.3 step 1: once an install is under way the proxy answers 503 so no new API
 // request is admitted while Python shuts down.
 let apiAdmissionClosed = false;
+let preloadedWebView2Sso: ReturnType<typeof preloadWebView2Sso>;
 let updateInFlight = false;
 let quitting = false;
 // Default matches ClientSettingsStore. Boot and the settings IPC keep it current.
@@ -234,6 +237,10 @@ let dashboardOrigin: string | null = null;
 // service every API/WS call goes to — read per request (not captured), so a
 // configuration change takes effect without a relaunch.
 let backendBase: string | null = null;
+// The transport the API path uses. Created during boot: it owns the direct
+// session and the system-proxy fallback, and it warms the connection so the
+// first request after a login does not pay a cold TLS handshake.
+let backendTransport: BackendTransport | null = null;
 // The render jobs. Created during boot; the protocol handler reads it per
 // request, so the file is only ever touched after the job manager exists.
 let videoJobs: VideoJobManager | null = null;
@@ -520,13 +527,19 @@ function registerProtocol(staticRootDir: string): void {
       }
       const headers = sanitizeForwardHeaders(request.headers);
       headers["x-octop-proxy"] = "1";
-      return net.fetch(target, {
+      const transport = backendTransport;
+      // `duplex` is required for a streaming request body; the DOM's
+      // RequestInit does not declare it.
+      const init = {
         method: request.method,
         headers,
         body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body,
-        // @ts-expect-error duplex is required for streaming request bodies in undici
-        duplex: "half",
-      });
+        duplex: "half" as const,
+      };
+      if (!transport) {
+        return net.fetch(target, init as RequestInit);
+      }
+      return transport.fetch(target, init);
     }
 
     // Escape stays forbidden. A client route with no file falls back to
@@ -1455,6 +1468,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.ssoRequest, async ({ sender }, kind: unknown): Promise<string> => {
     if (kind !== DESKTOP_SSO_KIND || !backendBase) throw new SsoError("start");
     const base = backendBase;
+    const benchmarkMode = app.isPackaged ? undefined : process.env.OCTOP_WECHAT_LOGIN_BENCHMARK;
+    if (benchmarkMode === "qr") {
+      desktopLog().info("[sso] benchmark path=qr");
+      return (await runDesktopSso(base, kind, { qrOnly: true })).code;
+    }
+    if (benchmarkMode === "bridge") desktopLog().info("[sso] benchmark path=bridge");
     const request = new AbortController();
     const cancel = () => request.abort();
     const onNavigation = ({ isMainFrame, isSameDocument }: Electron.WebContentsDidStartNavigationEventParams) => {
@@ -1466,15 +1485,19 @@ function registerIpcHandlers(): void {
     sender.on("did-start-navigation", onNavigation);
     app.once("before-quit", cancel);
     try {
-      const result = await runWebView2Sso(base, kind, {
-        appPath: app.getAppPath(),
-        isPackaged: app.isPackaged,
-        signal: request.signal,
-      });
+      const preloaded = preloadedWebView2Sso;
+      preloadedWebView2Sso = undefined;
+      const result = preloaded
+        ? await preloaded.authorize(request.signal)
+        : await runWebView2Sso(base, kind, {
+          appPath: app.getAppPath(),
+          isPackaged: app.isPackaged,
+          signal: request.signal,
+        });
       return result.code;
     } catch (err) {
       if (request.signal.aborted) throw new SsoError("cancelled");
-      if (!isHostUnavailable(err)) throw err;
+      if (benchmarkMode === "bridge" || !isHostUnavailable(err)) throw err;
       desktopLog().warn("[sso] WebView2 host unavailable; switching to QR login");
       const options = {
         type: "info" as const,
@@ -2037,6 +2060,31 @@ async function boot(): Promise<void> {
   // service; it is read once here so every bridge below closes over the same
   // value. The remote branch returns before the bridges are wired.
   backendBase = resolveBackendUrl(process.env, app.isPackaged);
+  if (backendBase && !remoteUrl && (app.isPackaged || process.env.OCTOP_WECHAT_LOGIN_BENCHMARK !== "qr")) {
+    preloadedWebView2Sso = preloadWebView2Sso(backendBase, {
+      appPath: app.getAppPath(),
+      isPackaged: app.isPackaged,
+    });
+  }
+
+  // The API path talks to the backend through a dedicated direct session and
+  // falls back to the system proxy when that path is broken. Warming it here
+  // pays the TLS handshake while the user is still on the login screen, so
+  // the first post-login request does not start with a cold connection.
+  backendTransport = await createBackendTransport((line) => desktopLog().info(`[desktop] ${line}`)).catch(
+    (err) => {
+      // The transport is an optimization: without it the API path falls back
+      // to the default session. A failure here must not block the boot.
+      desktopLog().warn(`[desktop] backend transport unavailable: ${String(err).slice(0, 120)}`);
+      return null;
+    },
+  );
+  const warmBase = backendBase;
+  if (backendTransport && warmBase) {
+    void backendTransport.warm(warmBase).catch(() => {
+      desktopLog().warn("[desktop] backend warm-up failed");
+    });
+  }
 
   // Configured external applications live in the application data directory,
   // next to the other client settings. The manager owns the list and is the
@@ -2430,6 +2478,7 @@ app.on("second-instance", () => {
 // starts against a clean slate. A user closing the window exits 0 and is not
 // restarted; only a marker-driven quit carries the relaunch code.
 app.on("will-quit", () => {
+  preloadedWebView2Sso?.dispose();
   devRestartWatcher?.stop();
   devParentWatcher?.stop();
   if (devRestartRequested) app.exit(DEV_RELAUNCH_EXIT_CODE);

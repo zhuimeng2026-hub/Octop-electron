@@ -7242,6 +7242,7 @@
   },
   "login": {
     "authStatusLoading": "Checking available sign-in methods…",
+    "wechatAuthorizing": "Complete sign-in in the WeChat authorization window…",
     "authStatusFailed": "Could not reach the sign-in service. Check your connection and try again.",
     "title": "Sign in",
     "subtitle": "An intelligent partner that understands you, helps you, and grows with you",

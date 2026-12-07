@@ -7242,6 +7242,7 @@
   },
   "login": {
     "authStatusLoading": "正在检查可用的登录方式…",
+    "wechatAuthorizing": "请在微信授权窗口完成登录…",
     "authStatusFailed": "无法连接登录服务，请检查网络后重试。",
     "title": "登录",
     "subtitle": "懂你、帮你、陪你成长的智能伙伴",

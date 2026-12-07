@@ -639,6 +639,118 @@ cd desktop/src && npm run typecheck
 
 ---
 
+### B-011 · 微信快登宿主耗时压缩：去掉「为拿 state cookie 先渲染整站 SPA」
+
+**状态**：**已关闭 —— 核心假设被实测推翻，方案 A 不做**（2026-12-06）
+**优先级**：~~P1~~ —— 链路已通、功能可用，只是用户感知慢
+**语义来源**：[diagnostics/wechat-quick-login/sso-host-latency-2026-12-06.md](./diagnostics/wechat-quick-login/sso-host-latency-2026-12-06.md) §5
+**实施记录**：[diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md](./diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md)
+**关闭理由**：本条目的核心假设是「1.6 MB 首屏在关键路径上、值得新增一个轻量同源页」。
+受控对照实测（连接已热，只差旁边有没有 SPA 在下，3 轮）显示 **SPA 下载对微信授权页的加载
+没有可测量的负面影响**；且注入脚本在 document-start 就发出了 `/oauth/start`，首屏 JS 本就不在
+拿 code 的路径上。⇒ **方案 A 收益 ≈ 0，不做；后端零改动，也不需要产品拍板。**
+真实成本是**三次冷 TLS 握手**（后端 ×2 + 微信 ×1），已改由下面的 B-012 承接。
+
+**本条目实际落地了什么**（2026-12-06）：
+- 方案 C（占位页）：✅ `desktop/sso-host/main_windows.go` —— 初始页由空白标题页换成
+  「正在连接微信登录…」，`bridgeWaitingPage`（微信桥未就绪）保持不变。
+- 方案 E（前端 bootstrap 并行）：✅ `dashboard/src/components/AuthGuard.tsx` ——
+  `/setup/status` 与 `/auth/me` 并行；语义保持不变，单测覆盖。
+- 方案 A（轻量同源引导页）：❌ 实测收益 ≈ 0，**不做**。
+- 方案 B（窗口先 Hidden、文档到了再 Show）：❌ 不做 —— 观感问题由方案 C 覆盖，
+  而「隐藏窗口」在 Wails v3.1.0 下有额外坑（Hidden 窗口首次 `NavigationCompleted` 会
+  再触发一次 `chromium.Hide()`）；真正的大头是冷握手，由 B-012 处理。
+
+**不在范围**：
+- 不改 `wechat-webview2-sso-bridge.md` §7 的 OAuth 契约（`/oauth/start`、`/oauth/callback`、`/oauth/exchange` 形状不变）；
+- 不引入 iframe / LNA 那套 Electron 专属补丁（宿主用顶层导航已被验证）；
+- 不动微信授权页自身的 6 端口串行探测（不可控，且 map 端口的 trick 风险高）；
+- 不改 `desktop/src/main/sso/desktop-sso.ts` 的二维码兜底路径。
+
+**背景**（保留供追溯）：宿主（`desktop/sso-host/`）为了拿到后端下发的 `HttpOnly` state cookie，必须先导航到
+`{base}/login?desktop=1` 并真实渲染整个 Dashboard SPA（5 个 chunk，gzip ≈1.62 MB），
+再在页面内 `fetch /api/auth/oauth/start`。**已实测证伪「必须先渲染 SPA」**：裸 HTTP
+`POST /oauth/start` 就下发 cookie，后端只比对 cookie 与 query 的 state——带 cookie 回跳得到
+`oidc_error=exchange`（假 code），不带 cookie 才得到 `oidc_error=state`。
+2026-12-06 的复测进一步表明：首屏 JS 既不在关键路径上，也**不抢**微信授权页的带宽（见上）。
+
+**原方案与处置**：
+- 方案 B/C（零后端改动）：C ✅ 已落地；B ❌ 不做（观感由 C 覆盖，Hidden 窗口在 Wails v3.1.0 下有额外坑）。
+- 方案 A（轻量同源页，需产品放行）：❌ 不做（实测收益 ≈ 0）。
+- 方案 E（前端 bootstrap 并行）：✅ 已落地。
+
+**验收命令**（已执行）：
+```bash
+cd desktop/sso-host && go build ./... && go vet ./... && go test ./...
+cd dashboard && npx tsc -b && npx vitest run src/components/AuthGuard.test.tsx
+```
+
+**剩余工作**：宿主侧的冷 TLS 握手 → 见 B-012。
+
+---
+
+### B-012 · 微信快登宿主预热常驻：把两次冷握手挪到用户点按钮之前
+
+**状态**：待实施（登记日期：2026-12-06）
+**优先级**：P1 —— 唯一还能显著改善「登录慢」的、我方可控的改动（预计省 4.8–7.9 s）
+**语义来源**：[diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md](./diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md) §7
+**可无人值守执行**：否 —— 宿主协议从「一次性」变「常驻」是接口级变更，且端到端验收需要真人点一次快登
+
+**背景**：宿主现在是「点一次登录起一个进程」。一轮真机时间线（本机，2026-12-06，3 轮）：
+
+```
+bridge 0.08–0.71 s │ 后端文档 2.96–4.09 s │ oauth-start→authorize 2.45–4.06 s
+                 │ 微信页导航 7.78–9.34 s  │ 快登按钮 14.76–15.63 s
+```
+
+其中「后端文档 2.3–3.9 s」与「oauth-start→authorize 2.5–4.1 s」两段**都是冷 TLS 握手**
+（服务端本身只花 0.3 s：`POST /oauth/start` 直连总 1.57–1.68 s，其中 TLS 1.23–1.30 s）。
+宿主每次都是新进程、新 profile ⇒ 连接永远是冷的。
+
+**范围**：
+- `desktop/sso-host/supervisor_windows.go`：常驻化；stdin 协议从「1 字节闸门」扩成「闸门 + go 信号」；
+  授权截止时间从**进程启动**起算改为**用户点击**起算。
+- `desktop/sso-host/main_windows.go`：worker 建好窗口、加载后端页后，等 go 信号再触发 OAuth start。
+- `desktop/src/main/sso/webview2-sso.ts`：登录请求改为「向已存在的宿主写 go 信号 + 等 stdout 的 code」；
+  宿主不可用时回落到现的一次性模式。
+
+**不在范围**：
+- 不改 OAuth 契约（`/oauth/start`、`/oauth/callback`、`/oauth/exchange` 形状不变）；
+- 不动微信授权页自身的端口探测与长轮询；
+- 不改后端（本轮实测后端不需要任何改动）。
+
+**前置条件**：
+- 读 [login-latency-fix-2026-12-06.md](./diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md) §7；
+- 微信客户端已登录，`127.0.0.1:14013` 在 Listen；
+- 产品/运营确认「桌面端常驻一个隐藏的 WebView2 进程」可接受（内存 + 安全面）。
+
+**步骤**：
+1. 复跑基线：`node scripts/wechat-login/host-timeline.mjs --rounds 5`，记 `blank-window` 与 `login->btn`；
+2. 宿主常驻化（supervisor + worker + stdin 协议），保持一次性模式可用；
+3. Electron 侧改为「写 go 信号 + 等结果」，宿主缺失时回落；
+4. 复跑：预期「点击 → 后端文档」这段显著下降；
+5. 端到端：真人点一次「微信快捷登录」，按 [todo.md T-002](./todo.md) 走查。
+
+**验收命令**：
+```bash
+node scripts/wechat-login/host-timeline.mjs --rounds 5
+cd desktop/sso-host && go build ./... && go vet ./... && go test ./...
+cd desktop/src && pnpm run typecheck && pnpm run test
+```
+
+**停止条件**：
+- 需要改 OAuth 契约或 cookie 属性才能成立 → 停，报告，不要改协议；
+- 常驻进程导致桌面端启动明显变慢或内存不可接受 → 停，把数据贴进本条目；
+- 需要在前端环境构建 `src/octop/dashboard/` 产物 —— 当前会话若在后端环境 → 停，按
+  [deployment-boundary.md](./deployment-boundary.md) 记为 NO-OP + 报告。
+
+**完成后回写**：
+- 本条目状态 → 已完成，记录 commit；
+- [login-latency-fix-2026-12-06.md](./diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md) §7 填验证结果；
+- [wechat_login.md](./wechat_login.md) §5 的 T5 状态同步。
+
+---
+
 ## 5. 与其它文档的关系
 
 - 需求条目自身待实施 → 该需求文档的「实现状态」+ eval 任务 `status: planned`（见 [eval/README.md §3](./eval/README.md)）

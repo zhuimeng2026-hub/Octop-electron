@@ -49,7 +49,7 @@ func TestResultProtocol(t *testing.T) {
 
 func TestMissingWorker(t *testing.T) {
 	var stderr bytes.Buffer
-	out := supervise(filepath.Join(t.TempDir(), "missing.exe"), nil, time.Second, &stderr)
+	out := supervise(filepath.Join(t.TempDir(), "missing.exe"), nil, time.Second, &stderr, nil)
 	if out != failure("start") || stderr.String() != "host worker executable unavailable\n" {
 		t.Fatalf("missing executable did not take preflight path: %#v, %q", out, stderr.String())
 	}
@@ -76,7 +76,7 @@ func TestDiagnosticStream(t *testing.T) {
 func TestTimeoutKillsProcessTree(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pids")
 	var stderr bytes.Buffer
-	out := supervise(os.Args[0], []string{"-test.run=^TestWorkerProcess$", "--", "worker", pidFile}, 2*time.Second, &stderr)
+	out := supervise(os.Args[0], []string{"-test.run=^TestWorkerProcess$", "--", "worker", pidFile}, 2*time.Second, &stderr, nil)
 	if out != failure("timeout") || !strings.HasSuffix(stderr.String(), "\ntimeout after 2s\n") {
 		t.Fatalf("unexpected timeout result: %#v, %q", out, stderr.String())
 	}

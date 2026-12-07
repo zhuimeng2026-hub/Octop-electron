@@ -36,7 +36,12 @@ function runSso(origin, base, kind, nonce) {
       : { type: "error", error: "exchange" });
     return;
   }
-  if (location.pathname !== base + "/login" || query.get("desktop") !== "1") return;
+  if (location.pathname !== base + "/login") return;
+  if (query.get("desktop") === "preload") {
+    send({ type: "stage", stage: "preload-ready" });
+    return;
+  }
+  if (query.get("desktop") !== "1") return;
 
   send({ type: "stage", stage: "oauth-start" });
   fetch(base + "/api/auth/oauth/start", {

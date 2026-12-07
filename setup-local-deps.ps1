@@ -152,6 +152,43 @@ $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $tools "playwright"
 foreach ($d in @($tools, $env:UV_PYTHON_INSTALL_DIR, $env:UV_PYTHON_BIN_DIR, $env:UV_CACHE_DIR, $env:ELECTRON_CACHE, $env:ELECTRON_BUILDER_CACHE, $env:npm_config_cache, $env:npm_config_prefix, $env:PNPM_HOME, $env:PNPM_STORE_DIR, $env:PLAYWRIGHT_BROWSERS_PATH)) {
     New-Item -ItemType Directory -Force -Path $d | Out-Null
 }
+
+# Reap stale scratch build directories left behind in the *system* temp folder.
+# Green-fix builds work on a throwaway copy of the repo under %TEMP%, and that
+# copy carries its own .tools (portable Python runtime + node), so every run
+# strands several GB. Nothing owns those directories, so they accumulate until
+# the disk fills. Every build comes through this script, which makes it the one
+# place that can clean up the previous round. Runs before $env:TEMP is
+# redirected below, so $env:TEMP is still the system temp folder here.
+$systemTemp = $env:TEMP
+$repoFull = [System.IO.Path]::GetFullPath($repo).TrimEnd('\')
+if ($systemTemp -and (Test-Path -LiteralPath $systemTemp)) {
+    $scratchCutoff = (Get-Date).AddHours(-24)
+    $reapedCount = 0
+    $reapedBytes = 0L
+    Get-ChildItem -LiteralPath $systemTemp -Directory -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like "octop-*" -and $_.LastWriteTime -lt $scratchCutoff } |
+        ForEach-Object {
+            $full = [System.IO.Path]::GetFullPath($_.FullName).TrimEnd('\')
+            # never touch the scratch directory this very build is running inside
+            if ($repoFull.StartsWith($full + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return }
+            try {
+                $bytes = (Get-ChildItem -LiteralPath $full -Recurse -File -Force -ErrorAction SilentlyContinue |
+                          Measure-Object Length -Sum).Sum
+                if (-not $bytes) { $bytes = 0L }
+                Remove-Item -LiteralPath $full -Recurse -Force -ErrorAction Stop
+                $reapedCount++
+                $reapedBytes += $bytes
+                Write-Host "[reaper] removed stale scratch dir $full" -ForegroundColor DarkGray
+            } catch {
+                # locked or in use by another process - leave it for the next run
+            }
+        }
+    if ($reapedCount -gt 0) {
+        Info ("reaped {0} stale scratch build dirs ({1:N2} GB)" -f $reapedCount, ($reapedBytes / 1GB))
+    }
+}
+
 $env:OCTOP_LOCAL_TEMP = Join-Path $tools "tmp"
 New-Item -ItemType Directory -Force -Path $env:OCTOP_LOCAL_TEMP | Out-Null
 $env:TEMP = $env:OCTOP_LOCAL_TEMP

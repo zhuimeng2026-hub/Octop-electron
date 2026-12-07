@@ -665,13 +665,12 @@ grep -i "starting sidecar on" "$OCTOP_HOME/logs/"*.log
 
 **登录身份来源（必须）**：绿色执行版复用外部后台已实现的微信开放平台网站应用 SSO（S2），
 **不得**自造登录体系——不自绘二维码、不新增本地账号密码表单。
-登录页只渲染后台 `GET /api/auth/oauth/status` 返回的 provider 按钮；
-provider 列表为空时给出提示文案，**不得**伪造按钮。
+登录页从后台 `GET /api/auth/oauth/status` 读取可用 provider。桌面端首轮进入登录页且微信为唯一可用方式时，自动打开微信授权窗口。取消、失败或主动退出后的登录由用户再次发起。provider 列表为空时显示配置提示。
 
 | 编号 | 必须成立的规则 |
 |---|---|
-| S2-L1 | `/login` 只渲染后台返回且 `enabled` 的 provider 按钮；无密码输入框、无自绘二维码 |
-| S2-L2 | 壳内点击 provider：`desktopSsoBridge().request(kind)` → `exchangeOidcCode(code)` → `setAuthToken()` → `/chat`；`code` 一次性交换 |
+| S2-L1 | `/login` 以后台返回且 `enabled` 的 provider 为准。桌面端唯一微信入口在当前窗口首次自动发起；等待授权时显示状态提示，取消、失败或主动退出后显示手动登录按钮。Web 端手动选择 provider。二维码由微信授权页提供 |
+| S2-L2 | 桌面授权依次执行 `desktopSsoBridge().request(kind)`、`exchangeOidcCode(code)`、`setAuthToken()`，随后进入 `/chat`，授权码仅交换一次 |
 | S2-L3 | `AuthGuard` 用 `/auth/me` 校验 token；普通 401 落 `/login`，滑动续期仍由响应头 `X-Octop-Access-Token` 承担 |
 
 **设备会话 / `DeviceSessionClient`（必须收敛，不得当作远程自动登录）**：

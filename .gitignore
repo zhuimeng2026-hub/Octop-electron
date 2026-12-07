@@ -178,6 +178,7 @@ desktop/src/resources/portable/
 # 本地打包产物（不入库）
 desktop/src/release-portable/
 desktop/src/release-portable-v2/
+desktop/src/release-fixed/
 .build-tmp-localappdata/
 .gstack/
 
@@ -193,3 +194,19 @@ desktop/src/release-portable-v2/
 # Local debug scratch from the rea-video / capsule-cinema toolchain probe
 .tmp-probe/
 .tmp-wxlogin/
+.tmp-mcpcheck/
+
+# 一次性探查脚本（含本机绝对路径，不属于源码）。
+desktop/src/.tmp-check-*.ts
+
+# WebView2 调试用的一次性页面（手工点开看渲染效果，不属于源码）。
+edge-G.html
+edge-H.html
+
+# 外部应用的本地克隆（各自是独立仓库，不属于本仓源码）。
+# capsule-cinema 是 GitHub 镜像（zhuimeng2026-hub/capsule-cinema），
+# capsule-cinema-cnb 是 CNB 镜像（cnb.cool/mengxa.com/capsule-cinema）。
+# 绿色版安装脚本按 <repo>/capsule-cinema 取组件源目录。
+capsule-cinema/
+capsule-cinema-cnb/
+rea-video/

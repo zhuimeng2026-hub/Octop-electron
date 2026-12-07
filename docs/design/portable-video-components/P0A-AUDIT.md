@@ -1,7 +1,8 @@
 # P0A 接口与代码审查记录
 
-更新时间：2026-12-02  
+更新时间：2026-12-07
 审查基线：Octop-electron/develop @ `53ed4000f9dd6ddda2abb1ece3b817697618300c`
+（§2 的 Capsule Cinema 结论已按 2026-12-07 复核更新，见该节「复核更新」。）
 
 ## 1. rea-video
 
@@ -33,6 +34,17 @@ Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 - `index.js` 可以收集工作区中的 storyboard、图片、镜头视频和最终视频等产物。
 - 已核验的 Capsule Cinema 仓库中不存在 `scripts/mcp_server.py`，也没有可直接使用的现成 MCP stdio 服务；不得把该路径配置为内置 MCP 入口。统一 MCP 调用需要由 Octop 侧增加轻量适配层，或先确认并调用其真实 CLI/Node 入口。
 
+> **复核更新（2026-12-07）**：以上两条已过时。Capsule Cinema 在 `783a290`（2026-11-30）
+> 加入了 `scripts/mcp_server.py`（`lib/src/mcp_server/`，stdio，11 个工具，含
+> `reassemble_workspace` / `repair_scene`），随后又加入四项编辑工具
+> （`read_editable_project` / `preview_edit` / `get_edit_job` /
+> `render_edit_version`）。受管组件因此已从 `scripts/run_concat.py`
+> **CLI** 改为 `scripts/mcp_server.py` **MCP stdio** 入口，版本锁到
+> `ffbd2788ca629b2525d5fec4f4ce6278be22e226`（`main` 顶端，15 个工具齐全）；
+> 原先的 CLI 入口无法响应任何 MCP 工具调用，重渲染链路必然失败。
+> 下面「结论」中关于"先按独立 CLI/Node 入口审查"和
+> "暂不注册为内置 MCP 预设"的两条随之作废。
+
 结论：
 
 - Capsule 当前应先按“独立 CLI/Node 入口”审查和调用。
@@ -45,6 +57,10 @@ Octop 现状（以现有 `docs/rea-video-integration-parameters.md` 为准）：
 - 内置预设仅保留 rea-video 的旧版手工安装回退：探测历史上的 `D:\\rea-video`、`C:\\rea-video` 克隆目录。它不是绿色版受管组件路径，也不代表首次安装或便携部署方案。
 - 受管组件路径只从注入的版本清单经 `managed-components.ts` 解析，统一以 Octop 应用数据目录为根；不得把受管路径追加到旧盘符候选列表。
 - Capsule Cinema 暂不注册为内置 MCP 预设。当前仓库没有 `scripts/mcp_server.py`；Octop 侧适配层及真实调用契约确认后，才可新增对应预设。
+
+> 同上「复核更新」：仓库已有 `scripts/mcp_server.py`，受管组件现以 MCP stdio 注册；
+> 本条关于"暂不注册"的限制作废。手工 `external-apps.json` 预设（`preset-capsule-cinema`）
+> 仍保持原有探测位置不变。
 - 已保存的用户手工 external-apps 配置仍由现有配置存储、验证和调用流程处理；本次只收紧内置预设，不迁移或删除用户配置。
 
 ## 3. Octop 可复用基础设施

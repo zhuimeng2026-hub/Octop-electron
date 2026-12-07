@@ -62,6 +62,9 @@
 | [wechat-open-login.md](./wechat-open-login.md) | 微信开放平台登录、Windows 快捷确认可行性与 OAuth 评估 |
 | [wechat-local-bridge-gate.md](./wechat-local-bridge-gate.md) | 微信本机桥的客户端准入机制（新壳免扫码阻断点、实测数据与续做入口） |
 | [wechat-webview2-sso-bridge.md](./wechat-webview2-sso-bridge.md) | 微信免扫码登录方案：Go/Wails 的 WebView2 授权宿主（新壳落地路径、接口规格、验收口径） |
+| [wechat_login.md](./wechat_login.md) | **微信登录「很慢」的结论与待办**：四笔成本（代理跳数 / 冷握手 / 白窗 / 微信侧）、本轮已落地项与剩余待办 |
+| [diagnostics/wechat-quick-login/sso-host-latency-2026-12-06.md](./diagnostics/wechat-quick-login/sso-host-latency-2026-12-06.md) | **快登「很慢」的分阶段定位报告**：日志位置、真实登录时间线、逐段实测、按收益排序的改进方案 |
+| [diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md](./diagnostics/wechat-quick-login/login-latency-fix-2026-12-06.md) | **快登「很慢」的分阶段修复记录**：直连传输层、预热、bootstrap 并行、占位页、被实测推翻的假设、下一步设计 |
 | [ldap.md](./ldap.md) | LDAP 目录登录 |
 | [magpie.md](./magpie.md) | Magpie（OpenAI 兼容 provider）接入 |
 
@@ -144,6 +147,7 @@
 | [cnb-openapi.md](./cnb-openapi.md) | CNB Open API 调用方法与踩坑 |
 | [cnb-issue-bot-workflow.md](./cnb-issue-bot-workflow.md) | **向 CNB 提需求、让 Bot 承接开发的完整流程**（令牌来源 `~/.cnb_token`、Issue 正文固定骨架、`@npc/CodeBuddy` 触发、**「请开好权限」段**、复核回帖分级、9 条踩坑；配 `scripts/cnb-issue.sh`） |
 | [cnb-branch-analysis.md](./cnb-branch-analysis.md) | CNB 分支情况每日分析机制（每日 01:30 自动出带日期的快照，活文档） |
+| [branch-inventory-2026-12-07.md](./branch-inventory-2026-12-07.md) | **仓库分支盘点与清理建议**（本地 16 / origin 17 / CNB 19 的分类判定、可删清单、keep 标签实际指向、CNB 独有分支的捞回顺序；只做判定不执行删除） |
 | [gitee-release.md](./gitee-release.md) | Gitee 发布通道（**Go/Wails 时代历史记录**；当前规则见 `scripts/gitee/assets.py` 与 [RELEASE-MATRIX.md](./RELEASE-MATRIX.md)） |
 | [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
