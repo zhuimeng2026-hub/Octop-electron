@@ -69,9 +69,8 @@ export interface CapsuleCinemaEntry {
 /**
  * Find the Capsule Cinema entry among the configured external apps.
  *
- * The studio is recognised by its directory: it lives in a folder called
- * `capsule-cinema`, so the app directory carries that name. The entry name is
- * checked too, so a studio installed under another folder is still found.
+ * The stable manifest id is checked first. Path/name matching remains only
+ * as a deprecated fallback for configs written before manifest ids existed.
  *
  * Both kinds are accepted: the studio is driven through its MCP server, but
  * the managed registration that ships it is a `cli` entry (it runs
@@ -83,6 +82,16 @@ export function findCapsuleCinemaEntry(
   entries: ExternalAppEntry[],
 ): CapsuleCinemaEntry | null {
   const candidates = entries.filter((entry) => entry.enabled);
+  // Preferred: the shell's stable manifest/instance id. This is how a
+  // manifest-declared extension is recognised — no path or name guessing.
+  const byId = candidates.find(
+    (entry) =>
+      entry.id === "managed-capsule-cinema" || entry.id === "capsule-cinema",
+  );
+  if (byId) return { id: byId.id, name: byId.name, path: byId.path };
+
+  // Deprecated fallback for legacy flat configs that predate manifest ids.
+  // Kept so an already-configured studio is not lost after the upgrade.
   const match =
     candidates.find((entry) =>
       entry.path.toLowerCase().includes("capsule-cinema"),

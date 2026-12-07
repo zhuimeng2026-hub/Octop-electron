@@ -829,6 +829,17 @@ function registerExternalAppsIpc(): void {
     },
   );
 
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsDiagnose,
+    async (_event, id: unknown) => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      // Diagnostics are read-only: no store write, no session kept alive.
+      return externalApps.diagnose(id);
+    },
+  );
+
   ipcMain.handle(IPC_CHANNELS.rerenderResultResolve, async (_event, args: unknown) => {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const appId = typeof input.appId === "string" ? input.appId : "";

@@ -4,13 +4,14 @@ import {
   Button,
   Drawer,
   Form,
+  Modal,
   Input,
   Popconfirm,
   Select,
   Space,
   Tooltip,
 } from "antd";
-import { FolderOpen, Play, Plus, Trash2 } from "lucide-react";
+import { FolderOpen, Play, Plus, Trash2, Wrench } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { listExternalApps } from "../api/externalApps";
@@ -22,6 +23,8 @@ import type {
   ExternalAppEntry,
   ExternalAppKind,
 } from "../utils/desktopBridge";
+import ExtensionDiagnostics from "./ExtensionDiagnostics";
+import ExtensionToolCatalog from "./ExtensionToolCatalog";
 import ExternalAppPresets from "./ExternalAppPresets";
 import styles from "./ExternalAppsDrawer.module.less";
 
@@ -64,6 +67,11 @@ export default function ExternalAppsDrawer({
   const [form] = Form.useForm<ExternalAppFormValues>();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [catalogEntry, setCatalogEntry] = useState<ExternalAppEntry | null>(
+    null,
+  );
+  const [diagnosticsEntry, setDiagnosticsEntry] =
+    useState<ExternalAppEntry | null>(null);
 
   const kind = Form.useWatch("kind", form) as ExternalAppKind | undefined;
 
@@ -262,6 +270,35 @@ export default function ExternalAppsDrawer({
                 ) : null}
               </div>
               <Space size={4}>
+                {entry.kind === "mcp" ? (
+                  <Tooltip title={t("extension.testConnection", "测试连接")}>
+                    <Button
+                      type="text"
+                      size="small"
+                      aria-label={t("extension.testConnection", "测试连接")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDiagnosticsEntry(entry);
+                      }}
+                    >
+                      {t("extension.test", "测试")}
+                    </Button>
+                  </Tooltip>
+                ) : null}
+                {entry.kind === "mcp" ? (
+                  <Tooltip title={t("extension.viewTools", "查看工具")}>
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<Wrench size={14} />}
+                      aria-label={t("extension.viewTools", "查看工具")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setCatalogEntry(entry);
+                      }}
+                    />
+                  </Tooltip>
+                ) : null}
                 {onRun ? (
                   <Tooltip title={t("externalApps.run", "运行")}>
                     <Button
@@ -442,6 +479,28 @@ export default function ExternalAppsDrawer({
           </Button>
         </Space>
       </Form>
+      <Modal
+        open={diagnosticsEntry !== null}
+        onCancel={() => setDiagnosticsEntry(null)}
+        footer={null}
+        width={640}
+        title={t("extension.diagnostics", "连接诊断")}
+        destroyOnClose
+      >
+        {diagnosticsEntry ? (
+          <ExtensionDiagnostics entry={diagnosticsEntry} />
+        ) : null}
+      </Modal>
+      <Modal
+        open={catalogEntry !== null}
+        onCancel={() => setCatalogEntry(null)}
+        footer={null}
+        width={640}
+        title={t("extension.toolCatalog", "工具目录")}
+        destroyOnClose
+      >
+        {catalogEntry ? <ExtensionToolCatalog entry={catalogEntry} /> : null}
+      </Modal>
     </Drawer>
   );
 }

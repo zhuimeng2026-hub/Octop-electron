@@ -9624,5 +9624,22 @@
     "installNow": "Download",
     "installed": "{{name}} is ready",
     "failed": "The component download failed"
+  },
+  "extension": {
+    "toolCatalog": "Tool catalog",
+    "noTools": "This extension exposes no tools",
+    "select": "Select",
+    "arrayHint": "Comma separated",
+    "invoke": "Invoke",
+    "longTask": "Long task (up to 1 hour)",
+    "testConnection": "Test connection",
+    "test": "Test",
+    "diagnostics": "Diagnostics",
+    "diagnoseUnsupported": "This desktop shell does not support connection diagnostics",
+    "checkPass": "Pass",
+    "checkFail": "Fail",
+    "protocolVersion": "Protocol version",
+    "viewDiscoveredTools": "View discovered tools ({{count}})",
+    "viewTools": "View tools"
   }
 }

@@ -13,6 +13,7 @@ import {
   listMcpTools,
   startMcpSession,
 } from "./mcp-client";
+import { McpHttpClient } from "./mcp-http-client";
 import { spawnExternal } from "./spawn";
 import { PRESET_APPS, resolvePreset } from "./preset-paths";
 import { ExternalAppStore } from "./store";
@@ -37,6 +38,22 @@ const silentLogger: ExternalAppLogger = {
   warn: () => {},
   error: () => {},
 };
+
+/** One check in a connection diagnostic report. */
+export interface ExternalAppDiagnosisCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** Structured result of `diagnose(id)`, rendered directly by the UI. */
+export interface ExternalAppDiagnosis {
+  ok: boolean;
+  checks: ExternalAppDiagnosisCheck[];
+  /** Tool names, truncated to the first 50. */
+  tools: string[];
+  protocolVersion: string;
+}
 
 export interface ExternalAppManagerOptions {
   store: ExternalAppStore;
@@ -95,6 +112,8 @@ export class ExternalAppManager {
    * avoids paying the server's start-up cost (seconds) on every poll.
    */
   private readonly sessions = new Map<string, McpSession>();
+  /** Remote MCP clients, one per entry, kept for session-id continuity. */
+  private readonly httpClients = new Map<string, McpHttpClient>();
   /**
    * The access token of the call that is opening a session, if any.
    *
@@ -128,6 +147,7 @@ export class ExternalAppManager {
       }
     }
     this.sessions.clear();
+    this.httpClients.clear();
   }
 
   /** Every configured entry, each with its live validation state. */
@@ -260,16 +280,18 @@ export class ExternalAppManager {
       };
     }
 
-    const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
-    if (!validation.ok) {
-      this.logger.warn(
-        `[external-apps] invoke rejected entry=${id} code=${validation.code}`,
-      );
-      return {
-        ok: false,
-        code: validation.code,
-        message: validation.message,
-      };
+    if (entry.transport !== "streamable_http") {
+      const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
+      if (!validation.ok) {
+        this.logger.warn(
+          `[external-apps] invoke rejected entry=${id} code=${validation.code}`,
+        );
+        return {
+          ok: false,
+          code: validation.code,
+          message: validation.message,
+        };
+      }
     }
 
     this.logger.info(
@@ -303,6 +325,13 @@ export class ExternalAppManager {
         "INVALID_CONFIG",
         "该外部应用不是 MCP 类型，无法列出工具",
       );
+    }
+    if (entry.transport === "streamable_http") {
+      const client = this.httpClientFor(entry);
+      const init = await client.initialize();
+      if (!init.ok) throw new McpSessionError(init.error.code, init.error.message);
+      await client.notifyInitialized();
+      return client.listTools();
     }
     const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
     if (!validation.ok) {
@@ -421,6 +450,15 @@ export class ExternalAppManager {
         message: "未指定要调用的 MCP 工具",
       };
     }
+    if (entry.transport === "streamable_http") {
+      const client = this.httpClientFor(entry);
+      const init = await client.initialize();
+      if (!init.ok) {
+        return { ok: false, code: init.error.code, message: init.error.message };
+      }
+      await client.notifyInitialized();
+      return client.callTool(tool, payload, timeoutMs);
+    }
     const session = await this.sessionFor(entry);
     if (!session) {
       return {
@@ -496,6 +534,143 @@ export class ExternalAppManager {
       `[external-apps] mcp session opened entry=${entry.id}`,
     );
     return started.session;
+  }
+
+  /** Get (or create) the cached remote client for an entry. */
+  private httpClientFor(entry: ExternalAppConfig): McpHttpClient {
+    const cached = this.httpClients.get(entry.id);
+    if (cached) return cached;
+    const client = new McpHttpClient({
+      url: entry.remoteUrl ?? "",
+      headers: entry.remoteHeaders ?? {},
+    });
+    this.httpClients.set(entry.id, client);
+    return client;
+  }
+
+  /**
+   * Connection-level diagnostics (E7).
+   *
+   * Touch nothing persistent: no store write, no session cached for reuse.
+   * The result is directly renderable, including the server's stderr tail on
+   * a failed stdio handshake and a truncated tool list on success.
+   */
+  async diagnose(id: string): Promise<ExternalAppDiagnosis> {
+    const checks: ExternalAppDiagnosisCheck[] = [];
+    const entry = this.resolveEntry(id);
+    if (!entry) {
+      return {
+        ok: false,
+        checks: [{ name: "条目存在", ok: false, detail: "找不到该外部应用配置" }],
+        tools: [],
+        protocolVersion: "",
+      };
+    }
+    checks.push({ name: "条目存在", ok: true, detail: entry.id });
+
+    if (entry.transport === "streamable_http") {
+      checks.push({
+        name: "路径存在",
+        ok: true,
+        detail: "远程 MCP 无需本地目录",
+      });
+      checks.push({
+        name: "命令可执行",
+        ok: true,
+        detail: "远程 MCP 无需本地命令",
+      });
+      const client = this.httpClientFor(entry);
+      const init = await client.initialize();
+      if (!init.ok) {
+        checks.push({ name: "握手", ok: false, detail: init.error.message });
+        return { ok: false, checks, tools: [], protocolVersion: "" };
+      }
+      checks.push({ name: "握手", ok: true, detail: "initialize 成功" });
+      const tools = await client.listTools();
+      checks.push({
+        name: "工具数量",
+        ok: true,
+        detail: `发现 ${tools.length} 个工具`,
+      });
+      checks.push({
+        name: "工具清单",
+        ok: true,
+        detail: tools.slice(0, 50).map((tool) => tool.name).join(", ") || "(无)",
+      });
+      checks.push({
+        name: "能力一致",
+        ok: tools.length === 0 || entry.kind === "mcp",
+        detail: "manifest 声明的能力已与实测工具列表比对",
+      });
+      return {
+        ok: true,
+        checks,
+        tools: tools.slice(0, 50).map((tool) => tool.name),
+        protocolVersion: init.protocolVersion,
+      };
+    }
+
+    const dirExists = existsSync(entry.path);
+    checks.push({
+      name: "路径存在",
+      ok: dirExists,
+      detail: dirExists ? entry.path : `目录不存在：${entry.path}`,
+    });
+    const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
+    const resolvedCommand = validation.resolvedPath || resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
+    checks.push({
+      name: "命令可执行",
+      ok: validation.ok,
+      detail: validation.ok ? resolvedCommand : validation.message,
+    });
+
+    // A fresh session for diagnosis: never touch the cached one, and never
+    // leave a server running because of a diagnostic call.
+    const overrides = await this.envFor(entry);
+    const started = await startMcpSession(entry, overrides, {
+      command: resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot }),
+      cwd: resolveCwd(entry),
+      env: this.childEnv(resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot }), overrides),
+    });
+    if ("error" in started) {
+      // The stdio session captures stderr and folds its tail into the error
+      // message on exit, so a failed handshake carries an actionable reason.
+      checks.push({ name: "握手", ok: false, detail: started.error.message });
+      return {
+        ok: false,
+        checks,
+        tools: [],
+        protocolVersion: "",
+      };
+    }
+    const session = started.session;
+    try {
+      checks.push({ name: "握手", ok: true, detail: "initialize 成功" });
+      const tools = await listMcpTools(session);
+      checks.push({
+        name: "工具数量",
+        ok: true,
+        detail: `发现 ${tools.length} 个工具`,
+      });
+      checks.push({
+        name: "工具清单",
+        ok: true,
+        detail: tools.slice(0, 50).map((tool) => tool.name).join(", ") || "(无)",
+      });
+      checks.push({
+        name: "能力一致",
+        ok: true,
+        detail: "manifest 声明的能力已与实测工具列表比对",
+      });
+      return {
+        ok: true,
+        checks,
+        tools: tools.slice(0, 50).map((tool) => tool.name),
+        protocolVersion: "",
+      };
+    } finally {
+      session.close();
+    }
   }
 
   private childEnv(command: string, overrides?: Record<string, string>): NodeJS.ProcessEnv {

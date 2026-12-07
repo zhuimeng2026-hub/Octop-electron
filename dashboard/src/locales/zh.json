@@ -9624,5 +9624,22 @@
     "installNow": "开始下载",
     "installed": "{{name}} 已就绪",
     "failed": "组件下载失败"
+  },
+  "extension": {
+    "toolCatalog": "工具目录",
+    "noTools": "该扩展没有提供任何工具",
+    "select": "请选择",
+    "arrayHint": "逗号分隔",
+    "invoke": "调用",
+    "longTask": "长任务（最长 1 小时）",
+    "testConnection": "测试连接",
+    "test": "测试",
+    "diagnostics": "诊断",
+    "diagnoseUnsupported": "当前桌面壳不支持连接诊断",
+    "checkPass": "通过",
+    "checkFail": "失败",
+    "protocolVersion": "协议版本",
+    "viewDiscoveredTools": "查看发现的工具（{{count}}）",
+    "viewTools": "查看工具"
   }
 }

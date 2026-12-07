@@ -110,6 +110,12 @@ export interface ExternalAppConfig {
   cwd?: string | null;
   description?: string | null;
   enabled: boolean;
+  /** MCP transport from a manifest; legacy entries omit it and use stdio. */
+  transport?: "stdio" | "streamable_http";
+  /** Remote MCP URL, present only for `streamable_http` entries. */
+  remoteUrl?: string;
+  /** Remote MCP headers (values may carry `${ENV_VAR}` placeholders). */
+  remoteHeaders?: Record<string, string>;
 }
 
 /** Machine-readable reason an entry could not be used. */
@@ -135,6 +141,21 @@ export interface ExternalAppValidation {
   message: string;
   resolvedPath: string;
   ready: boolean;
+}
+
+/** One check in a connection diagnostic report. */
+export interface ExternalAppDiagnosisCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+/** Structured result of the `diagnose` channel, rendered directly by the UI. */
+export interface ExternalAppDiagnosis {
+  ok: boolean;
+  checks: ExternalAppDiagnosisCheck[];
+  tools: string[];
+  protocolVersion: string;
 }
 
 /** A tool exposed by an MCP-backed external application. */
@@ -224,6 +245,8 @@ export interface ExternalAppsBridge {
   ): Promise<ExternalAppInvokeResult>;
   /** Tools exposed by an MCP-backed entry. */
   tools(id: string): Promise<ExternalAppTool[]>;
+  /** Connection diagnostics: handshake + tool capability probe. */
+  diagnose?(id: string): Promise<ExternalAppDiagnosis>;
   /** Where the known applications live on this machine. */
   presets?(): Promise<ExternalAppPresetInfo[]>;
   /**

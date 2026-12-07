@@ -40,6 +40,55 @@ export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
   cacheDirectory: "cache/capsule-cinema",
 };
 
+/**
+ * Built-in manifest provider.
+ *
+ * The registry below is generic: it resolves whatever manifests it is given
+ * without branching on application names. This table only supplies display
+ * metadata for the two manifests the shell ships, so adding a third external
+ * application never requires touching the registry's TypeScript — it simply
+ * provides its own `octop-extension.json`.
+ */
+interface BuiltinManifestLabels {
+  entryId: string;
+  displayName: string;
+  developerDisplayName: string;
+  description: (version: string) => string;
+  readyMessage: string;
+  developerReadyMessage: string;
+}
+
+const BUILTIN_MANIFEST_LABELS: Readonly<Record<string, BuiltinManifestLabels>> = {
+  "rea-video": {
+    entryId: "managed-rea-video",
+    displayName: "rea-video（受管组件）",
+    developerDisplayName: "rea-video（开发源码）",
+    description: (version) => `受管 rea-video MCP（${version}）`,
+    readyMessage: "受管 rea-video MCP 已就绪",
+    developerReadyMessage: "rea-video 开发源码已就绪（本地版本未报告）",
+  },
+  "capsule-cinema": {
+    entryId: "managed-capsule-cinema",
+    displayName: "capsule-cinema（受管组件）",
+    developerDisplayName: "capsule-cinema（开发源码）",
+    description: (version) => `受管 capsule-cinema MCP（${version}）`,
+    readyMessage: "受管 capsule-cinema CLI 已就绪",
+    developerReadyMessage: "capsule-cinema 开发源码已就绪（本地版本未报告）",
+  },
+};
+
+/** Generic label lookup; a manifest without built-in data falls back to its id. */
+function labelsFor(manifest: ManagedComponentManifest): BuiltinManifestLabels {
+  return BUILTIN_MANIFEST_LABELS[manifest.id] ?? {
+    entryId: `managed-${manifest.id}`,
+    displayName: `${manifest.id}（受管组件）`,
+    developerDisplayName: `${manifest.id}（开发源码）`,
+    description: (version) => `受管 ${manifest.id}（${version}）`,
+    readyMessage: `受管 ${manifest.id} 已就绪`,
+    developerReadyMessage: `${manifest.id} 开发源码已就绪（本地版本未报告）`,
+  };
+}
+
 export type ManagedComponentState =
   | "ready"
   | "missing"
@@ -146,19 +195,14 @@ export class ManagedComponentRegistry {
       };
     }
 
-    const isReaVideo =
-      manifest.id === "rea-video" &&
-      manifest.entry === "scripts/rea_video_mcp.py" &&
-      manifest.runtime?.kind === "python";
-    const isCapsuleCinema =
-      manifest.id === "capsule-cinema" &&
-      manifest.entry === "scripts/mcp_server.py" &&
-      manifest.runtime?.kind === "python";
-    if (!isReaVideo && !isCapsuleCinema) {
+    // Generic validation: any manifest with a known runtime kind resolves.
+    // The shell no longer decides which application names are allowed — that
+    // decision moved to the manifest data itself (AC-9 / AC-13).
+    if (!manifest.runtime || !["python", "node", "executable"].includes(manifest.runtime.kind)) {
       return {
         id,
         state: "invalid",
-        message: "当前受管注册器仅支持已核验的 rea-video MCP 和 capsule-cinema CLI 入口",
+        message: "受管组件清单的 runtime.kind 不受支持",
         entry: null,
         paths: null,
         validation: null,
@@ -166,14 +210,15 @@ export class ManagedComponentRegistry {
         developerOverride: false,
       };
     }
+    const labels = labelsFor(manifest);
 
     const override = this.developerOverrides[manifest.id as "rea-video" | "capsule-cinema"];
     if (override) {
       try {
         const paths = resolveDeveloperOverride(manifest, override, this.appDataDirectory);
         const entry: ExternalAppConfig = {
-          id: isReaVideo ? "managed-rea-video" : "managed-capsule-cinema",
-          name: isReaVideo ? "rea-video（开发源码）" : "capsule-cinema（开发源码）",
+          id: labels.entryId,
+          name: labels.developerDisplayName,
           kind: "mcp",
           path: paths.componentDirectory,
           command: paths.runtimePath,
@@ -205,7 +250,7 @@ export class ManagedComponentRegistry {
           };
         }
         return {
-          id, state: "ready", message: `${manifest.id} 开发源码已就绪（本地版本未报告）`,
+          id, state: "ready", message: labels.developerReadyMessage,
           entry, paths, validation, missingPaths: [], developerOverride: true,
         };
       } catch (error) {
@@ -256,8 +301,8 @@ export class ManagedComponentRegistry {
     const command = existsSync(bundledPython) ? bundledPython : paths.runtimePath;
 
     const entry: ExternalAppConfig = {
-      id: isReaVideo ? "managed-rea-video" : "managed-capsule-cinema",
-      name: isReaVideo ? "rea-video（受管组件）" : "capsule-cinema（受管组件）",
+      id: labels.entryId,
+      name: labels.displayName,
       // Both components are MCP servers. The studio's re-render is driven by
       // the `reassemble_workspace` tool, and the manager drops the tool name
       // for a CLI entry — registering the studio as a CLI made the managed
@@ -267,9 +312,7 @@ export class ManagedComponentRegistry {
       command,
       args: [paths.entryPath],
       cwd: paths.workingDirectoryPath,
-      description: isReaVideo
-        ? `受管 rea-video MCP（${manifest.version}）`
-        : `受管 capsule-cinema MCP（${manifest.version}）`,
+      description: labels.description(manifest.version),
       enabled: true,
     };
 
@@ -310,9 +353,7 @@ export class ManagedComponentRegistry {
     return {
       id,
       state: "ready",
-      message: isReaVideo
-        ? "受管 rea-video MCP 已就绪"
-        : "受管 capsule-cinema CLI 已就绪",
+      message: labels.readyMessage,
       entry,
       paths,
       validation,

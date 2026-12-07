@@ -231,3 +231,103 @@ test("the manager logs what it does", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// ── E7: connection diagnostics ─────────────────────────────────────────────
+
+/** Fixture: answers tools/list, or fails with an actionable stderr tail. */
+function serverBody(mode: "ok" | "fail"): string {
+  const initialize = mode === "ok"
+    ? `const result = { protocolVersion: "2025-06-18", capabilities: {} };`
+    : `process.stderr.write("BOOT ERROR: missing config section [renderer]\\n");\n    process.exit(2);`;
+  return `
+import { createInterface } from "node:readline";
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const text = line.trim();
+  if (!text) return;
+  let msg;
+  try { msg = JSON.parse(text); } catch { return; }
+  if (msg.method === "initialize") {
+    ${initialize}
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");
+  } else if (msg.method === "tools/list") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id,
+      result: { tools: [{ name: "ping", inputSchema: {} }, { name: "render", inputSchema: {} }] } }) + "\\n");
+  }
+});
+`;
+}
+
+async function makeDiagnosisManager(mode: "ok" | "fail") {
+  const dir = await mkdtemp(join(tmpdir(), "octop-diagnose-"));
+  const server = join(dir, "server.mjs");
+  await writeFile(server, serverBody(mode), "utf8");
+  const manager = new ExternalAppManager({
+    store: new ExternalAppStore(join(dir, "external-apps.json")),
+  });
+  await manager.save({
+    id: "ext_mcp",
+    name: "Fixture",
+    kind: "mcp",
+    path: dir,
+    command: process.execPath,
+    args: [server],
+    cwd: dir,
+    enabled: true,
+  });
+  return { manager, dir };
+}
+
+async function cleanupDiagnosisDir(dir: string): Promise<void> {
+  for (let i = 0; i < 20; i += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true });
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}
+
+test("diagnose reports tool count and names after a successful handshake", async () => {
+  const { manager, dir } = await makeDiagnosisManager("ok");
+  try {
+    const report = await manager.diagnose("ext_mcp");
+    assert.equal(report.ok, true);
+    const names = report.checks.map((c) => c.name);
+    assert.deepEqual(names, ["条目存在", "路径存在", "命令可执行", "握手", "工具数量", "工具清单", "能力一致"]);
+    const count = report.checks.find((c) => c.name === "工具数量");
+    assert.match(count?.detail ?? "", /2 个工具/);
+    assert.deepEqual(report.tools, ["ping", "render"]);
+  } finally {
+    manager.dispose();
+    await cleanupDiagnosisDir(dir);
+  }
+});
+
+test("diagnose carries the stderr tail on handshake failure", async () => {
+  const { manager, dir } = await makeDiagnosisManager("fail");
+  try {
+    const report = await manager.diagnose("ext_mcp");
+    assert.equal(report.ok, false);
+    const handshake = report.checks.find((c) => c.name === "握手");
+    assert.equal(handshake?.ok, false);
+    assert.match(handshake?.detail ?? "", /BOOT ERROR/);
+  } finally {
+    manager.dispose();
+    await cleanupDiagnosisDir(dir);
+  }
+});
+
+test("diagnose of an unknown entry is a structured failure", async () => {
+  const { manager, dir } = await makeDiagnosisManager("ok");
+  try {
+    const report = await manager.diagnose("nope");
+    assert.equal(report.ok, false);
+    assert.equal(report.checks.length, 1);
+    assert.equal(report.checks[0]?.ok, false);
+  } finally {
+    manager.dispose();
+    await cleanupDiagnosisDir(dir);
+  }
+});
