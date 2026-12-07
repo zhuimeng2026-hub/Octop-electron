@@ -11,9 +11,9 @@ import { validateEntry } from "./validate";
 
 export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "rea-video",
-  version: "6a907059fc69bf3f7c2e8c9394ed876d203510aa",
+  version: "d7f01491e7a53286b6c224c71025e8215e147ce2",
   repository: "zhuimeng2026-hub/rea-video",
-  source: "https://github.com/zhuimeng2026-hub/rea-video/commit/6a907059fc69bf3f7c2e8c9394ed876d203510aa",
+  source: "https://github.com/zhuimeng2026-hub/rea-video/commit/d7f01491e7a53286b6c224c71025e8215e147ce2",
   entry: "scripts/rea_video_mcp.py",
   runtime: {
     kind: "python",

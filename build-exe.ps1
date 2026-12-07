@@ -480,7 +480,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
     $components = @(
         @{
             id = "rea-video"
-            version = "6a907059fc69bf3f7c2e8c9394ed876d203510aa"
+            version = "d7f01491e7a53286b6c224c71025e8215e147ce2"
             source = $ReaVideoSource
             entry = "scripts\rea_video_mcp.py"
             pythonVersion = "3.13"
