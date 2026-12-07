@@ -4,7 +4,7 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import CapsuleAgentPanel, { proposalToDraft } from "./CapsuleAgentPanel";
 import type { CapsuleAgentPlanResult } from "../utils/desktopBridge";
 
-const mocks = vi.hoisted(() => ({ plan: vi.fn() }));
+const mocks = vi.hoisted(() => ({ plan: vi.fn(), read: vi.fn() }));
 const WORKSPACE = "D:\\studio\\output\\run_01";
 
 const shots = [
@@ -12,9 +12,12 @@ const shots = [
   { id: "scene_02", start_ms: 4000, end_ms: 8000, label: "橘猫" },
 ];
 
-function installBridge(plan: typeof mocks.plan) {
+function installBridge() {
   (window as unknown as Record<string, unknown>).octopDesktop = {
-    externalApps: { capsuleAgentPlan: plan },
+    externalApps: {
+      capsuleAgentPlan: mocks.plan,
+      capsuleEdit: mocks.read,
+    },
   };
 }
 
@@ -55,7 +58,9 @@ const ambiguous: CapsuleAgentPlanResult = {
 describe("CapsuleAgentPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    installBridge(mocks.plan);
+    mocks.read.mockResolvedValue({ ok: true, status: "ok", data: { revision: "r", shots }, issues: [] });
+    mocks.plan.mockResolvedValue(ready);
+    installBridge();
   });
   afterEach(() => {
     delete (window as unknown as Record<string, unknown>).octopDesktop;
@@ -91,18 +96,12 @@ describe("CapsuleAgentPanel", () => {
   it("plans read-only and adopts without triggering preview", async () => {
     const adopted = vi.fn();
     const preview = vi.fn();
-    installBridge(Object.assign(mocks.plan, {}));
-    (window as unknown as Record<string, unknown>).octopDesktop = {
-      externalApps: {
-        capsuleAgentPlan: mocks.plan.mockResolvedValue(ready),
-        capsuleEdit: preview,
-      },
-    };
+    mocks.read.mockResolvedValue({ ok: true, status: "ok", data: { revision: "r", shots }, issues: [] });
+    installBridge();
     render(
       <CapsuleAgentPanel
         appId="studio"
         workspaceDir={WORKSPACE}
-        shots={shots}
         onAdopt={adopted}
       />,
     );
@@ -120,18 +119,21 @@ describe("CapsuleAgentPanel", () => {
     fireEvent.click(screen.getByText("采纳并填写编辑表单"));
     expect(adopted).toHaveBeenCalledTimes(1);
     expect(adopted.mock.calls[0][0].kind).toBe("voice");
-    expect(preview).not.toHaveBeenCalled();
+    expect(mocks.read).toHaveBeenCalledWith("studio", WORKSPACE, { action: "read" });
+    expect(mocks.read).not.toHaveBeenCalledWith(
+      "studio",
+      WORKSPACE,
+      expect.objectContaining({ action: "preview" }),
+    );
   });
 
   it("lists candidates and never guesses a shot", async () => {
     mocks.plan.mockResolvedValue(ambiguous);
-    const selected = vi.fn();
     render(
       <CapsuleAgentPanel
         appId="studio"
         workspaceDir={WORKSPACE}
-        shots={shots}
-        onSelectShot={selected}
+
       />,
     );
     fireEvent.change(screen.getByRole("textbox"), {
@@ -144,6 +146,7 @@ describe("CapsuleAgentPanel", () => {
     expect(screen.queryByText("采纳并填写编辑表单")).toBeNull();
     expect(screen.getAllByText(/橘猫/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByText("开场 · 00:00.000–00:04.000"));
-    expect(selected).toHaveBeenCalledWith("scene_01");
+    await waitFor(() => expect(mocks.plan.mock.calls.length).toBeGreaterThanOrEqual(2));
+    expect(mocks.plan.mock.calls.slice(1).every((call) => call[3] === "scene_01")).toBe(true);
   });
 });

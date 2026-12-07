@@ -17,27 +17,28 @@ import {
 } from "../utils/desktopBridge";
 import type { CapsuleEditDraft } from "./CapsuleEditDialog";
 
-export type CapsuleAgentShot = {
+type Props = {
+  appId: string;
+  workspaceDir: string;
+  /** Adopt a proposal: the host pre-fills CapsuleEditDialog and opens it. */
+  onAdopt?: (draft: CapsuleEditDraft) => void;
+  disabled?: boolean;
+};
+
+type Shot = {
   id: string;
   start_ms: number;
   end_ms: number;
   label?: string;
   image_asset?: string;
-  dialogue?: string;
-  caption?: string;
-  thumbnail?: string;
 };
-
-type Props = {
-  appId: string;
-  workspaceDir: string;
-  /** Shots of the current workspace, used for the context strip and timecodes. */
-  shots?: CapsuleAgentShot[];
-  selectedShotId?: string;
-  onSelectShot?: (shotId: string) => void;
-  /** Adopt a proposal: the host pre-fills CapsuleEditDialog and opens it. */
-  onAdopt?: (draft: CapsuleEditDraft) => void;
-  disabled?: boolean;
+type Asset = { id: string; kind: string; path: string; playback_url?: string };
+type Project = {
+  revision: string;
+  shots: Shot[];
+  dialogue?: { id: string; text: string }[];
+  captions?: { id: string; text: string }[];
+  assets?: Asset[];
 };
 
 const timecode = (ms: number): string => {
@@ -65,28 +66,51 @@ export function proposalToDraft(
 /**
  * Natural-language entry point for Capsule Cinema edits.
  *
- * Planning is strictly read-only: the shell's `capsuleAgentPlan` channel may
- * only call `read_editable_project`. Adopting a proposal hands structured
- * fields to the existing dialog, which is the only path that can trigger
- * preview / render — and therefore the only place a paid call can happen.
+ * The shot context comes from the read-only `read_editable_project` snapshot,
+ * so the ids shown here are the same ids the planner matches against. Planning
+ * never writes files, generates a preview, or spends money; adopting a proposal
+ * only hands structured fields to the existing dialog, which is the sole path
+ * that can trigger a paid call.
  */
 export default function CapsuleAgentPanel({
   appId,
   workspaceDir,
-  shots = [],
-  selectedShotId,
-  onSelectShot,
   onAdopt,
   disabled,
 }: Props) {
   const { t } = useTranslation();
   const [intent, setIntent] = useState("");
+  const [project, setProject] = useState<Project | null>(null);
+  const [selectedShotId, setSelectedShotId] = useState("");
   const [plan, setPlan] = useState<CapsuleAgentPlanResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const planCall = getDesktopBridge()?.externalApps?.capsuleAgentPlan;
-  const activeShotId = selectedShotId ?? shots[0]?.id ?? "";
+  const editCall = getDesktopBridge()?.externalApps?.capsuleEdit;
+
+  const loadProject = useCallback(async () => {
+    if (!editCall) return;
+    try {
+      const answer = await editCall(appId, workspaceDir, { action: "read" });
+      if (!answer.ok) throw new Error(answer.issues?.join("; ") || answer.status);
+      const data = (answer.data ?? {}) as unknown as Project;
+      setProject(data);
+      setSelectedShotId((current) =>
+        data.shots?.some((shot) => shot.id === current)
+          ? current
+          : data.shots?.[0]?.id ?? "",
+      );
+    } catch (err) {
+      setProject(null);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, [appId, editCall, workspaceDir]);
+
+  useEffect(() => {
+    if (!appId || !workspaceDir) return;
+    void loadProject();
+  }, [appId, workspaceDir, loadProject]);
 
   const runPlan = useCallback(
     async (shotId?: string) => {
@@ -111,21 +135,32 @@ export default function CapsuleAgentPanel({
     [appId, intent, planCall, workspaceDir],
   );
 
+  // Switching the context shot recomputes the plan, but never on its own
+  // generates a preview or spends money.
   useEffect(() => {
-    // Switching the context shot recomputes the plan, but never on its own
-    // generates a preview or spends money.
-    if (plan) void runPlan(activeShotId);
+    if (plan && selectedShotId) void runPlan(selectedShotId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeShotId]);
+  }, [selectedShotId]);
 
+  const shots = project?.shots ?? [];
   const candidates = plan?.data?.candidates ?? [];
   const proposal = plan?.data?.proposal;
   const contextShot = useMemo(
-    () => shots.find((shot) => shot.id === activeShotId),
-    [activeShotId, shots],
+    () => shots.find((shot) => shot.id === selectedShotId),
+    [selectedShotId, shots],
   );
+  const contextDialogue = contextShot
+    ? project?.dialogue?.find((line) => line.id === contextShot.id)?.text
+    : undefined;
+  const contextCaption = contextShot
+    ? project?.captions?.find((line) => line.id === contextShot.id)?.text
+    : undefined;
+  const thumbnail = contextShot?.image_asset
+    ? project?.assets?.find((asset) => asset.id === contextShot.image_asset)
+        ?.playback_url
+    : undefined;
 
-  if (!appId || !workspaceDir || !planCall) return null;
+  if (!appId || !workspaceDir || !planCall || !editCall) return null;
 
   return (
     <Card
@@ -143,8 +178,8 @@ export default function CapsuleAgentPanel({
               <Button
                 key={shot.id}
                 size="small"
-                type={shot.id === activeShotId ? "primary" : "default"}
-                onClick={() => onSelectShot?.(shot.id)}
+                type={shot.id === selectedShotId ? "primary" : "default"}
+                onClick={() => setSelectedShotId(shot.id)}
               >
                 {shot.label || shot.id} · {timecode(shot.start_ms)}
               </Button>
@@ -152,11 +187,28 @@ export default function CapsuleAgentPanel({
           </div>
         )}
         {contextShot && (
-          <Typography.Text type="secondary">
-            {timecode(contextShot.start_ms)}–{timecode(contextShot.end_ms)}
-            {contextShot.dialogue ? ` · ${contextShot.dialogue}` : ""}
-            {contextShot.caption ? ` · ${contextShot.caption}` : ""}
-          </Typography.Text>
+          <Space direction="vertical" size={2}>
+            {thumbnail && (
+              <img
+                alt={t("capsuleAgent.sourceFrame", "镜头原始画面")}
+                src={thumbnail}
+                style={{ width: "100%", maxHeight: 140, objectFit: "contain", background: "#111" }}
+              />
+            )}
+            <Typography.Text type="secondary">
+              {timecode(contextShot.start_ms)}–{timecode(contextShot.end_ms)}
+            </Typography.Text>
+            {contextDialogue && (
+              <Typography.Text type="secondary">
+                {t("capsuleAgent.dialogue", "对白")}：{contextDialogue}
+              </Typography.Text>
+            )}
+            {contextCaption && (
+              <Typography.Text type="secondary">
+                {t("capsuleAgent.caption", "字幕")}：{contextCaption}
+              </Typography.Text>
+            )}
+          </Space>
         )}
         <Input.TextArea
           value={intent}
@@ -167,7 +219,7 @@ export default function CapsuleAgentPanel({
         />
         <Button
           type="primary"
-          onClick={() => void runPlan(activeShotId)}
+          onClick={() => void runPlan(selectedShotId)}
           disabled={disabled || busy || !intent.trim()}
           loading={busy}
         >
@@ -192,8 +244,8 @@ export default function CapsuleAgentPanel({
                   key={shot.shot_id}
                   block
                   onClick={() => {
-                    onSelectShot?.(shot.shot_id);
-                    void runPlan(shot.shot_id);
+                    if (shot.shot_id === selectedShotId) void runPlan(shot.shot_id);
+                    else setSelectedShotId(shot.shot_id);
                   }}
                 >
                   {shot.label} · {timecode(shot.start_ms)}–{timecode(shot.end_ms)}

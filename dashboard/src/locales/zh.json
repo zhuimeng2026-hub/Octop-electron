@@ -9410,7 +9410,10 @@
     "free": "免费",
     "workspaceHint": "整体级修改请走现有的规划 / 生产入口。",
     "adopt": "采纳并填写编辑表单",
-    "noShots": "工作区暂无可编辑镜头"
+    "noShots": "工作区暂无可编辑镜头",
+    "sourceFrame": "镜头原始画面",
+    "dialogue": "对白",
+    "caption": "字幕"
   },
   "videoReRender": {
     "title": "重新渲染视频",

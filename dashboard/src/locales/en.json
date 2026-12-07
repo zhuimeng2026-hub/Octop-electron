@@ -9410,7 +9410,10 @@
     "free": "Free",
     "workspaceHint": "Whole-workspace changes belong in the existing plan / produce entry point.",
     "adopt": "Adopt and fill the edit form",
-    "noShots": "No editable shot in this workspace yet"
+    "noShots": "No editable shot in this workspace yet",
+    "sourceFrame": "Source shot frame",
+    "dialogue": "Dialogue",
+    "caption": "Caption"
   },
   "videoReRender": {
     "title": "Re-render video",

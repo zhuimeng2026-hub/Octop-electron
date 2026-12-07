@@ -41,7 +41,7 @@ import ExternalAppPresets from "./ExternalAppPresets";
 import LocalRemakeEditor from "./LocalRemakeEditor";
 import ManagedComponentInstall from "./ManagedComponentInstall";
 import CapsuleEditDialog, { type CapsuleEditDraft } from "./CapsuleEditDialog";
-import CapsuleAgentPanel, { type CapsuleAgentShot } from "./CapsuleAgentPanel";
+import CapsuleAgentPanel from "./CapsuleAgentPanel";
 
 const RESULT_KEY = "octop:capsule-cinema:last-result";
 const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
@@ -158,7 +158,6 @@ export default function VideoReRenderModal({
   const [resolving, setResolving] = useState(false);
   const [capsuleEditOpen, setCapsuleEditOpen] = useState(false);
   const [agentDraft, setAgentDraft] = useState<CapsuleEditDraft | null>(null);
-  const [agentShotId, setAgentShotId] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -838,16 +837,6 @@ export default function VideoReRenderModal({
               <CapsuleAgentPanel
                 appId={entry.id}
                 workspaceDir={workspace}
-                shots={shots.map(
-                  (item): CapsuleAgentShot => ({
-                    id: String(item.id),
-                    start_ms: 0,
-                    end_ms: 0,
-                    label: item.label,
-                  }),
-                )}
-                selectedShotId={agentShotId}
-                onSelectShot={setAgentShotId}
                 onAdopt={(draft) => {
                   setAgentDraft(draft);
                   setCapsuleEditOpen(true);
