@@ -53,6 +53,17 @@ def _token_from_text(text: str) -> str:
             value = value.split("=", 1)[1].strip()
         if _TOKEN_RE.match(value):
             return value
+    # Git credentials for cnb.cool use "<username>:<password>", where the
+    # password is the token. ~/.cnb_token follows that layout, so the token
+    # sits after the colon — same split the desktop shell does in
+    # component-installer.ts.
+    for line in text.splitlines():
+        value = line.strip()
+        if ":" not in value:
+            continue
+        candidate = value.split(":", 1)[1].strip()
+        if _TOKEN_RE.match(candidate):
+            return candidate
     return ""
 
 
