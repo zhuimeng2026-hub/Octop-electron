@@ -574,11 +574,12 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
     if (-not $ReaVideoSource) { $ReaVideoSource = Join-Path $repo "rea-video" }
     if (-not $CapsuleCinemaSource) { $CapsuleCinemaSource = Join-Path $repo "capsule-cinema" }
 
-    # 依赖模块名的单一来源：api.py 的能力探测与本脚本的自检都读这份文件。
+    # 依赖模块名的单一来源：与消费它的 rea_video/api.py 同仓库、同提交，
+    # 打包自检与运行时能力探测读的是同一份文件，结构上不存在漂移。
     # rea-video 的 OCR/ASR 模块名是「别名组」（任一可 import 即可用），这也
     # 声明式地覆盖了 Python 版本分支（3.12 用 rapidocr_onnxruntime，3.13 用
     # rapidocr），两边都不再各写一份版本判断。
-    $depsFile = Join-Path $repo "utils\video-component-deps.json"
+    $depsFile = Join-Path $ReaVideoSource "video-component-deps.json"
     if (-not (Test-Path -LiteralPath $depsFile)) {
         Fail "缺少依赖模块清单：$depsFile"
     }
@@ -606,7 +607,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
     $components = @(
         @{
             id = "rea-video"
-            version = "83011c0d748a91f04f20c7f36470039c22b08729"
+            version = "a98ed23da64ad6f294e398b55d0a111d1de1b61b"
             source = $ReaVideoSource
             entry = "scripts\rea_video_mcp.py"
             pythonVersion = "3.13"
@@ -616,7 +617,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
             codeFiles = @("pyproject.toml")
             excludeDirs = @("dist", "out", "build", "docs", "tests", "eval", ".git", "__pycache__", ".venv")
             excludeNames = @("*.egg-info", "__pycache__", "*.pyc")
-            # 必须全部可 import 的模块（来自单一来源 utils/video-component-deps.json）。
+            # 必须全部可 import 的模块（来自单一来源 rea-video/video-component-deps.json）。
             requiredModules = $reaVideoRequired
             # 每个能力一组别名模块，任一可 import 即视为可用（同 rea_video/api.py）。
             # OCR/ASR 必须是随包依赖，否则一键安装按钮要联网装、capabilities 报未安装。
