@@ -15,7 +15,7 @@
 |---|---|---|
 | 落点分支 | 在 develop 上做完，再走 `release/*` 合 `main` | 用户 2026-11-30；`AGENTS.md` §10 |
 | Go-only 本机能力 | 随 Go 壳下线并登记；CNB 侧已移植的（拖放 / dev SSO / runtime 分片）以移植实现为准 | 用户 2026-11-30；PRD §4.1 S7 |
-| Windows 交付形态 | 按 ADR-004 §2.5 S5 **只留绿色包**：不再产出 NSIS 安装器，Windows 产物改为应用目录 zip | 用户 2026-11-30；PRD §4.1 S5 / RELEASE-MATRIX §1.2 |
+| Windows 交付形态 | 按 ADR-004 §2.5 S5 **只出免安装产物**：不再产出 NSIS 安装器；`win.target: ["zip", "portable"]`（2026-12-08 起 zip 绿色包 + 单文件 exe 双产物） | 用户 2026-11-30；PRD §4.1 S5 / RELEASE-MATRIX §1.2 |
 
 ---
 

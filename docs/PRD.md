@@ -535,7 +535,7 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 > `AGENTS.md` §12.2 DoR 下的「实现状态」落点。
 
 **S5/S6 的事实补充（防止把交付形态做偏）**：
-- **绿色版以应用目录交付**：正式包的设置、日志、缓存与新装渲染组件使用 `Octop.exe` 同级的 `data/`。Electron 壳改走 `electron-builder.config.ts` 的 `win.target: ["zip"]`——打包整个应用目录成压缩包（`nsis` 配置块与 `installer.nsh` 已于 2026-12-01 删除），解压双击 `Octop.exe` 即用。
+- **绿色版以应用目录交付**：正式包的设置、日志、缓存与新装渲染组件使用 `Octop.exe` 同级的 `data/`。Electron 壳走 `electron-builder.config.ts` 的 `win.target: ["zip", "portable"]`（2026-12-08 起双产物）——zip 打包整个应用目录成压缩包（主交付），portable 另出单文件 exe（补充，自解压到临时目录、双击即跑）；两者均免安装，`nsis` 配置块与 `installer.nsh` 已于 2026-12-01 删除。解压 zip 后双击 `Octop.exe` 即用。
 - **★「双击即跑」不等于「功能完整」**：绿色版的底线是**能显示界面、能正常登录**；渲染引擎（Remotion + Chromium + node_modules，约 550 MB）**默认剥离**，随包分发即违背 S6。用户未装渲染引擎时「视频环境」页显示「需要安装」，点「一键安装」即从 manifest URL 拉取——这是**正常状态**，不是缺陷，不得因此把渲染引擎塞回安装包。
 - **★ manifest URL 必须烘焙多节点**：`dw.mengxa.com` 的 DNS 轮询节点中有一个 HTTPS 握手失败、一个证书过期；只烘焙单个 HTTPS URL 时「一键安装」约 1/3 概率取不到 manifest。客户端的 `componentsDownloadClient` 会逐 IP 探测并避开坏节点，因此 URL 列表必须含可达节点。
 - **`VIDEO_COMPONENTS_URL` 必须是 manifest.json，不是安装包 exe**：该值交给 `bootstrap.LoadManifest` 解析 `parts[]` 逐块下载，填 `.exe` URL 会解析失败。旧格式链接见 [桌面 Windows 构建](./desktop-windows-build.md)，勿用。
@@ -717,8 +717,8 @@ token 只进 sessionStorage）、`dashboard/src/test/devLoginConfig.test.ts`（V
 构建前清除旧的 `Octop-portable-*.zip`、`portable-version.json` 与 `resources/sidecar`；
 `pack-green.ps1` 不再被调用（它产出的绿色服务端包仍含 runtime，属**服务端部署**范畴，合法）。
 `electron-builder.config.ts` 的 `extraResources` 只带内嵌 Dashboard；NSIS 安装链整条下线
-（`win.target` 固定为 `["zip"]`，`nsis` 配置块与 `installer.nsh` 已删除，2026-12-01），
-Windows 只交付免安装绿色包，不再有安装向导与 sidecar 解压逻辑。
+（`win.target` 为 `["zip", "portable"]`，2026-12-08 起 zip 绿色包 + 单文件 exe 双产物，`nsis` 配置块与 `installer.nsh` 已删除，2026-12-01），
+Windows 只交付免安装产物，不再有安装向导与 sidecar 解压逻辑。
 实测 `win-unpacked` 产物中无 `python.exe` / `launch.py` / `sidecar`，`resources/portable` 下仅
 `packages/octop/dashboard`（50.1 MB 静态资源）。打包细节见
 [桌面 Windows 构建 §7.4](./desktop-windows-build.md#74-桌面壳起了本机后台违反-s7)。
@@ -893,9 +893,9 @@ Octop 以多种形态交付，选择逻辑与渠道详见 [交付矩阵](./RELEA
 | **桌面 full / slim** | 内嵌/首启下载运行时的绿色目录 | 离线 / 内网备选（非默认） | 完整运行时本地化；若解压/下载阻塞开界面则违反 S1/S3/S4；同样免安装（S5） |
 | **CLI / API / ACP** | 命令行与接口 | 开发者 | 随 wheel 提供 |
 
-> **不再提供 NSIS 安装器**：`electron-builder.config.ts` 的 `win.target` 固定为 `["zip"]`，
-> `nsis` 配置块与 `installer.nsh` 已删除（2026-12-01），构建链不再产出 `*-setup.exe`。
-> 绿色版压缩包解压即用，用户可整体拷贝/删除，无系统残留。
+> **不再提供 NSIS 安装器**：`electron-builder.config.ts` 的 `win.target` 为 `["zip", "portable"]`
+> （2026-12-08 起双产物：zip 绿色包为主交付、单文件 exe 为补充），`nsis` 配置块与 `installer.nsh` 已删除（2026-12-01），构建链不再产出 `*-setup.exe`。
+> 两种产物均免安装：绿色版压缩包解压即用，用户可整体拷贝/删除，无系统残留。
 
 > 关键产品决策（2026-11-20 修正，以 §4.1 红线为准）：
 > **默认/唯一主推分发形态是「thin 内核的绿色版」**——固定连 `https://ocbot.aixifs.com/videogen`，

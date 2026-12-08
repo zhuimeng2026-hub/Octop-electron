@@ -23,7 +23,7 @@
 | §3.5.1 组件发布状态 / 节点表 | ✅ **仍然有效**，组件版本已更新到 1.4.4 |
 | §3.6 绿色版打包（`wails3 task` + Go ldflags） | ❌ 已不适用，见 §3.6「当前 Electron 壳的烘焙方式」 |
 | 组件 manifest URL / 多节点容灾 | ✅ **仍然有效**，且是当前壳的核心机制 |
-| **Windows 安装器（NSIS）** | ❌ **不再产出**（2026-12-01）：`electron-builder.config.ts` 的 `win.target` 为 `["zip"]`，`nsis` 配置块与 `desktop/src/build/installer.nsh` 已删除。Windows 只交付免安装绿色包 zip，解压双击 `Octop.exe` 即用 |
+| **Windows 安装器（NSIS）** | ❌ **不再产出**（2026-12-01）：`electron-builder.config.ts` 的 `win.target` 为 `["zip", "portable"]`（2026-12-08 起双产物），`nsis` 配置块与 `desktop/src/build/installer.nsh` 已删除。Windows 只交付免安装产物：zip 绿色包（解压双击 `Octop.exe` 即用）+ 单文件 exe |
 | 绿色包体积（< 100 MB，Gitee 单附件上限） | ⚠️ **待实测**：绿色包打的是整个 Electron 应用目录（含内嵌 Dashboard 静态资源约 50 MB），体积需在 CI 产物上量；超限则下载页改为 GitHub Release 外链（`scripts/gitee/assets.py` 的 `is_small`） |
 
 **当前可用的打包入口**（均在 `utils\` 目录）：
@@ -698,7 +698,7 @@ runtime，`resources/portable` 下只有内嵌 Dashboard 静态前端。具体�
 | 位置 | 剥离前 | 剥离后 |
 |---|---|---|
 | `build-exe.ps1` | 校验 `runtime\python.exe` / `launch.py`，把整个绿色目录压成 `Octop-portable-*.zip` 放进 `resources/portable` | 只把 `src/octop/dashboard` 同步到 `resources/portable/packages/octop/dashboard`；构建前清除旧 zip / `portable-version.json` / `resources/sidecar`；断言产物无 `python.exe` / `launch.py` / `start.*` |
-| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；`nsis` 块与 `include` 已删除，`win.target` 改为 `["zip"]`（只出免安装绿色包） |
+| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；`nsis` 块与 `include` 已删除，`win.target` 为 `["zip", "portable"]`（免安装 zip 绿色包 + 单文件 exe 双产物，2026-12-08 起） |
 | `installer.nsh` | `customInstall` 用 tar.exe 把 zip 解压到 `resources\sidecar` 并 `compileall` | **文件已删除**（随 NSIS 安装链一起移除，Windows 只交付免安装绿色包 zip） |
 | `pack-green.ps1` | 桌面壳打包链路的一部分 | **不再调用**；它产出的绿色服务端包仍含 runtime（属服务端部署范畴，合法） |
 
@@ -728,7 +728,7 @@ windows-amd64**（PR 只跑 windows-amd64），见
 [交付矩阵 §7](./RELEASE-MATRIX.md#7-支持平台矩阵与冻结口径2026-12-02-定)。
 Windows 相关的两个额外动作：
 
-1. 打包走 electron-builder 的 `win.target: ["zip"]`（只出免安装绿色包，没有 NSIS 安装器）
+1. 打包走 electron-builder 的 `win.target: ["zip", "portable"]`（免安装 zip 绿色包 + 单文件 exe 双产物，没有 NSIS 安装器；CI 上传仍取 zip）
 2. 用 `windows-latest` 原生 runner（不能交叉；`windows-11-arm` 已随 arm64 冻结下线）
 
 > 该工作流目前在本 fork 跑不起来：fork 的 Actions 在 GitHub 侧被禁用

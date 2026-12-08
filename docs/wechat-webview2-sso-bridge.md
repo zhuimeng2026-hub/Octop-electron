@@ -368,7 +368,7 @@ iframe + LNA 那套是 Electron 专属补丁，在宿主里**没有**也**不需
 
 其它约束：
 
-- 宿主 exe **必须**随「绿色包」一起分发（`win.target = ["zip"]`），且 `Unblock.bat` 的解封范围要覆盖它。
+- 宿主 exe **必须**随「绿色包」一起分发（`win.target = ["zip", "portable"]`，zip 绿色包与单文件 exe 均包含它），且 `Unblock.bat` 的解封范围要覆盖它。
 - 构建顺序：`./utils/build-exe.ps1` 先在 `desktop/sso-host/` 运行 `go build`，生成 amd64 宿主，再调用 `electron-builder`。
 - 资源来源相对 `desktop/src/` 解析。仅 Windows x64 打包进程在宿主文件存在时加入该条目，显式 `windows-arm64` 目标同样排除宿主。资源落到 `resources/sso-host/octop-sso-host.exe`。
 - Go 依赖由 `desktop/sso-host/go.mod` 与 `go.sum` 固定版本和校验和（Wails v3.1.0、`golang.org/x/sys` v0.48.0）。构建使用 Go 默认模块缓存。首次空缓存构建需要联网访问模块代理，依赖缓存齐全后可离线重建。

@@ -74,6 +74,7 @@ SAPI 本机配音、绿色包首启与升级）标为**待验收**。
 `desktop/src/electron-builder.config.ts` 的 `win.target` 改为 `["zip"]`，`nsis` 配置块与
 `build/installer.nsh` 一并删除；`build-exe.ps1` 不再走 NSIS 目标，Windows 交付物是
 `Octop-desktop-windows-amd64-<version>.zip`（免安装绿色包，解压到任意可写目录后双击 `Octop.exe`）。
+> 当前口径更新（2026-12-08）：`win.target` 已扩为 `["zip", "portable"]` 双产物——zip 绿色包仍为主交付，另附单文件 exe，两者均免安装。
 
 本地验证：`desktop/src` 的 `pnpm run typecheck`、`pnpm run build`、`main/drop/*.test.ts`（9 例）
 通过；`dashboard` 的 `npx tsc -b` 与 `desktopShellDetection` / `desktopFileDrop` /

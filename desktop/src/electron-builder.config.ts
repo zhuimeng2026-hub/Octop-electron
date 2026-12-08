@@ -128,14 +128,15 @@ export default {
     // ADR-004 §2.5 S5 / PRD §4.1 S5: the Windows client ships as a no-install
     // green package. An NSIS installer is a S5 violation — it walks the user
     // through a wizard, writes to Program Files and the registry, and an
-    // unsigned installer is exactly what SmartScreen blocks. The target is a
-    // plain zip of the application directory instead: unpack it anywhere
-    // writable and double-click Octop.exe.
+    // unsigned installer is exactly what SmartScreen blocks. Both targets below
+    // are no-install: the zip is the primary artifact (unpack it anywhere
+    // writable and double-click Octop.exe), the portable exe is the supplemental
+    // single-file variant for users who prefer one executable.
     //
-    // The zip (not the exe) is what users download, so Windows does not
+    // The zip is what the release pipeline uploads, so Windows does not
     // quarantine the download itself; Unblock.bat next to the exe clears the
-    // Mark-of-the-Web that survives the extraction.
-    target: ["zip"],
+    // Mark-of-the-Web that survives either extraction or a direct exe download.
+    target: ["zip", "portable"],
     extraFiles: [
       { from: "build/windows/green/Unblock.bat", to: "Unblock.bat" },
       { from: "build/windows/green/README.txt", to: "README.txt" },

@@ -98,8 +98,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 ## publish-green-release.ps1 —— 最新生产代码 → portable exe → CNB Release
 
 一键发布 Windows 绿色执行版：fetch 并快进到 `origin/main`（默认自动 stash 当前工作区），
-临时把 `win.target` 改成 `portable`，调 `build-exe.ps1` 产出**单文件可直接运行的 exe**
-（非 zip、非 NSIS 安装器），验收后经 CNB OpenAPI 建/复用 Release 并上传附件；
+临时把 `win.target`（当前 `["zip", "portable"]` 双产物）收敛成纯 `portable`，
+调 `build-exe.ps1` 产出**单文件可直接运行的 exe**（非 zip、非 NSIS 安装器），
+验收后经 CNB OpenAPI 建/复用 Release 并上传附件；
 `finally` 里还原配置、切回原分支、恢复 stash。
 
 ```powershell

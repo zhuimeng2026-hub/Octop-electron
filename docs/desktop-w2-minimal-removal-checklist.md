@@ -29,7 +29,7 @@
 | D2 Go 嵌入资源 / go.mod | ✅ 完成（2026-12） | `go.mod`/`go.sum`、`assets/`（含托盘图标）、`navprobe.js`、`dev_sso_*.js`、`bundled/` 一并删除 |
 | D3 Wails 构建链 | ✅ 完成（2026-12） | 删 `Taskfile.yml`、`build/{Taskfile,config}.yml`、`build/{darwin,linux,windows}/`、`build/stamp_version.py`、`build/appicon*.png`；**保留** 三个 linux 维护脚本（electron-builder 在用）；`installer.nsh` 当时按 NSIS `include` 保留，后随 NSIS→zip 切换（`68b45cbb`）删除 |
 | D4 活跃调用点改写 | ✅ 完成（2026-11-30） | 两个 workflow + 5 个 desktop 脚本 + AGENTS.md + 文档，均已清掉 `wails3`/`go build`/`go test` 活跃调用；YAML/bash/PowerShell 语法校验通过，Electron `pnpm build` 冒烟通过 |
-| D5 打包配置 nsis→zip | ✅ 完成 | `desktop/src/electron-builder.config.ts` 的 `win.target` 由 `["nsis"]` 改为 `["zip"]`，`nsis` 配置块与 `build/installer.nsh` 一并删除；Windows 交付物为 `Octop-desktop-windows-amd64-<version>.zip`（免安装绿色包）。提交 `68b45cbb`（分支 `feature/desktop-go-removal`） |
+| D5 打包配置 nsis→zip | ✅ 完成 | `desktop/src/electron-builder.config.ts` 的 `win.target` 由 `["nsis"]` 改为 `["zip"]`，`nsis` 配置块与 `build/installer.nsh` 一并删除；Windows 交付物为 `Octop-desktop-windows-amd64-<version>.zip`（免安装绿色包）。提交 `68b45cbb`（分支 `feature/desktop-go-removal`）。**当前口径（2026-12-08）**：`win.target` 已扩为 `["zip", "portable"]` 双产物，zip 绿色包为主交付、另附单文件 exe |
 
 **断点续做命令**：先 `git fetch && git status -sb`，读本表确认当前阶段；每个闸门完成后更新本表并提交，再进入下一项。任何闸门未过不要执行 D1–D5。
 
@@ -260,7 +260,7 @@ git ls-tree -r --name-only origin/main -- desktop/src | grep '\.go$'
 
 | 文件 | 现状 | 改成 |
 |---|---|---|
-| `desktop/src/electron-builder.config.ts:103` | `win.target: ["nsis"]` | `["zip"]`（满足 ADR §2.5 S5） |
+| `desktop/src/electron-builder.config.ts:103` | `win.target: ["nsis"]` | `["zip"]`（满足 ADR §2.5 S5）。**当前口径（2026-12-08）**：已扩为 `["zip", "portable"]` 双产物 |
 | `desktop/src/electron-builder.config.ts:45` | `files: ["out/**/*", "package.json"]` | ✅ 已加入 `"!video-runtime/**"`（ADR §3.3 / §5.3 第 6 步，`68b45cbb`） |
 | `desktop/src/electron-builder.config.ts:84-95` | `nsis` 配置块 + `installer.nsh` | ✅ 已删（zip 路线）；保留 linux 的 after-install/remove 脚本（`68b45cbb`） |
 | `desktop/src/electron-builder.remote.config.ts:46` | 已是 `["portable","dir"]` | 不动 |

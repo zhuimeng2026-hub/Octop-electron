@@ -5,8 +5,9 @@
 .DESCRIPTION
     流程（全部在一个脚本里）：
       1) 保存当前工作区改动（默认自动 stash）→ fetch / 切到 origin/main 并快进；
-      2) 临时把 electron-builder 的 win.target 从 zip 改成 portable，调用唯一的底层
-         打包脚本 build-exe.ps1，产出 Octop-desktop-windows-amd64-<version>.exe；
+      2) 临时把 electron-builder 的 win.target（当前为 ['zip','portable'] 双产物）
+         收敛成纯 portable，调用唯一的底层打包脚本 build-exe.ps1，
+         产出 Octop-desktop-windows-amd64-<version>.exe；
       3) 校验 exe（PE 头 / 体积 / 后台地址烘焙）并算 SHA256；
       4) 调 CNB OpenAPI 建或复用 Release，三步上传附件
          （asset-upload-url → 预签名 PUT → verify_url 确认）；
@@ -289,7 +290,7 @@ if (-not $DryRun) {
 if ($DryRun) {
     $exists = Test-Path -LiteralPath $asset
     Info "DryRun：将 fetch origin/$Branch 并快进（本次不执行）"
-    Info "DryRun：将临时把 win.target 改为 portable 后调用 build-exe.ps1（本次不执行）"
+    Info "DryRun：将临时把 win.target（zip/portable 双产物）收敛为纯 portable 后调用 build-exe.ps1（本次不执行）"
     Info "DryRun：将创建/复用 Release $Tag，并上传附件 $assetName"
     Info "DryRun：API = $Api/$Repo/-/releases"
     Info "DryRun：产物当前$(if ($exists) { '已存在' } else { '不存在（需先构建）' })：$asset"
@@ -351,10 +352,12 @@ try {
         Info "打包脚本 = $builder"
         if (-not (Test-Path -LiteralPath $builderCfg)) { Fail "找不到 electron-builder 配置：$builderCfg" }
         $configBackup = Read-Utf8 $builderCfg
-        if ($configBackup -notmatch 'target:\s*\["zip"\]') {
-            Fail "electron-builder.config.ts 的 win.target 不再是 ['zip']，脚本不知道怎么安全改写；请人工确认。"
+        # 接受 ['zip'] 与 ['zip','portable'] 两种形态：后者是当前双产物口径。
+        # 两者都临时收敛成纯 portable，只产出单文件 exe；finally 会还原原文。
+        if ($configBackup -notmatch 'target:\s*\["zip"(?:\s*,\s*"portable")?\]') {
+            Fail "electron-builder.config.ts 的 win.target 既不是 ['zip'] 也不是 ['zip','portable']，脚本不知道怎么安全改写；请人工确认。"
         }
-        $patched = $configBackup -replace 'target:\s*\["zip"\]', 'target: ["portable"]'
+        $patched = $configBackup -replace 'target:\s*\["zip"(?:\s*,\s*"portable")?\]', 'target: ["portable"]'
         Write-Utf8NoBom $builderCfg $patched
         $cfgChanged = $true
         Info "win.target 临时改为 portable，调用 build-exe.ps1（可能几分钟）..."
