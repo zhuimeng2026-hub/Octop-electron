@@ -131,6 +131,7 @@
 | [desktop-runtime-layered-download-report-pr35.md](./desktop-runtime-layered-download-report-pr35.md) | PR-3/PR-5 设计与最小实现报告 |
 | [desktop-single-instance.md](./desktop-single-instance.md) | 桌面端进程互斥（单实例）复核（权威） |
 | [desktop-external-apps-mcp.md](./desktop-external-apps-mcp.md) | 桌面端侧栏动作行 + 外部应用 MCP 接入手册（**面向 AI Agent / LLM 的排障手册**：症状→根因判定表、手工配置格式与落点、受管视频组件开发覆盖说明、MCP 调用要点、**打包不构建前端的坑**） |
+| [desktop-video-component-mcp-runtime.md](./desktop-video-component-mcp-runtime.md) | 视频组件（rea-video / capsule-cinema）MCP 调用链的**排查结论与运行手册**：两组件为何**必须各用各的 Python 运行时**（MCP 1.x/2.x 冲突，两种运行时目录布局不可互换）、其余六处断链的性质与处置、实测验收结果、**冷启动超时**这一易误判现象 |
 | [desktop-dashboard-hot-update.md](./desktop-dashboard-hot-update.md) | 桌面端 Dashboard 热更新需求（**只换前端静态资源，不重下整包**；含当前不支持的证据、与 PRD §4.1.1 冻结项的区别、目录布局与状态机、清单协议、**契约版本**、失败回退矩阵、安全约束与 A1–A12 验收） |
 | [desktop-login-logging.md](./desktop-login-logging.md) | 桌面端**登录全链路日志**（跨进程链路：渲染进程 → IPC → 壳 `desktop.log`；净化三条防日志注入、埋点清单、**打包版会清除 `OCTOP_LOG_DIR` 的约束**、一键热更启动方式） |
 | [concat-editor-integration.md](./concat-editor-integration.md) | Concat 视频编辑器接入 PC 客户端的可行性结论（原生 Slint 界面**不能同窗嵌入**；推荐双窗口路径 A；AGPL 独立进程边界；Win10 绿色免安装可行性与分发口径三候选） |
