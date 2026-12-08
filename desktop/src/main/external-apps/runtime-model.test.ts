@@ -89,27 +89,33 @@ test("the studio is recognised by its directory or its name", () => {
   );
 });
 
-test("rea-video is recognised by managed id, legacy id, path or name", () => {
-  assert.equal(isReaVideoEntry({ id: "managed-rea-video", name: "x", path: "C:\\octop" }), true);
-  assert.equal(isReaVideoEntry({ id: "generated-1", name: "x", path: "D:\\rea-video" }), true);
-  assert.equal(isReaVideoEntry({ id: "generated-2", name: "rea-video", path: "C:\\apps" }), true);
+test("rea-video is recognised by managed id, name or path", () => {
   assert.equal(
-    isReaVideoEntry({ id: "managed-capsule-cinema", name: "studio", path: "D:\\capsule-cinema" }),
+    isReaVideoEntry({ id: "managed-rea-video", name: "Video", path: "D:\\tools\\octop" }),
+    true,
+  );
+  assert.equal(isReaVideoEntry({ name: "rea-video", path: "D:\\tools\\octop" }), true);
+  assert.equal(isReaVideoEntry({ name: "Video", path: "D:\\apps\\rea-video" }), true);
+  assert.equal(
+    isReaVideoEntry({ id: "managed-capsule-cinema", name: "Studio", path: "D:\\capsule-cinema" }),
     false,
   );
 });
 
-test("rea-video VLM env is only injected for an image-capable model", () => {
-  const env = {
-    CREW_MODEL_NAME: "MiniMax-M3.1-Flash-Preview",
-    CREW_API_KEY: "sk-secret",
-    CREW_BASE_URL: "https://gateway.example/v1",
+test("only a vision model becomes the rea-video VLM environment", () => {
+  const info = {
+    model: "MiniMax-M2.5",
+    base_url: "https://aikey4k.mengxa.com:8443/v1",
+    api_key: "sk-secret",
+    vision_models: ["MiniMax-M3.1-Flash-Preview"],
   };
-  assert.deepEqual(reaVideoVlmEnv(env, ["text", "image"]), {
-    REA_VLM_BASE_URL: "https://gateway.example/v1",
+  const env = reaVideoVlmEnv(info);
+  assert.deepEqual(env, {
+    REA_VLM_BASE_URL: "https://aikey4k.mengxa.com:8443/v1",
     REA_VLM_API_KEY: "sk-secret",
     REA_VLM_MODEL: "MiniMax-M3.1-Flash-Preview",
   });
-  assert.deepEqual(reaVideoVlmEnv(env, ["text"]), undefined);
-  assert.deepEqual(reaVideoVlmEnv(env, undefined), undefined);
+
+  const textOnly = reaVideoVlmEnv({ ...info, vision_models: [] });
+  assert.equal(textOnly, undefined);
 });

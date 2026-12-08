@@ -19,14 +19,7 @@ async def test_runtime_model_hands_out_the_active_providers_credentials(env):
             "kind": "openai",
             "base_url": "https://api.openai.com/v1",
             "api_key": "sk-secret",
-            "models": [
-                {
-                    "id": "gpt-4o",
-                    "name": "GPT-4o",
-                    "enabled": True,
-                    "input": ["text", "image"],
-                }
-            ],
+            "models": [{"id": "gpt-4o", "name": "GPT-4o", "enabled": True, "input": ["text"]}],
         },
     )
     assert created.status_code == 201
@@ -49,32 +42,6 @@ async def test_runtime_model_hands_out_the_active_providers_credentials(env):
     assert body["model"] == "gpt-4o"
     assert body["base_url"] == "https://api.openai.com/v1"
     assert body["api_key"] == "sk-secret"
-    assert body["input_modalities"] == ["text", "image"]
-
-
-async def test_runtime_model_reports_text_only_modalities(env):
-    """A text-only active model must not advertise image input to local tools."""
-    c, _, auth = env
-    created = await c.post(
-        "/api/admin/providers",
-        headers=auth,
-        json={
-            "name": "text-only",
-            "kind": "openai",
-            "base_url": "https://api.openai.com/v1",
-            "api_key": "sk-secret",
-            "models": [{"id": "gpt-4o-mini", "name": "mini", "enabled": True, "input": ["text"]}],
-        },
-    )
-    assert created.status_code == 201
-    await c.put(
-        "/api/providers/active-model",
-        headers=auth,
-        json={"provider_name": "text-only", "model": "gpt-4o-mini"},
-    )
-    r = await c.get("/api/providers/runtime-model", headers=auth)
-    assert r.status_code == 200
-    assert r.json()["input_modalities"] == ["text"]
 
 
 async def test_runtime_model_refuses_a_provider_without_a_key(env):
@@ -99,3 +66,48 @@ async def test_runtime_model_refuses_a_provider_without_a_key(env):
 
     r = await c.get("/api/providers/runtime-model", headers=auth)
     assert r.status_code == 404
+
+
+async def test_runtime_model_reports_vision_capabilities(env):
+    """A local VLM consumer needs to know which model can accept images.
+
+    The active model may be text-only; the shell must not inject it as a VLM.
+    The full list of vision-capable models on the provider lets it pick one.
+    """
+    c, _, auth = env
+    created = await c.post(
+        "/api/admin/providers",
+        headers=auth,
+        json={
+            "name": "gateway",
+            "kind": "openai",
+            "base_url": "https://aikey4k.mengxa.com:8443/v1",
+            "api_key": "sk-secret",
+            "models": [
+                {
+                    "id": "MiniMax-M3.1-Flash-Preview",
+                    "name": "MiniMax M3.1 Flash",
+                    "enabled": True,
+                    "input": ["text", "image"],
+                },
+                {
+                    "id": "MiniMax-M2.5",
+                    "name": "MiniMax M2.5",
+                    "enabled": True,
+                    "input": ["text"],
+                },
+            ],
+        },
+    )
+    assert created.status_code == 201
+    await c.put(
+        "/api/providers/active-model",
+        headers=auth,
+        json={"provider_name": "gateway", "model": "MiniMax-M2.5"},
+    )
+
+    r = await c.get("/api/providers/runtime-model", headers=auth)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["input_modalities"] == ["text"]
+    assert body["vision_models"] == ["MiniMax-M3.1-Flash-Preview"]

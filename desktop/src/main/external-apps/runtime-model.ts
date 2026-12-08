@@ -33,7 +33,7 @@ interface RuntimeModelResponse {
   model: string;
   base_url: string;
   api_key: string;
-  input_modalities?: string[];
+  vision_models?: string[];
 }
 
 /**
@@ -53,42 +53,50 @@ export function isCapsuleCinemaEntry(entry: {
   );
 }
 
-/**
- * Whether an entry is the rea-video tool (managed or manually installed).
- *
- * The managed entry id is ``managed-rea-video``; legacy/manual installations
- * use a generated id, so the path and name are checked as well. Keeping this
- * separate from the studio check stops their environment variables from
- * leaking into each other.
- */
+/** Whether an entry is the video decomposition tool (rea-video). */
 export function isReaVideoEntry(entry: {
-  id: string;
+  id?: string;
   name: string;
   path: string;
 }): boolean {
   if (entry.id === "managed-rea-video" || entry.id === "rea-video") return true;
-  const lowerPath = entry.path.toLowerCase();
-  const lowerName = entry.name.toLowerCase();
-  return lowerPath.includes("rea-video") || lowerName.includes("rea-video");
+  return (
+    entry.name.toLowerCase().includes("rea-video") ||
+    entry.path.toLowerCase().includes("rea-video")
+  );
+}
+
+/** The server's answer, kept alongside the studio env for VLM model selection. */
+export interface RuntimeModelConfigInfo {
+  model: string;
+  base_url: string;
+  api_key: string;
+  vision_models: string[];
+}
+
+/** The environment rea-video reads its VLM configuration from. */
+export interface ReaVideoVlmEnv extends Record<string, string> {
+  REA_VLM_BASE_URL: string;
+  REA_VLM_API_KEY: string;
+  REA_VLM_MODEL: string;
 }
 
 /**
- * Turn the studio-oriented environment into the rea-video VLM variables.
+ * Turn the server's model configuration into rea-video's VLM environment.
  *
- * Only an image-capable active model is injected: pointing rea-video at a
- * text-only model makes it fail on every frame, so no model is better than a
- * wrong one. Returns undefined in that case.
+ * Only a model supporting image input may be used: a text-only model would
+ * make video decomposition fail repeatedly, so nothing is injected when the
+ * server cannot name a vision-capable model.
  */
 export function reaVideoVlmEnv(
-  env: RuntimeModelEnv,
-  inputModalities: string[] | undefined,
-): Record<string, string> | undefined {
-  const modalities = (inputModalities ?? []).map((m) => m.trim().toLowerCase());
-  if (!modalities.includes("image")) return undefined;
+  info: RuntimeModelConfigInfo,
+): ReaVideoVlmEnv | undefined {
+  const vision = info.vision_models.find((id) => id.trim());
+  if (!vision) return undefined;
   return {
-    REA_VLM_BASE_URL: env.CREW_BASE_URL,
-    REA_VLM_API_KEY: env.CREW_API_KEY,
-    REA_VLM_MODEL: env.CREW_MODEL_NAME,
+    REA_VLM_BASE_URL: info.base_url,
+    REA_VLM_API_KEY: info.api_key,
+    REA_VLM_MODEL: vision,
   };
 }
 
@@ -99,15 +107,11 @@ export function reaVideoVlmEnv(
  * allowed to read providers, or when the request fails. The caller decides
  * what to do about it; a missing model must not crash the tool.
  */
-export async function fetchRuntimeModelEnv(
+export async function fetchRuntimeModelInfo(
   baseURL: string | null,
   token: string,
-  options?: {
-    fetchImpl?: typeof fetch;
-    /** Filled with the active model's input modalities when the server reports them. */
-    modalitiesOut?: { inputModalities: string[] };
-  },
-): Promise<RuntimeModelEnv | null> {
+  options?: { fetchImpl?: typeof fetch },
+): Promise<RuntimeModelConfigInfo | null> {
   if (!baseURL || !token) return null;
   const fetchImpl = options?.fetchImpl ?? fetch;
   const endpoint = `${baseURL.replace(/\/$/, "")}${RUNTIME_MODEL_PATH}`;
@@ -122,20 +126,36 @@ export async function fetchRuntimeModelEnv(
     const baseUrl = typeof body.base_url === "string" ? body.base_url.trim() : "";
     const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
     if (!model || !baseUrl || !apiKey) return null;
-    if (options?.modalitiesOut) {
-      const raw = body.input_modalities;
-      options.modalitiesOut.inputModalities = Array.isArray(raw)
-        ? raw.filter((m): m is string => typeof m === "string")
-        : [];
-    }
     return {
-      CREW_MODEL_NAME: model,
-      CREW_API_KEY: apiKey,
-      CREW_BASE_URL: baseUrl.replace(/\/$/, ""),
+      model,
+      base_url: baseUrl.replace(/\/$/, ""),
+      api_key: apiKey,
+      vision_models: Array.isArray(body.vision_models)
+        ? body.vision_models.filter((m): m is string => typeof m === "string")
+        : [],
     };
   } catch {
     // The server may be unreachable or the caller may lack the permission.
     // The tool then runs with whatever it has on its own.
     return null;
   }
+}
+
+/** The studio environment the shell injects into Capsule Cinema. */
+export function studioEnv(info: RuntimeModelConfigInfo): RuntimeModelEnv {
+  return {
+    CREW_MODEL_NAME: info.model,
+    CREW_API_KEY: info.api_key,
+    CREW_BASE_URL: info.base_url,
+  };
+}
+
+/** Backwards-compatible wrapper used by the studio handoff. */
+export async function fetchRuntimeModelEnv(
+  baseURL: string | null,
+  token: string,
+  options?: { fetchImpl?: typeof fetch },
+): Promise<RuntimeModelEnv | null> {
+  const info = await fetchRuntimeModelInfo(baseURL, token, options);
+  return info ? studioEnv(info) : null;
 }

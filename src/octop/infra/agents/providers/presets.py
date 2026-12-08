@@ -289,13 +289,11 @@ def _embedding_cloud_presets() -> list[dict[str, Any]]:
 
 
 def _newapi_gateway_preset() -> dict[str, Any]:
-    """A new-api gateway preset whose model ids match the gateway registry.
+    """New API gateway preset using the names registered on the gateway.
 
-    ``new-api`` relays only names it has registered: the MiniMax chat models
-    must carry ``-Preview`` even though the upstream accepts both names. This
-    is a separate preset from harness's ``minimax-cn`` (the official direct
-    endpoint) so direct-to-vendor users are unaffected. The gateway speaks
-    the OpenAI-compatible protocol and lives in this repo, not in harness.
+    The upstream MiniMax presets point at MiniMax directly and omit the
+    ``-Preview`` suffix the gateway requires, so a separate preset is the only
+    way to use the gateway without changing direct-to-MiniMax users.
     """
     return {
         "id": "newapi",
@@ -323,13 +321,21 @@ def _newapi_gateway_preset() -> dict[str, Any]:
                 "enabled": True,
                 "input": ["text", "image"],
             },
-            {"id": "MiniMax-M2.7", "name": "MiniMax-M2.7", "enabled": True},
+            {
+                "id": "MiniMax-M2.7",
+                "name": "MiniMax-M2.7",
+                "enabled": True,
+            },
             {
                 "id": "MiniMax-M2.7-highspeed",
                 "name": "MiniMax-M2.7-highspeed",
                 "enabled": True,
             },
-            {"id": "MiniMax-M2.5", "name": "MiniMax-M2.5", "enabled": True},
+            {
+                "id": "MiniMax-M2.5",
+                "name": "MiniMax-M2.5",
+                "enabled": True,
+            },
             {
                 "id": "MiniMax-M2.5-highspeed",
                 "name": "MiniMax-M2.5-highspeed",
@@ -347,6 +353,8 @@ def load_provider_presets() -> list[dict[str, Any]]:
 
     bundled = resources.files("octop_harness.providers").joinpath("provider_template.json")
     out = [serialize_provider_preset(p) for p in load_provider_templates(str(bundled))]
+    if not any(p.get("id") == "newapi" for p in out):
+        out.append(_newapi_gateway_preset())
     if not any(p.get("id") == "openai-codex" for p in out):
         out.insert(
             0,
@@ -404,8 +412,6 @@ def load_provider_presets() -> list[dict[str, Any]]:
         out.insert(0, magpie_preset())
     if not any(p.get("purpose") == "embedding" and p.get("id") != "onnx" for p in out):
         out.extend(_embedding_cloud_presets())
-    if not any(p.get("id") == "newapi" for p in out):
-        out.insert(0, _newapi_gateway_preset())
     for preset in out:
         provider_id = str(preset.get("id") or "")
         for model in preset.get("models") or []:

@@ -24,7 +24,7 @@ from octop.infra.errors import ErrorCode, OctopError
 if TYPE_CHECKING:
     from octop_harness import MediaGenerationConfig
 
-MediaProviderName = Literal["volcengine", "dashscope", "minimax", "tencent-tokenhub"]
+MediaProviderName = Literal["volcengine", "dashscope", "minimax", "tencent-tokenhub", "newapi"]
 MediaTestKind = Literal["image", "video", "3d"]
 
 DEFAULT_PROVIDER_ID = "volcengine-default"
@@ -115,12 +115,16 @@ MEDIA_PROVIDER_PRESETS: dict[MediaProviderName, MediaProviderPreset] = {
     "minimax": MediaProviderPreset(
         provider="minimax",
         display_name="MiniMax",
-        # The international endpoint is the one the gateway and the MiniMax
-        # integration handbook use; API keys are region-bound, so the CN
-        # domain (api.minimax.cn) cannot be used with an international key.
         base_url="https://api.minimaxi.com",
         image_models=("image-01", "image-01-live"),
         video_models=("MiniMax-H3", "MiniMax-H3-Max"),
+    ),
+    "newapi": MediaProviderPreset(
+        provider="newapi",
+        display_name="New API Gateway",
+        base_url="https://aikey4k.mengxa.com:8443/v1",
+        image_models=("image-01", "image-01-live"),
+        video_models=("MiniMax-Hailuo-2.3", "MiniMax-Hailuo-2.3-Fast"),
     ),
     "tencent-tokenhub": MediaProviderPreset(
         provider="tencent-tokenhub",
@@ -447,6 +451,11 @@ def _classify_remote_models(
                 image_found.append(model_id)
             elif any(tok in lower for tok in ("hailuo", "minimax-h3", "video")):
                 video_found.append(model_id)
+        elif provider == "newapi":
+            if lower.startswith("image-") or "image" in lower:
+                image_found.append(model_id)
+            elif "hailuo" in lower:
+                video_found.append(model_id)
 
     def _merge(preset_models: tuple[str, ...], discovered: list[str]) -> list[str]:
         if not discovered:
@@ -629,6 +638,11 @@ async def verify_media_model(
         create_media_provider,
     )
 
+    from octop.infra.agents.settings.gateway_media_provider import (  # noqa: PLC0415
+        register_gateway_provider,
+    )
+
+    register_gateway_provider()
     media_mod = importlib.import_module("octop_harness.media")
     supported_providers = getattr(media_mod, "BUILTIN_MEDIA_PROVIDERS", ())
     if supported_providers and item.provider not in supported_providers:
@@ -995,6 +1009,11 @@ class MediaGenerationSettingsStore:
             MediaProviderConfig,
         )
 
+        from octop.infra.agents.settings.gateway_media_provider import (  # noqa: PLC0415
+            register_gateway_provider,
+        )
+
+        register_gateway_provider()
         media_mod = importlib.import_module("octop_harness.media")
         supported_providers = set(getattr(media_mod, "BUILTIN_MEDIA_PROVIDERS", ()))
 

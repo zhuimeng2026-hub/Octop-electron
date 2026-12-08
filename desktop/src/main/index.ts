@@ -73,10 +73,11 @@ import { newExternalAppId } from "./external-apps/ids";
 import { resolveExternalAppEntry } from "./external-apps/entry-resolution";
 import { fetchComponentDownloadConfig } from "./external-apps/component-download";
 import {
-  fetchRuntimeModelEnv,
+  fetchRuntimeModelInfo,
   isCapsuleCinemaEntry,
   isReaVideoEntry,
   reaVideoVlmEnv,
+  studioEnv,
 } from "./external-apps/runtime-model";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
@@ -2332,6 +2333,10 @@ async function boot(): Promise<void> {
       desktopLog().warn(
         `[dev] another instance owns the single-instance lock; exiting with ${DEV_LOCK_BUSY_EXIT_CODE}`,
       );
+      // Exit code 4 is the contract with the development launcher: it tells the
+      // launcher that this instance never started, so it should clear the
+      // leftovers and try again instead of treating the exit as "the user
+      // closed the app" and ending the session.
       app.exit(DEV_LOCK_BUSY_EXIT_CODE);
     } else {
       app.quit();
@@ -2473,38 +2478,37 @@ async function boot(): Promise<void> {
       CAPSULE_CINEMA_COMPONENT_MANIFEST,
     ], readManagedComponentDeveloperOverrides(process.env, app.isPackaged)),
     strictGreenRoot: strictGreen?.root,
-    // The studio calls the model itself, so the shell hands it the server's
-    // active model when it starts. The studio then follows the server's
-    // model settings without a copy of them in its own files.
+    // The studio and rea-video both call the model themselves. Each reads a
+    // different set of variables, so the shell resolves the server's model
+    // once and injects only the variables that entry understands.
     envForEntry: async (entry, token) => {
       const isStudio = isCapsuleCinemaEntry(entry);
       const isReaVideo = !isStudio && isReaVideoEntry(entry);
       if (!isStudio && !isReaVideo) return undefined;
-      const modalities: { inputModalities: string[] } = { inputModalities: [] };
-      const env = await fetchRuntimeModelEnv(backendBase, token, { modalitiesOut: modalities });
-      if (!env) {
+      const info = await fetchRuntimeModelInfo(backendBase, token);
+      if (!info) {
         desktopLog().info(
-          `desktop ${appVersion} no runtime model for ${entry.id}; ${entry.id} keeps its own configuration`,
+          `desktop ${appVersion} no runtime model for ${entry.id}; the tool keeps its own configuration`,
         );
         return undefined;
       }
       if (isReaVideo) {
-        const vlmEnv = reaVideoVlmEnv(env, modalities.inputModalities);
-        if (!vlmEnv) {
+        const vlm = reaVideoVlmEnv(info);
+        if (!vlm) {
           desktopLog().info(
-            `desktop ${appVersion} active model ${env.CREW_MODEL_NAME} has no image input; rea-video VLM stays unconfigured`,
+            `desktop ${appVersion} no vision model for ${entry.id}; rea-video keeps VLM disabled`,
           );
           return undefined;
         }
         desktopLog().info(
-          `desktop ${appVersion} runtime VLM for ${entry.id}: ${env.CREW_MODEL_NAME}`,
+          `desktop ${appVersion} runtime VLM for ${entry.id}: ${vlm.REA_VLM_MODEL}`,
         );
-        return vlmEnv; // REA_VLM_* only — never leak the studio's CREW_*.
+        return vlm;
       }
       desktopLog().info(
-        `desktop ${appVersion} runtime model for ${entry.id}: ${env.CREW_MODEL_NAME}`,
+        `desktop ${appVersion} runtime model for ${entry.id}: ${info.model}`,
       );
-      return env; // Studio keeps CREW_* only — never leak REA_VLM_*.
+      return studioEnv(info);
     },
   });
   // Report the managed components at boot. Their state decides whether the

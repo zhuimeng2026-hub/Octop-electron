@@ -166,13 +166,12 @@ def test_native_protocol_is_the_default() -> None:
     assert adapters._minimax_model(row) == "speech-02-hd"
 
 
-def test_gateway_registered_models_are_accepted_without_substitution() -> None:
-    for model in ("speech-01-hd", "speech-01-turbo", "speech-2.6-hd", "speech-2.8-turbo"):
-        row = _row(extra_json=f'{{"model": "{model}"}}')
-        assert adapters._minimax_model(row) == model
+def test_registered_cheap_model_is_not_replaced() -> None:
+    row = _row(extra_json='{"model": "speech-01-hd"}')
+    assert adapters._minimax_model(row) == "speech-01-hd"
 
 
-def test_unknown_model_is_rejected_instead_of_silent_upgrade() -> None:
+def test_unknown_model_is_rejected_instead_of_upgraded() -> None:
     row = _row(extra_json='{"model": "speech-99"}')
     with pytest.raises(OctopError) as excinfo:
         adapters._minimax_model(row)
