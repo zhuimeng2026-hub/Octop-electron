@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   LOCK_BUSY_EXIT_CODE,
+  RELAUNCH_EXIT_CODE,
   classifyShellExit,
   classifyShellProcess,
   descendantsOf,
   parseProcessList,
 } from "./dev-watch-process.mjs";
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
 
 /**
  * The launcher's view of the shell process.
@@ -24,6 +30,24 @@ test("退出码 4 是「锁被占」，与「用户关掉应用」的 0 区分�
   assert.equal(classifyShellExit(LOCK_BUSY_EXIT_CODE), "lock-busy");
   assert.equal(classifyShellExit(0), "stop");
   assert.notEqual(classifyShellExit(0), classifyShellExit(LOCK_BUSY_EXIT_CODE));
+});
+
+test("退出码 3 是「重建重启」，独立于 restartRequested 判据", () => {
+  assert.equal(RELAUNCH_EXIT_CODE, 3);
+  assert.equal(classifyShellExit(RELAUNCH_EXIT_CODE), "restart");
+  assert.notEqual(classifyShellExit(RELAUNCH_EXIT_CODE), classifyShellExit(0));
+  assert.notEqual(classifyShellExit(RELAUNCH_EXIT_CODE), classifyShellExit(LOCK_BUSY_EXIT_CODE));
+  assert.notEqual(classifyShellExit(RELAUNCH_EXIT_CODE), classifyShellExit(5));
+});
+
+test("壳侧与启动器侧的退出码常量必须一致", () => {
+  const source = readFileSync(join(scriptDir, "..", "main", "dev", "dev-restart.ts"), "utf8");
+  const shellLockBusy = source.match(/export const DEV_LOCK_BUSY_EXIT_CODE = (\d+)/)?.[1];
+  const shellRelaunch = source.match(/export const DEV_RELAUNCH_EXIT_CODE = (\d+)/)?.[1];
+  assert.ok(shellLockBusy, "dev-restart.ts 应声明 DEV_LOCK_BUSY_EXIT_CODE");
+  assert.ok(shellRelaunch, "dev-restart.ts 应声明 DEV_RELAUNCH_EXIT_CODE");
+  assert.equal(Number(shellLockBusy), LOCK_BUSY_EXIT_CODE);
+  assert.equal(Number(shellRelaunch), RELAUNCH_EXIT_CODE);
 });
 
 test("启动器主动请求的重启，无论退出码是什么都算 restart", () => {

@@ -150,15 +150,29 @@ function killProcessTree(pid) {
  * them rather than race them.
  */
 async function waitForTreeGone(rootPids) {
-  if (process.platform !== "win32" || !rootPids.length) return;
+  if (process.platform !== "win32") return;
   const deadline = Date.now() + STALE_WAIT_MS;
   let stragglers = [];
   while (Date.now() < deadline) {
-    stragglers = descendantsOf(rootPids, await listElectronProcesses());
+    const all = await listElectronProcesses();
+    // Two ways to spot a leftover, because neither is reliable on its own:
+    // the parent id can be reused once the shell exits, and a helper can be
+    // re-parented. Matching this checkout's paths catches both — it is safe
+    // here because this runs before the successor is started.
+    const byTree = descendantsOf(rootPids, all);
+    const byPath = all.filter((entry) =>
+      classifyShellProcess(entry.commandLine, { shellDir, userDataDir }),
+    );
+    const merged = new Map();
+    for (const entry of [...byTree, ...byPath]) merged.set(entry.pid, entry);
+    stragglers = [...merged.values()];
     if (!stragglers.length) return;
     await delay(250);
   }
   for (const entry of stragglers) await killProcessTree(entry.pid);
+  // A forced kill is asynchronous: give the OS a moment to reap the trees so
+  // the successor does not race a helper still holding the disk cache.
+  await delay(500);
 }
 
 /**

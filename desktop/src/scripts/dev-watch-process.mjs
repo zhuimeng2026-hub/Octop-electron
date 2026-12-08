@@ -24,6 +24,13 @@
 export const LOCK_BUSY_EXIT_CODE = 4;
 
 /**
+ * Exit code the shell uses when it stops for a rebuild and expects the
+ * launcher to start a successor. Mirrors `DEV_RELAUNCH_EXIT_CODE` in
+ * `main/dev/dev-restart.ts`.
+ */
+export const RELAUNCH_EXIT_CODE = 3;
+
+/**
  * What the launcher should do with a shell process that ended.
  *
  * - `restart`   — the launcher asked this process to quit; a successor follows.
@@ -33,6 +40,7 @@ export const LOCK_BUSY_EXIT_CODE = 4;
  */
 export function classifyShellExit(code, { restartRequested = false } = {}) {
   if (restartRequested) return "restart";
+  if (code === RELAUNCH_EXIT_CODE) return "restart";
   if (code === LOCK_BUSY_EXIT_CODE) return "lock-busy";
   if (code === 0) return "stop";
   return "crash";
