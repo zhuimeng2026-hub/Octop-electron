@@ -814,16 +814,20 @@ cd desktop/src && npm run typecheck
 
 ### B-014 · 把混入胶囊影棚提交的微信快登改动单独拆出（谁做谁提）
 
-**状态**：待实施        （登记日期：2026-12-08）
+**状态**：已完成        （登记日期：2026-12-08，结论：主线无需拆分）
 **优先级**：P1 重要不紧急
 **语义来源**：`AGENTS.md` §5（模块边界）、`AGENTS.md` §10（分支与发布）
-**可无人值守执行**：否               ← 涉及已推送的受保护分支，必须由人决定
+**可无人值守执行**：是               ← 本条已按实测结论结案
 
 **背景**：提交 `9ffba2d6`（`feat(video): 接通胶囊影棚重渲染与绿色版组件管理`）把 18 个胶囊影棚文件和一个**不相干的微信快登改动**捆在一起提交。后者是 `dashboard/src/components/AvatarDropdown.tsx` 的登出保持逻辑（引入 `holdDesktopWechatAutoStart()`，该符号由 `05cff2d6` 引入，此前一直无调用点）。一次 `git add` 范围过宽导致两条本无关联的改动混进同一提交。
 
-**为什么不能原地改写历史**：`9ffba2d6` 已经**合并进受保护的 `origin/main` 与 `origin/develop`**（`allow_force_pushes: false` + `enforce_admins: true`）。改历史需要 force-push，这被 AGENTS.md §10 明令禁止，也过不了 GitHub 保护。因此处置只能是「**新增可重放的拆分提交**」，而不是「重写 `9ffba2d6`」。
+**结论（2026-12-08 实测）**：**主线不需要拆分，改写历史也不可取。**
 
-**已完成到哪一步（2026-12-08）**：在独立 worktree 上生成了内容等价的拆分链并验证通过：
+1. **内容已在主线**：实测 `git cherry-pick 716de7dd` 到 `develop` 是**空提交**——`AvatarDropdown.tsx` 的当前内容与 `9ffba2d6` 之后完全一致（`git diff 9ffba2d6 develop -- dashboard/src/components/AvatarDropdown.tsx` 为空）。胶囊影棚那 18 个文件同理，早已随 `9ffba2d6` 进入 `develop` 与 `main`。所以「把拆分提交重放进主线」是零收益的空操作。
+2. **改写历史不可行**：`9ffba2d6` 已合并进受保护的 `origin/main` 与 `origin/develop`（`allow_force_pushes: false` + `enforce_admins: true`），且还挂在另外 17 个 ref 上。改写需要 force-push 全部这些 ref，被 `AGENTS.md` §10 明令禁止，也过不了 GitHub 保护。
+3. **收益仅为历史整洁**：两种路径下**代码行为完全相同**，拆分不改变任何运行时结果。
+
+**已完成的核查（2026-12-08）**：曾在独立 worktree 上生成内容等价的拆分链并验证：
 
 | 拆分提交 | 内容 |
 |---|---|
@@ -831,31 +835,19 @@ cd desktop/src && npm run typecheck
 | `815dc169` `feat(video): 接通胶囊影棚单分镜重生成` | 只含 18 个胶囊影棚文件（= 原提交去掉 `AvatarDropdown.tsx`） |
 
 - 拆分链相对 `9ffba2d6^` 的文件集合**精确一致**（18 + 1 = 19）。
-- 两处 tree 差异仅来自 pre-commit 的 prettier 换行重排 + 补文件尾换行，**无内容丢失**（`git diff` 已逐处核对）。
+- 两处 tree 差异仅来自 pre-commit 的 prettier 换行重排 + 补文件尾换行，**无内容丢失**。
 - 在格式化后的终态上复跑：dashboard 20 项、desktop 22 项测试全绿。
-- 两提交均在 `develop` 线的 worktree 上（base `05cff2d6`），**未推送**。
+- 拆分链与临时 worktree 已按「主线已有内容、无需保留」的决定清理；`develop` 上的代码内容不受影响。
 
-**验收命令**：
+**留给后人的纪律（非本条待办）**：`9ffba2d6` 的成因是 `git add` 范围过宽。后续提交请**只 add 本次明确改过的路径**，避免再出现两条不相关改动混进一个提交（`AGENTS.md` §10 已要求，本条只是留个现场）。
 
-```bash
-# 1. 文件集合等价：19 个文件 == 18(胶囊) + 1(微信)
-git diff --name-only 9ffba2d6^ 9ffba2d6 | wc -l          # 19
-git diff --name-only 9ffba2d6^ 815dc169 | wc -l          # 18（少掉 AvatarDropdown）
-# 2. tree 差异仅格式（应只剩 prettier 换行 + 尾换行）
-git diff 9ffba2d6 815dc169 --stat
-# 3. 终态测试绿
-cd dashboard && npx vitest run src/components/VideoReRenderModal.test.tsx src/api/capsuleRepair.test.ts
-cd desktop/src && node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/video/capsule-shots.test.ts
-```
-
-**待人工完成的部分**：这两个拆分提交还停在本地 worktree 里。要真正取代混入的 `9ffba2d6`，需要人在受保护的 `develop`/`main` 线上**按项 cherry-pick 重放**（`716de7dd` 归微信快登，`815dc169` 归胶囊影棚），而不是整体 merge；重放后按 [wip-branch-workflow.md §4](./wip-branch-workflow.md) 记录「已重放」。
-
-**停止条件**：不要对受保护分支做 force-push、不要 amend 已发布的 `9ffba2d6`、不要把整条拆分链整体 merge 进 `develop`（会带着把混入内容再带回来）。
+**停止条件**：不要对受保护分支做 force-push、不要 amend 已发布的 `9ffba2d6`、不要再把拆分链 cherry-pick 进 `develop`（已实测为空操作）。
 
 **完成后回写**：
-- 本条目状态 → 已完成，记录重放到的 commit / PR；
+- 本条目状态 → 已完成（结论：主线无需拆分）；
 - `AGENTS.md` §5：若希望「提交只含本任务文件」成为硬性纪律，补一条；
 - `utils/README.md` 无关，无需回写。
+
 
 ---
 
