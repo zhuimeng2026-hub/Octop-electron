@@ -221,18 +221,18 @@ cd desktop/src && wails3 task build       # 生成非 production 的 bin/Octop.e
 chcp 65001 >nul
 set "NODE_BIN=C:\Users\huawei\.workbuddy\binaries\node\versions\22.22.2-6"
 set "PATH=%NODE_BIN%;C:\Users\huawei\go\bin;C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem"
-cd /d D:\Octop\dashboard
+cd /d D:\Octop-electron\dashboard
 set "BASE_URL=/videogen"
 set "VITE_API_TARGET=https://ocbot.aixifs.com"
 set "VITE_DEV_PORT=5173"
 set "OCTOP_DEV_SKIP_WECHAT_LOGIN=0"
 start "Octop-Vite-HMR" /MIN cmd /c ""%NODE_BIN%\npm.cmd" run dev"
 REM ...（轮询 http://127.0.0.1:5173/videogen/api/health）...
-cd /d D:\Octop\desktop\src
+cd /d D:\Octop-electron\desktop\src
 set "OCTOP_DESKTOP_URL=http://127.0.0.1:5173/videogen/"
 set "OCTOP_DESKTOP_AUTH_URL=https://ocbot.aixifs.com/videogen"
 set "OCTOP_DESKTOP_DEV=1"
-start "Octop-Dev-Shell" /MIN cmd /c ""D:\Octop\desktop\src\bin\Octop.exe""
+start "Octop-Dev-Shell" /MIN cmd /c ""D:\Octop-electron\desktop\src\bin\Octop.exe""
 ```
 
 ### 6.2 调试登录模式（D7，免微信扫码）
@@ -254,12 +254,12 @@ Vite 约束（硬编码在 `dashboard/vite.config.ts`，不满足会拒绝启动
 set "OCTOP_DESKTOP_URL=http://127.0.0.1:5174/"
 set "OCTOP_DESKTOP_AUTH_URL=http://127.0.0.1:8088"
 set "OCTOP_DESKTOP_DEV=1"
-start "Octop-Debug-Shell" /MIN cmd /c ""D:\Octop\desktop\src\bin\Octop.exe""
+start "Octop-Debug-Shell" /MIN cmd /c ""D:\Octop-electron\desktop\src\bin\Octop.exe""
 ```
 
 **必须在用户会话启动**（项目铁律）：工具会话直拉 WebView2 会秒崩。用：
 ```powershell
-Start-Process explorer.exe -ArgumentList "D:\Octop\.workbuddy\dev-client-debuglogin.bat"
+Start-Process explorer.exe -ArgumentList "D:\Octop-electron\.workbuddy\dev-client-debuglogin.bat"
 ```
 
 调试登录链路：前端 POST 同源 `/__octop_dev_login` → Vite 中间件用环境变量里的账号密码

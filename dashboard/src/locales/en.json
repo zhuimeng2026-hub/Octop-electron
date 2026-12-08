@@ -7245,6 +7245,7 @@
   },
   "login": {
     "authStatusLoading": "Checking available sign-in methods…",
+    "wechatAuthorizing": "Complete sign-in in the WeChat authorization window…",
     "authStatusFailed": "Could not reach the sign-in service. Check your connection and try again.",
     "title": "Sign in",
     "subtitle": "An intelligent partner that understands you, helps you, and grows with you",
@@ -9369,6 +9370,51 @@
     "skipRulesPlaceholder": "Describe what should be skipped during extraction (leave blank for built-in defaults)",
     "saveHint": "Saving applies immediately to experts set to \"Inherit global\" without affecting experts with custom overrides."
   },
+  "capsuleEdit": {
+    "title": "Edit Capsule Cinema project",
+    "open": "Open MCP edit workspace",
+    "shots": "Shots",
+    "sourceCandidate": "Source and candidates",
+    "sourceFrame": "Source shot frame",
+    "edit": "Create an edit",
+    "prompt": "Describe the change",
+    "rectHint": "Select an image region by dragging; use arrow keys to move it. Bounds are normalized from 0 to 1.",
+    "x": "X",
+    "y": "Y",
+    "width": "W",
+    "height": "H",
+    "selectCandidate": "Include this candidate",
+    "generatePreview": "Generate preview",
+    "pickReference": "Choose a reference image",
+    "voiceRequired": "Choose a voice",
+    "applyRender": "Apply {{count}} confirmed edits and render",
+    "previewReady": "Candidate preview is ready. Select the candidates to apply.",
+    "rendered": "Confirmed edits rendered successfully.",
+    "kind": {
+      "image_region": "Replace image region",
+      "video": "Generate shot clip",
+      "voice": "Replace voice",
+      "voice_captions": "Replace voice and captions"
+    }
+  },
+  "capsuleAgent": {
+    "title": "Agent edit assistant",
+    "context": "Shot context",
+    "placeholder": "e.g. Fix the distortion in the third shot",
+    "plan": "Plan edit (read-only)",
+    "disambiguation": "Shot candidates",
+    "pickShot": "Which shot did you mean?",
+    "proposal": "Edit proposal",
+    "workspaceScope": "Whole workspace",
+    "paid": "Paid: {{provider}}",
+    "free": "Free",
+    "workspaceHint": "Whole-workspace changes belong in the existing plan / produce entry point.",
+    "adopt": "Adopt and fill the edit form",
+    "noShots": "No editable shot in this workspace yet",
+    "sourceFrame": "Source shot frame",
+    "dialogue": "Dialogue",
+    "caption": "Caption"
+  },
   "videoReRender": {
     "title": "Re-render video",
     "start": "Start re-render",
@@ -9408,7 +9454,19 @@
     "play": "Play video",
     "showInFolder": "Show in folder",
     "fileActionFailed": "Could not open or locate the video file.",
-    "studioName": "Capsule Cinema"
+    "studioName": "Capsule Cinema",
+    "repairTitle": "Regenerate one shot",
+    "repairHint": "Regenerates the image and video of a single shot through the Capsule Cinema MCP server. It may call a paid provider.",
+    "repairShot": "Shot",
+    "repairImagePrompt": "Image prompt (empty reuses the shot's own prompt)",
+    "repairVideoPrompt": "Video prompt (empty reuses the shot's own prompt)",
+    "repairSkipImage": "Keep the current image and regenerate only the video",
+    "repairAction": "Regenerate this shot",
+    "repairConfirm": "Regenerate this shot?",
+    "repairConfirmHint": "The studio calls a paid provider and rewrites the shot in the workspace. Re-render afterwards to put it into the final cut.",
+    "repairConfirmOk": "Regenerate",
+    "repairDone": "The shot was regenerated. Re-render to include it in the final cut.",
+    "repairFailed": "Regenerating the shot failed."
   },
   "videoNarration": {
     "title": "Edit narration",
@@ -9441,6 +9499,7 @@
     "videoPlaceholder": "Pick a video to break down",
     "pickFile": "Pick video file",
     "filePickFailed": "Could not open the video picker. Try again.",
+    "outputDirInvalid": "The output directory is not usable: {{path}}. Pick a working directory under “Advanced options → Output directory” before starting the breakdown.",
     "resultTitle": "Breakdown complete",
     "openReport": "Open breakdown report",
     "localRemake": {
@@ -9575,6 +9634,7 @@
     },
     "probe": {
       "checking": "Checking the video file…",
+      "appUnavailable": "The video breakdown tool could not start: {{message}}. Check that the rea-video install folder still exists under “Advanced options”.",
       "ok": "Checked: {{width}}×{{height}}, {{duration}}, {{fps}} fps",
       "notFound": "This video file was not found. Pick another one — no breakdown was started.",
       "unsupported": "This file cannot be read as a video. Pick another one.",
@@ -9667,5 +9727,25 @@
     "protocolVersion": "Protocol version",
     "viewDiscoveredTools": "View discovered tools ({{count}})",
     "viewTools": "View tools"
+  },
+  "outputDirectory": {
+    "title": "Output directory",
+    "hint": "The video tools write their results here. By default they write into their own install folder, which is harder to find later.",
+    "loading": "Reading the output directory…",
+    "placeholder": "For example D:\\OctopOutput or /home/me/Videos",
+    "pick": "Choose folder",
+    "pickFailed": "Could not open the folder picker. Try again.",
+    "save": "Save",
+    "saveFailed": "Could not save the output directory. Try again.",
+    "saved": "Output directory saved.",
+    "clear": "Use the default",
+    "cleared": "The default output directory is back in use.",
+    "usable": "This directory can be used.",
+    "unsupported": "This environment cannot configure an output directory.",
+    "current": "Current: {{path}}",
+    "errors": {
+      "empty": "Choose or type an output directory first.",
+      "hint": "Pick a folder that works, or type a path and try again."
+    }
   }
 }

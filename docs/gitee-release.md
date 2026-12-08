@@ -1,12 +1,15 @@
-# Gitee 发布通道
+# Gitee 发布通道（已废弃）
 
+> ⚠️ **本通道已停止使用，发布目标已迁到 cnb.cool。** 当前链路见
+> [cnb-release.md](./cnb-release.md)——附件上限从 Gitee 的 100 MB 放宽到
+> CNB 的 5 GB，Windows 绿色包（约 1.1 GB）直接作为附件上传，不再需要
+> 「超限就给 GitHub 外链」的兜底。脚本在 `scripts/cnb-release/`。
+>
 > ⚠️ **本文主体是 Go/Wails 时代的历史记录**（2026-12-01 标注）。其中的体积实测、
 > `wails3 task package` 产物名与「NSIS stub + Octop.exe」分发形态都已不适用。
 >
-> 当前口径：Windows 桌面客户端是**免安装产物**（主交付为绿色包 zip `Octop-desktop-windows-amd64-<version>.zip`，
-> 另附单文件 exe；electron-builder `win.target: ["zip", "portable"]`，2026-12-08 起双产物），不再有安装器；Gitee 上挂什么、超限怎么外链，
-> 规则只有一处实现——`scripts/gitee/assets.py`。下载页模板见
-> `scripts/gitee/REPO_README*.md`，发布矩阵见
+> 当前口径：Windows 桌面客户端是**免安装绿色包 zip**（`Octop-desktop-windows-amd64-<version>.zip`，
+> electron-builder `win.target: ["zip"]`），不再有安装器。发布矩阵见
 > [RELEASE-MATRIX.md](./RELEASE-MATRIX.md)，构建入口见
 > [desktop-windows-build.md](./desktop-windows-build.md)。以下内容保留作决策沿革。
 

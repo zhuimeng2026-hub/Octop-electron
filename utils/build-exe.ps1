@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    Octop Windows 桌面绿色包（免安装 zip）本地打包脚本
+    Octop Windows 桌面免安装包本地打包脚本：绿色 zip + 单文件 portable exe
 
 .DESCRIPTION
     S7 后桌面壳是纯客户端：只内嵌 Dashboard 静态前端（src\octop\dashboard），
@@ -10,23 +10,30 @@
     绿色服务端部署包由 pack-green.ps1 单独产出（start.bat 起本机后台，
     属服务端部署范畴）；本脚本不依赖它，也不生成 portable zip。
 
-    产物：
-      desktop\src\release\Octop-desktop-windows-amd64-<version>.zip
-      （-DirOnly 时产出 desktop\src\release\win-unpacked\ 免安装目录）
+    产物（-Target 默认 both，两种形态一次构建同时产出，供用户自选）：
+      desktop\src\release\Octop-desktop-windows-amd64-<version>.zip    绿色包
+      desktop\src\release\Octop-desktop-windows-amd64-<version>.exe    单文件 portable exe
+      （-DirOnly 时只产出 desktop\src\release\win-unpacked\ 免安装目录）
 
-    S5：Windows 只交付免安装绿色包，不再产出 NSIS 安装器（ADR-004 §2.5 S5）。
-    解压后双击 Octop.exe 即用，不写注册表、不写 Program Files。
+    S5：Windows 不产出带安装向导的 NSIS 安装器（ADR-004 §2.5 S5）。
+    两种形态都不写注册表、不写 Program Files：
+      zip      解压到任意可写目录后双击 Octop.exe；
+      portable 双击 exe 自解压到临时目录运行，壳通过 PORTABLE_EXECUTABLE_DIR
+               把 data\ 指回 exe 所在目录（desktop/src/main/index.ts）。
 
     中间产物全部落在项目内，不写 ~/.octop。
 
     用法（仓库根目录打开 PowerShell）：
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Check
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Target zip   # 只要 zip
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Target exe   # 只要单文件 exe
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -DirOnly
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ZipCompressionLevel 3  # 更快的 zip 压缩（体积大 ~5%）
 
     -ExportVideoComponents：把两个视频组件（rea-video 拆解 / capsule-cinema 重新渲染）
     连同各自的 Python 运行时打成 ZIP，并生成一份分发清单。
@@ -49,6 +56,40 @@
     进 electron-builder 前还会再精确清理一次本产物 Octop.exe：按 ExecutablePath
     匹配并轮询到句柄真正释放（独占打开验证），避免残留进程在打包最后一步才炸。
     -NoKill 一并关闭这两处清理。
+
+    打包瘦身（第 3.1 步，默认开启，可 -SkipResidueClean 关闭）：
+
+      打包慢的根因不是压缩算法慢，而是包里有大量本不该存在的内容。实测
+      win-unpacked 曾达 3366 MB / 70,632 文件，其中 99.6% 与「壳能跑起来」无关：
+
+        A. node_modules\electron\dist\data（1.29 GB / 35,983 文件）
+           Electron 把 userData 写在了 dist 里（video-runtime 809 MB、Cache 394 MB、
+           Code Cache 75 MB、Local State、logs）。electron-builder 复用 electronDist
+           时是 copyDir 整个 dist 进 win-unpacked，其内部 emptyDir 只清输出目录、
+           不清源目录，于是这些垃圾被原样打进包。清理必须做在源上。
+
+        B. release\video-components（1.7 GB / 34,408 文件）
+           -WithVideoComponents 的落点，默认构建不跑那个分支；目录一旦建过就一直
+           留着，而配置用 existsSync 判断要不要把组件树塞进包里——判的是「目录在不
+           在」，不是「这次构建有没有产出组件」。上次残留会被每次默认构建打进包。
+
+      清理由 utils\clean-build-residue.ps1 执行（独立脚本，可单独运行）。
+      -WithVideoComponents 模式下组件暂存树是本次产物，脚本会跳过它。
+
+    压缩档位（-ZipCompressionLevel，默认 5）：
+
+      electron-builder 的 compression 配置项对 zip 无效——app-builder-lib 对 zip
+      硬编码 -mx=7，除非取 "maximum"（-mx=9 + 额外参数）或 "store"（-mx=0）。
+      真正能调档位的是 ELECTRON_BUILDER_COMPRESSION_LEVEL 环境变量，
+      本脚本据此暴露 -ZipCompressionLevel（0/1/3/5/7/9）。
+
+      体积/速度权衡（瘦身后的真实产物树，约 361 MB）见
+      docs\desktop-build-perf-analysis.md §3.2：
+        -mx=0 → store，不压缩，最快，体积最大
+        -mx=1 → 最快的有压缩档
+        -mx=5 → 默认，体积接近 -mx=7 但快数倍
+        -mx=7 → electron-builder 默认
+        -mx=9 → 最慢，体积收益很小
 #>
 [CmdletBinding()]
 param(
@@ -56,6 +97,8 @@ param(
     [switch]$SkipDashboardSync,
     [switch]$NoDashboard,  # 跳过前端重建（npm run build），复用现有 src\octop\dashboard 产物
     [switch]$DirOnly,
+    [ValidateSet("zip", "exe", "both")]
+    [string]$Target = "both",  # 产物形态：zip=绿色包，exe=单文件 portable，both=两者都出（默认）
     [switch]$Mirror,
     [switch]$Check,
     [switch]$NoKill,      # 跳过构建前的残留进程清理（默认强杀，避免文件占用导致构建失败）
@@ -64,7 +107,10 @@ param(
     [switch]$ExportVideoComponents,  # 导出可分发的视频组件 ZIP + 清单（不进包，供按需下载用）
     [string]$ReaVideoSource = "",  # 组件源码目录；默认 <仓库>\rea-video
     [string]$CapsuleCinemaSource = "",  # 组件源码目录；默认 <仓库>\capsule-cinema
-    [string]$VideoComponentsPythonSource = ""  # 共享 base python 源目录；默认取 desktop\portable\runtimes\<plat>
+    [string]$VideoComponentsPythonSource = "",  # 共享 base python 源目录；默认取 desktop\portable\runtimes\<plat>
+    [ValidateSet("0", "1", "3", "5", "7", "9")]
+    [string]$ZipCompressionLevel = "5",  # zip 压缩档位（7z -mx）。默认 5：与 7 同体积但快 2.8 倍
+    [switch]$SkipResidueClean  # 跳过构建残留清理（默认清理；仅在调试 electron dist 时用）
 )
 
 $ErrorActionPreference = "Stop"
@@ -215,6 +261,21 @@ if ($major -lt 22) {
 Info "node      = $node (v$nodeVer)"
 Info "version   = $appVersion"
 
+# 把 node 目录置顶 PATH。
+#
+# npm 的 run-script 不会把 npm 自身的 node 目录传进子进程：@npmcli/run-script
+# 的 set-path.js 只拼 node_modules/.bin + 原始 PATH。于是 dashboard\node_modules\
+# .bin\tsc.cmd / vite.cmd 找不到同目录的 node.exe，就回退到 PATH 里的 "node"——
+# 而 WorkBuddy 托管的 Node 只在 WorkBuddy 自己的 shell 里进 PATH，用户新开的
+# PowerShell 里没有 node，npm run build 于是报 '"node" 不是内部或外部命令'。
+#
+# 置顶同时解决第二个隐患：PATH 里若已有别的 node（旧版本），tsc/vite 会用它，
+# 与壳构建用的 node 版本不一致，可能直接语法报错。
+$nodeDir = Split-Path -Parent $node
+$pathParts = @($env:PATH -split ';' | Where-Object { $_ -and ($_ -ine $nodeDir) })
+$env:PATH = (@($nodeDir) + $pathParts) -join ';'
+Info "PATH      = node 目录已置顶：$nodeDir"
+
 # ---------------------------------------------------------------- 2. 前置检查
 $checks = @(
     # Dashboard 产物由本脚本第 4 步重建，不作为前置条件：全新 clone 不该因为
@@ -320,6 +381,41 @@ if (Test-Path -LiteralPath $staleSidecar) {
     Good "旧 sidecar 已清理"
 }
 
+# ---------------------------------------------------------------- 3.1 清理构建残留
+# 打包慢的根因不是压缩算法慢，而是**包里有大量本不该存在的内容**。
+# 实测 win-unpacked 曾达 3366 MB / 70,632 文件，其中 99.6% 与「壳能跑起来」无关：
+#
+#   A. node_modules\electron\dist\data —— 约 1.29 GB / 35,983 文件
+#      Electron 把 userData 写在了 dist 里（开发期 `electron .` 以 dist 为可执行
+#      文件目录，Chromium 就把 Cache / Local Storage / logs 全落这儿）。实测：
+#      video-runtime 809 MB、Cache 394 MB、Code Cache 75 MB、Local State、logs。
+#      electron-builder 复用 electronDist 时走 copyDir(dist → win-unpacked)
+#      （ElectronFramework.js:192-195），它内部的 emptyDir 只清 win-unpacked/，
+#      **不清源 dist/**，于是 dist/data 原样进包。清理必须做在**源**上。
+#
+#   B. release\video-components —— 约 1.7 GB / 34,408 文件
+#      这是 -WithVideoComponents 的落点，默认构建不跑那个分支；目录一旦建过
+#      就一直留着，而 electron-builder.config.ts 用 existsSync 判断要不要把整棵
+#      组件树塞进包里——判的是「目录在不在」，不是「这次构建有没有产出组件」。
+#      于是上次的残留会被**每一次默认构建**无条件打进包。
+#
+# 清理放在这里（第 3 步）而不是打包前，因为组件装配在第 4.2 步：放在打包前
+# 会把本次刚装配好的组件树又删掉。
+#
+# -WithVideoComponents 模式下组件暂存树是本次构建的产物，不能删——跳过它。
+$cleanArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repo "utils\clean-build-residue.ps1"))
+if ($WithVideoComponents) {
+    $cleanArgs += "-KeepComponents"
+}
+if ($SkipResidueClean) {
+    Info "跳过构建残留清理（-SkipResidueClean）"
+}
+else {
+    Info "清理构建残留（Electron dist 运行时垃圾 + 过期组件暂存树）..."
+    & powershell @cleanArgs
+    if ($LASTEXITCODE -ne 0) { Fail "清理构建残留失败（exit $LASTEXITCODE）" }
+}
+
 # ---------------------------------------------------------------- 4. 内嵌 Dashboard 静态前端
 # 壳从 <resources>/portable/packages/octop/dashboard 读静态文件（见
 # main/index.ts bundledDashboardDir）。这是 S7 后桌面壳携带的唯一绿色包内容。
@@ -351,9 +447,12 @@ if (-not $SkipDashboardSync) {
                 $buildRc = Invoke-Native $npmCmd $npmArgs
             }
             else {
-                $npmCli = Join-Path $repo ".tools\node\npm\bin\npm-cli.js"
+                # node 同目录没有 npm.cmd 时，用 npm 自带的 npm-cli.js。
+                # 真实布局是 <node>\node_modules\npm\bin\npm-cli.js（npm 11 自带）；
+                # 旧的 .tools\node\npm\bin\npm-cli.js 路径从未存在，是条死路。
+                $npmCli = Join-Path (Split-Path -Parent $node) "node_modules\npm\bin\npm-cli.js"
                 if (-not (Test-Path -LiteralPath $npmCli)) {
-                    Fail "找不到 npm（node 同目录与 dev-runtime 均缺失）：$npmCmd"
+                    Fail "找不到 npm（node 同目录与 node 内置 npm 均缺失）：$npmCmd"
                 }
                 $buildRc = Invoke-Native $node (@($npmCli) + $npmArgs)
             }
@@ -482,7 +581,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
     $components = @(
         @{
             id = "rea-video"
-            version = "6a907059fc69bf3f7c2e8c9394ed876d203510aa"
+            version = "d7f01491e7a53286b6c224c71025e8215e147ce2"
             source = $ReaVideoSource
             entry = "scripts\rea_video_mcp.py"
             pythonVersion = "3.13"
@@ -868,6 +967,11 @@ if ($Mirror) {
 # the network. electron-builder.config.ts reads OCTOP_ELECTRON_DIST.
 $localElectronDist = Join-Path $shellDir "node_modules\electron\dist"
 if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
+    # The runtime userData inside dist/ was already removed in step 3.1, so the
+    # dist we reuse here is a clean Electron distribution. Reusing it skips the
+    # electron zip download entirely (the mirror can stall on that request until
+    # its 600s timeout, and an offline build must not need the network).
+    # electron-builder.config.ts reads OCTOP_ELECTRON_DIST.
     $env:OCTOP_ELECTRON_DIST = $localElectronDist
     Info "复用项目内 Electron dist（跳过下载）：$localElectronDist"
 }
@@ -879,6 +983,45 @@ if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "utils\prefetch-builder-tools.ps1")
 if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
 [Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null)
+
+# Zip compression level.
+#
+# electron-builder's `compression` config option does NOT give zip a lower
+# level: app-builder-lib hardcodes -mx=7 for zip unless the option is
+# "maximum" (which switches to -mx=9 plus extra flags) or "store". The only
+# knob that reaches 7z is the ELECTRON_BUILDER_COMPRESSION_LEVEL env var.
+#
+# Measured on the SLIMMED product tree (361 MB / 247 files, 2026-12-08):
+#   -mx=5 → 154 MB / 101 s      -mx=7 → 154 MB / ~135 s   (electron-builder default)
+#   -mx=0 → 361 MB /   <1 s     (store, no compression at all)
+# Level 5 gives the SAME archive size as 7 at a fraction of the time, so it is
+# the default.
+#
+# CAVEAT — read docs\desktop-build-exclude-list.md §4.3 before tuning this.
+# These numbers only hold when the package is slim. If the tree still carries
+# tens of thousands of small files (e.g. the video component tree was not
+# cleaned), every level slows down — the bottleneck moves from compression CPU
+# to per-file I/O, and `store` only buys ~29% instead of ~100x. Clean first,
+# then tune the level.
+$env:ELECTRON_BUILDER_COMPRESSION_LEVEL = $ZipCompressionLevel
+Info "zip 压缩档位：-mx=$ZipCompressionLevel"
+
+# 产物形态。electron-builder.config.ts 读 OCTOP_WIN_TARGETS 决定 win.target，
+# 默认只有 zip（CI/其他调用方不受影响）；这里由 -Target 显式选一次出哪些。
+# portable 是 NSIS 自解压单文件 exe，不是带向导的安装器，不写注册表。
+$winTargets = switch ($Target) {
+    "zip"  { "zip" }
+    "exe"  { "portable" }
+    "both" { "zip,portable" }
+}
+$savedWinTargets = $env:OCTOP_WIN_TARGETS
+$env:OCTOP_WIN_TARGETS = $winTargets
+if ($DirOnly) {
+    Info "产物形态：dir（--dir 覆盖 -Target $Target）"
+}
+else {
+    Info "产物形态：$Target（electron-builder targets: $winTargets）"
+}
 
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete
 # guard aborts electron-builder's cleanup of 50+ unused locale packs. Drop it
@@ -907,7 +1050,7 @@ try {
         $rc = Invoke-Native $node @($ebCli, "--config", "electron-builder.config.ts", "--win", "--x64", "--dir", "--publish", "never")
     }
     else {
-        Info "electron-builder --win --x64（绿色包 zip）"
+        Info "electron-builder --win --x64（$Target：$winTargets）"
         $rc = Invoke-Native $node @($ebCli, "--config", "electron-builder.config.ts", "--win", "--x64", "--publish", "never")
     }
 }
@@ -916,6 +1059,12 @@ finally {
     if ($savedNodeOptions) { $env:NODE_OPTIONS = $savedNodeOptions }
     if ($savedLowerProxy.http) { $env:http_proxy = $savedLowerProxy.http }
     if ($savedLowerProxy.https) { $env:https_proxy = $savedLowerProxy.https }
+    if ($null -eq $savedWinTargets) {
+        [Environment]::SetEnvironmentVariable('OCTOP_WIN_TARGETS', $null)
+    }
+    else {
+        $env:OCTOP_WIN_TARGETS = $savedWinTargets
+    }
 }
 if ($rc -ne 0) { Fail "electron-builder 失败（exit $rc）" }
 
@@ -927,12 +1076,32 @@ if ($DirOnly) {
     }
 }
 else {
-    $zip = Join-Path $releaseDir "Octop-desktop-windows-amd64-$appVersion.zip"
-    if (Test-Path -LiteralPath $zip) {
-        $size = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
-        Good "绿色包：$zip ($size MB)"
+    if ($Target -in @("zip", "both")) {
+        $zip = Join-Path $releaseDir "Octop-desktop-windows-amd64-$appVersion.zip"
+        if (Test-Path -LiteralPath $zip) {
+            $size = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
+            Good "绿色包：$zip ($size MB)"
+        }
+        else {
+            Write-Host "[build] 打包结束，但未在预期路径找到 zip，请检查 $releaseDir" -ForegroundColor Yellow
+        }
     }
-    else {
-        Write-Host "[build] 打包结束，但未在预期路径找到 zip，请检查 $releaseDir" -ForegroundColor Yellow
+    if ($Target -in @("exe", "both")) {
+        $singleExe = Join-Path $releaseDir "Octop-desktop-windows-amd64-$appVersion.exe"
+        if (-not (Test-Path -LiteralPath $singleExe)) {
+            Fail "未找到单文件 exe：$singleExe（检查 electron-builder 是否拉到了 NSIS 工具链）"
+        }
+        # 半截下载/构建中断的文件也会是 .exe 后缀；至少验 MZ 头，避免把坏产物发出去。
+        $stream = [IO.File]::OpenRead($singleExe)
+        try {
+            $magic = New-Object byte[] 2
+            [void]$stream.Read($magic, 0, 2)
+        }
+        finally { $stream.Dispose() }
+        if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) {
+            Fail "产物不是 PE 可执行文件（MZ 头缺失）：$singleExe"
+        }
+        $size = [math]::Round((Get-Item -LiteralPath $singleExe).Length / 1MB, 1)
+        Good "单文件 portable exe：$singleExe ($size MB，PE 头 OK)"
     }
 }

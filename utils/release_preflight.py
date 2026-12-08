@@ -19,12 +19,52 @@ FULL_STAGES = {"fe-typecheck", "fe-test", "desktop-typecheck", "desktop-test"}
 SHA_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 VERSION_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
+# 汇总报告的「范围」行在范围名后面挂一段括号说明，写法随模式而变：
+#   Python 后端、Dashboard、Electron 桌面壳（--full，可作为发布门禁）  完整范围
+#   Python 后端（--backend-only，**不可**作为发布门禁）                局部范围
+#   Dashboard、Electron 桌面壳（--js-only，**不可**作为发布门禁）      局部范围
+#   Python 后端、Dashboard、Electron 桌面壳                          完整范围（无说明）
+# 判定只认范围名——它才是「这一轮覆盖了哪几个组件」的事实；说明是措辞，
+# 写报告的人改一次（29a9c9a0 给 --full 加了后缀），预检不该跟着改一次。
+#
+# 说明里写着「不可作为发布门禁」的报告一律不认：范围名相同也不代表这一轮
+# 产出的是完整证据。
+NOT_GATE_MARKER = "不可"
+
 
 @dataclass(frozen=True)
 class Evidence:
     sha: str
     run_id: str
     path: Path
+
+
+def split_scope(scope: str) -> tuple[str, str]:
+    """Split a 范围 line into (scope name, trailing note).
+
+    The note is a parenthesized suffix such as ``（--full，可作为发布门禁）``.
+    Both full-width and half-width parentheses are accepted; an unterminated
+    parenthesis leaves the whole string as the scope name.
+    """
+    text = scope.strip()
+    for opening, closing in (("（", "）"), ("(", ")")):
+        head, sep, tail = text.partition(opening)
+        if sep and tail.rstrip().endswith(closing):
+            return head.strip(), tail.rstrip()[: -len(closing)].strip()
+    return text, ""
+
+
+def covers_full_scope(scope: str) -> bool:
+    """Whether a 范围 line describes the complete three-component scope.
+
+    The scope name must match exactly -- a partial run lists fewer
+    components. A note that says the run cannot serve as a release gate
+    disqualifies it regardless of the name.
+    """
+    name, note = split_scope(scope)
+    if name != FULL_SCOPE:
+        return False
+    return NOT_GATE_MARKER not in note
 
 
 def read_evidence(path: Path) -> Evidence:
@@ -57,7 +97,7 @@ def read_evidence(path: Path) -> Evidence:
         raise ValueError(
             f"{path}: full-test conclusion must be pass (found {conclusion or 'missing'})"
         )
-    if scope != FULL_SCOPE:
+    if not covers_full_scope(scope):
         raise ValueError(f"{path}: report must cover the full scope: {FULL_SCOPE}")
     backend = fields.get("后端结论", "").strip()
     if not re.match(r"^\*\*pass\*\*(?:$|[（(\s])", backend, re.IGNORECASE):

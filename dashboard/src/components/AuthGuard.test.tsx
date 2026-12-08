@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { useEffect } from "react";
@@ -91,6 +91,38 @@ describe("AuthGuard offline boot", () => {
     expect(await screen.findByText("destination-shell")).toBeInTheDocument();
     expect(authApi.getAuthStatus).toHaveBeenCalledTimes(1);
     expect(authApi.me).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs /setup/status and /auth/me concurrently", async () => {
+    vi.mocked(getAuthToken).mockReturnValue("tok");
+    // Hold /setup/status open: /auth/me must already be in flight, otherwise
+    // the bootstrap still costs two round trips back to back.
+    let releaseStatus: (value: unknown) => void = () => {};
+    vi.mocked(authApi.getAuthStatus).mockReturnValue(
+      new Promise((resolve) => {
+        releaseStatus = resolve;
+      }) as never,
+    );
+    vi.mocked(authApi.me).mockResolvedValue({
+      user_id: 1,
+      username: "admin",
+      role: "admin",
+      locale: "zh",
+    } as never);
+
+    render(
+      <MemoryRouter>
+        <AuthGuard>
+          <div>protected-shell</div>
+        </AuthGuard>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(authApi.me).toHaveBeenCalledTimes(1));
+    expect(authApi.getAuthStatus).toHaveBeenCalledTimes(1);
+    releaseStatus({ setup_required: false, has_admin: true });
+
+    expect(await screen.findByText("protected-shell")).toBeInTheDocument();
   });
 
   it("retries auth from the offline panel without leaving a blank shell", async () => {

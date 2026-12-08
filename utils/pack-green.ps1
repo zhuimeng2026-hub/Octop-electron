@@ -1,18 +1,22 @@
 ﻿<#
 .SYNOPSIS
-    产出「D:\Octop 那种」纯绿色目录版：1.0.3b8 + 微信登录 + 项目内 data。
+    产出纯绿色目录版（免安装服务端包）：当前版本 + 微信登录 + 项目内 data。
 
 .DESCRIPTION
-    复用 D:\Octop 的便携 CPython 3.12.12（与本项目 PBS 版本一致），
-    用当前 uv.lock 重新解析/安装 1.0.3b8 依赖，组装成标准绿色布局：
+    复用本仓库 desktop\portable\runtimes\<plat> 里的便携 CPython 3.12.12
+    （与本项目 PBS 版本一致），用当前 uv.lock 重新解析/安装依赖，
+    组装成标准绿色布局：
 
       desktop\portable\release\Octop-windows-amd64\
         runtime\      便携 CPython
-        packages\     当前 1.0.3b8 依赖 + octop 本体
+        packages\     当前依赖 + octop 本体
         launch.py / start.bat / start.sh / README.txt / VERSION.txt
         data\         首次启动自动生成（OCTOP_HOME）
 
     双击 start.bat 即以 Web 模式启动，浏览器访问 http://127.0.0.1:8088。
+
+    便携 CPython 默认取仓库内已就位的 runtime；要用外部目录显式传
+    -RuntimeSource <path>。
 
     用法（仓库根目录）：
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green.ps1 -Check
@@ -23,7 +27,7 @@ param(
     [switch]$Check,
     [switch]$SkipRuntimeCopy,
     [switch]$Offline,
-    [string]$RuntimeSource = "D:\Octop\desktop\portable\runtimes\windows-amd64",
+    [string]$RuntimeSource = "",
     [string]$BashPath
 )
 
@@ -48,6 +52,13 @@ $pkgScript = Join-Path $portable "package.sh"
 $templates = Join-Path $portable "templates"
 $uvLock = Join-Path $repo "uv.lock"
 $pyproject = Join-Path $repo "pyproject.toml"
+
+# 便携 CPython 来源：默认用本仓库 desktop\portable\runtimes\<plat>（已随仓库就位）。
+# 只有显式 -RuntimeSource 指向外部目录时才从外部拷贝——外部路径不进默认值，
+# 避免脚本绑死在别的机器/别的项目目录上。
+if ([string]::IsNullOrWhiteSpace($RuntimeSource)) {
+    $RuntimeSource = $runtimeDst
+}
 $dashboardIndex = Join-Path $repo "src\octop\dashboard\index.html"
 
 # ---------------- 0. 前置检查 ----------------
@@ -58,7 +69,7 @@ $checks = @(
     @{ p = $uvLock;          l = "uv.lock（ frozen 依赖）" },
     @{ p = $pyproject;       l = "pyproject.toml" },
     @{ p = $dashboardIndex;  l = "Dashboard 构建产物" },
-    @{ p = $RuntimeSource;   l = "便携 CPython 源（D:\Octop）" }
+    @{ p = $RuntimeSource;   l = "便携 CPython 源（$RuntimeSource）" }
 )
 $bad = $false
 foreach ($c in $checks) {
@@ -78,12 +89,18 @@ if ($Check) { Good "check-only 通过，未改动任何文件。"; exit 0 }
 
 # ---------------- 1. 复用 CPython runtime ----------------
 if (-not $SkipRuntimeCopy) {
-    Info "复用便携 CPython：$RuntimeSource -> $runtimeDst"
-    New-Item -ItemType Directory -Force -Path $runtimes | Out-Null
-    & robocopy.exe $RuntimeSource $runtimeDst /E /NFL /NDL /NJH /NJS /NP | Out-Null
-    $rc = $LASTEXITCODE
-    if ($rc -ge 8) { Fail "复制 runtime 失败（robocopy exit $rc）" }
-    Good "runtime 就绪（robocopy exit $rc）"
+    if ((Resolve-Path -LiteralPath $RuntimeSource).Path -eq (Resolve-Path -LiteralPath $runtimeDst).Path) {
+        # 源与目标是同一目录（默认情形）：无需复制，只确认在位。
+        Info "便携 CPython 已在位：$runtimeDst（源目标同一目录，跳过复制）"
+    }
+    else {
+        Info "复用便携 CPython：$RuntimeSource -> $runtimeDst"
+        New-Item -ItemType Directory -Force -Path $runtimes | Out-Null
+        & robocopy.exe $RuntimeSource $runtimeDst /E /NFL /NDL /NJH /NJS /NP | Out-Null
+        $rc = $LASTEXITCODE
+        if ($rc -ge 8) { Fail "复制 runtime 失败（robocopy exit $rc）" }
+        Good "runtime 就绪（robocopy exit $rc）"
+    }
 }
 else { Info "跳过 runtime 复制（-SkipRuntimeCopy）" }
 

@@ -26,6 +26,7 @@ import type {
 import ExtensionDiagnostics from "./ExtensionDiagnostics";
 import ExtensionToolCatalog from "./ExtensionToolCatalog";
 import ExternalAppPresets from "./ExternalAppPresets";
+import OutputDirectorySetting from "./OutputDirectorySetting";
 import styles from "./ExternalAppsDrawer.module.less";
 
 /**
@@ -233,6 +234,12 @@ export default function ExternalAppsDrawer({
 
       <div className={styles.presets}>
         <ExternalAppPresets onConfigured={() => void reloadEntries()} />
+      </div>
+
+      {/* The output directory belongs here: this is where the user points the
+          shell at the tools that write their results. */}
+      <div className={styles.outputDirectory}>
+        <OutputDirectorySetting />
       </div>
 
       <div className={styles.list}>

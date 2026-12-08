@@ -63,8 +63,8 @@ const strictWindowsGreen = app.isPackaged && process.platform === "win32";
 
 | 项 | 值 |
 |---|---|
-| rea-video 源码 | ⚠️ **`D:\Octop-electron\rea-video`**（在 Octop-electron 仓库内，git 远端 `cnb.cool/mengxa.com/rea-video`）；HEAD `6a907059`，venv 411.8MB |
-| rea-video 清单 SHA | `7a623e92…`（2026-12-02 提交），**是当前 HEAD 的祖先**——本地比清单锁的版本更新 |
+| rea-video 源码 | ⚠️ **`D:\Octop-electron\rea-video`**（在 Octop-electron 仓库内，git 远端 `github.com/zhuimeng2026-hub/rea-video`，上游 `github.com/JuneYaooo/rea-video`）；HEAD `d7f0149`，venv 411.8MB |
+| rea-video 清单 SHA | `d7f01491e7a53286b6c224c71025e8215e147ce2`（2026-12-07 提交），**与当前 HEAD 一致** |
 | capsule-cinema 源码 | `D:\capsule-cinema`（git 远端同上），`.venv` 1.3GB |
 | 便携 Python | `desktop/portable/runtimes/windows-amd64`（67MB，**Python 3.12.12**） |
 | Python 3.13 base | `C:\Users\huawei\.workbuddy\binaries\python\versions\3.13.12`（48.2MB，完整含 DLLs/Lib/Scripts/libs） |
@@ -290,15 +290,21 @@ OK win32api / win32con / pywintypes   OK rpds
 |---|---|---|
 | 路径 | `<仓库>\rea-video` | `<仓库>\capsule-cinema` |
 | 远端 | `zhuimeng2026-hub/rea-video` | `zhuimeng2026-hub/capsule-cinema` |
-| 当前分支 | `develop` → `origin/develop` | `main` → `origin/main` |
-| HEAD | `6a907059fc69bf3f7c2e8c9394ed876d203510aa` | `f36b872dd135d5eb803e6fa300cc8bd2227ece4b` |
+| 当前分支 | `main` → `origin/main`（`develop` 已并入） | `main` → `origin/main` |
+| HEAD | `d7f01491e7a53286b6c224c71025e8215e147ce2` | `f36b872dd135d5eb803e6fa300cc8bd2227ece4b` |
 | MCP 入口 | `scripts/rea_video_mcp.py` ✅ | `scripts/mcp_server.py` ✅ |
 | Python | 3.13 | 3.12 |
 
 > ⚠️ **2026-12-06 的仓库身份变更**：rea-video 的本地 checkout 原本指向
 > `JuneYaooo/rea-video`（HEAD `93fd51c`），且该提交**删除了 `scripts/rea_video_mcp.py`**——
 > 清单声明的入口在那个版本里不存在，受管组件必然报 missing。已切回
-> `zhuimeng2026-hub/rea-video` 的 `develop`（`6a907059`），入口恢复。
+> `zhuimeng2026-hub/rea-video` 的 `develop`（`d7f0149`），入口恢复。
+
+> ⚠️ **2026-12-07 的上游同步**：上游 `JuneYaooo/rea-video` 已**删除 `develop` 分支**，
+> 只保留 `main`（`93fd51c` → `91d39dc`）。已把上游 `main` 合并进本地 `develop`，
+> 再把 `develop` 合并进 `main`，两侧同步；`main` 现为 `d7f0149`。合并时唯一冲突在
+> `rea_video/cli.py`，两侧改动互补（本地新增 `cache` 参数，上游新增 `next` 提示），
+> 已手动合并保留两者。
 
 ### 5.2 版本口径（清单已更新）
 
@@ -306,7 +312,7 @@ OK win32api / win32con / pywintypes   OK rpds
 
 | 组件 | version（= 目录名） | 理由 |
 |---|---|---|
-| rea-video | `6a907059fc69bf3f7c2e8c9394ed876d203510aa` | `develop` 分支 HEAD，含 MCP 入口。清单原锁的 `7a623e92`（`main`）也含入口，但 `develop` 更新且是其超集 |
+| rea-video | `d7f01491e7a53286b6c224c71025e8215e147ce2` | `main` 分支 HEAD，含 MCP 入口，并已同步上游 `main` 的全部提交 |
 | capsule-cinema | `f36b872dd135d5eb803e6fa300cc8bd2227ece4b` | `main` HEAD。清单原锁的 `5cae00e8` **没有** `scripts/mcp_server.py`（只有 `run_concat.py`），用它会让重渲染失去 MCP 入口 |
 
 ### 5.3 入口与 kind 的修正（真实缺陷修复）
@@ -485,7 +491,7 @@ https://cnb.cool/<org>/octop-video-components/-/releases/download/<tag>/<file>
 
 ```
 desktop/src/release/video-components-dist/
-├── rea-video-6a907059....zip          组件代码 + 自己的 python\
+├── rea-video-d7f0149....zip          组件代码 + 自己的 python\
 ├── capsule-cinema-f36b872d....zip
 ├── SHA256SUMS.txt
 └── release-manifest.json              客户端读取的清单
@@ -499,7 +505,7 @@ desktop/src/release/video-components-dist/
   "components": [
     {
       "id": "rea-video",
-      "version": "6a907059fc69bf3f7c2e8c9394ed876d203510aa",
+      "version": "d7f01491e7a53286b6c224c71025e8215e147ce2",
       "parts": [
         {
           "id": "rea-video-bundle",
@@ -507,7 +513,7 @@ desktop/src/release/video-components-dist/
           "size": 123456789,
           "sha256": "<64 hex>",
           "format": "zip",
-          "target": "components/rea-video/6a907059...",
+          "target": "components/rea-video/d7f0149...",
           "stripRoot": true,
           "required": true
         }
@@ -605,7 +611,7 @@ rea-video 侧漏了。已补齐并加 3 条测试（受管 ready / 受管非 rea
 
 ```
 cache/  components/  components-data/  runtime/
-components/rea-video/6a907059.../       {rea_video, scripts, i18n, skills, pyproject.toml, python/}
+components/rea-video/d7f0149.../       {rea_video, scripts, i18n, skills, pyproject.toml, python/}
 components/capsule-cinema/f36b872d.../  {lib, capsules, scripts, skills, references, index.js, package.json, python/}
 runtime/python/python.exe
 ```
@@ -622,7 +628,7 @@ runtime/python/python.exe
 ### 6.3 打包产物验证（`release/win-unpacked/`）
 
 ```
-data/components/rea-video/6a907059.../python/python.exe       → Python 3.13.18  可执行
+data/components/rea-video/d7f0149.../python/python.exe       → Python 3.13.18  可执行
 data/components/capsule-cinema/f36b872d.../python/python.exe   → Python 3.12.16  可执行
 data/runtime/python/python.exe                                 → 存在
 data/components-data/{rea-video,capsule-cinema}/               → 存在
@@ -654,9 +660,8 @@ data/cache/{rea-video,capsule-cinema}/                         → 存在
 ### 已确认的事实清单（可直接复用，不必重查）
 
 - **rea-video 权威路径是 `D:\Octop-electron\rea-video`**（在 Octop 仓库内），**不是** `D:\rea-video`
-  （该目录已不在 D 盘根）。git 远端 `cnb.cool/mengxa.com/rea-video`，HEAD `6a907059`。
-- 清单锁定的 SHA `7a623e92…` 是当前 HEAD 的**祖先**——本地比清单锁的版本更新。
-  随包用哪个版本需拍板（见 §7 待拍板项）。
+  （该目录已不在 D 盘根）。git 远端 `github.com/zhuimeng2026-hub/rea-video`，HEAD `d7f0149`。
+- 清单锁定的 SHA `d7f01491…` **与当前 HEAD 一致**（2026-12-07 同步上游后一起更新）。
 - capsule-cinema 路径 `D:\capsule-cinema`，git 远端同上，`.venv` 1.3GB。
 - Python 版本：rea-video **3.13**，capsule **3.12**；编译扩展标记分别是 `cp313`(38) / `cp312`(131)。
 - MCP 主版本：rea-video **2.x**（`MCPServer`），capsule **1.x**（`FastMCP`）——**不可合并**。
@@ -678,8 +683,8 @@ data/cache/{rea-video,capsule-cinema}/                         → 存在
 ## 7. 待拍板
 
 1. **随包哪个 rea-video 版本？**
-   - 清单锁的 `7a623e92`（2026-12-02）
-   - 本地 HEAD `6a907059`（更新）
+   - 清单锁的 `d7f01491…`（2026-12-07）
+   - 本地 HEAD `d7f0149`（一致）
    - 建议：随包用**清单锁定的 SHA**（保证与 Octop 侧适配层版本对应），除非有理由要新的。
 
 2. **1.9GB 的分发渠道？** 绿色包常规预算装不下。可能方案：

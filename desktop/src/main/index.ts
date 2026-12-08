@@ -29,6 +29,8 @@ import {
   type ExternalAppEntry,
   type IssuedSession,
   type LocalRemakeEditorResult,
+  type OutputDirectorySettings,
+  type OutputDirectoryValidation,
   type PlatformInfo,
   type UpdateCheckResult,
 } from "../shared/ipc-contract";
@@ -43,6 +45,12 @@ import { requestDesktopSso } from "./dev-sso";
 import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
 import {
+  OutputDirectoryStore,
+  checkPayloadOutputDir,
+  defaultOutputDirectoryPath,
+  validateOutputDirectory,
+} from "./storage/output-directory";
+import {
   prepareWindowsGreenPaths,
   windowsGreenEnvironment,
   resolveAppDataDir,
@@ -53,6 +61,7 @@ import { ExternalAppManager } from "./external-apps/manager";
 import { ComponentInstaller, readCnbToken } from "./external-apps/component-installer";
 import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
 import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
+import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
 import {
   CAPSULE_CINEMA_COMPONENT_MANIFEST,
@@ -84,6 +93,8 @@ import { getRuntimeManager, RuntimeManager, runtimePlatform, setRuntimeManager }
 import { sha256File } from "./supervisor/sha256";
 import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath } from "./protocol/static-handler";
 import { isApiPath, sanitizeForwardHeaders, toBackendUrl } from "./protocol/stream-proxy";
+import { createBackendTransport } from "./protocol/backend-session";
+import type { BackendTransport } from "./protocol/backend-transport";
 import { serveDrop } from "./drop/protocol";
 import { parseWsUpstream, WsRelay } from "./protocol/ws-relay";
 import {
@@ -111,6 +122,7 @@ import {
 } from "./video/capsule-workspaces";
 import { readCapsuleStoryboard } from "./video/storyboard";
 import { resolveSceneMedia } from "./video/scene-media";
+import { listCapsuleShots } from "./video/capsule-shots";
 import { verifiedLibraryOwner } from "./library/owner-cache";
 import { LocalLibraryStore } from "./library/store";
 import {
@@ -141,7 +153,7 @@ import { createEarlyWindow } from "./windows/early-window";
 import { hasRendererCrashed, isQuitRequestedByUser } from "./windows/crash-watch";
 import { runDesktopSso } from "./sso/desktop-sso";
 import { DESKTOP_SSO_KIND, SsoError } from "./sso/sso-url";
-import { isHostUnavailable, runWebView2Sso } from "./sso/webview2-sso";
+import { isHostUnavailable, preloadWebView2Sso, runWebView2Sso } from "./sso/webview2-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
@@ -200,6 +212,9 @@ interface PortableManifestFile {
 }
 
 let settingsStore: ClientSettingsStore;
+// The directory the video tools write their results into. The user picks it;
+// the shell validates it before anything is written there.
+let outputDirectoryStore: OutputDirectoryStore;
 // Configured external applications (CLI / MCP). Built during boot, once the
 // user-data directory is known.
 let externalApps: ExternalAppManager;
@@ -233,6 +248,7 @@ function dashboardActiveVersion(): string | null {
 // §6.3 step 1: once an install is under way the proxy answers 503 so no new API
 // request is admitted while Python shuts down.
 let apiAdmissionClosed = false;
+let preloadedWebView2Sso: ReturnType<typeof preloadWebView2Sso>;
 let updateInFlight = false;
 let quitting = false;
 // Default matches ClientSettingsStore. Boot and the settings IPC keep it current.
@@ -248,6 +264,10 @@ let dashboardOrigin: string | null = null;
 // service every API/WS call goes to — read per request (not captured), so a
 // configuration change takes effect without a relaunch.
 let backendBase: string | null = null;
+// The transport the API path uses. Created during boot: it owns the direct
+// session and the system-proxy fallback, and it warms the connection so the
+// first request after a login does not pay a cold TLS handshake.
+let backendTransport: BackendTransport | null = null;
 // The render jobs. Created during boot; the protocol handler reads it per
 // request, so the file is only ever touched after the job manager exists.
 let videoJobs: VideoJobManager | null = null;
@@ -564,13 +584,19 @@ function registerProtocol(staticRootDir: string): void {
       }
       const headers = sanitizeForwardHeaders(request.headers);
       headers["x-octop-proxy"] = "1";
-      return net.fetch(target, {
+      const transport = backendTransport;
+      // `duplex` is required for a streaming request body; the DOM's
+      // RequestInit does not declare it.
+      const init = {
         method: request.method,
         headers,
         body: ["GET", "HEAD"].includes(request.method) ? undefined : request.body,
-        // @ts-expect-error duplex is required for streaming request bodies in undici
-        duplex: "half",
-      });
+        duplex: "half" as const,
+      };
+      if (!transport) {
+        return net.fetch(target, init as RequestInit);
+      }
+      return transport.fetch(target, init);
     }
 
     // Escape stays forbidden. A client route with no file falls back to
@@ -721,11 +747,135 @@ async function runShellUpdate(
  * stable error code so the sidebar can show a readable message.
  */
 function registerExternalAppsIpc(): void {
+  ipcMain.handle(IPC_CHANNELS.capsuleEdit, async (event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspaceDir = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const request = input.request && typeof input.request === "object" ? input.request as Record<string, unknown> : {};
+    const action = request.action;
+    const fail = (status: string, ...issues: string[]) => ({ ok: false, status, issues });
+    if (!appId || !isAbsolute(workspaceDir)) return fail("invalid_request", "workspace_dir must be absolute");
+    const entry = resolveExternalApp(appId);
+    const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
+    if (!entry || !entry.enabled || !isCapsuleApp(entry) || (configuredEntry !== undefined && !configuredEntry.validation.ok)) return fail("unavailable", "Capsule Cinema is not available");
+    if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
+    const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
+    const workspace = await fs.realpath(workspaceDir).catch(() => null);
+    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
+    if (input.sourceBinding && typeof input.sourceBinding === "object") {
+      const binding = input.sourceBinding as Record<string, unknown>;
+      try {
+        const confirmed = await confirmReaVideoOutput(binding, false);
+        const runner = await resolveCapsuleRemakeRunner(appId);
+        if (!runner) return fail("update-required", "Capsule Cinema source companion is unavailable");
+        const jobsResult = await externalApps.invoke(String(binding.appId ?? ""), { tool: "list_jobs" });
+        const jobsPayload = jobsResult.data && typeof jobsResult.data === "object" ? jobsResult.data as Record<string, unknown> : {};
+        const jobs = (jobsPayload.data && typeof jobsPayload.data === "object" ? (jobsPayload.data as Record<string, unknown>).jobs : jobsPayload.jobs);
+        const matched = jobsResult.ok && Array.isArray(jobs) ? await findCapsuleRemakeWorkspaceJob(runner, workspace, jobs) : null;
+        if (!matched || matched.jobId !== confirmed.jobId || matched.outDir !== confirmed.outDir) return fail("source_unconfirmed", "Workspace is not bound to the confirmed rea-video source job");
+      } catch {
+        return fail("source_unconfirmed", "rea-video source binding could not be confirmed");
+      }
+    }
+    if (action === "pickReference") {
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const picked = win
+        ? await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp"] }] })
+        : await dialog.showOpenDialog({ properties: ["openFile"], filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp", "bmp"] }] });
+      if (picked.canceled || !picked.filePaths[0]) return fail("cancelled");
+      const source = await fs.realpath(picked.filePaths[0]);
+      const sourceStat = await fs.stat(source);
+      if (!sourceStat.isFile() || sourceStat.size > 25 * 1024 * 1024) return fail("invalid_reference", "Reference image is invalid or too large");
+      const targetDir = join(workspace, "edits", "source");
+      await fs.mkdir(targetDir, { recursive: true });
+      const ext = source.slice(source.lastIndexOf(".")).toLowerCase();
+      const name = `reference-${randomBytes(8).toString("hex")}${ext}`;
+      await fs.copyFile(source, join(targetDir, name), fsConstants.COPYFILE_EXCL);
+      return { ok: true, status: "ready", data: { path: `edits/source/${name}` }, issues: [] };
+    }
+    const toolByAction: Record<string, string> = { read: "read_editable_project", preview: "preview_edit", status: "get_edit_job", render: "render_edit_version" };
+    const tool = toolByAction[String(action)];
+    if (!tool) return fail("invalid_request", "Unsupported Capsule edit action");
+    let payload: Record<string, unknown>;
+    if (action === "read") payload = { workspace_dir: workspace };
+    else if (action === "preview") payload = { workspace_dir: workspace, revision: request.revision, request_id: request.request_id, edit: request.edit };
+    else if (action === "status") payload = { workspace_dir: workspace, job_id: request.job_id };
+    else payload = { workspace_dir: workspace, revision: request.revision, request_id: request.request_id, preview_ids: request.preview_ids };
+    try {
+      const tools = await externalApps.listTools(appId);
+      if (!tools.some((item) => item.name === tool)) return fail("update-required", `Capsule Cinema does not expose ${tool}`);
+      const invoked = await externalApps.invoke(appId, { tool, payload, timeoutMs: action === "render" ? 600_000 : 120_000 });
+      if (!invoked.ok) return fail(invoked.code || "tool_failed", invoked.message);
+      const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
+      const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
+      if (envelope.ok === false || data.ok === false) return fail(typeof envelope.status === "string" ? envelope.status : "tool_failed", ...(Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message]));
+      const attachAssetUrl = async (asset: unknown): Promise<unknown> => {
+        if (!asset || typeof asset !== "object") return asset;
+        const item = asset as Record<string, unknown>;
+        const relativePath = typeof item.path === "string" ? item.path : "";
+        if (!relativePath || isAbsolute(relativePath)) return item;
+        const resolved = await fs.realpath(join(workspace, relativePath)).catch(() => null);
+        if (!resolved || !isPathInside(workspace, resolved) || !(await fs.stat(resolved).catch(() => null))?.isFile()) return item;
+        const capability = randomBytes(32).toString("hex");
+        const stat = await fs.stat(resolved);
+        rerenderVideoCapabilities.set(capability, { path: resolved, fileName: resolved.slice(resolved.lastIndexOf(sep) + 1), size: stat.size, modifiedAt: stat.mtimeMs, expiresAt: Date.now() + 12 * 60 * 60 * 1000 });
+        return { ...item, playback_url: `octop://app/video/rerender/${capability}` };
+      };
+      const withPlayback = async (value: unknown): Promise<unknown> => {
+        if (Array.isArray(value)) return Promise.all(value.map(withPlayback));
+        if (!value || typeof value !== "object") return value;
+        const record = value as Record<string, unknown>;
+        const out = { ...record };
+        for (const [key, child] of Object.entries(record)) {
+          if (["assets", "preview_assets", "candidate_assets"].includes(key) && Array.isArray(child)) out[key] = await Promise.all(child.map(attachAssetUrl));
+          else if (["preview", "candidate", "rendered"].includes(key) && child && typeof child === "object") out[key] = await withPlayback(child);
+        }
+        return out;
+      };
+      return { ok: true, status: typeof envelope.status === "string" ? envelope.status : "ready", data: await withPlayback(data), issues: Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [] };
+    } catch (error) {
+      desktopLog().warn(`[capsule-edit] ${tool} failed: ${error instanceof Error ? error.message : String(error)}`);
+      return fail("failed", "Capsule Cinema editing request failed");
+    }
+  });
+  // Read-only intent planner. The only MCP tool it may invoke is
+  // `read_editable_project`; every workspace/path check is the same one the
+  // capsuleEdit handler uses above (no forked validation).
+  ipcMain.handle(IPC_CHANNELS.capsuleAgentPlan, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspaceDir = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const intent = typeof input.intent === "string" ? input.intent.trim() : "";
+    const selectedShotId = typeof input.selectedShotId === "string" ? input.selectedShotId.trim() : "";
+    const fail = (status: string, ...issues: string[]) => ({ ok: false, status, data: {}, issues });
+    if (!appId || !intent || !isAbsolute(workspaceDir)) return fail("invalid_request", "appId, intent and an absolute workspace_dir are required");
+    const entry = resolveExternalApp(appId);
+    const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
+    if (!entry || !entry.enabled || !isCapsuleApp(entry) || (configuredEntry !== undefined && !configuredEntry.validation.ok)) return fail("unavailable", "Capsule Cinema is not available");
+    if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
+    const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
+    const workspace = await fs.realpath(workspaceDir).catch(() => null);
+    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
+    try {
+      const tools = await externalApps.listTools(appId);
+      if (!tools.some((item) => item.name === "read_editable_project")) return fail("update-required", "Capsule Cinema does not expose read_editable_project");
+      const invoked = await externalApps.invoke(appId, { tool: "read_editable_project", payload: { workspace_dir: workspace }, timeoutMs: 120_000 });
+      if (!invoked.ok) return fail(invoked.code || "failed", invoked.message);
+      const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
+      const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
+      if (envelope.ok === false || data.ok === false) return fail(typeof envelope.status === "string" ? envelope.status : "failed", ...(Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message]));
+      const plan = planCapsuleEdit({ intent, selectedShotId, snapshot: data as unknown as CapsuleSnapshot });
+      return { ok: plan.ok, status: plan.status, data: plan.data ?? {}, issues: plan.issues };
+    } catch (error) {
+      desktopLog().warn(`[capsule-agent] plan failed: ${error instanceof Error ? error.message : String(error)}`);
+      return fail("failed", "Capsule Cinema planning failed");
+    }
+  });
   ipcMain.handle(IPC_CHANNELS.rerenderWorkspaceCheck, async (_event, args: unknown) => {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const appId = typeof input.appId === "string" ? input.appId : "";
     const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
-    const entry = externalApps.find(appId);
+    const entry = resolveExternalApp(appId);
     const outputRoot = await capsuleOutputRoot(appId);
     if (!entry || !outputRoot || !isAbsolute(workspace)) return "missingWorkspace";
     return checkRerenderWorkspace(outputRoot, workspace, entry.path);
@@ -792,6 +942,24 @@ function registerExternalAppsIpc(): void {
         typeof options.timeoutMs === "number" && options.timeoutMs > 0
           ? options.timeoutMs
           : undefined;
+      const payload =
+        options.payload && typeof options.payload === "object"
+          ? (options.payload as Record<string, unknown>)
+          : {};
+      // The output directory is checked here, before the tool is started.
+      // The tool would otherwise spawn, fail on its first write and leave the
+      // user with a job that dies for a reason the page cannot explain.
+      const outputDirProblem = checkPayloadOutputDir(payload);
+      if (outputDirProblem) {
+        desktopLog().warn(
+          `[external-apps] invoke rejected id=${id} tool=${tool} out_dir=${outputDirProblem.path} reason=${outputDirProblem.code}`,
+        );
+        return {
+          ok: false,
+          code: "INVALID_CONFIG",
+          message: `输出目录不可用：${outputDirProblem.message}`,
+        };
+      }
       // An external app is a separate process: it can fail to start, hang, or
       // exit with a code of its own, and none of that reaches the shell's log
       // unless it is written here.
@@ -799,10 +967,7 @@ function registerExternalAppsIpc(): void {
       try {
         const result = await externalApps.invoke(id, {
           tool,
-          payload:
-            options.payload && typeof options.payload === "object"
-              ? (options.payload as Record<string, unknown>)
-              : {},
+          payload,
           timeoutMs,
           token: typeof options.token === "string" ? options.token : undefined,
         });
@@ -1057,7 +1222,21 @@ function registerExternalAppsIpc(): void {
 
   ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
     if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");
-    return reaVideoClient.start(input as Parameters<ReaVideoClient["start"]>[0]);
+    const requested = input as Parameters<ReaVideoClient["start"]>[0];
+    // The user's output directory is the default when the caller did not
+    // name one: it is the directory they chose for their results, and the
+    // tool's own default lives inside the component's install folder.
+    const outputRoot = outputDirectoryStore.load().outputRoot;
+    let outputDir = requested.outputDir;
+    if (!outputDir && outputRoot) {
+      const validation = validateOutputDirectory(outputRoot);
+      if (!validation.ok) {
+        throw new Error(`输出目录不可用：${validation.message}`);
+      }
+      outputDir = join(validation.path, "rea-video");
+    }
+    // A copy: the caller's object must not be modified.
+    return reaVideoClient.start({ ...requested, outputDir });
   });
   ipcMain.handle(IPC_CHANNELS.reaVideoStatus, async (_event, taskId: unknown) => {
     if (typeof taskId !== "string" || !taskId) throw new Error("INVALID_CONFIG");
@@ -1077,12 +1256,15 @@ function registerExternalAppsIpc(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.capsuleWorkspaceCheck,
-    async (_event, args: unknown) => {
-      const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
-      const appId = typeof input.appId === "string" ? input.appId : "";
-      const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
-      if (!appId || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
-      const outputRoot = await capsuleOutputRoot(appId);
+    // The preload bridge sends two positional arguments (see preload/index.ts),
+    // not one object: reading `args.appId` here parsed the app id string as an
+    // empty object, so every check threw INVALID_CONFIG and every handoff was
+    // reported as an incomplete workspace.
+    async (_event, appId: unknown, workspaceDir: unknown) => {
+      const id = typeof appId === "string" ? appId : "";
+      const workspace = typeof workspaceDir === "string" ? workspaceDir.trim() : "";
+      if (!id || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(id);
       if (!outputRoot) throw new Error("INVALID_CONFIG");
       // The directory must sit inside the studio's own output tree, or it is
       // not the studio's workspace and the check would say nothing.
@@ -1126,6 +1308,23 @@ function registerExternalAppsIpc(): void {
       const media = await resolveSceneMedia(outputRoot, real, studioRoot, mediaPath);
       if (!media) return null;
       return { ...media, playbackUrl: issueSceneMediaPlayback(media) };
+    },
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.capsuleWorkspaceShots,
+    async (_event, appId: unknown, workspaceDir: unknown) => {
+      const id = typeof appId === "string" ? appId : "";
+      const workspace = typeof workspaceDir === "string" ? workspaceDir.trim() : "";
+      if (!id || !workspace || !isAbsolute(workspace)) throw new Error("INVALID_CONFIG");
+      const outputRoot = await capsuleOutputRoot(id);
+      if (!outputRoot) throw new Error("INVALID_CONFIG");
+      // Same boundary as the check above: a directory outside the studio's
+      // output tree is not a workspace, so it has no shots to list.
+      const real = await fs.realpath(workspace).catch(() => null);
+      if (!real || !isPathInside(outputRoot, real)) return [];
+      const entry = resolveExternalApp(id);
+      return listCapsuleShots(real, entry?.path);
     },
   );
 
@@ -1199,9 +1398,24 @@ function isCapsuleApp(entry: ExternalAppConfig): boolean {
   return entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊");
 }
 
+/**
+ * Resolve an entry by id, user-configured first and managed second.
+ *
+ * The Capsule Cinema studio is normally a managed component, so it is not in
+ * the user's external-app store; looking only at `list()` made every IPC that
+ * needs its directory treat a ready studio as "not configured".
+ */
+function resolveExternalApp(appId: string): ExternalAppConfig | null {
+  const configured = externalApps.find(appId);
+  if (configured) return configured;
+  return externalApps
+    .listManagedComponents()
+    .find((item) => item.entry?.id === appId)?.entry ?? null;
+}
+
 async function capsuleOutputRoot(appId: string): Promise<string | null> {
-  const entry = (await externalApps.list()).find((candidate) => candidate.id === appId && candidate.enabled && candidate.kind === "mcp");
-  if (!entry || !isCapsuleApp(entry)) return null;
+  const entry = resolveExternalApp(appId);
+  if (!entry || !entry.enabled || !isCapsuleApp(entry)) return null;
   return fs.realpath(join(entry.path, "output")).catch(() => null);
 }
 
@@ -1363,6 +1577,50 @@ function registerIpcHandlers(): void {
     closeBehavior = saved.closeBehavior;
     return saved;
   });
+
+  // The output directory of the video tools. The user picks it in the
+  // Dashboard, so the shell owns the check: it is the only side that can look
+  // at the filesystem.
+  ipcMain.handle(
+    IPC_CHANNELS.outputDirectoryGet,
+    (): OutputDirectorySettings => outputDirectoryStore.load(),
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.outputDirectorySet,
+    (_e, settings: unknown): OutputDirectorySettings => {
+      const raw = settings && typeof settings === "object"
+        ? (settings as { outputRoot?: unknown })
+        : {};
+      const requested = typeof raw.outputRoot === "string" ? raw.outputRoot : "";
+      // An empty value clears the setting — the tools fall back to their own
+      // default. Anything else has to be a usable directory, so a broken path
+      // is never stored: the next run would fail with the same message the
+      // user already saw.
+      if (requested.trim()) {
+        const validation = validateOutputDirectory(requested, { create: true });
+        if (!validation.ok) throw new Error(validation.message);
+        return outputDirectoryStore.save({ outputRoot: validation.path });
+      }
+      return outputDirectoryStore.save({ outputRoot: "" });
+    },
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.outputDirectoryValidate,
+    (_e, path: unknown): OutputDirectoryValidation => {
+      if (typeof path !== "string") {
+        return {
+          ok: false,
+          code: "EMPTY",
+          message: "尚未设置输出目录",
+          path: "",
+        };
+      }
+      // The candidate directory is created when it does not exist yet: the
+      // user named it as the place for their results, so making it is part
+      // of accepting it.
+      return validateOutputDirectory(path, { create: true });
+    },
+  );
 
   // Synchronous on purpose: the renderer builds WebSocket URLs inside render
   // paths and cannot await (§5.2). Answers null (never the sidecar port) while
@@ -1540,6 +1798,12 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.ssoRequest, async ({ sender }, kind: unknown): Promise<string> => {
     if (kind !== DESKTOP_SSO_KIND || !backendBase) throw new SsoError("start");
     const base = backendBase;
+    const benchmarkMode = app.isPackaged ? undefined : process.env.OCTOP_WECHAT_LOGIN_BENCHMARK;
+    if (benchmarkMode === "qr") {
+      desktopLog().info("[sso] benchmark path=qr");
+      return (await runDesktopSso(base, kind, { qrOnly: true })).code;
+    }
+    if (benchmarkMode === "bridge") desktopLog().info("[sso] benchmark path=bridge");
     const request = new AbortController();
     const cancel = () => request.abort();
     const onNavigation = ({ isMainFrame, isSameDocument }: Electron.WebContentsDidStartNavigationEventParams) => {
@@ -1551,15 +1815,19 @@ function registerIpcHandlers(): void {
     sender.on("did-start-navigation", onNavigation);
     app.once("before-quit", cancel);
     try {
-      const result = await runWebView2Sso(base, kind, {
-        appPath: app.getAppPath(),
-        isPackaged: app.isPackaged,
-        signal: request.signal,
-      });
+      const preloaded = preloadedWebView2Sso;
+      preloadedWebView2Sso = undefined;
+      const result = preloaded
+        ? await preloaded.authorize(request.signal)
+        : await runWebView2Sso(base, kind, {
+          appPath: app.getAppPath(),
+          isPackaged: app.isPackaged,
+          signal: request.signal,
+        });
       return result.code;
     } catch (err) {
       if (request.signal.aborted) throw new SsoError("cancelled");
-      if (!isHostUnavailable(err)) throw err;
+      if (benchmarkMode === "bridge" || !isHostUnavailable(err)) throw err;
       desktopLog().warn("[sso] WebView2 host unavailable; switching to QR login");
       const options = {
         type: "info" as const,
@@ -2086,6 +2354,11 @@ async function boot(): Promise<void> {
   settingsStore.migrate();
   const settings = settingsStore.load();
   closeBehavior = settings.closeBehavior;
+  // The output directory of the video tools lives next to the other shell
+  // settings, so a green build keeps the choice with the application.
+  outputDirectoryStore = new OutputDirectoryStore(
+    defaultOutputDirectoryPath(appDataDir),
+  );
   // Apply the source before resolving, so a stored "system" reads the OS
   // preference rather than whatever an earlier explicit source left behind.
   applyNativeTheme({
@@ -2125,6 +2398,31 @@ async function boot(): Promise<void> {
   // service; it is read once here so every bridge below closes over the same
   // value. The remote branch returns before the bridges are wired.
   backendBase = resolveBackendUrl(process.env, app.isPackaged);
+  if (backendBase && !remoteUrl && (app.isPackaged || process.env.OCTOP_WECHAT_LOGIN_BENCHMARK !== "qr")) {
+    preloadedWebView2Sso = preloadWebView2Sso(backendBase, {
+      appPath: app.getAppPath(),
+      isPackaged: app.isPackaged,
+    });
+  }
+
+  // The API path talks to the backend through a dedicated direct session and
+  // falls back to the system proxy when that path is broken. Warming it here
+  // pays the TLS handshake while the user is still on the login screen, so
+  // the first post-login request does not start with a cold connection.
+  backendTransport = await createBackendTransport((line) => desktopLog().info(`[desktop] ${line}`)).catch(
+    (err) => {
+      // The transport is an optimization: without it the API path falls back
+      // to the default session. A failure here must not block the boot.
+      desktopLog().warn(`[desktop] backend transport unavailable: ${String(err).slice(0, 120)}`);
+      return null;
+    },
+  );
+  const warmBase = backendBase;
+  if (backendTransport && warmBase) {
+    void backendTransport.warm(warmBase).catch(() => {
+      desktopLog().warn("[desktop] backend warm-up failed");
+    });
+  }
 
   // Configured external applications live in the application data directory,
   // next to the other client settings. The manager owns the list and is the
@@ -2547,6 +2845,7 @@ app.on("second-instance", () => {
 // starts against a clean slate. A user closing the window exits 0 and is not
 // restarted; only a marker-driven quit carries the relaunch code.
 app.on("will-quit", () => {
+  preloadedWebView2Sso?.dispose();
   devRestartWatcher?.stop();
   devParentWatcher?.stop();
   if (devRestartRequested) app.exit(DEV_RELAUNCH_EXIT_CODE);

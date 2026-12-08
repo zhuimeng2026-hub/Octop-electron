@@ -23,8 +23,8 @@
 | §3.5.1 组件发布状态 / 节点表 | ✅ **仍然有效**，组件版本已更新到 1.4.4 |
 | §3.6 绿色版打包（`wails3 task` + Go ldflags） | ❌ 已不适用，见 §3.6「当前 Electron 壳的烘焙方式」 |
 | 组件 manifest URL / 多节点容灾 | ✅ **仍然有效**，且是当前壳的核心机制 |
-| **Windows 安装器（NSIS）** | ❌ **不再产出**（2026-12-01）：`electron-builder.config.ts` 的 `win.target` 为 `["zip", "portable"]`（2026-12-08 起双产物），`nsis` 配置块与 `desktop/src/build/installer.nsh` 已删除。Windows 只交付免安装产物：zip 绿色包（解压双击 `Octop.exe` 即用）+ 单文件 exe |
-| 绿色包体积（< 100 MB，Gitee 单附件上限） | ⚠️ **待实测**：绿色包打的是整个 Electron 应用目录（含内嵌 Dashboard 静态资源约 50 MB），体积需在 CI 产物上量；超限则下载页改为 GitHub Release 外链（`scripts/gitee/assets.py` 的 `is_small`） |
+| **Windows 安装器（NSIS 向导）** | ❌ **不再产出**（2026-12-01）：`nsis` 配置块与 `desktop/src/build/installer.nsh` 已删除，不写 Program Files / 注册表。✅ 2026-12-08 起 `build-exe.ps1 -Target exe` 额外产出**单文件 portable exe**（NSIS 自解压、双击即跑、非安装向导），与 zip 一起供用户自选 |
+| 绿色包体积（CNB 单附件上限 5 GB） | ✅ **实测 1.1 GB，在限内**：绿色包打的是整个 Electron 应用目录（含内嵌 Dashboard 静态资源约 50 MB）。CNB 附件上限 5 GB，直接作为 Release 附件上传，无需外链兜底（见 `scripts/cnb-release/assets.py` 的 `is_small`） |
 
 **当前可用的打包入口**（均在 `utils\` 目录）：
 
@@ -37,12 +37,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\setup-local-deps.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-once.ps1
 #   或直接调 build-exe.ps1（可加 -DirOnly 出免安装目录验证）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror
+#   压缩档位（速度 vs 体积）：默认 5；只验证能不能生成可用 -ZipCompressionLevel 0
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror -ZipCompressionLevel 0
+#   产物形态：默认 both 同时出 zip + 单文件 portable exe；-Target 可只要一种
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror -Target both
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror -Target zip
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror -Target exe
 
 # 远程薄壳（冻结形态，仅历史留存；直连远程后台，单文件 portable exe，不打包 runtime）
 #   按 PRD §4.1.1.1 不再发版、不修缺陷
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-remote-exe.ps1 -Mirror
 
-# 绿色服务端部署包（裸目录，双击 start.bat 起本机后台对外服务；含 runtime，非桌面壳）
+# 绿色薄壳服务包（裸目录，双击 start.bat 起本机后台对外服务；含 runtime，非桌面壳）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green.ps1
 ```
 
@@ -438,37 +444,40 @@ manifest 长这样（`format` 是 `zip` 或 `tar.gz`，`urls` 是有序镜像列
 
 ---
 
-## 五、发布到 GitHub Release 与 Gitee
+## 五、发布到 GitHub Release 与 CNB
 
-### 5.1 先把运行时 zip 传上 GitHub Release
+### 5.1 先把产物传上 GitHub Release
 
-运行时 zip 本身也是 Gitee 传不下的（290 MB > 100 MB），所以它留在 GitHub Release，
-Gitee 页面给外链。
+`scripts/cnb-release/` 那条链路从 GitHub Release 拉附件，所以桌面发版要先完成。
+上传脚本（GitHub Release 侧）在 `scripts/upload_release_asset.sh`：
 
 ```bash
 # 在有 GitHub token 的机器上（token 放 ~/.github_token 首行，或设 $GH_TOKEN）
-bash scripts/gitee/upload_release_asset.sh <release-id> desktop/portable/release/Octop-portable-windows-amd64-1.4.0.zip
-bash scripts/gitee/upload_release_asset.sh <release-id> desktop/src/release/Octop-desktop-windows-amd64-1.4.0.zip
+bash scripts/upload_release_asset.sh <release-id> desktop/portable/release/Octop-portable-windows-amd64-1.4.0.zip
+bash scripts/upload_release_asset.sh <release-id> desktop/src/release/Octop-desktop-windows-amd64-1.4.0.zip
 ```
 
-### 5.2 再发 Gitee
+### 5.2 再发 CNB
 
 ```bash
-export GITEE_TOKEN=<Gitee PAT，projects 权限>
-bash scripts/gitee/publish_from_github.sh \
-  --tag v1.4.0-gitee.1 \
+export CNB_TOKEN=<CNB 访问令牌，对发布仓库有 repo-release:r/rw 权限>
+bash scripts/cnb-release/publish_from_github.sh \
+  --tag v1.6.0 \
   --source-repo zhuimeng2026-hub/Octop \
-  --owner webheat --repo octop_client
+  --repo mengxa.com/ZHIYINGJIANG
 ```
 
-它会：拉 GitHub Release 里 **< 100 MB 且属于 Windows** 的资产 → 生成 Release 说明 →
-同步下载页 → 建 Gitee Release 并上传（超限的只列出并给外链）。
+它会：拉 GitHub Release 里**属于 Windows**的资产 → 生成 Release 说明 →
+同步下载页 → 建 CNB Release 并上传。
+
+> **CNB 单个 Release 附件上限 5 GB**，Windows 绿色包（约 1.1 GB）直接作为附件上传，
+> 不再有「超限就只给 GitHub 外链」的兜底。详见 [cnb-release.md](./cnb-release.md)。
 
 > 平台过滤是默认行为（`--platform windows`），跟"本轮只提供 Windows 版"一致；
-> 要发全平台就传 `--platform all`。wheel / sdist / fnOS 包不带平台名，一直都发。
+> 要发全平台就传 `--platform all`。wheel / sdist / fnOS 包不带平台名，但也不分发。
 
-> 也可以在 GitHub Actions 里 dispatch `Gitee Release` 工作流（需要仓库 Secret
-> `GITEE_TOKEN`），但那个工作流目前因 fork 的 Actions 被禁用而跑不起来。
+> 也可以在 GitHub Actions 里 dispatch `CNB Release` 工作流（需要仓库 Secret
+> `CNB_TOKEN`），但那个工作流目前因 fork 的 Actions 被禁用而跑不起来。
 
 ---
 
@@ -476,7 +485,7 @@ bash scripts/gitee/publish_from_github.sh \
 
 出包后逐项确认：
 
-- [ ] 测量 CI 产物 `Octop-desktop-windows-amd64-1.4.0.zip` 的体积，确认 **< 100 MB**（Gitee 单附件硬限制）；若超出，Gitee 下载页必须回退到 GitHub Release 外链（见 `scripts/gitee/assets.py` 的 `is_small`）
+- [ ] 测量 CI 产物 `Octop-desktop-windows-amd64-1.4.0.zip` 的体积（当前实测约 **1.1 GB**）；CNB 单附件上限 5 GB，**在限内**，直接作为 Release 附件上传
 - [ ] 在一台干净 Windows 上解压 → 双击 `Octop.exe` 运行 → 状态栏出现"正在下载运行环境… N%" → 完成后 dashboard 能打开
 - [ ] **断网再启**：已下载的运行时不再下载，直接可用（离线可用）
 - [ ] 下载中断（杀进程）后重启：从断点继续，不是从头再下
@@ -486,6 +495,11 @@ bash scripts/gitee/publish_from_github.sh \
 ---
 
 ## 七、常见坑
+
+> ⚠️ **打包前必读**：[desktop-build-exclude-list.md](./desktop-build-exclude-list.md)
+> ——**哪些目录不该进发布版本**（`electron/dist/data` 1.29 GB、`release/video-components` 1.7 GB
+> 等），以及压缩档位（`-ZipCompressionLevel`）的速度/体积权衡。
+> 不看这份清单，打出来的包会是 3.4 GB / 70,632 个文件，压缩要 25 分钟。
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
@@ -612,9 +626,9 @@ Go build ID（约 40 字节，`-trimpath` 下前两段 nonce/路径哈希变、�
 **处理**（已固化，别再手工发版）：
 
 - **只发一个产物：绿色 zip**。下载页只留一个下载入口
-  （`scripts/gitee/REPO_README*.md`），不再单独挂裸 exe。
+  （`scripts/cnb-release/REPO_README*.md`），不再单独挂裸 exe。
 - **产物一律由 CI 从 tag 现打**：`.github/workflows/octop-desktop.yml` 出 Windows 绿色 zip
-  并挂到 GitHub Release，`gitee-release.yml` 再镜像到 Gitee 下载页。
+  并挂到 GitHub Release，`cnb-release.yml` 再镜像到 CNB 下载页。
   **不要**"复用上次 release 的 exe"——纯前端改动才可能不用重打壳，本机素材库、
   文件对话框、本地渲染这类能力都在壳里。
 - Release 正文里**不能**再写"前端远程加载，无需重打 exe"这种话，除非已确认本次改动
@@ -698,7 +712,7 @@ runtime，`resources/portable` 下只有内嵌 Dashboard 静态前端。具体�
 | 位置 | 剥离前 | 剥离后 |
 |---|---|---|
 | `build-exe.ps1` | 校验 `runtime\python.exe` / `launch.py`，把整个绿色目录压成 `Octop-portable-*.zip` 放进 `resources/portable` | 只把 `src/octop/dashboard` 同步到 `resources/portable/packages/octop/dashboard`；构建前清除旧 zip / `portable-version.json` / `resources/sidecar`；断言产物无 `python.exe` / `launch.py` / `start.*` |
-| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；`nsis` 块与 `include` 已删除，`win.target` 为 `["zip", "portable"]`（免安装 zip 绿色包 + 单文件 exe 双产物，2026-12-08 起） |
+| `electron-builder.config.ts` | `extraResources` 带整个 portable 树（含 zip）；NSIS `include` 注释提到 tar 解压 | `extraResources` 只带内嵌 Dashboard；`nsis` 块与 `include` 已删除，`win.target` 改为 `["zip"]`（只出免安装绿色包） |
 | `installer.nsh` | `customInstall` 用 tar.exe 把 zip 解压到 `resources\sidecar` 并 `compileall` | **文件已删除**（随 NSIS 安装链一起移除，Windows 只交付免安装绿色包 zip） |
 | `pack-green.ps1` | 桌面壳打包链路的一部分 | **不再调用**；它产出的绿色服务端包仍含 runtime（属服务端部署范畴，合法） |
 
@@ -728,7 +742,7 @@ windows-amd64**（PR 只跑 windows-amd64），见
 [交付矩阵 §7](./RELEASE-MATRIX.md#7-支持平台矩阵与冻结口径2026-12-02-定)。
 Windows 相关的两个额外动作：
 
-1. 打包走 electron-builder 的 `win.target: ["zip", "portable"]`（免安装 zip 绿色包 + 单文件 exe 双产物，没有 NSIS 安装器；CI 上传仍取 zip）
+1. 打包默认走 electron-builder 的 `win.target: ["zip"]`（CI 不变）；`build-exe.ps1 -Target both/exe` 可追加 portable 单文件 exe，两种都没有 NSIS 安装向导
 2. 用 `windows-latest` 原生 runner（不能交叉；`windows-11-arm` 已随 arm64 冻结下线）
 
 > 该工作流目前在本 fork 跑不起来：fork 的 Actions 在 GitHub 侧被禁用
@@ -745,5 +759,5 @@ Windows 相关的两个额外动作：
 | portable 运行时构建 | `desktop/portable/package.sh`、`bootstrap-runtime.sh` |
 | 一键发布脚本 | `desktop/package-release.sh` |
 | 运行时下载实现（客户端侧） | `desktop/src/main/runtime/`、`desktop/src/main/video/download.ts` |
-| Gitee 发布 | `docs/gitee-release.md`、`scripts/gitee/` |
+| CNB 发布 | `docs/cnb-release.md`、`scripts/cnb-release/` |
 | 瘦安装器方案与未实现项 | `docs/desktop-bootstrap-installer.md` |

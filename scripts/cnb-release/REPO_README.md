@@ -22,9 +22,9 @@ Octop 是一个开源自托管的 AI 助手平台：多用户、多智能体，�
 
 | 系统 | 下载 |
 |---|---|
-| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) |
+| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{CNB_WEB}}/{{REPO}}/-/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) |
 
-各产物的体积见 [Releases]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases) 页面。
+各产物的体积见 [Releases]({{CNB_WEB}}/{{REPO}}/-/releases) 页面。
 
 解压后得到的是整个应用目录，不要只拷 `Octop.exe`：目录里有 `Octop.exe`（主程序）、
 `README.txt`（使用说明）、`Unblock.bat`（解除下载标记）、`resources\`（界面资源）、
@@ -33,7 +33,7 @@ Octop 是一个开源自托管的 AI 助手平台：多用户、多智能体，�
 > 本仓库只提供这一个压缩包：包内的 `Octop.exe` 就是最新构建，不再单独提供裸 exe，
 > 避免两个下载入口混用不同版本的产物。
 
-全部发行版本见 [Releases]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases)。
+全部发行版本见 [Releases]({{CNB_WEB}}/{{REPO}}/-/releases)。
 
 ## 2. 视频渲染环境（需要出片时才装）
 

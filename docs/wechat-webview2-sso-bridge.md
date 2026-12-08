@@ -134,10 +134,12 @@ IPC 通道名、renderer 侧的兑换流程、预加载桥**一律不动**。
 | 窗口 | 单个 WebView2 窗口，520×720，标题「Octop 微信登录」 |
 | 进程模型 | 一次性：拿到 code 或出错即退出（退出码 0 / 2） |
 
+Windows 桌面壳启动时提前创建一个隐藏的 Go 宿主，并在同一 WebView2 会话中加载后端登录页以建立连接。宿主只服务一次授权。收到桌面壳的授权信号后才展示窗口并请求 `/api/auth/oauth/start`。启动后一分钟内没有授权请求时退出，授权的 300 秒期限从收到信号起算。预加载宿主在授权前退出时，桌面壳按需启动宿主。宿主不可用时沿用扫码回退。
+
 ### 4.2 CLI 与退出码
 
 ```
-octop-sso-host.exe --backend-base <url> [--kind wechat_open] [--timeout-seconds 300]
+octop-sso-host.exe --backend-base <url> [--kind wechat_open] [--timeout-seconds 300] [--preload]
 ```
 
 | 参数 | 必填 | 说明 |
@@ -145,6 +147,7 @@ octop-sso-host.exe --backend-base <url> [--kind wechat_open] [--timeout-seconds 
 | `--backend-base` | 是 | 后端地址，**必须**含 base path，例如 `https://ocbot.aixifs.com/videogen`（Electron 侧现有的 `backendBase` 原样传入，去掉尾部 `/`） |
 | `--kind` | 否 | 固定 `wechat_open` |
 | `--timeout-seconds` | 否 | 默认 300 |
+| `--preload` | 否 | 隐藏初始化并预热后端连接，等待 stdin 的单字节信号 `0x01` 发起授权。授权前关闭 stdin 会结束宿主 |
 
 | 退出码 | 含义 |
 |---|---|
@@ -219,7 +222,7 @@ document-start 注入，旧壳 `dev_sso_windows.go:140-147` 依赖此行为）�
 
 - code **不得**写入 stderr、**不得**写入任何日志文件（Electron 侧的 `desktopLog` 同理，见 §5.3）；
 - Electron 侧**必须**校验：行是合法 JSON、`type` 已知、`code` 长度 ≤ 4096、非空；
-- helper 进程**必须**以**最小权限**运行，且**不得**常驻——用完即退。
+- helper 进程**必须**以**最小权限**运行。预加载仅保留到一次授权完成、空闲超时或收到退出信号。
 
 ### 4.6 技术选型：Wails v3 vs go-webview2
 
@@ -368,7 +371,7 @@ iframe + LNA 那套是 Electron 专属补丁，在宿主里**没有**也**不需
 
 其它约束：
 
-- 宿主 exe **必须**随「绿色包」一起分发（`win.target = ["zip", "portable"]`，zip 绿色包与单文件 exe 均包含它），且 `Unblock.bat` 的解封范围要覆盖它。
+- 宿主 exe **必须**随「绿色包」一起分发（`win.target = ["zip"]`），且 `Unblock.bat` 的解封范围要覆盖它。
 - 构建顺序：`./utils/build-exe.ps1` 先在 `desktop/sso-host/` 运行 `go build`，生成 amd64 宿主，再调用 `electron-builder`。
 - 资源来源相对 `desktop/src/` 解析。仅 Windows x64 打包进程在宿主文件存在时加入该条目，显式 `windows-arm64` 目标同样排除宿主。资源落到 `resources/sso-host/octop-sso-host.exe`。
 - Go 依赖由 `desktop/sso-host/go.mod` 与 `go.sum` 固定版本和校验和（Wails v3.1.0、`golang.org/x/sys` v0.48.0）。构建使用 Go 默认模块缓存。首次空缓存构建需要联网访问模块代理，依赖缓存齐全后可离线重建。

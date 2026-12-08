@@ -1,28 +1,29 @@
-name: Gitee Release
+name: CNB Release
 
-# 把某个 v* GitHub Release 上的合规产物发布到 Gitee。
+# 把某个 v* GitHub Release 上的合规产物发布到 CNB(cnb.cool) 的 Release。
 #
-# Gitee 单个附件上限 100 MB：portable 运行时（~290 MB）超限，留在 GitHub Release
-# 上，超限的产物在 Release 说明里给外链。
+# CNB 单个 Release 附件上限 5 GB：Windows 绿色包（约 1.1 GB）可以直接作为附件
+# 上传，不需要像 Gitee 那样"超限就只给外链"。portable 运行时（~290 MB）同样
+# 可以直接挂上去。
 #
-# Gitee 上只挂"远程版读者要装的东西"：客户端本身 + 视频制作组件。slim 客户端
+# Release 上只挂"远程版读者要装的东西"：客户端本身 + 视频制作组件。slim 客户端
 # （首次启动要另外下载运行时）与 wheel / sdist 不在这里分发 —— 下载页与 Release
 # 说明都不提供它们，传上去只会多出没人链接的附件。判定规则见
-# scripts/gitee/assets.py。
+# scripts/cnb-release/assets.py。
 #
 # 本轮只发 Windows 版（见 docs/desktop-windows-build.md）：macOS 与 Linux 的
 # 产物不上传。用 platform 输入改成 all 可以发全平台。
 #
 # 需要仓库 Secrets：
-#   GITEE_TOKEN  Gitee Personal Access Token（projects 权限）
-#   GH_PAT       读取别的 GitHub 仓库的 Release 资产时需要。本仓库的 Release
-#                用自带的 GITHUB_TOKEN 就够。
+#   CNB_TOKEN   CNB 访问令牌，对目标仓库有 repo-release:r / repo-release:rw 权限
+#   GH_PAT      读取别的 GitHub 仓库的 Release 资产时需要。本仓库的 Release
+#               用自带的 GITHUB_TOKEN 就够。
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag, e.g. v1.4.0"
+        description: "Release tag, e.g. v1.6.0"
         required: true
         type: string
       source_repo:
@@ -30,15 +31,10 @@ on:
         required: false
         default: ""
         type: string
-      gitee_owner:
-        description: "Gitee 仓库 owner"
+      cnb_repo:
+        description: "CNB 仓库 slug（owner/repo）"
         required: false
-        default: "webheat"
-        type: string
-      gitee_repo:
-        description: "Gitee 仓库名"
-        required: false
-        default: "octop_client"
+        default: "mengxa.com/ZHIYINGJIANG"
         type: string
       platform:
         description: "本轮交付的平台：windows（默认）/ all"
@@ -51,11 +47,11 @@ permissions:
 
 jobs:
   publish:
-    name: Publish to Gitee
+    name: Publish to CNB
     runs-on: ubuntu-latest
     env:
       GH_PAT: ${{ secrets.GH_PAT }}
-      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+      CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
       SOURCE_REPO: ${{ inputs.source_repo || github.repository }}
     steps:
       - uses: actions/checkout@v5
@@ -68,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           missing=()
-          [[ -n "${GITEE_TOKEN}" ]] || missing+=("GITEE_TOKEN")
+          [[ -n "${CNB_TOKEN}" ]] || missing+=("CNB_TOKEN")
           if [[ "${SOURCE_REPO}" != "${{ github.repository }}" && -z "${GH_PAT}" ]]; then
             missing+=("GH_PAT (needed for ${SOURCE_REPO})")
           fi
@@ -76,23 +72,21 @@ jobs:
             echo "::error::missing secrets: ${missing[*]}" >&2
             exit 1
           fi
-          [[ -n "${{ inputs.gitee_owner }}" ]] || { echo "::error::gitee_owner is empty" >&2; exit 1; }
-          [[ -n "${{ inputs.gitee_repo }}" ]] || { echo "::error::gitee_repo is empty" >&2; exit 1; }
+          [[ -n "${{ inputs.cnb_repo }}" ]] || { echo "::error::cnb_repo is empty" >&2; exit 1; }
 
-      - name: Publish to Gitee
+      - name: Publish to CNB
         env:
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
-          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           SOURCE_REPO: ${{ inputs.source_repo || github.repository }}
         run: |
           set -euo pipefail
           # One implementation, so CI and a local run cannot drift apart:
           # download the assets → build the notes → sync the download page →
-          # create the Gitee release and upload. Which assets Gitee carries is
-          # decided in scripts/gitee/assets.py.
-          bash scripts/gitee/publish_from_github.sh \
+          # create the CNB release and upload. Which assets the release carries
+          # is decided in scripts/cnb-release/assets.py.
+          bash scripts/cnb-release/publish_from_github.sh \
             --tag "${{ inputs.tag }}" \
             --source-repo "${SOURCE_REPO}" \
-            --owner "${{ inputs.gitee_owner }}" \
-            --repo "${{ inputs.gitee_repo }}" \
+            --repo "${{ inputs.cnb_repo }}" \
             --platform "${{ inputs.platform || 'windows' }}"

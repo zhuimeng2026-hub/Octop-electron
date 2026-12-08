@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Upload a file to a GitHub release.
 #
-#   scripts/gitee/upload_release_asset.sh <release-id> <file> [name]
+#   scripts/upload_release_asset.sh <release-id> <file> [name]
 #
 # The token is read from ~/.github_token, $GH_TOKEN or ~/.git-credentials.
 set -euo pipefail

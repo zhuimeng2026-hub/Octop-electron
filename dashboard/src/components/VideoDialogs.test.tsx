@@ -19,10 +19,9 @@ const narrationApi = vi.hoisted(() => ({
 }));
 
 vi.mock("../api/modules/productLibrary", async () => {
-  const actual =
-    await vi.importActual<Record<string, unknown>>(
-      "../api/modules/productLibrary",
-    );
+  const actual = await vi.importActual<Record<string, unknown>>(
+    "../api/modules/productLibrary",
+  );
   return {
     ...actual,
     productLibraryApi: {
@@ -257,6 +256,61 @@ describe("video dialogs", () => {
         screen.getByText("videoBreakdown.start").closest("button")?.className,
       ).not.toContain("ant-btn-loading");
     });
+  });
+
+  it("refuses to start when the output directory is not usable", async () => {
+    // The check happens before the tool is started: a job that writes into a
+    // directory that cannot be written to dies on its first write, and the
+    // user is left with a failure nobody can explain.
+    const invoke = vi.fn(async () => ({ ok: true, data: {} }));
+    const { presets, openFilePicker } = installBridge();
+    installBridge({
+      openFilePicker,
+      outputDirectory: {
+        get: vi.fn(async () => ({ outputRoot: "D:\\Out" })),
+        set: vi.fn(async () => ({ outputRoot: "D:\\Out" })),
+        validate: vi.fn(async () => ({
+          ok: false,
+          code: "NOT_WRITABLE",
+          message: "目录不可写：D:\\Out",
+          path: "D:\\Out",
+        })),
+      },
+      externalApps: {
+        list: vi.fn(async () => [
+          {
+            id: "preset-rea-video",
+            name: "rea-video",
+            kind: "mcp",
+            path: "D:\\rea-video",
+            enabled: true,
+            validation: { ok: true, code: "ok", message: "" },
+          },
+        ]),
+        save: vi.fn(async () => []),
+        invoke,
+        remove: vi.fn(),
+        presets,
+      },
+    });
+
+    render(<VideoBreakdownModal open onClose={() => {}} />);
+    await waitFor(() => {
+      expect(screen.getByText("videoBreakdown.start")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("videoBreakdown.pickFile"));
+    await waitFor(() => expect(openFilePicker).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByText("videoBreakdown.start"));
+
+    await waitFor(() => {
+      expect(screen.getByText(/目录不可写/)).toBeTruthy();
+    });
+    // The tool was never asked to start a job.
+    expect(invoke).not.toHaveBeenCalledWith(
+      "preset-rea-video",
+      expect.objectContaining({ tool: "start_breakdown" }),
+    );
   });
 
   it("lists the breakdowns the tool remembers and switches to an old one", async () => {

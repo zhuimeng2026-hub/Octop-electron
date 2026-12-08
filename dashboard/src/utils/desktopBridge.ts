@@ -13,6 +13,43 @@ export interface DesktopClientSettings {
   dashboardAutoUpdate: boolean;
 }
 
+/**
+ * How the shell reports the state of the video-tools output directory.
+ *
+ * The codes are stable so the page can branch on them; the message is for
+ * the user and stays in the shell's language.
+ */
+export type DesktopOutputDirectoryCode =
+  | "OK"
+  | "EMPTY"
+  | "NOT_ABSOLUTE"
+  | "NOT_FOUND"
+  | "NOT_A_DIRECTORY"
+  | "NOT_WRITABLE";
+
+/** The outcome of checking one output directory. */
+export interface DesktopOutputDirectoryValidation {
+  /** Whether the directory can be used as the output root. */
+  ok: boolean;
+  /** Machine-readable reason; `"OK"` when {@link ok}. */
+  code: DesktopOutputDirectoryCode;
+  /** Human-readable detail for the UI. */
+  message: string;
+  /** The absolute path that was checked. */
+  path: string;
+}
+
+/**
+ * The directory the video tools write their results into.
+ *
+ * Empty means "not configured": the tools then use their own default and the
+ * UI asks the user to pick a directory.
+ */
+export interface DesktopOutputDirectorySettings {
+  /** Absolute directory the video tools write into. */
+  outputRoot: string;
+}
+
 export interface DesktopUpdateCheckResult {
   status: "update-available" | "up-to-date" | "error";
   currentVersion: string;
@@ -234,6 +271,19 @@ export interface ExternalAppPresetInfo {
  * call, so the sidebar can hide the group entirely.
  */
 export interface ExternalAppsBridge {
+  /** Drive the studio's own edit workflow over its MCP server. */
+  capsuleEdit?(
+    appId: string,
+    workspaceDir: string,
+    request: CapsuleEditRequest,
+  ): Promise<CapsuleEditResult>;
+  /** Read-only intent planning; never triggers preview/render or a paid call. */
+  capsuleAgentPlan?(
+    appId: string,
+    workspaceDir: string,
+    intent: string,
+    selectedShotId?: string,
+  ): Promise<CapsuleAgentPlanResult>;
   list(): Promise<ExternalAppEntry[]>;
   save(entry: ExternalAppConfig): Promise<ExternalAppEntry[]>;
   remove(id: string): Promise<ExternalAppEntry[]>;
@@ -270,6 +320,93 @@ export interface ExternalAppsBridge {
   ): Promise<ManagedComponentInstallState>;
   /** The installation state of the managed components, for progress. */
   managedInstallStatus?(): Promise<ManagedComponentInstallState[]>;
+}
+
+/** One edit action the studio understands. */
+export type CapsuleEditRequest =
+  | { action: "read" }
+  | {
+      action: "preview";
+      revision: string;
+      request_id: string;
+      edit: CapsuleEdit;
+    }
+  | { action: "status"; job_id: string }
+  | {
+      action: "render";
+      revision: string;
+      request_id: string;
+      preview_ids: string[];
+    }
+  | { action: "pickReference" };
+/** One edit to apply, discriminated by kind. */
+export type CapsuleEdit =
+  | {
+      kind: "image_region";
+      shot_id: string;
+      prompt: string;
+      rect: { x: number; y: number; width: number; height: number };
+      reference_path?: string;
+    }
+  | {
+      kind: "voice" | "voice_captions";
+      language: "zh" | "en";
+      voice_id: string;
+      dialogue: Array<{ id: string; text: string }>;
+      erase_rect?: { x: number; y: number; width: number; height: number };
+      burned_in?: boolean;
+    }
+  | {
+      kind: "video";
+      shot_id: string;
+      mode: "image" | "text";
+      prompt: string;
+      image_preview_id?: string;
+    };
+/** The studio's answer to one edit action. */
+export interface CapsuleEditResult {
+  ok: boolean;
+  status: string;
+  data?: unknown;
+  issues: string[];
+}
+
+/** A read-only plan produced by the Agent; nothing has been executed. */
+export interface CapsuleAgentPlanResult {
+  ok: boolean;
+  status:
+    | "ready"
+    | "needs_disambiguation"
+    | "invalid_request"
+    | "failed"
+    | string;
+  data?: {
+    revision: string;
+    proposal?: {
+      kind: "image_region" | "video" | "voice" | "voice_captions";
+      shot_id?: string;
+      shot_label?: string;
+      prompt?: string;
+      rect?: { x: number; y: number; width: number; height: number };
+      voice_id?: string;
+      language?: "en" | "zh";
+      dialogue?: Record<string, string>;
+      burned_in?: boolean;
+      mode?: "image" | "text";
+      paid: boolean;
+      provider?: string;
+      rationale: string;
+      scope?: "workspace";
+      route?: string;
+    };
+    candidates?: {
+      shot_id: string;
+      label: string;
+      start_ms: number;
+      end_ms: number;
+    }[];
+  };
+  issues: string[];
 }
 
 /** One shell-managed component, as the shell reports it. */
@@ -375,6 +512,26 @@ export interface CapsuleSceneMediaInfo {
   playbackUrl: string;
 }
 
+/**
+ * One shot of a Capsule Cinema workspace that can be regenerated.
+ *
+ * The studio's `repair_scene` tool rewrites a single shot of a run
+ * directory, so the page needs the shot list and the prompts the studio
+ * would reuse for the shot it picked.
+ */
+export interface CapsuleShotInfo {
+  /** The shot id the studio's `repair_scene` expects. */
+  id: number;
+  /** The shot's description, when the storyboard carries one. */
+  label: string;
+  /** Whether the shot already points at a clip that is on disk. */
+  hasVideo: boolean;
+  /** The image prompt the studio would reuse for this shot. */
+  imagePrompt: string;
+  /** The video prompt the studio would reuse for this shot. */
+  videoPrompt: string;
+}
+
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
   externalApps?: ExternalAppsBridge;
@@ -417,6 +574,13 @@ export interface OctopDesktopBridge {
       workspaceDir: string,
       path: string,
     ): Promise<CapsuleSceneMediaInfo | null>;
+    /**
+     * The shots of a workspace.
+     *
+     * The studio regenerates one shot at a time, so the page needs the shot
+     * list before it can offer to repair one.
+     */
+    shots?(appId: string, workspaceDir: string): Promise<CapsuleShotInfo[]>;
   };
   rerenderResult?: {
     checkWorkspace?(
@@ -527,6 +691,19 @@ export interface OctopDesktopBridge {
   clientSettings: {
     get(): Promise<DesktopClientSettings>;
     set(patch: Partial<DesktopClientSettings>): Promise<DesktopClientSettings>;
+  };
+  /**
+   * The output directory of the video tools.
+   *
+   * Absent on a shell from before this channel existed — the page then falls
+   * back to typing a path and lets the shell check it when the job starts.
+   */
+  outputDirectory?: {
+    get(): Promise<DesktopOutputDirectorySettings>;
+    set(
+      settings: DesktopOutputDirectorySettings,
+    ): Promise<DesktopOutputDirectorySettings>;
+    validate(path: string): Promise<DesktopOutputDirectoryValidation>;
   };
   /**
    * Write a line into the shell's `desktop.log`.

@@ -1,1 +1,3 @@
 /build/
+# `go build ./...` drops the binary in the package directory.
+/octop-sso-host.exe

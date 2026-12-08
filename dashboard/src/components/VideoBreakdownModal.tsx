@@ -20,6 +20,7 @@ import {
   cancelReaVideoJob,
   getReaVideoCapabilities,
   getReaVideoJob,
+  isShellErrorCode,
   listReaVideoJobs,
   loadReaVideoEntry,
   probeReaVideo,
@@ -37,9 +38,15 @@ import {
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
 import { handoffBreakdown } from "../api/capHandoff";
+import {
+  breakdownOutputDir,
+  getOutputDirectory,
+  validateOutputDirectory,
+} from "../api/outputDirectory";
 import ExternalAppPresets from "./ExternalAppPresets";
 import ManagedComponentInstall from "./ManagedComponentInstall";
 import LocalRemakeEditor from "./LocalRemakeEditor";
+import OutputDirectorySetting from "./OutputDirectorySetting";
 import VideoBreakdownResult from "./VideoBreakdownResult";
 import CapsuleStoryboardPanel from "./CapsuleStoryboardPanel";
 import CapsuleSceneTryPanel from "./CapsuleSceneTryPanel";
@@ -205,6 +212,10 @@ export default function VideoBreakdownModal({
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [switchingJobId, setSwitchingJobId] = useState("");
+  /** The directory the breakdown writes into, as the user configured it. */
+  const [outputRoot, setOutputRoot] = useState("");
+  /** Why the output directory cannot be used, when it cannot. */
+  const [outputRootError, setOutputRootError] = useState("");
   const shell = getDesktopBridge();
   const shellAvailable = Boolean(shell?.externalApps);
   const job = saved?.job ?? null;
@@ -308,6 +319,12 @@ export default function VideoBreakdownModal({
     setProbeState({ kind: "idle" });
     setCapabilities(null);
     setCapabilitiesChecked(false);
+    // The output directory is read up front: the pre-flight check before a
+    // job needs it, and the settings block shows the current value.
+    void getOutputDirectory().then((settings) => {
+      if (cancelled) return;
+      setOutputRoot(settings.outputRoot);
+    });
     void loadReaVideoEntry()
       .then((found) => {
         if (cancelled) return;
@@ -409,9 +426,20 @@ export default function VideoBreakdownModal({
           return;
         }
         // Branch on the error code: the message text is localized by the tool.
+        //
+        // The shell's own codes are upper-case and the tool's are lower-case,
+        // and the difference matters: `NOT_FOUND` means the call never
+        // reached the tool because the *application directory* is missing
+        // ("目录不存在：D:\rea-video"), while the tool's `not_found` means the
+        // *video file* is missing. Reporting the first as a broken video sent
+        // the user looking for the wrong file.
         if (!result.ok) {
           const message =
-            result.code === "not_found"
+            result.code && isShellErrorCode(result.code)
+              ? t("videoBreakdown.probe.appUnavailable", {
+                  message: result.error ?? "",
+                })
+              : result.code === "not_found"
               ? t("videoBreakdown.probe.notFound")
               : result.code === "unsupported"
               ? t("videoBreakdown.probe.unsupported")
@@ -448,7 +476,22 @@ export default function VideoBreakdownModal({
     setError("");
     setReport(null);
     try {
+      // The output directory is checked before the job starts: writing into a
+      // directory that was removed or that cannot be written to fails after
+      // the tool has already spawned, and the user is left with a job that
+      // dies on its first write.
+      const outDir = outputRoot.trim();
+      if (outDir) {
+        const validation = await validateOutputDirectory(outDir);
+        if (!validation.ok) {
+          setOutputRootError(validation.message);
+          setError(t("videoBreakdown.outputDirInvalid", { path: outDir }));
+          return;
+        }
+        setOutputRootError("");
+      }
       const started = await startReaVideoBreakdown(entry, videoPath, {
+        outDir: outDir ? breakdownOutputDir(outDir, videoPath) : undefined,
         vlm: useVlm,
         extraArgs: buildExtraArgs({ flags, ocrLang, vlm: useVlm }),
       });
@@ -472,6 +515,7 @@ export default function VideoBreakdownModal({
     entry,
     flags,
     ocrLang,
+    outputRoot,
     persist,
     starting,
     t,
@@ -935,6 +979,12 @@ export default function VideoBreakdownModal({
             {probeState.kind === "error" && (
               <Alert type="error" showIcon message={probeState.text} />
             )}
+            {/* The output directory is refused here, before the job starts.
+                The message lives outside the advanced section, so the user
+                sees it without having to open anything. */}
+            {outputRootError && (
+              <Alert type="error" showIcon message={outputRootError} />
+            )}
             {entry && (
               <Collapse
                 size="small"
@@ -954,6 +1004,14 @@ export default function VideoBreakdownModal({
                         >
                           {t("videoBreakdown.advanced.hint")}
                         </Typography.Text>
+                        {/* The output directory is a user setting, so it
+                            belongs next to the other options of this run. */}
+                        <OutputDirectorySetting
+                          onChanged={(root) => {
+                            setOutputRoot(root);
+                            setOutputRootError("");
+                          }}
+                        />
                         {EXTRA_FLAGS.map((flag) => (
                           <Checkbox
                             key={flag.key}

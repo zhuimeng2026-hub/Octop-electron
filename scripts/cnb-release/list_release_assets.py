@@ -1,10 +1,10 @@
-"""List the GitHub release assets that belong on Gitee.
+"""List the GitHub release assets that belong on the CNB release.
 
-    python3 scripts/gitee/list_release_assets.py --repo owner/repo --tag v1.4.0 \
+    python3 scripts/cnb-release/list_release_assets.py --repo owner/repo --tag v1.4.0 \
         [--platform windows]
 
-Prints one ``name<TAB>size<TAB>url`` line per asset: the ones that fit the Gitee
-attachment limit and belong to the platform this round delivers. The size is
+Prints one ``name<TAB>size<TAB>url`` line per asset: the ones that belong to
+the platform this round delivers and fit the CNB attachment limit. The size is
 included so the caller can tell a complete download from a truncated one. The
 token is read from ``$GH_TOKEN`` / ``$GITHUB_TOKEN``.
 """

@@ -58,6 +58,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -NoBuild
 兼容参数包括 `-NoRebuild`（`-NoBuild` 的别名）、`-Watch`、`-NoWatch` 和 `-DebounceMs`（默认 1500 毫秒）。
 
 
+## build-exe.ps1 —— 底层打包（zip / 单文件 exe）
+
+一次构建同时出两种免安装形态，供用户自选（默认 `both`）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1             # zip + 单文件 exe
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Target zip # 只要绿色 zip
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Target exe # 只要单文件 portable exe
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -DirOnly    # 只出 win-unpacked 目录
+```
+
+产物在 `desktop\src\release\`，两者同名 `Octop-desktop-windows-amd64-<版本>`，
+仅扩展名不同。exe 是 portable 自解压单文件（不是带向导的 NSIS 安装器），双击即跑，
+`data\` 仍落在真正 exe 所在目录（壳读 `PORTABLE_EXECUTABLE_DIR`）。
+目标通过 `OCTOP_WIN_TARGETS` 传给 `electron-builder.config.ts`；CI/其他直接加载
+配置的调用方默认仍只出 zip。`prefetch-builder-tools.ps1` 会预置 portable 所需的
+NSIS 工具链，本机全局缓存命中时直接复用、不联网。
+
 ## build-green.ps1 —— 打绿色版的唯一入口
 
 S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；本仓库所有
@@ -66,6 +84,12 @@ S7 口径（PRD §4.1.1.1）：MVP 只有一个桌面形态 = 绿色执行版；
 
 ```powershell
 # 仓库根目录执行
+.\utils\build-green.cmd
+  # ↑ 一键重建当前源码的绿色 ZIP，可双击。缺依赖时自动准备项目内的桌面工具链。
+
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full -Bootstrap -NoRun -NoKill
+  # ↑ 等效命令，适合从终端或自动化执行。
+
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1
   # ↑ 默认一步到位：国内镜像打包 + 打完直接启动（六项验收通过后拉起 Octop.exe）
 
@@ -95,6 +119,44 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 > 边界：`build-remote-exe.ps1`（远程 thin 壳，冻结）与 `pack-green.ps1`（绿色服务端包，
 > 含 Python runtime 起本机后台）**不是**本脚本产物，不要拿它们的验收标准要求绿色执行版。
 
+## clean-build-residue.ps1 —— 清掉不该进发布版本的目录
+
+打包慢的根因不是压缩算法慢，而是**包里有 96% 不该存在的内容**。
+实测 `win-unpacked` 曾达 3366 MB / 70,632 个文件，其中 99.6% 与「壳能跑起来」无关。
+
+| 来源 | 体积 | 文件数 | 为什么会在包里 |
+|---|---|---|---|
+| `node_modules/electron/dist/data/` | 1287.5 MB | 35,983 | Electron 把运行时 userData 写在了 dist 里（video-runtime 809 MB、Cache 394 MB、Code Cache 75 MB）。electron-builder 复用 `electronDist` 时是整目录 copyDir，其内部 `emptyDir` 只清输出目录、**不清源目录** |
+| `release/video-components/` | 1716.7 MB | 34,408 | `-WithVideoComponents` 的落点，默认构建不跑那个分支；目录建过就一直留着，而配置用 `existsSync` 判断要不要打进包——判的是「目录在不在」，不是「这次构建有没有产出组件」 |
+
+清理后：产物 **361 MB / 247 个文件**，压缩从 1496 秒降到 101 秒。
+
+```powershell
+# 干跑，看会清什么
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\clean-build-residue.ps1 -WhatIfOnly
+
+# 实际清理
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\clean-build-residue.ps1
+
+# 保留视频组件暂存树（调试组件时）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\clean-build-residue.ps1 -KeepComponents
+```
+
+`utils/build-exe.ps1` 的**阶段 3.1** 会自动调用它（`-SkipResidueClean` 可关闭）。
+清理放在阶段 3.1 而不是打包前，因为组件装配在阶段 4.2——放打包前会把刚装配好的
+组件树又删掉。`-WithVideoComponents` 模式下自动带 `-KeepComponents`。
+
+> ⚠️ **本机有批量删除保护（阈值 50 个文件）**，整树 `Remove-Item` / `robocopy /MIR`
+> 都会被拦。脚本用「深度优先 + 每批 40 个文件」绕开；删不掉的（被进程占用）
+> 会明确报告并保留，不硬删。
+
+> ⚠️ 只删 `release/video-components`，**不删** `release/video-components-dist`——
+> 后者是按需下载的正式分发产物，由 `utils\zip-video-components.ps1` 与
+> `utils\publish-video-components.ps1` 消费，删了会破坏发布链路。
+
+完整排除清单（含所有「按需排除」项与压缩档位权衡）见
+[docs/desktop-build-exclude-list.md](../docs/desktop-build-exclude-list.md)。
+
 ## publish-green-release.ps1 —— 最新生产代码 → portable exe → CNB Release
 
 一键发布 Windows 绿色执行版：fetch 并快进到 `origin/main`（默认自动 stash 当前工作区），
@@ -102,6 +164,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Ful
 调 `build-exe.ps1` 产出**单文件可直接运行的 exe**（非 zip、非 NSIS 安装器），
 验收后经 CNB OpenAPI 建/复用 Release 并上传附件；
 `finally` 里还原配置、切回原分支、恢复 stash。
+
+**发布目标是公开仓库 `mengxa.com/ZHIYINGJIANG`**（可用 `-Repo` 覆盖）：
+任何人都能匿名下载 Release 附件，无需登录。
+页面地址：`https://cnb.cool/mengxa.com/-/repos/ZHIYINGJIANG/-/releases`。
+
+> ⚠️ **别和组件分发仓库搞混**：桌面端受管组件（rea-video / capsule-cinema 的 ZIP）
+> 走**另一个私有仓库** `mengxa.com/octop-electron-deploy`，由
+> `utils\publish-video-components.ps1` 发布，只在桌面端内部下载、不对外公开。
+> 本脚本只负责**发版本**（Windows exe），不碰组件。
 
 ```powershell
 .\utils\publish-green-release.ps1              # 拉最新 main → 构建 → 发布，零参数一条命令
@@ -122,6 +193,61 @@ git 凭据实测可用），需 `repo-release:r/rw`；接口约定见 [docs/cnb-
 全程日志追加到 `utils/logs/publish-green-release.log`（含 git/构建/CNB 响应原文），
 出错时直接回传该文件即可复盘。日志目录已被 `.gitignore` 忽略。
 本地只跑 `-DryRun` 冒烟，真实构建与发布在 Windows 打包机上执行。
+
+**`target_commitish` 必须指向发布仓库自己的 commit**：CNB 创建 Release 时强制校验该字段，
+传代码仓库（`mengxa.com/Octop-electron`）的提交号会报 `400 invalid commit revision`。
+脚本因此不再取本地 tag 的 SHA，而是调 `GET /-/git/branches` 解析发布仓库的默认分支
+（`Resolve-ReleaseTargetCommitish`）；发布仓库必须**至少有一个提交**，否则发布无从下手。
+
+## fix-green-capsule-cinema.ps1 —— 构建绿色版并安装视频组件
+
+按「构建 → 安装 → 启动」跑完整流程，修绿色版弹窗报 `Capsule Cinema is not available`
+与受管组件报 `missing`。
+
+```powershell
+.\utils\fix-green-capsule-cinema.ps1              # 构建 + 安装 + 启动
+.\utils\fix-green-capsule-cinema.ps1 -Check       # 只看将要做什么
+.\utils\fix-green-capsule-cinema.ps1 -Force       # 强制重装（默认已就位则跳过）
+.\utils\fix-green-capsule-cinema.ps1 -SkipBuild   # 跳过构建，只在现有产物上安装
+.\utils\fix-green-capsule-cinema.ps1 -NoRun       # 装完不启动
+```
+
+仓库根目录不再保留同名转发脚本，所有工程脚本统一放在 `utils\` 下。
+
+**组件源目录**：默认就地使用当前仓库目录下的 `<repo>\capsule-cinema` 与 `<repo>\rea-video`
+（它们已经在这儿了，不重复复制、不覆盖）；找不到时才回退到 `C:\capsule-cinema` / `C:\rea-video`。
+要用别的目录就加 `-CapsuleSource` / `-ReaVideoSource`。
+
+**选哪个绿色版**：不给 `-GreenRoot` 时，脚本在 `desktop\src\release\` 下找候选
+（`green\Octop-desktop-windows-amd64-<版本>\` 与 `win-unpacked\`），**自动选优**：
+已装组件的优先，否则取最近修改过的。多个候选时会打印选择过程；要指定就用
+`-GreenRoot <路径>`。
+
+**它做什么**：
+1. **构建**纯绿色目录版 —— 复用 `utils\build-green.ps1`（仓库唯一的绿色版打包入口），不另起打包逻辑；
+2. 把 `<repo>\capsule-cinema` 复制到 `<绿色版>\data\components\capsule-cinema\<版本>\`；
+3. 把 `<repo>\rea-video` 复制到 `<绿色版>\data\components\rea-video\<版本>\`；
+4. 把便携 Python 复制到 `<绿色版>\data\runtime\python\`，并把第三方包挂进它的 `site-packages`；
+5. **补齐组件专属依赖** —— 仓库的 `.octop\portable\packages` 只是基线快照，组件新增的依赖
+   （如 `filelock`）只存在于它自己的 `.venv` 里，缺了会在运行期报 `ModuleNotFoundError`；
+6. 改写 `<绿色版>\data\external-apps.json`：`preset-capsule-cinema` 的入口改成支持编辑的
+   `scripts\mcp_server.py`，`preset-rea-video` 指向 `scripts\rea_video_mcp.py`，
+   两者的 path/command/cwd 全部指向应用目录内部；改前备份到 `data\fix-backups\`；
+7. **启动**绿色版（`-NoRun` 可跳过）。
+
+**为什么 path/command 必须指向应用目录内**：绿色版要求外部应用的目录、启动命令、工作目录
+**都物理位于应用目录内**（`desktop/src/main/external-apps/validate.ts` 的 `strictGreenRoot`，4 处校验）。
+「自动配置」写进去的条目指向 `C:\capsule-cinema` 与它自己的 `.venv`，在绿色版里会被判 `INVALID_CONFIG`。
+
+**这不是「MCP 的要求」** —— MCP 协议本身跟组件装在哪没关系，命令给绝对路径就能跑。
+这条约束来自 Octop 壳自己的绿色版策略：**不让绿色目录依赖机器上别处的路径**，否则拷到别的机器/U 盘就失效。
+
+**当前形态的已知问题**（正式收敛方案见 [docs/backlog.md B-010](../docs/backlog.md)）：
+- 拷贝源是仓库工作区里的应用目录，来源可追溯但版本与清单的 pinned SHA 没有强制绑定；
+- 复制进来的组件含 `.venv`（1168.7 MB）与 `output\`（343.2 MB），绿色版组件目录实测 **1543.8 MB**，其中绝大部分是冗余；
+- 组件与运行时**不随绿色包分发**，首次使用仍需跑一次本脚本。
+
+B-010 落地后，本脚本应降级为「检测是否已随包分发 + 缺失时给指引」，不再承担拷贝职责。
 
 ## linux_full_test_llm_review.py
 

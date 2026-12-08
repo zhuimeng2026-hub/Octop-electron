@@ -148,6 +148,18 @@ export interface ReaVideoResult<T = Record<string, unknown>> {
 }
 
 /**
+ * Whether a code came from the shell rather than from rea-video.
+ *
+ * The shell's codes are upper-case (`NOT_FOUND`, `MCP_HANDSHAKE_FAILED`, …)
+ * and the tool's are lower-case (`not_found`, `unsupported`, …). They mean
+ * different things: the shell's say the call never reached the tool, the
+ * tool's say the tool looked and found nothing.
+ */
+export function isShellErrorCode(code: string): boolean {
+  return /^[A-Z][A-Z0-9_]*$/.test(code);
+}
+
+/**
  * Unwrap the envelope rea-video puts around every response.
  *
  * The MCP transport reports transport failures in its own way (a thrown
@@ -181,9 +193,16 @@ export function unwrapReaVideoResult(
     }
   }
   // The shell reports a failed call with `ok: false` and a message.
+  //
+  // The shell's own error code has to survive here: it says *why* the call
+  // never reached the tool. Without it, a missing application directory
+  // ("目录不存在：D:\rea-video") was reported as a broken video file, because
+  // the caller had no way to tell the two apart.
   return {
     ok: result.ok,
     op: "",
+    code:
+      typeof result.code === "string" && result.code ? result.code : undefined,
     error: result.ok ? undefined : result.message,
   };
 }

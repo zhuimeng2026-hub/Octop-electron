@@ -1,19 +1,24 @@
 ﻿<#
 .SYNOPSIS
-    一键把「最新生产代码」打成 Windows 单文件 portable exe，并发布到 cnb.cool Release。
+    一键把「最新生产代码」打成 Windows 单文件 portable exe，并发布到 cnb.cool 公开仓库 Release。
 
 .DESCRIPTION
     流程（全部在一个脚本里）：
       1) 保存当前工作区改动（默认自动 stash）→ fetch / 切到 origin/main 并快进；
-      2) 临时把 electron-builder 的 win.target（当前为 ['zip','portable'] 双产物）
-         收敛成纯 portable，调用唯一的底层打包脚本 build-exe.ps1，
-         产出 Octop-desktop-windows-amd64-<version>.exe；
+      2) 调用底层打包脚本 build-exe.ps1 -Target exe，产出
+        Octop-desktop-windows-amd64-<version>.exe（旧分支无 -Target 时才临时改写配置）；
       3) 校验 exe（PE 头 / 体积 / 后台地址烘焙）并算 SHA256；
       4) 调 CNB OpenAPI 建或复用 Release，三步上传附件
          （asset-upload-url → 预签名 PUT → verify_url 确认）；
       5) finally 里还原 electron-builder 配置、切回原分支并恢复 stash。
 
     不产出 zip、不产出 NSIS 安装器；单个 exe 双击即跑（portable 自解压到临时目录）。
+
+    发布目标（默认 $Repo = mengxa.com/ZHIYINGJIANG）是**公开发布仓库**：
+    任何人都能匿名下载 Release 附件。
+    注意：桌面端受管组件（rea-video / capsule-cinema 的 ZIP）走**另一个私有仓库**
+    （mengxa.com/octop-electron-deploy），由 utils\publish-video-components.ps1 发布，
+    只在桌面端内部下载、不对外公开 —— 两者不要混。
 
     用法（在仓库根目录，直接跑，不需要任何参数）：
       .\utils\publish-green-release.ps1              # 拉最新 main → 构建 → 发布，一条命令到底
@@ -37,7 +42,7 @@ param(
     [string]$Version,                       # 默认读 pyproject.toml 的 version
     [string]$Tag,                           # 默认 v<version>
     [string]$Branch = "main",               # 生产代码来源（fetch origin 后快进）
-    [string]$Repo = "mengxa.com/Octop-electron",
+    [string]$Repo = "mengxa.com/ZHIYINGJIANG",   # 发布目标：公开仓库，任何人可下载 Release 附件
     [string]$Api = "https://api.cnb.cool",
     [string]$Token,
     [string]$BackendUrl = "https://ocbot.aixifs.com/videogen",
@@ -60,11 +65,17 @@ $scriptDir   = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $M
 $repoRoot    = Split-Path -Parent $scriptDir
 $shellDir    = Join-Path $repoRoot "desktop\src"
 $releaseDir  = Join-Path $shellDir "release"
-# 底层打包脚本位置随分支而变：main 在仓库根、develop 在 utils\ 下。
-# 发布流程会切分支，必须在切分支之后用 Resolve-Builder 解析（见下）。
-$builder     = $null
 $builderCfg  = Join-Path $shellDir "electron-builder.config.ts"
 $pyproject   = Join-Path $repoRoot "pyproject.toml"
+
+# 底层打包脚本的位置**随分支而变**，所以必须在切分支之后才解析（见 Resolve-Builder）。
+#
+#   main（生产分支）：build-exe.ps1 在**仓库根目录**
+#   develop（开发分支）：build-exe.ps1 迁到了 utils\ 下
+#
+# 早期版本把路径写死成 utils\build-exe.ps1，脚本切到 main 后就找不到脚本，
+# 报「找不到底层打包脚本」——文件明明在，只是换了位置。
+$builder = $null
 
 # ---------------------------------------------------------------- 日志
 # 每次运行追加，出错时把 $LogPath 发给维护者即可复盘完整构建/API 输出。
@@ -84,25 +95,6 @@ function Fail([string]$m) {
     Log-Line "ERROR $m"
     Write-Host "[publish] 完整日志：$LogPath" -ForegroundColor Yellow
     throw $m
-}
-
-# 解析底层打包脚本的位置。
-#   main（生产分支）    → <仓库根>\build-exe.ps1
-#   develop（开发分支） → <仓库根>\utils\build-exe.ps1
-# 发布流程会切分支，解析必须发生在切分支之后；两个位置都试一遍，
-# 都不存在才报错，并带上当前分支名与尝试过的路径，便于判断是布局变了还是文件丢了。
-function Resolve-Builder {
-    $candidates = @(
-        (Join-Path $repoRoot "build-exe.ps1"),
-        (Join-Path $repoRoot "utils\build-exe.ps1")
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path -LiteralPath $c) { return $c }
-    }
-    $branch = ""
-    try { $branch = (git -C $repoRoot rev-parse --abbrev-ref HEAD 2>$null).Trim() } catch { }
-    $tried = ($candidates | ForEach-Object { "  - $_" }) -join "`n"
-    Fail "找不到底层打包脚本。当前分支：$branch`n已尝试：`n$tried"
 }
 
 # PowerShell 5.1 的 Get-Content 会按本机 ANSI 解读无 BOM 的 UTF-8，
@@ -139,6 +131,31 @@ function Read-ProjectVersion {
     return $match.Groups[1].Value
 }
 
+# 解析底层打包脚本的位置。
+#
+# 打包脚本在两个分支里的位置不一样：
+#   main（生产分支）    → <仓库根>\build-exe.ps1
+#   develop（开发分支） → <仓库根>\utils\build-exe.ps1
+#
+# 发布流程会切分支，所以解析必须发生在切分支之后，否则切到 main 就会
+# 拿着 develop 的路径去找脚本，报「找不到底层打包脚本」。
+#
+# 两个位置都试一遍：切分支后哪个存在就用哪个。都不存在才报错，并把
+# 当前分支名一起打出来——这类问题多半是分支布局变了，不是文件丢了。
+function Resolve-Builder {
+    $candidates = @(
+        (Join-Path $repoRoot "build-exe.ps1"),
+        (Join-Path $repoRoot "utils\build-exe.ps1")
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c) { return $c }
+    }
+    $branch = ""
+    try { $branch = (git -C $repoRoot rev-parse --abbrev-ref HEAD 2>$null).Trim() } catch { }
+    $tried = ($candidates | ForEach-Object { "  - $_" }) -join "`n"
+    Fail "找不到底层打包脚本。当前分支：$branch`n已尝试：`n$tried"
+}
+
 # 启动时读到的版本只是预演值；切到生产分支后必须重读（见下方同步后对齐）。
 $versionExplicit = [bool]$Version
 $tagExplicit     = [bool]$Tag
@@ -167,7 +184,7 @@ function Get-CnbTokenCandidates([string]$Explicit) {
     $list = @()
     if ($Explicit) { $list += @{ Token = $Explicit; Source = "-Token" } }
     if ($env:CNB_TOKEN) { $list += @{ Token = $env:CNB_TOKEN; Source = "CNB_TOKEN" } }
-    # git 凭据与 API 令牌同体系，且本机实测它对 Octop-electron 有效；优先于 ~/.cnb_token。
+    # git 凭据与 API 令牌同体系，且本机实测它对发布仓库有效；优先于 ~/.cnb_token。
     $store = Join-Path $HOME ".git-credentials"
     if (Test-Path -LiteralPath $store) {
         $best = $null
@@ -251,6 +268,31 @@ function Get-ReleaseByTag([string]$ReleaseTag) {
     Fail "查询 Release 失败：$($result.Status) $($result.Text.Substring(0, [Math]::Min(300, $result.Text.Length)))"
 }
 
+# 解析创建 Release 用的 target_commitish。
+# CNB 只接受**发布仓库自身**的 commit（分支名或完整 SHA），否则报 400 "invalid commit revision"。
+# 优先用发布仓库的默认分支名（最稳，不受远端 SHA 变化影响）；拿不到分支时退回 HEAD 提交号。
+function Resolve-ReleaseTargetCommitish {
+    $branches = Invoke-CnbApi "GET" "$Api/$Repo/-/git/branches"
+    if ($branches.Status -eq 200) {
+        try {
+            $list = $branches.Text | ConvertFrom-Json
+            $main = @($list) | Where-Object { $_.name -eq "main" } | Select-Object -First 1
+            if ($main) { return "main" }
+            $any = @($list) | Select-Object -First 1
+            if ($any -and $any.name) { return [string]$any.name }
+        } catch { }
+    }
+    # 兜底：直接问仓库 HEAD。
+    $head = Invoke-CnbApi "GET" "$Api/$Repo/-/git/head"
+    if ($head.Status -eq 200) {
+        try {
+            $info = $head.Text | ConvertFrom-Json
+            if ($info.name) { return [string]$info.name }
+        } catch { }
+    }
+    Fail "无法确定发布仓库 $Repo 的基准提交（分支列表与 HEAD 都取不到）。该仓库可能还没有任何提交；请先推一个初始提交再发布。"
+}
+
 # ---------------------------------------------------------------- 选定可用 token
 if (-not $DryRun) {
     try {
@@ -290,7 +332,7 @@ if (-not $DryRun) {
 if ($DryRun) {
     $exists = Test-Path -LiteralPath $asset
     Info "DryRun：将 fetch origin/$Branch 并快进（本次不执行）"
-    Info "DryRun：将临时把 win.target（zip/portable 双产物）收敛为纯 portable 后调用 build-exe.ps1（本次不执行）"
+    Info "DryRun：将用 build-exe.ps1 -Target exe 打 portable exe（旧分支回退为临时改配置；本次不执行）"
     Info "DryRun：将创建/复用 Release $Tag，并上传附件 $assetName"
     Info "DryRun：API = $Api/$Repo/-/releases"
     Info "DryRun：产物当前$(if ($exists) { '已存在' } else { '不存在（需先构建）' })：$asset"
@@ -347,27 +389,40 @@ try {
 
     # ---------------------------------------------------------------- 2. 构建 portable exe
     if (-not $SkipBuild) {
-        # 切分支已完成，此刻解析打包脚本路径（main 在根、develop 在 utils\）。
+        # 打包脚本的位置随分支而变（main 在根目录、develop 在 utils\），
+        # 所以到这里——切分支已经完成——才解析路径。
         $builder = Resolve-Builder
         Info "打包脚本 = $builder"
         if (-not (Test-Path -LiteralPath $builderCfg)) { Fail "找不到 electron-builder 配置：$builderCfg" }
-        $configBackup = Read-Utf8 $builderCfg
-        # 接受 ['zip'] 与 ['zip','portable'] 两种形态：后者是当前双产物口径。
-        # 两者都临时收敛成纯 portable，只产出单文件 exe；finally 会还原原文。
-        if ($configBackup -notmatch 'target:\s*\["zip"(?:\s*,\s*"portable")?\]') {
-            Fail "electron-builder.config.ts 的 win.target 既不是 ['zip'] 也不是 ['zip','portable']，脚本不知道怎么安全改写；请人工确认。"
+
+        # 新版 build-exe.ps1 用 -Target exe 经 OCTOP_WIN_TARGETS 选目标，不再改文件。
+        # 旧分支两边缺任一边就退回「临时改配置」——只支持一半会静默只出 zip，
+        # 所以这里必须同时检测脚本与配置，不能只看其中一个。
+        $supportsTargetParam = [bool](Select-String -LiteralPath $builder -Pattern 'OCTOP_WIN_TARGETS' -Quiet)
+        $supportsTargetCfg   = [bool](Select-String -LiteralPath $builderCfg -Pattern 'OCTOP_WIN_TARGETS' -Quiet)
+        $buildArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $builder, '-Mirror')
+        if ($supportsTargetParam -and $supportsTargetCfg) {
+            $buildArgs += @('-Target', 'exe')
+            Info "新版打包链：build-exe.ps1 -Target exe（不改写 electron-builder 配置）"
         }
-        $patched = $configBackup -replace 'target:\s*\["zip"(?:\s*,\s*"portable")?\]', 'target: ["portable"]'
-        Write-Utf8NoBom $builderCfg $patched
-        $cfgChanged = $true
-        Info "win.target 临时改为 portable，调用 build-exe.ps1（可能几分钟）..."
+        else {
+            $configBackup = Read-Utf8 $builderCfg
+            if ($configBackup -notmatch 'target:\s*\["zip"\]') {
+                Fail "electron-builder.config.ts 的 win.target 不再是 ['zip']，脚本不知道怎么安全改写；请人工确认。"
+            }
+            $patched = $configBackup -replace 'target:\s*\["zip"\]', 'target: ["portable"]'
+            Write-Utf8NoBom $builderCfg $patched
+            $cfgChanged = $true
+            Info "旧版打包链：临时把 win.target 改为 portable"
+        }
+        Info "调用 build-exe.ps1 打 portable exe（可能几分钟）..."
         # build-exe.ps1 没有 -BackendUrl 参数：后台地址由 electron.vite.config.ts
         # 从 OCTOP_DESKTOP_BACKEND_URL 烘焙进 out/main/index.js，所以用环境变量传。
         $savedBackend = $env:OCTOP_DESKTOP_BACKEND_URL
         $rc = -1
         try {
             $env:OCTOP_DESKTOP_BACKEND_URL = $BackendUrl
-            $rc = Invoke-LoggedNative powershell @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $builder, '-Mirror')
+            $rc = Invoke-LoggedNative powershell @buildArgs
         }
         finally {
             if ($null -eq $savedBackend) {
@@ -377,11 +432,11 @@ try {
             }
         }
         if ($rc -ne 0) { Fail "build-exe.ps1 失败（exit $rc），完整构建输出见 $LogPath" }
-        # 立即还原配置，后续失败也不会把 portable 目标留在工作区。
-        Write-Utf8NoBom $builderCfg $configBackup
-        $cfgChanged = $false
-        # build-exe.ps1 仍按 zip 口径收尾，portable 模式下会提示「未找到 zip」，属正常。
-        Info "注：build-exe.ps1 的「未找到 zip」提示是 zip 口径残留，以 exe 验收为准。"
+        # 旧分支才需要还原；新分支压根没碰配置文件。还原后立即落盘，后续失败不留脏配置。
+        if ($cfgChanged -and $configBackup) {
+            Write-Utf8NoBom $builderCfg $configBackup
+            $cfgChanged = $false
+        }
         Good "portable exe 构建完成"
     }
 
@@ -427,8 +482,12 @@ try {
     $release = Get-ReleaseByTag $Tag
     if ($null -eq $release) {
         $payload = @{ tag_name = $Tag; name = $Tag; body = $body; make_latest = "true" }
-        $head = (git -C $repoRoot rev-parse --verify "$Tag^{commit}" 2>$null)
-        if ($LASTEXITCODE -eq 0 -and $head) { $payload["target_commitish"] = $head.Trim() }
+        # CNB 强制要求 target_commitish 指向**发布仓库内**真实存在的 commit（否则报
+        # 400 "invalid commit revision"）。发布仓库与代码仓库是两个不同的仓库，
+        # 本地代码仓库的提交号在发布仓库里不存在，因此这里取发布仓库自己的 HEAD 分支。
+        $headRef = Resolve-ReleaseTargetCommitish
+        $payload["target_commitish"] = $headRef
+        Info "target_commitish = $headRef（发布仓库 $Repo 的基准）"
         $created = Invoke-CnbApi "POST" "$Api/$Repo/-/releases" $payload
         if ($created.Status -ne 201 -and $created.Status -ne 200) {
             Fail "创建 Release 失败（HTTP $($created.Status)）：$($created.Text.Substring(0, [Math]::Min(500, $created.Text.Length)))"
@@ -518,7 +577,7 @@ try {
     $confirm = Invoke-CnbApi "POST" $verifyUrl   # verify_url 必须带 Authorization，否则 401
     if ($confirm.Status -ne 200) { Fail "确认上传失败（HTTP $($confirm.Status)）：$($confirm.Text.Substring(0, [Math]::Min(500, $confirm.Text.Length)))" }
 
-    # $Repo 形如 mengxa.com/Octop-electron；页面路径是 /<org>/-/repos/<name>/...（注意与 API 路径形状相反）。
+    # $Repo 形如 mengxa.com/ZHIYINGJIANG；页面路径是 /<org>/-/repos/<name>/...（注意与 API 路径形状相反）。
     # 这里只是打印用，任何意外都不该把已经成功的发布判成失败。
     $page = $null
     try {

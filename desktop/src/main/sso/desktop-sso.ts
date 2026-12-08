@@ -71,7 +71,7 @@ export type SsoResult = {
  * the auth page can reach the signed-in desktop WeChat client via loopback
  * instead of falling back to a QR code. Every other permission stays denied.
  */
-function ssoSession(backendBase: string): {
+function ssoSession(backendBase: string, qrOnly: boolean): {
   ses: ReturnType<typeof session.fromPartition>;
   proxyReady: Promise<void>;
 } {
@@ -141,6 +141,10 @@ function ssoSession(backendBase: string): {
     callback({});
   });
   ses.webRequest.onCompleted((details) => {
+    if (qrOnly && details.resourceType === "image" && details.statusCode === 200 &&
+      details.url.startsWith("https://open.weixin.qq.com/connect/qrcode/")) {
+      desktopLog().info("[sso] QR image loaded");
+    }
     if (!isWeChatLocalProbe(details.url)) return;
     const url = new URL(details.url);
     desktopLog().info(
@@ -162,7 +166,11 @@ function ssoSession(backendBase: string): {
  * one-time exchange code. Rejects with `SsoError` codes understood by the
  * Dashboard (`cancelled`, `timeout`, `start`).
  */
-export function runDesktopSso(backendBase: string, kind: string): Promise<SsoResult> {
+export function runDesktopSso(
+  backendBase: string,
+  kind: string,
+  { qrOnly = false }: { qrOnly?: boolean } = {},
+): Promise<SsoResult> {
   desktopLog().info(`[sso] request kind=${kind} backend=${safeOrigin(backendBase)}`);
   return new Promise<SsoResult>((resolve, reject) => {
     if (!backendBase) {
@@ -184,7 +192,7 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
       fn();
     };
 
-    const sso = ssoSession(backendBase);
+    const sso = ssoSession(backendBase, qrOnly);
     const win = new BrowserWindow({
       title: SSO_WINDOW_TITLE,
       width: 480,
@@ -318,6 +326,10 @@ export function runDesktopSso(backendBase: string, kind: string): Promise<SsoRes
             }
             desktopLog().info("[sso] oauth/start returned authorization_url");
             logUrl("IdP authorization url", authorizationUrl);
+            if (qrOnly) {
+              void win.loadURL(authorizationUrl).catch(failStart);
+              return;
+            }
             const embed = wechatEmbedArgs(authorizationUrl);
             if (!embed) {
               desktopLog().warn("[sso] unexpected authorize URL → direct navigation fallback");

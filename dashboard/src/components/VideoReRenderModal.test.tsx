@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   pickDirectory: vi.fn(),
   findRemakeWorkspace: vi.fn(),
   localRemake: vi.fn(),
+  repair: vi.fn(),
+  listShots: vi.fn(),
   remakeShell: false,
   legacyShell: false,
   entry: { id: "studio", name: "Capsule Cinema", path: "/studio" },
@@ -28,6 +30,8 @@ vi.mock("react-i18next", () => ({
 vi.mock("../api/capsuleCinema", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/capsuleCinema")>()),
   loadCapsuleCinemaEntry: async () => mocks.entry,
+  listCapsuleShots: mocks.listShots,
+  repairScene: mocks.repair,
 }));
 vi.mock("../api/externalApps", () => ({ invokeExternalApp: mocks.render }));
 vi.mock("../utils/desktopBridge", () => {
@@ -114,6 +118,7 @@ describe("VideoReRenderModal", () => {
     mocks.open.mockResolvedValue(true);
     mocks.listWorkspaces.mockResolvedValue([]);
     mocks.checkWorkspace.mockResolvedValue("ready");
+    mocks.listShots.mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -490,5 +495,103 @@ describe("VideoReRenderModal", () => {
     expect(mocks.resolve.mock.calls[0][4]).toEqual({ baselineOnly: true });
     expect(mocks.open).not.toHaveBeenCalled();
     expect(screen.queryByText("videoReRender.outputMissing")).toBeNull();
+  });
+
+  it("offers to regenerate a single shot of the selected workspace", async () => {
+    // The studio repairs one shot at a time; the page lists the shots and
+    // pre-fills the prompts the studio would reuse.
+    mocks.listShots.mockResolvedValue([
+      {
+        id: 1,
+        label: "opening shot",
+        hasVideo: true,
+        imagePrompt: "a cat",
+        videoPrompt: "a cat walking",
+      },
+      {
+        id: 2,
+        label: "closing shot",
+        hasVideo: false,
+        imagePrompt: "a dog",
+        videoPrompt: "a dog running",
+      },
+    ]);
+    mocks.repair.mockResolvedValue({ ok: true, data: { ok: true } });
+    openDialog();
+
+    expect(
+      await screen.findByText("videoReRender.repairTitle"),
+    ).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("a cat")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("a cat walking")).toBeInTheDocument();
+    expect(mocks.listShots).toHaveBeenCalledWith(
+      mocks.entry,
+      "/studio/output/run1",
+    );
+
+    // Confirming the action sends the shot id and the edited prompts.
+    fireEvent.change(screen.getByDisplayValue("a cat walking"), {
+      target: { value: "a cat running" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "videoReRender.repairAction" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "videoReRender.repairConfirmOk",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.repair).toHaveBeenCalledWith(
+        mocks.entry,
+        expect.objectContaining({
+          workspaceDir: "/studio/output/run1",
+          sceneId: "1",
+          videoPrompt: "a cat running",
+        }),
+      ),
+    );
+    expect(
+      await screen.findByText("videoReRender.repairDone"),
+    ).toBeInTheDocument();
+  });
+
+  it("reports a shot repair the studio refused", async () => {
+    mocks.listShots.mockResolvedValue([
+      {
+        id: 1,
+        label: "opening shot",
+        hasVideo: true,
+        imagePrompt: "a cat",
+        videoPrompt: "a cat walking",
+      },
+    ]);
+    mocks.repair.mockResolvedValue({
+      ok: true,
+      data: {
+        ok: false,
+        status: "failed",
+        error: "Missing required env var: ARK_API_KEY",
+        stderr_tail: "错误：图片生成失败（engine=volcengine-seedream）",
+      },
+    });
+    openDialog();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "videoReRender.repairAction",
+      }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "videoReRender.repairConfirmOk",
+      }),
+    );
+
+    expect(
+      await screen.findByText("Missing required env var: ARK_API_KEY"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("videoReRender.repairDone")).toBeNull();
   });
 });

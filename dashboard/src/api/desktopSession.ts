@@ -26,6 +26,7 @@ function bridge(): DesktopSessionBridge | undefined {
 export const LOCAL_DESKTOP_USERNAME = "local";
 
 const LOCAL_SIGNOUT_KEY = "octop:desktop-local-signed-out";
+const WECHAT_AUTO_START_KEY = "octop:desktop-wechat-auto-start-held";
 
 /**
  * Claim of a JWT. Returns null when the token is not a decodable JWT or the
@@ -73,6 +74,16 @@ export function releaseDesktopLocalAutoLogin(): void {
 
 export function desktopLocalAutoLoginHeld(): boolean {
   return sessionStorage.getItem(LOCAL_SIGNOUT_KEY) === "1";
+}
+
+// Keep retries manual after an authorization attempt or explicit sign-out.
+// The next app launch has a new window session and may start automatically.
+export function holdDesktopWechatAutoStart(): void {
+  sessionStorage.setItem(WECHAT_AUTO_START_KEY, "1");
+}
+
+export function desktopWechatAutoStartHeld(): boolean {
+  return sessionStorage.getItem(WECHAT_AUTO_START_KEY) === "1";
 }
 
 // The credential is bound to a user, not to a token, so registering once per

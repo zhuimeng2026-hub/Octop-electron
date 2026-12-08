@@ -37,7 +37,7 @@
 | 镜像 fallback | URL 列表按序尝试，前一个失败自动换下一个 | `desktop/src/bootstrap/fetch.go` |
 | 进度反馈 | 下载百分比走已有的 `desktop:status` 事件 | `desktop/src/desktop_copy.go` |
 | CI 产出 | 桌面发版时同时产出各平台的 slim 安装器（本轮只交付 Windows 两个） | `.github/workflows/octop-desktop.yml` |
-| 分发 | slim 安装器挂到 Gitee Release（< 100 MB） | `.github/workflows/gitee-release.yml` |
+| 分发 | slim 安装器挂到 CNB Release（< 100 MB） | `.github/workflows/cnb-release.yml` |
 
 实测：slim 壳 **12 MB**（linux，`-w -s -trimpath`），Windows 交叉编译 **17 MB**，
 NSIS 安装器约 20 MB。

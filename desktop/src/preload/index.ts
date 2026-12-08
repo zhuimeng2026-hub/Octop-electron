@@ -4,6 +4,10 @@ import {
   type CapsuleWorkspaceInfo,
   type CapsuleStoryboardInfo,
   type CapsuleSceneMediaInfo,
+  type CapsuleShotInfo,
+  type CapsuleEditAction,
+  type CapsuleEditResult,
+  type CapsuleAgentPlanResult,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
@@ -19,6 +23,8 @@ import {
   type IssuedSession,
   type LocalRemakeEditorAction,
   type LocalRemakeEditorResult,
+  type OutputDirectorySettings,
+  type OutputDirectoryValidation,
   type PlatformInfo,
   type UpdateCheckResult,
   type VideoBridgeAction,
@@ -108,6 +114,15 @@ const bridge = {
     ): Promise<CapsuleSceneMediaInfo | null> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleSceneMediaRead, { appId, workspaceDir, path });
     },
+    /**
+     * The shots of a workspace.
+     *
+     * The studio regenerates one shot at a time, so the page has to know
+     * which shots a workspace holds before it can offer to repair one.
+     */
+    shots(appId: string, workspaceDir: string): Promise<CapsuleShotInfo[]> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleWorkspaceShots, appId, workspaceDir);
+    },
   },
   reaVideoResult: {
     findRemakeWorkspace(appId: string, workspaceDir: string): Promise<{ appId: string; jobId: string; outDir: string } | null> {
@@ -186,6 +201,24 @@ const bridge = {
     },
   },
   /**
+   * The output directory of the video tools.
+   *
+   * The renderer has no filesystem access, so the shell owns both the check
+   * and the storage: the page asks it whether a directory is usable and
+   * tells the user why it is not.
+   */
+  outputDirectory: {
+    get(): Promise<OutputDirectorySettings> {
+      return ipcRenderer.invoke(IPC_CHANNELS.outputDirectoryGet);
+    },
+    set(settings: OutputDirectorySettings): Promise<OutputDirectorySettings> {
+      return ipcRenderer.invoke(IPC_CHANNELS.outputDirectorySet, settings);
+    },
+    validate(path: string): Promise<OutputDirectoryValidation> {
+      return ipcRenderer.invoke(IPC_CHANNELS.outputDirectoryValidate, path);
+    },
+  },
+  /**
    * Write a line into the shell's `desktop.log`.
    *
    * The renderer cannot write that file itself, and its console output dies
@@ -229,6 +262,12 @@ const bridge = {
    * renderer side.
    */
   externalApps: {
+    capsuleEdit(appId: string, workspaceDir: string, request: CapsuleEditAction): Promise<CapsuleEditResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleEdit, { appId, workspaceDir, request });
+    },
+    capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string): Promise<CapsuleAgentPlanResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId });
+    },
     list(): Promise<ExternalAppEntry[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsList);
     },

@@ -23,6 +23,15 @@ const artifactName = process.env.OCTOP_PLATFORM
   : `Octop-desktop-\${os}-\${arch}-\${version}.\${ext}`;
 const productName = "Octop";
 
+// Windows artifact set. `zip` stays the default so CI and other callers that
+// load this config directly keep producing exactly one artifact. utils/build-exe.ps1
+// sets OCTOP_WIN_TARGETS from -Target so a single build can emit both the green
+// zip and the single-file portable exe (no installer wizard, no registry writes).
+const winTargets = (process.env.OCTOP_WIN_TARGETS ?? "zip")
+  .split(",")
+  .map((target) => target.trim())
+  .filter(Boolean);
+
 export default {
   extraMetadata: { version: electronVersion },
   artifactName,
@@ -125,18 +134,16 @@ export default {
     icon: "resources/icon.ico",
     // CI passes the native runner architecture, never cross-package both here.
     //
-    // ADR-004 §2.5 S5 / PRD §4.1 S5: the Windows client ships as a no-install
-    // green package. An NSIS installer is a S5 violation — it walks the user
-    // through a wizard, writes to Program Files and the registry, and an
-    // unsigned installer is exactly what SmartScreen blocks. Both targets below
-    // are no-install: the zip is the primary artifact (unpack it anywhere
-    // writable and double-click Octop.exe), the portable exe is the supplemental
-    // single-file variant for users who prefer one executable.
-    //
-    // The zip is what the release pipeline uploads, so Windows does not
-    // quarantine the download itself; Unblock.bat next to the exe clears the
-    // Mark-of-the-Web that survives either extraction or a direct exe download.
-    target: ["zip", "portable"],
+    // ADR-004 §2.5 S5 / PRD §4.1 S5: the Windows client ships with no install
+    // wizard. NSIS `installer` targets remain out — they write to Program Files
+    // and the registry, and an unsigned installer is what SmartScreen blocks.
+    // Two no-install forms are offered instead, both from build-exe.ps1:
+    //   - zip      : unpack anywhere writable, double-click Octop.exe
+    //   - portable : single self-extracting exe, double-click to run; the shell
+    //                still writes data next to the real exe via
+    //                PORTABLE_EXECUTABLE_DIR (see main/index.ts).
+    // The zip is the CI default; -Target both emits both so users can choose.
+    target: winTargets.length > 0 ? winTargets : ["zip"],
     extraFiles: [
       { from: "build/windows/green/Unblock.bat", to: "Unblock.bat" },
       { from: "build/windows/green/README.txt", to: "README.txt" },

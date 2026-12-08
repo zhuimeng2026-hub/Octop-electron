@@ -29,10 +29,10 @@ round ships the Windows build only; macOS and Linux are not published yet.
 
 | System | Download |
 |---|---|
-| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) |
+| Windows 10/11 x64 | [Octop-desktop-windows-amd64-{{VERSION}}.zip]({{CNB_WEB}}/{{REPO}}/-/releases/download/{{TAG}}/Octop-desktop-windows-amd64-{{VERSION}}.zip) |
 
 Each artifact's size is listed on the
-[Releases]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases) page.
+[Releases]({{CNB_WEB}}/{{REPO}}/-/releases) page.
 
 Unzipping gives you the whole application directory — do not copy `Octop.exe`
 on its own. It holds `Octop.exe` (the program), `README.txt` (usage notes),
@@ -43,7 +43,7 @@ on its own. It holds `Octop.exe` (the program), `README.txt` (usage notes),
 > latest build. A standalone exe is no longer published, so two download
 > entries can never point at different builds.
 
-Every release is listed under [Releases]({{GITEE_WEB}}/{{OWNER}}/{{REPO}}/releases).
+Every release is listed under [Releases]({{CNB_WEB}}/{{REPO}}/-/releases).
 
 ## 2. Video rendering environment (install it only when you need to export)
 

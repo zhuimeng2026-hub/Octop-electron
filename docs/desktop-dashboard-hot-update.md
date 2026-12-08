@@ -109,13 +109,13 @@ PRD §4.1.1 冻结的是**「远程 thin 壳」**：壳不内嵌前端，启动�
   "channel": "stable",
   "active": {
     "version": "0.4.3",
-    "contractVersion": 3,
+    "contractVersion": 4,
     "activatedAt": "2026-12-02T05:10:00Z",
     "source": "https://ocbot.aixifs.com/videogen/api/desktop/dashboard/..."
   },
   "previous": {
     "version": "0.4.2",
-    "contractVersion": 3,
+    "contractVersion": 4,
     "activatedAt": "2026-11-28T09:00:00Z"
   },
   "consecutiveFailures": 0,
@@ -345,10 +345,10 @@ const dashboardDir = resolveActiveDashboardDir({
 
 ```ts
 /** 前端可依赖的 IPC 契约版本。前端新增对壳的调用时必须同步 +1。 */
-export const SHELL_CONTRACT_VERSION = 3;
+export const SHELL_CONTRACT_VERSION = 4;
 ```
 
-2. 每个前端构建产物里带 `manifest.json`：`{ "version": "0.4.3", "contractVersion": 3, "builtAt": "..." }`
+2. 每个前端构建产物里带 `manifest.json`：`{ "version": "0.4.3", "contractVersion": 4, "builtAt": "..." }`
    （构建脚本写入，见 §11）。
 3. 清单的 `minContract` / `maxContract` 与当前壳的 `SHELL_CONTRACT_VERSION` 必须落在区间内；
    不匹配 → **不下载、不激活**，日志写 `contract mismatch: need 4..4, shell 3`，并在设置页展示一条
@@ -487,7 +487,7 @@ export const SHELL_CONTRACT_VERSION = 3;
 | §4 目录布局 + `state.json` 状态机 | 已实现·已验证 | `desktop/src/main/dashboard-update/state.ts` |
 | §6.1 启动根目录选择与回退 | 已实现·已验证 | `desktop/src/main/dashboard-update/resolver.ts`，改 `main/index.ts` 的 `registerProtocol` 前一处 |
 | §6.2 下载 → sha256 → 解压 → 原子激活 | 已实现·已验证 | `download.ts` / `extract.ts` / `manager.ts`；解压复用 `supervisor/runtime-extractor.ts` 的 `isSafeEntryPath` / `detectSingleRoot` |
-| §7 契约版本 | 已实现·已验证 | `shared/ipc-contract.ts` 的 `SHELL_CONTRACT_VERSION = 3`（Q4）；两端校验 |
+| §7 契约版本 | 已实现·已验证 | `shared/ipc-contract.ts` 的 `SHELL_CONTRACT_VERSION = 4`（Q4）；两端校验 |
 | §9 安全约束 | 已实现·已验证 | `manifest.ts`（https + sha256 必填）、`extract.ts`（zip-slip / 符号链接 / 扩展名 / 体积） |
 | §10 触发与开关 | 已实现·已验证 | 启动后 30 s 异步、24 h 窗口、`dashboardAutoUpdate`、`OCTOP_DASHBOARD_UPDATE=0` |
 | §4.1 服务端：发布产物存储 | 已实现·已验证 | `src/octop/infra/control/desktop/dashboard_release.py`；`tests/unit/desktop/test_dashboard_release.py` 26 用例 |

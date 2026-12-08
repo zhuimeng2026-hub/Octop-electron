@@ -12,7 +12,7 @@ import {
 } from "./component-installer";
 
 const LOCKED: Record<string, string> = {
-  "rea-video": "6a907059fc69bf3f7c2e8c9394ed876d203510aa",
+  "rea-video": "d7f01491e7a53286b6c224c71025e8215e147ce2",
   "capsule-cinema": "eadc0e00f4db210298a6867ee6ed5834a3ca3cd6",
 };
 
