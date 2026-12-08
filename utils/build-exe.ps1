@@ -813,25 +813,19 @@ print("DEPS_OK " + sys.version.split()[0])
         if ($probeExit -ne 0 -or $probeOut -notmatch "DEPS_OK") {
             Fail "组件 $($c.id) 的随包依赖不完整，它将无法启动：$probeOut`n提示：检查 $stagedPython 的 site-packages 是否复制完整"
         }
-        Good "组件依赖自检通过：$($c.id)（$($probeOut.Trim())）"
+        # 第三方库（如 pydub）会在 stderr 打 SyntaxWarning，2>&1 会把它们
+        # 一起收进 $probeOut。成功时只展示 DEPS_OK 行；失败路径仍保留全文
+        # 供诊断。
+        $probeSummary = (($probeOut -split "`r?`n" | Where-Object { $_ -match 'DEPS_OK' }) -join "").Trim()
+        Good "组件依赖自检通过：$($c.id)（$probeSummary）"
 
-        # 组件入口必须能被自己的解释器加载到——这一步能挡住「代码在但 import 链断了」。
+        # 组件入口文件必须真实存在。原来的做法是把路径塞进 sys.path 再
+        # print("ENTRY_PATH_OK")——它并不 import 入口，验证强度等同于检查
+        # 文件存在，却要多起一次子进程，还会踩 5.1 stderr→SwitchParameter
+        # 的坑。依赖自检已经证明解释器与全部必需模块可用，这里直接查文件即可。
         $entryAbs = Join-Path $componentDir $c.entry
-        $check = @"
-import sys
-from pathlib import Path
-entry = Path(r'$entryAbs')
-root = entry.parent.parent
-for p in (root, root / 'lib', root / 'scripts'):
-    if str(p) not in sys.path:
-        sys.path.insert(0, str(p))
-print('ENTRY_PATH_OK')
-"@
-        $checkFile = Join-Path $env:TEMP "octop-component-entry.py"
-        Set-Content -LiteralPath $checkFile -Value $check -Encoding utf8
-        # 走 Invoke-Native：避免子进程 stderr 在 Stop 模式下变成终止错误。
-        if ((Invoke-Native $stagedPython @($checkFile)) -ne 0) {
-            Fail "组件 $($c.id) 的随包运行时无法解析入口脚本路径"
+        if (-not (Test-Path -LiteralPath $entryAbs -PathType Leaf)) {
+            Fail "组件 $($c.id) 缺少入口脚本：$entryAbs"
         }
     }
 
@@ -863,9 +857,17 @@ print('ENTRY_PATH_OK')
             # 这样 ZIP 里顶层就是组件目录本身，解压时 stripRoot 才能剥掉它。
             Push-Location (Split-Path -Parent $componentDir)
             try {
-                $tarExit = Invoke-Native "tar.exe" @("-a", "-c", "-f", $zipPath, (Split-Path -Leaf $componentDir))
+                # 与依赖自检同样就地降级 preference：tar 的 stderr 在 Stop
+                # 模式下会被包装成终止错误，导致「字符串无法转换为 SwitchParameter」。
+                $prevTarEap = $ErrorActionPreference
+                $ErrorActionPreference = "Continue"
+                try {
+                    $tarOut = & tar.exe -a -c -f $zipPath (Split-Path -Leaf $componentDir) 2>&1 | Out-String
+                    $tarExit = $LASTEXITCODE
+                }
+                finally { $ErrorActionPreference = $prevTarEap }
                 if ($tarExit -ne 0) {
-                    Fail "打包组件 $($c.id) 失败（tar exit $tarExit）"
+                    Fail "打包组件 $($c.id) 失败（tar exit $tarExit）：$tarOut"
                 }
             }
             finally {
