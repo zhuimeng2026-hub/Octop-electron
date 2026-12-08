@@ -188,7 +188,7 @@
 | **safe-delete 批量守卫** | 删除 >50 文件被 hook 拦截（exit 1） | 子进程前清环境变量：`Remove-Item Env:CODEBUDDY_SAFE_DELETE_BULK_GUARD` 等；脚本已内置 |
 | **`NODE_OPTIONS` shim** | electron-builder 清理 locale 包被拦 | 打包子进程前 `Remove-Item Env:NODE_OPTIONS`，打完恢复（`build-remote-exe.ps1` / `build-exe.ps1` 已内置） |
 | **重复代理变量** | `Start-Process -RedirectStandardError` 抛 `已添加项。字典中的关键字:"HTTPS_PROXY"` | 先 `Remove-Item Env:https_proxy` / `Env:http_proxy`（大小写重复） |
-| **electron-builder 卡在 packaging** | 用 `powershell -File utils\build-exe.ps1` 启动子进程时，环境清理传不进去，卡在 `packaging` 后无输出（日志停住、win-unpacked 空） | **在同一 PowerShell 会话内清完 `NODE_OPTIONS` / 代理变量后直接调 electron-builder CLI**（`& node node_modules/electron-builder/cli.js --config ... --win --x64 --publish never`），2 分钟完成。脚本包装已加清理但子进程仍不可靠 |
+| **electron-builder 卡在 packaging** | 用 `powershell -File build-exe.ps1` 启动子进程时，环境清理传不进去，卡在 `packaging` 后无输出（日志停住、win-unpacked 空） | **在同一 PowerShell 会话内清完 `NODE_OPTIONS` / 代理变量后直接调 electron-builder CLI**（`& node node_modules/electron-builder/cli.js --config ... --win --x64 --publish never`），2 分钟完成。脚本包装已加清理但子进程仍不可靠 |
 | **package.sh 全量重建卡死** | `pack-green.ps1` 调 `package.sh`，后者 `rm -rf staging` + 全量 `uv pip install`（约 4 万文件），无增量模式；可能卡在清理后 | **增量重建**：解压旧 zip 当 packages 基座 → 用新 wheel 的 `octop/` 替换本体 → 替换 `dist-info`（版本来源）→ 改 VERSION.txt → 同步 Dashboard。`launch.py --version` 读 dist-info，不读 VERSION.txt |
 | **wsl.exe 别名** | 调 `bash` 落到 Microsoft Store 的 wsl.exe，被安全策略拉黑且**不可豁免** | 显式用 `C:\Program Files\Git\bin\bash.exe`（`pack-green.ps1` 已内置 `-BashPath`） |
 | **迁移号冲突** | 迁移文件按 `NNN_` 扫描，**同号不允许重复**（migrate.py 会 raise） | 当前版已占 001-026，产品库迁到 **027-030** |

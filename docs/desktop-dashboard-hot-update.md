@@ -153,7 +153,7 @@ PRD §4.1.1 冻结的是**「远程 thin 壳」**：壳不内嵌前端，启动�
 
 ```bash
 # 1. 前端产物必须来自桌面端口径（BASE_URL 留空，base=/）
-powershell -File utils\build-exe.ps1 -NoDashboard        # 或让它完整重建
+powershell -File build-exe.ps1 -NoDashboard        # 或让它完整重建
 # 2. 发布
 python3 scripts/publish-dashboard-bundle.py --notes "拆解结论面板支持取消任务"
 #   → 打包 src/octop/dashboard → 算 sha256 → 写 release.json → 落到发布目录
