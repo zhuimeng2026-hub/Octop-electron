@@ -1,11 +1,17 @@
-"""tests/unit/test_gitee_release_assets.py"""
+"""Release asset rules and release-note rendering for the CNB release path.
+
+The Gitee release channel was retired when publishing moved to cnb.cool; the
+rules now live in ``scripts/cnb-release/``. This module covers the parts that
+are not already exercised by ``scripts/cnb-release/test_cnb_release.py``:
+platform parsing, the platform-neutral assets, and the note layouts.
+"""
 
 from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
 
-_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts" / "gitee"
+_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts" / "cnb-release"
 
 
 def _load(name: str):
@@ -40,13 +46,14 @@ def test_matches_platform_keeps_the_platform_neutral_assets() -> None:
     assert assets.matches_platform("Octop-desktop-darwin-arm64-1.4.0.dmg", "all")
 
 
-def test_select_splits_by_size_and_platform() -> None:
-    """Gitee carries the remote client and the video components.
+def test_select_keeps_the_remote_client_and_components() -> None:
+    """CNB carries the remote client and the video components.
 
     The slim installer runs a local runtime the reader fetches separately and
     the Python packages belong on PyPI — neither is distributed here, and the
     download page does not offer them, so carrying them would leave
-    attachments nobody links to.
+    attachments nobody links to. CNB accepts up to 5 GB, so the portable
+    package is uploaded instead of being linked out.
     """
     assets = _load("assets")
     release_assets = [
@@ -61,59 +68,19 @@ def test_select_splits_by_size_and_platform() -> None:
     assert [a["name"] for a in small] == [
         "Octop-desktop-windows-amd64-1.4.0.exe",
         "Octop-video-components-windows-x64-1.4.0.exe",
+        "Octop-portable-windows-amd64-1.4.0.zip",
     ]
+    # 5 GB cap: nothing overflows to the external-link list.
+    assert large == []
+
+
+def test_select_guards_the_attachment_limit() -> None:
+    """A file past the 5 GB cap is reported instead of being uploaded."""
+    assets = _load("assets")
+    oversized = _asset("Octop-portable-windows-amd64-1.4.0.zip", 6 * 1024 * MB)
+    small, large = assets.select([oversized], "windows")
+    assert small == []
     assert [a["name"] for a in large] == ["Octop-portable-windows-amd64-1.4.0.zip"]
-
-    small_all, large_all = assets.select(release_assets, "all")
-    assert len(small_all) == 2
-    assert len(large_all) == 1
-
-
-def test_release_notes_point_at_the_github_runtime() -> None:
-    """What did not fit stays on the GitHub Release and is linked from there."""
-    notes = _load("release_notes")
-    release = {
-        "body": "Octop 1.4.0",
-        "assets": [
-            _asset("Octop-portable-windows-amd64-1.4.0.zip", 290 * MB),
-            _asset("octop-1.4.0-py3-none-any.whl", 22 * MB),
-        ],
-    }
-    text = notes.build(release, "owner/repo", "v1.4.0", "windows")
-    assert "Octop-portable-windows-amd64-1.4.0.zip" in text
-    assert "https://github.com/owner/repo/releases/download/v1.4.0" in text
-    # Nothing was uploaded to Gitee, so the notes must not claim otherwise.
-    assert "以下产物已上传到 Gitee" not in text
-    assert "octop-1.4.0-py3-none-any.whl" not in text
-
-
-def test_release_notes_link_the_components_from_gitee() -> None:
-    """组件在 Gitee 上，链接就不能把读者送到 GitHub。"""
-    notes = _load("release_notes")
-    release = {
-        "body": "",
-        "assets": [_asset("Octop-video-components-windows-x64-1.4.0.exe", 72 * MB)],
-    }
-    text = notes.build(release, "owner/repo", "v1.4.0", "windows")
-    assert (
-        "https://gitee.com/webheat/octop_client/releases/download/v1.4.0/"
-        "Octop-video-components-windows-x64-1.4.0.exe"
-    ) in text
-    assert "github.com" not in text
-
-
-def test_release_notes_leave_the_other_platforms_out() -> None:
-    notes = _load("release_notes")
-    release = {
-        "body": "",
-        "assets": [
-            _asset("Octop-desktop-windows-amd64-1.4.0.exe", 6 * MB),
-            _asset("Octop-desktop-darwin-arm64-1.4.0.dmg", 6 * MB),
-        ],
-    }
-    text = notes.build(release, "owner/repo", "v1.4.0", "windows")
-    assert "Octop-desktop-windows-amd64-1.4.0.exe" in text
-    assert "darwin" not in text
 
 
 def test_release_notes_reduce_to_two_steps_for_the_remote_client() -> None:
@@ -141,10 +108,24 @@ def test_release_notes_reduce_to_two_steps_for_the_remote_client() -> None:
     assert ".whl" not in text
     assert ".tar.gz" not in text
     assert "Octop-portable-windows-amd64-1.4.0.zip" not in text
-    assert "github.com" not in text
 
-    # 两个客户端都指向 Gitee 自己。
-    base = "https://gitee.com/webheat/octop_client/releases/download/v1.4.0"
+    # The clients link to CNB itself, never back to GitHub.
+    base = "https://cnb.cool/mengxa.com/ZHIYINGJIANG/-/releases/download/v1.4.0"
     assert f"{base}/Octop-desktop-windows-amd64-1.4.0.exe" in text
     assert f"{base}/Octop-desktop-windows-arm64-1.4.0.exe" in text
     assert f"{base}/Octop-video-components-windows-x64-1.4.0.exe" in text
+    assert "github.com" not in text
+
+
+def test_release_notes_leave_the_other_platforms_out() -> None:
+    notes = _load("release_notes")
+    release = {
+        "body": "",
+        "assets": [
+            _asset("Octop-desktop-windows-amd64-1.4.0.exe", 6 * MB),
+            _asset("Octop-desktop-darwin-arm64-1.4.0.dmg", 6 * MB),
+        ],
+    }
+    text = notes.build(release, "owner/repo", "v1.4.0", "windows")
+    assert "Octop-desktop-windows-amd64-1.4.0.exe" in text
+    assert "darwin" not in text
