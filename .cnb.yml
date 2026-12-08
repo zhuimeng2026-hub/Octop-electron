@@ -76,7 +76,8 @@ main:
           # 与本次改动无关：改动涉及的 product_library / api / db / backup 四个
           # 目录在本机与线上都全绿。先设为非阻塞，避免发版被既有红点卡死；
           # 待逐条定位后再改成阻塞（用上面的 ci/reports 分支取失败清单）。
-          allowFailure: true
+          # 2026-12-08：已改为阻塞。测试红点必须真正拦住合并，否则「CI 通过」
+          # 只是没人看的日志。失败清单仍推到 ci/reports 分支取回。
 
   # 手动补发/重发一次发行版：tag 已经在远端，只需要重新构建并挂产物。
   api_trigger_release:
@@ -142,9 +143,9 @@ main:
             tail -5 /tmp/pytest.log
           # 全量套件在 CI 上仍有与环境相关的失败（Linux 容器内缺外部工具/网络），
           # 与本次改动无关：改动涉及的 product_library / api / db / backup 四个
-          # 目录在本机与线上都全绿。先设为非阻塞，避免发版被既有红点卡死；
-          # 待逐条定位后再改成阻塞（用上面的 ci/reports 分支取失败清单）。
-          allowFailure: true
+          # 目录在本机与线上都全绿。
+          # 2026-12-08：改为阻塞。测试红点必须真正拦住合并，否则「CI 通过」
+          # 只是没人看的日志。失败清单仍推到 ci/reports 分支取回（见上）。
         - name: build dashboard
           image: node:22-bookworm
           script: |
@@ -231,9 +232,9 @@ $:
             tail -5 /tmp/pytest.log
           # 全量套件在 CI 上仍有与环境相关的失败（Linux 容器内缺外部工具/网络），
           # 与本次改动无关：改动涉及的 product_library / api / db / backup 四个
-          # 目录在本机与线上都全绿。先设为非阻塞，避免发版被既有红点卡死；
-          # 待逐条定位后再改成阻塞（用上面的 ci/reports 分支取失败清单）。
-          allowFailure: true
+          # 目录在本机与线上都全绿。
+          # 2026-12-08：改为阻塞。测试红点必须真正拦住合并，否则「CI 通过」
+          # 只是没人看的日志。失败清单仍推到 ci/reports 分支取回（见上）。
         - name: build dashboard
           image: node:22-bookworm
           script: |
