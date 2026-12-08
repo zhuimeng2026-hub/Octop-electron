@@ -14,16 +14,20 @@ import argparse
 import base64
 import json
 import pathlib
+import sys
 import time
 import urllib.error
 import urllib.request
 
-TOKEN = "9UbypkBDL81d39eUU1CzPFhfZsM"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from cnb_npc_token import resolve_cnb_token  # noqa: E402
+
 API = "https://api.cnb.cool"
 FINAL = {"success", "error", "canceled", "cancelled", "failed", "skipped"}
 
 
-def dispatch(repo: str, branch: str, body: str, title: str) -> dict:
+def dispatch(repo: str, branch: str, body: str, title: str, token: str) -> dict:
     payload = {
         "npc": "@CodeBuddy",
         "userPrompt": body,
@@ -32,7 +36,7 @@ def dispatch(repo: str, branch: str, body: str, title: str) -> dict:
         "workMode": True,
     }
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    cred = base64.b64encode(("cnb:" + TOKEN).encode()).decode()
+    cred = base64.b64encode(("cnb:" + token).encode()).decode()
     req = urllib.request.Request(
         f"{API}/{repo}/-/npc/start",
         data=raw,
@@ -47,10 +51,10 @@ def dispatch(repo: str, branch: str, body: str, title: str) -> dict:
         return json.loads(resp.read().decode("utf-8", "replace"))
 
 
-def status_of(repo: str, sn: str) -> str | None:
+def status_of(repo: str, sn: str, token: str) -> str | None:
     url = f"{API}/{repo}/-/build/logs?page=1&page_size=30"
     req = urllib.request.Request(url, headers={"accept": "application/json",
-                                               "Authorization": f"Bearer {TOKEN}"})
+                                               "Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(req, timeout=45) as resp:
         data = json.loads(resp.read().decode("utf-8", "replace"))
     rows = data if isinstance(data, list) else (data.get("items") or data.get("data") or [])
@@ -74,7 +78,12 @@ def main() -> int:
     body = pathlib.Path(args.body).read_text(encoding="utf-8")
     title = args.title or f"[CNB dispatch] {args.repo} {args.branch}"
     try:
-        result = dispatch(args.repo, args.branch, body, title)
+        token = resolve_cnb_token()
+    except RuntimeError as exc:
+        print("token error:", exc, file=sys.stderr)
+        return 3
+    try:
+        result = dispatch(args.repo, args.branch, body, title, token)
     except urllib.error.HTTPError as exc:
         print("dispatch failed:", exc.code, exc.read().decode("utf-8", "replace")[:600])
         return 1
@@ -86,7 +95,7 @@ def main() -> int:
     seen = None
     while time.time() < deadline:
         try:
-            st = status_of(args.repo, sn)
+            st = status_of(args.repo, sn, token)
         except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
             print(f"[poll] transient error: {exc}", flush=True)
             time.sleep(args.interval)
