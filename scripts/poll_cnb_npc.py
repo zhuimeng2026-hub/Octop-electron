@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.request
 
-REPO = "mengxa.com/Octop-electron"
+DEFAULT_REPO = "mengxa.com/Octop-electron"
 TOKEN_RECORD = "octop-electron-three-git-repo-npc-start"
 TERMINAL = {"success", "error", "failed", "cancelled", "canceled"}
 
@@ -46,7 +46,7 @@ def read_token() -> str:
 
 def fetch(sn: str, token: str) -> dict:
     auth = base64.b64encode(f"cnb:{token}".encode()).decode()
-    url = f"https://api.cnb.cool/{REPO}/-/build/logs?page=1&page_size=20"
+    url = f"https://api.cnb.cool/{args.repo}/-/build/logs?page=1&page_size=20"
     request = urllib.request.Request(
         url,
         headers={
