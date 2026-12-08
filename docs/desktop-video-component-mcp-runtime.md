@@ -186,3 +186,51 @@ powershell -NoProfile -File utils\fix-green-capsule-cinema.ps1 -SkipBuild -NoRun
    手工条目缺失才回落到受管注册表 —— 两条路径指向的解释器可能不同。
 
 完整判定表见 [desktop-external-apps-mcp.md](./desktop-external-apps-mcp.md) §0。
+
+---
+
+## 6. CI 上的两个红点：都不是本改动引入的
+
+PR 的 CI 出现过两项失败，逐项核对后确认**都与本次改动无关**，其中一项已由
+另一个 agent 独立修复：
+
+| 失败项 | 判定 | 依据 |
+|---|---|---|
+| `Desktop compile`：`every PATH candidate is listed` | 存量 Windows 大小写断言，**已修** | §6.1 |
+| `Desktop shell checks`：`终端进程组 SIGINT 不会中断独立进程组中的 ps 检查` | **偶发失败（flaky）** | §6.2 |
+
+### 6.1 Windows 大小写断言（已修）
+
+`tool-paths.ts` 的 `findAllOnPath` 用 `PATHEXT` 原样拼候选名，Windows 上是 `.EXE`
+（大写），而测试 stub 落盘是小写 `ffmpeg.exe`。Windows 文件系统不区分大小写，
+文件**找得到**，但返回的路径字符串带大写，与断言的小写不符。
+
+**这是测试断言的问题，不是生产代码的 bug**：生产侧把候选路径直接交给 spawn，
+Windows 下大小写不敏感，运行时行为正确。修法是让断言跟随文件系统忽略大小写 ——
+Windows 上比较，其他平台保持原样：
+
+```ts
+const spell = (path: string) =>
+  process.platform === "win32" ? path.toLowerCase() : path;
+assert.deepEqual(
+  onPath.map((candidate) => spell(candidate.path)),
+  [spell(stub)],
+  "every PATH entry for the tool is listed",
+);
+```
+
+### 6.2 POSIX 进程组信号测试（偶发失败）
+
+`dev-process.test.mjs` 里那个用例在 CI 的 Linux runner 上偶发失败，退出码 1、
+stderr 报 `[dev] cleanup failed: ps exited SIGINT`。判定「与本次改动无关」的四条证据：
+
+1. **代码未变**：该测试与其实现（`dev-process.mjs` / `dev-process.test.mjs`）和上一个
+   **CI 全绿** 的 develop 提交完全相同，本次改动没有触碰任何 dev 文件。
+2. **真实 Linux 下可复现绿**：在 WSL 里对同一个 develop 检出**连跑三次**，全部 20/20 通过。
+3. **耗时相近**：绿点 run 里该用例 418 ms 通过，失败 run 里 405 ms 失败 —— 同量级，
+   说明是信号投递时序竞态，在 runner 负载高时被触发，而非逻辑缺陷。
+4. **同一 run 内相邻的同类用例全绿**（735 个 ✔ 对 1 个 ✖），指向偶发而非系统性。
+
+结论：偶发失败，与改动无关。处理方式是**重跑 CI**，不必改代码；若反复出现，再
+单独开 issue —— 该用例依赖 `spawn({detached: true})` 的进程组隔离，在共享 runner
+上的信号投递时序不稳定。
