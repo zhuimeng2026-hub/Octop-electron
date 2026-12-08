@@ -75,6 +75,8 @@ import { fetchComponentDownloadConfig } from "./external-apps/component-download
 import {
   fetchRuntimeModelEnv,
   isCapsuleCinemaEntry,
+  isReaVideoEntry,
+  reaVideoVlmEnv,
 } from "./external-apps/runtime-model";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
@@ -2475,18 +2477,34 @@ async function boot(): Promise<void> {
     // active model when it starts. The studio then follows the server's
     // model settings without a copy of them in its own files.
     envForEntry: async (entry, token) => {
-      if (!isCapsuleCinemaEntry(entry)) return undefined;
-      const env = await fetchRuntimeModelEnv(backendBase, token);
+      const isStudio = isCapsuleCinemaEntry(entry);
+      const isReaVideo = !isStudio && isReaVideoEntry(entry);
+      if (!isStudio && !isReaVideo) return undefined;
+      const modalities: { inputModalities: string[] } = { inputModalities: [] };
+      const env = await fetchRuntimeModelEnv(backendBase, token, { modalitiesOut: modalities });
       if (!env) {
         desktopLog().info(
-          `desktop ${appVersion} no runtime model for ${entry.id}; the studio keeps its own configuration`,
+          `desktop ${appVersion} no runtime model for ${entry.id}; ${entry.id} keeps its own configuration`,
         );
         return undefined;
+      }
+      if (isReaVideo) {
+        const vlmEnv = reaVideoVlmEnv(env, modalities.inputModalities);
+        if (!vlmEnv) {
+          desktopLog().info(
+            `desktop ${appVersion} active model ${env.CREW_MODEL_NAME} has no image input; rea-video VLM stays unconfigured`,
+          );
+          return undefined;
+        }
+        desktopLog().info(
+          `desktop ${appVersion} runtime VLM for ${entry.id}: ${env.CREW_MODEL_NAME}`,
+        );
+        return vlmEnv; // REA_VLM_* only — never leak the studio's CREW_*.
       }
       desktopLog().info(
         `desktop ${appVersion} runtime model for ${entry.id}: ${env.CREW_MODEL_NAME}`,
       );
-      return env;
+      return env; // Studio keeps CREW_* only — never leak REA_VLM_*.
     },
   });
   // Report the managed components at boot. Their state decides whether the

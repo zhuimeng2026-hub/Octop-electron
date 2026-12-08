@@ -19,7 +19,14 @@ async def test_runtime_model_hands_out_the_active_providers_credentials(env):
             "kind": "openai",
             "base_url": "https://api.openai.com/v1",
             "api_key": "sk-secret",
-            "models": [{"id": "gpt-4o", "name": "GPT-4o", "enabled": True, "input": ["text"]}],
+            "models": [
+                {
+                    "id": "gpt-4o",
+                    "name": "GPT-4o",
+                    "enabled": True,
+                    "input": ["text", "image"],
+                }
+            ],
         },
     )
     assert created.status_code == 201
@@ -42,6 +49,32 @@ async def test_runtime_model_hands_out_the_active_providers_credentials(env):
     assert body["model"] == "gpt-4o"
     assert body["base_url"] == "https://api.openai.com/v1"
     assert body["api_key"] == "sk-secret"
+    assert body["input_modalities"] == ["text", "image"]
+
+
+async def test_runtime_model_reports_text_only_modalities(env):
+    """A text-only active model must not advertise image input to local tools."""
+    c, _, auth = env
+    created = await c.post(
+        "/api/admin/providers",
+        headers=auth,
+        json={
+            "name": "text-only",
+            "kind": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "sk-secret",
+            "models": [{"id": "gpt-4o-mini", "name": "mini", "enabled": True, "input": ["text"]}],
+        },
+    )
+    assert created.status_code == 201
+    await c.put(
+        "/api/providers/active-model",
+        headers=auth,
+        json={"provider_name": "text-only", "model": "gpt-4o-mini"},
+    )
+    r = await c.get("/api/providers/runtime-model", headers=auth)
+    assert r.status_code == 200
+    assert r.json()["input_modalities"] == ["text"]
 
 
 async def test_runtime_model_refuses_a_provider_without_a_key(env):

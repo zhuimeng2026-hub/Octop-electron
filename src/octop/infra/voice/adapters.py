@@ -316,7 +316,14 @@ MINIMAX_TTS_MODELS = (
     "speech-02-turbo",
     "speech-2.5-hd-preview",
     "speech-2.5-turbo-preview",
+    "speech-2.6-hd",
+    "speech-2.6-turbo",
+    "speech-01-hd",
+    "speech-01-turbo",
+    "speech-2.8-hd",
+    "speech-2.8-turbo",
 )
+MINIMAX_DEFAULT_TTS_MODEL = "speech-02-hd"
 
 #: Wire protocols the adapter can speak.
 #:
@@ -338,9 +345,23 @@ def _minimax_protocol(row: VoiceProviderRow) -> str:
 
 
 def _minimax_model(row: VoiceProviderRow) -> str:
-    """The configured model, falling back to the high-quality default."""
+    """Resolve the configured TTS model, rejecting names Octop does not know.
+
+    A missing model uses :data:`MINIMAX_DEFAULT_TTS_MODEL`, but an unknown name
+    is a caller error: silently substituting the pricier default used to bill
+    users for a model they never selected. This mirrors
+    :func:`_normalize_minimax_voice`.
+    """
     model = str(row.get_extra().get("model") or "").strip()
-    return model if model in MINIMAX_TTS_MODELS else "speech-02-hd"
+    if not model:
+        return MINIMAX_DEFAULT_TTS_MODEL
+    if model in MINIMAX_TTS_MODELS:
+        return model
+    raise OctopError(
+        ErrorCode.VOICE_PRESET_UNSUPPORTED,
+        f"unsupported MiniMax TTS model {model!r}",
+        details={"provider": "minimax", "model": model},
+    )
 
 
 def _minimax_endpoint(base_url: str, path: str) -> str:

@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   fetchRuntimeModelEnv,
   isCapsuleCinemaEntry,
+  isReaVideoEntry,
+  reaVideoVlmEnv,
 } from "./runtime-model";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -85,4 +87,29 @@ test("the studio is recognised by its directory or its name", () => {
     isCapsuleCinemaEntry({ name: "rea-video", path: "D:\\rea-video" }),
     false,
   );
+});
+
+test("rea-video is recognised by managed id, legacy id, path or name", () => {
+  assert.equal(isReaVideoEntry({ id: "managed-rea-video", name: "x", path: "C:\\octop" }), true);
+  assert.equal(isReaVideoEntry({ id: "generated-1", name: "x", path: "D:\\rea-video" }), true);
+  assert.equal(isReaVideoEntry({ id: "generated-2", name: "rea-video", path: "C:\\apps" }), true);
+  assert.equal(
+    isReaVideoEntry({ id: "managed-capsule-cinema", name: "studio", path: "D:\\capsule-cinema" }),
+    false,
+  );
+});
+
+test("rea-video VLM env is only injected for an image-capable model", () => {
+  const env = {
+    CREW_MODEL_NAME: "MiniMax-M3.1-Flash-Preview",
+    CREW_API_KEY: "sk-secret",
+    CREW_BASE_URL: "https://gateway.example/v1",
+  };
+  assert.deepEqual(reaVideoVlmEnv(env, ["text", "image"]), {
+    REA_VLM_BASE_URL: "https://gateway.example/v1",
+    REA_VLM_API_KEY: "sk-secret",
+    REA_VLM_MODEL: "MiniMax-M3.1-Flash-Preview",
+  });
+  assert.deepEqual(reaVideoVlmEnv(env, ["text"]), undefined);
+  assert.deepEqual(reaVideoVlmEnv(env, undefined), undefined);
 });

@@ -33,6 +33,7 @@ interface RuntimeModelResponse {
   model: string;
   base_url: string;
   api_key: string;
+  input_modalities?: string[];
 }
 
 /**
@@ -53,6 +54,45 @@ export function isCapsuleCinemaEntry(entry: {
 }
 
 /**
+ * Whether an entry is the rea-video tool (managed or manually installed).
+ *
+ * The managed entry id is ``managed-rea-video``; legacy/manual installations
+ * use a generated id, so the path and name are checked as well. Keeping this
+ * separate from the studio check stops their environment variables from
+ * leaking into each other.
+ */
+export function isReaVideoEntry(entry: {
+  id: string;
+  name: string;
+  path: string;
+}): boolean {
+  if (entry.id === "managed-rea-video" || entry.id === "rea-video") return true;
+  const lowerPath = entry.path.toLowerCase();
+  const lowerName = entry.name.toLowerCase();
+  return lowerPath.includes("rea-video") || lowerName.includes("rea-video");
+}
+
+/**
+ * Turn the studio-oriented environment into the rea-video VLM variables.
+ *
+ * Only an image-capable active model is injected: pointing rea-video at a
+ * text-only model makes it fail on every frame, so no model is better than a
+ * wrong one. Returns undefined in that case.
+ */
+export function reaVideoVlmEnv(
+  env: RuntimeModelEnv,
+  inputModalities: string[] | undefined,
+): Record<string, string> | undefined {
+  const modalities = (inputModalities ?? []).map((m) => m.trim().toLowerCase());
+  if (!modalities.includes("image")) return undefined;
+  return {
+    REA_VLM_BASE_URL: env.CREW_BASE_URL,
+    REA_VLM_API_KEY: env.CREW_API_KEY,
+    REA_VLM_MODEL: env.CREW_MODEL_NAME,
+  };
+}
+
+/**
  * Read the active model's coordinates from the server.
  *
  * Returns null when the server has no active model, when the caller is not
@@ -62,7 +102,11 @@ export function isCapsuleCinemaEntry(entry: {
 export async function fetchRuntimeModelEnv(
   baseURL: string | null,
   token: string,
-  options?: { fetchImpl?: typeof fetch },
+  options?: {
+    fetchImpl?: typeof fetch;
+    /** Filled with the active model's input modalities when the server reports them. */
+    modalitiesOut?: { inputModalities: string[] };
+  },
 ): Promise<RuntimeModelEnv | null> {
   if (!baseURL || !token) return null;
   const fetchImpl = options?.fetchImpl ?? fetch;
@@ -78,6 +122,12 @@ export async function fetchRuntimeModelEnv(
     const baseUrl = typeof body.base_url === "string" ? body.base_url.trim() : "";
     const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
     if (!model || !baseUrl || !apiKey) return null;
+    if (options?.modalitiesOut) {
+      const raw = body.input_modalities;
+      options.modalitiesOut.inputModalities = Array.isArray(raw)
+        ? raw.filter((m): m is string => typeof m === "string")
+        : [];
+    }
     return {
       CREW_MODEL_NAME: model,
       CREW_API_KEY: apiKey,

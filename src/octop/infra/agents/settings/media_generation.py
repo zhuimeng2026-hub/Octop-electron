@@ -115,7 +115,10 @@ MEDIA_PROVIDER_PRESETS: dict[MediaProviderName, MediaProviderPreset] = {
     "minimax": MediaProviderPreset(
         provider="minimax",
         display_name="MiniMax",
-        base_url="https://api.minimax.cn",
+        # The international endpoint is the one the gateway and the MiniMax
+        # integration handbook use; API keys are region-bound, so the CN
+        # domain (api.minimax.cn) cannot be used with an international key.
+        base_url="https://api.minimaxi.com",
         image_models=("image-01", "image-01-live"),
         video_models=("MiniMax-H3", "MiniMax-H3-Max"),
     ),

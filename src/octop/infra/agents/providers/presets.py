@@ -288,6 +288,57 @@ def _embedding_cloud_presets() -> list[dict[str, Any]]:
     ]
 
 
+def _newapi_gateway_preset() -> dict[str, Any]:
+    """A new-api gateway preset whose model ids match the gateway registry.
+
+    ``new-api`` relays only names it has registered: the MiniMax chat models
+    must carry ``-Preview`` even though the upstream accepts both names. This
+    is a separate preset from harness's ``minimax-cn`` (the official direct
+    endpoint) so direct-to-vendor users are unaffected. The gateway speaks
+    the OpenAI-compatible protocol and lives in this repo, not in harness.
+    """
+    return {
+        "id": "newapi",
+        "name": "New API 网关",
+        "base_url": "https://aikey4k.mengxa.com:8443/v1",
+        "protocol": "openai",
+        "api_key_prefix": "sk-",
+        "purpose": "chat",
+        "vendor": "newapi",
+        "vendor_name": "New API",
+        "variant": "gateway",
+        "provider_group": "newapi",
+        "provider_group_name": "New API",
+        "provider_variant": "gateway",
+        "models": [
+            {
+                "id": "MiniMax-M3.1-Flash-Preview",
+                "name": "MiniMax-M3.1-Flash-Preview",
+                "enabled": True,
+                "input": ["text", "image"],
+            },
+            {
+                "id": "MiniMax-M3",
+                "name": "MiniMax-M3",
+                "enabled": True,
+                "input": ["text", "image"],
+            },
+            {"id": "MiniMax-M2.7", "name": "MiniMax-M2.7", "enabled": True},
+            {
+                "id": "MiniMax-M2.7-highspeed",
+                "name": "MiniMax-M2.7-highspeed",
+                "enabled": True,
+            },
+            {"id": "MiniMax-M2.5", "name": "MiniMax-M2.5", "enabled": True},
+            {
+                "id": "MiniMax-M2.5-highspeed",
+                "name": "MiniMax-M2.5-highspeed",
+                "enabled": True,
+            },
+        ],
+    }
+
+
 def load_provider_presets() -> list[dict[str, Any]]:
     """Serialize octop-harness provider templates for API / CLI."""
     from importlib import resources
@@ -353,6 +404,8 @@ def load_provider_presets() -> list[dict[str, Any]]:
         out.insert(0, magpie_preset())
     if not any(p.get("purpose") == "embedding" and p.get("id") != "onnx" for p in out):
         out.extend(_embedding_cloud_presets())
+    if not any(p.get("id") == "newapi" for p in out):
+        out.insert(0, _newapi_gateway_preset())
     for preset in out:
         provider_id = str(preset.get("id") or "")
         for model in preset.get("models") or []:

@@ -26,7 +26,10 @@ from octop.infra.agents.providers.codex_oauth import (
     request_device_code,
 )
 from octop.infra.agents.providers.magpie import MAGPIE_DEFAULT_BASE_URL, discover_local_magpie
-from octop.infra.agents.providers.model_flags import is_local_runtime_provider
+from octop.infra.agents.providers.model_flags import (
+    is_local_runtime_provider,
+    is_vision_model,
+)
 from octop.infra.agents.providers.presets import load_provider_presets
 from octop.infra.agents.providers.probe import (
     fetch_openai_compatible_models,
@@ -439,6 +442,13 @@ class RuntimeModelConfig(BaseModel):
     model: str = Field(description="Model id to request.")
     base_url: str = Field(description="OpenAI-compatible base URL of the provider.")
     api_key: str = Field(description="API key for the provider.")
+    input_modalities: list[str] = Field(
+        description=(
+            "Input modalities the active model supports (e.g. text, image). "
+            "Computed with the same vision rules the chat pickers use, so a "
+            "local tool can tell whether the model accepts image input."
+        ),
+    )
 
 
 @router.get(
@@ -479,11 +489,23 @@ async def get_runtime_model_config(
             ErrorCode.NOT_FOUND,
             f"provider {provider_name} has no API key configured",
         )
+    active_model = next(
+        (m for m in row.get_models() if str(m.get("id") or "").strip() == model_id),
+        None,
+    )
+    # An unknown model id has no declared modalities; treat it as text-only so
+    # a local VLM tool never injects a model we cannot confirm accepts images.
+    model: dict[str, Any] = active_model if active_model is not None else {"id": model_id}
+    input_modalities = ["text"]
+    if is_vision_model(model):
+        input_modalities.append("image")
+
     return RuntimeModelConfig(
         provider_name=provider_name,
         model=model_id,
         base_url=base_url,
         api_key=api_key,
+        input_modalities=input_modalities,
     )
 
 
