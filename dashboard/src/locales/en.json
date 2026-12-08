@@ -9666,6 +9666,11 @@
       "installFailed": "Automatic install failed. Install manually, then check again.",
       "installHint": "Run the command below in the rea-video install folder, then click Check again.",
       "installCommand": "pip install -e \".[ocr,asr]\"",
+      "staleComponent": "The component is outdated — upgrade it and retry.",
+      "staleComponentHint": "A stale manual entry may be shadowing the managed component; remove it first.",
+      "upgradeComponent": "Re-download component",
+      "removeLegacyEntry": "Remove the old rea-video entry",
+      "legacyRemoved": "Old entry removed. The managed component is now in use.",
       "vlmMissing": "No multimodal model is configured, so live-action / AI / 3D is judged from pixel statistics only and stays uncertain.",
       "reload": "Check again"
     },

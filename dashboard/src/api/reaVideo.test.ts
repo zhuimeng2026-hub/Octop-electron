@@ -11,6 +11,7 @@ import {
   getReaVideoPackFile,
   installReaVideoExtras,
   isLowConfidenceShot,
+  isStaleComponentError,
   isShellErrorCode,
   isStudioStoryboardPath,
   listReaVideoJobs,
@@ -792,8 +793,54 @@ describe("rea-video install_extras", () => {
     });
     await expect(installReaVideoExtras(ENTRY, "asr")).resolves.toEqual({
       ok: false,
+      kind: "failed",
       error: "install failed (asr)",
     });
+  });
+
+  it("classifies the MCP SDK 'Unknown tool' text as a stale component", async () => {
+    // The MCP SDK raises ToolError before the tool runs, so there is no
+    // structured envelope — the shell reports it as a top-level failure
+    // message, which unwrapReaVideoResult copies into `error`.
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue({
+        ok: false,
+        code: "MCP_ERROR",
+        message: "Unknown tool: install_extras",
+      }),
+    });
+    await expect(installReaVideoExtras(ENTRY, "asr")).resolves.toEqual({
+      ok: false,
+      kind: "stale-component",
+      error: "Unknown tool: install_extras",
+    });
+  });
+
+  it("keeps a genuine pip failure as an ordinary failure", async () => {
+    stubInvoke({
+      ok: false,
+      op: "install_extras",
+      error: {
+        code: "failed",
+        message: "pip install failed: unknown tool named extras",
+      },
+    });
+    const result = await installReaVideoExtras(ENTRY, "asr");
+    expect(result.kind).toBe("failed");
+    expect(result.error).toContain("pip install failed");
+  });
+});
+
+describe("isStaleComponentError", () => {
+  it("matches case-insensitively when both markers are present", () => {
+    expect(isStaleComponentError("UNKNOWN TOOL: install_extras")).toBe(true);
+    expect(isStaleComponentError("unknown tool 'install_extras'")).toBe(true);
+  });
+
+  it("does not match an unrelated pip error", () => {
+    expect(isStaleComponentError("Unknown tool: probe_video")).toBe(false);
+    expect(isStaleComponentError("install_extras not found")).toBe(false);
+    expect(isStaleComponentError("")).toBe(false);
   });
 });
 

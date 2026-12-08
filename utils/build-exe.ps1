@@ -574,6 +574,31 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
     if (-not $ReaVideoSource) { $ReaVideoSource = Join-Path $repo "rea-video" }
     if (-not $CapsuleCinemaSource) { $CapsuleCinemaSource = Join-Path $repo "capsule-cinema" }
 
+    # 依赖模块名的单一来源：api.py 的能力探测与本脚本的自检都读这份文件。
+    # rea-video 的 OCR/ASR 模块名是「别名组」（任一可 import 即可用），这也
+    # 声明式地覆盖了 Python 版本分支（3.12 用 rapidocr_onnxruntime，3.13 用
+    # rapidocr），两边都不再各写一份版本判断。
+    $depsFile = Join-Path $repo "utils\video-component-deps.json"
+    if (-not (Test-Path -LiteralPath $depsFile)) {
+        Fail "缺少依赖模块清单：$depsFile"
+    }
+    try {
+        $deps = Get-Content -LiteralPath $depsFile -Raw -Encoding utf8 | ConvertFrom-Json
+    }
+    catch {
+        Fail "解析依赖模块清单失败（$depsFile）：$($_.Exception.Message)"
+    }
+    $reaVideoDeps = $deps.components.'rea-video'
+    if (-not $reaVideoDeps) {
+        Fail "依赖模块清单缺少 rea-video 条目：$depsFile"
+    }
+    # 扁平的「必须全部可 import」模块 + 每个能力一个别名组（任一可 import）。
+    $reaVideoRequired = @($reaVideoDeps.required)
+    $reaVideoGroups = @()
+    foreach ($prop in $reaVideoDeps.capabilities.PSObject.Properties) {
+        $reaVideoGroups += ,@($prop.Value)
+    }
+
     # 组件清单。版本号必须与 desktop/src/main/external-apps/managed-registry.ts
     # 里的 REA_VIDEO_COMPONENT_MANIFEST / CAPSULE_CINEMA_COMPONENT_MANIFEST 一致：
     # 注册器按 <appData>/components/<id>/<manifest.version> 解析，版本号对不上
@@ -591,10 +616,11 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
             codeFiles = @("pyproject.toml")
             excludeDirs = @("dist", "out", "build", "docs", "tests", "eval", ".git", "__pycache__", ".venv")
             excludeNames = @("*.egg-info", "__pycache__", "*.pyc")
-            # 该组件必须能 import 的模块。验收时逐个试，缺一个都不能放行。
-            # OCR/ASR 必须是随包依赖，否则客户机器上一键安装按钮要联网装，
-            # 而且 capabilities 会报未安装。3.13 上 OCR 走 rapidocr 3。
-            requiredModules = @("numpy", "cv2", "onnxruntime", "videomd", "mcp", "PIL", "yaml", "rapidocr", "sherpa_onnx")
+            # 必须全部可 import 的模块（来自单一来源 utils/video-component-deps.json）。
+            requiredModules = $reaVideoRequired
+            # 每个能力一组别名模块，任一可 import 即视为可用（同 rea_video/api.py）。
+            # OCR/ASR 必须是随包依赖，否则一键安装按钮要联网装、capabilities 报未安装。
+            requiredGroups = $reaVideoGroups
         },
         @{
             id = "capsule-cinema"
@@ -607,6 +633,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
             excludeDirs = @("output", "tests", "examples", "docs", ".git", "__pycache__", ".venv")
             excludeNames = @("__pycache__", "*.pyc")
             requiredModules = @("moviepy", "mcp", "pydub", "imageio_ffmpeg", "numpy", "PIL", "cv2", "yaml")
+            requiredGroups = @()
         }
     )
 
@@ -675,6 +702,13 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
             if (Test-Path -LiteralPath $from) {
                 Copy-Item -LiteralPath $from -Destination (Join-Path $dest $f) -Force
             }
+        }
+        # 把依赖模块清单的单一来源打进组件根。rea_video/api.py 用
+        # Path(__file__).parent.parent / "video-component-deps.json" 读它，
+        # 从此能力探测与打包自检读的是同一份文件，不再各写一份硬编码。
+        if ($c.id -eq "rea-video") {
+            Copy-Item -LiteralPath $depsFile `
+                -Destination (Join-Path $dest "video-component-deps.json") -Force
         }
 
         # 清单 entry 必须真的在包里，否则注册器报 missing 而不是 invalid，
@@ -786,6 +820,15 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
         }
 
         $moduleList = (@($c.requiredModules) | ForEach-Object { "'$_'" }) -join ", "
+        # 别名组序列化成 Python 的 list（单元素组不能用 tuple 字面量——
+        # ('sherpa_onnx') 是字符串而不是元组）：每组任一可 import 即算通过，
+        # 与 api.py 的 any(find_spec(mod) is not None for mod in mods) 一致。
+        $groupLines = @()
+        foreach ($group in @($c.requiredGroups)) {
+            $mods = (@($group) | ForEach-Object { "'$_'" }) -join ", "
+            $groupLines += "    [$mods],"
+        }
+        $groupsLiteral = "[$($groupLines -join "`n")]"
         $probe = @"
 import sys
 failed = []
@@ -794,6 +837,17 @@ for m in [$moduleList]:
         __import__(m)
     except Exception as exc:
         failed.append(f"{m}: {type(exc).__name__}")
+for mods in $groupsLiteral:
+    ok = False
+    for mod in mods:
+        try:
+            __import__(mod)
+            ok = True
+            break
+        except Exception:
+            pass
+    if not ok:
+        failed.append("one of " + "/".join(mods))
 if failed:
     print("MISSING " + "; ".join(failed))
     sys.exit(1)
