@@ -607,7 +607,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
     $components = @(
         @{
             id = "rea-video"
-            version = "a98ed23da64ad6f294e398b55d0a111d1de1b61b"
+            version = "f3665d0bbcc401adfed9c1f4e5b24cc3923a416e"
             source = $ReaVideoSource
             entry = "scripts\rea_video_mcp.py"
             pythonVersion = "3.13"
@@ -705,7 +705,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
             }
         }
         # 把依赖模块清单的单一来源打进组件根。rea_video/api.py 用
-        # Path(__file__).parent.parent / "video-component-deps.json" 读它，
+        # project_root() / "video-component-deps.json" 读它（project_root 就是组件根），
         # 从此能力探测与打包自检读的是同一份文件，不再各写一份硬编码。
         if ($c.id -eq "rea-video") {
             Copy-Item -LiteralPath $depsFile `
