@@ -43,6 +43,7 @@ vi.mock("../../utils/locale", () => ({
 }));
 
 vi.mock("../../utils/ssoPopup", () => ({
+  desktopSsoBridge: () => undefined,
   isSsoPopup: () => true,
   isSsoPopupMessage: () => true,
   notifySsoOpener: () => true,
