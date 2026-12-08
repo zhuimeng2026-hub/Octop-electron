@@ -57,6 +57,21 @@ _INDEX_HOST_RE = re.compile(rb"https?://[^/\s\"']+")
 # （files.pythonhosted.org 等）跟着包走，不构成索引源，不该拿来判定。
 _REGISTRY_RE = re.compile(rb'registry = "https?://([^/"\s]+)')
 
+# lock 头部 `revision` 字段：记录写这份 lock 的 uv 的文件格式版本。
+#
+# 它跟索引 URL 一样属于「本机工具造成的差异」：uv 0.13 写 revision = 5，
+# 仓库里约定的形态是 revision = 3（本机 uv 版本与仓库约定不一致）。
+# 任何一次 `uv run`（门禁全走 uv run）都会把它改掉，与是否改依赖无关——
+# 实测：不 bump 版本、只跑一次 uv lock，revision 也从 3 变成 5。
+#
+# 所以判定「只有索引 URL 差异」时必须一并抹掉 revision，否则：
+#   - 工作树相对暂存区只差 revision → 不会被还原，每次提交都带一个脏改动；
+#   - 暂存区相对 HEAD 只差 revision → 不会被拦下，revision = 5 被提交进仓库。
+# 后者就是 CNB 镜像侧分叉（origin/main 的 uv.lock revision = 5）的来源。
+#
+# 只抹掉头部那一处（全文只出现一次），不动其他包的 version 字段。
+_REVISION_RE = re.compile(rb"(?m)^revision = \d+$")
+
 
 def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
@@ -85,10 +100,15 @@ def _normalize(data: bytes) -> bytes:
     规则与 `scripts/sync-deps.sh` 的 sed 表达式一致（含 `/simple/` 尾斜杠
     归一——两套索引源写出的 registry 一套带尾斜杠一套不带）。两边口径必须
     相同，否则会出现「sync-deps 说没变、这里说有变」。
+
+    头部 `revision` 也一并抹掉（见 `_REVISION_RE` 的说明）：它是本机 uv 版本
+    造成的差异，不是依赖变更。两边口径必须同时改，否则 sync-deps 会把
+    「只有 revision 差异」误报成「包集合有实质变化」。
     """
     data = data.replace(b"\r\n", b"\n")
     data = _INDEX_HOST_RE.sub(b"<INDEX>", data)
-    return data.replace(b"<INDEX>/simple/", b"<INDEX>/simple")
+    data = data.replace(b"<INDEX>/simple/", b"<INDEX>/simple")
+    return _REVISION_RE.sub(b"revision = <REV>", data)
 
 
 def _registry_hosts(data: bytes) -> set[str]:
@@ -150,7 +170,7 @@ def main() -> int:
     if work != index and n_work == n_index:
         if not _run_git(["checkout", "--", LOCK_NAME], root, "还原工作树的 uv.lock"):
             return 1
-        print("[lock] uv.lock 只剩索引 URL 差异，已还原成暂存形态")
+        print("[lock] uv.lock 只剩索引 URL / revision 差异，已还原成暂存形态")
         work = lock.read_bytes()
         n_work = _normalize(work)
 
@@ -163,7 +183,7 @@ def main() -> int:
             "还原暂存区的 uv.lock",
         ):
             return 1
-        print("[lock] 暂存的 uv.lock 只剩索引 URL 差异，已从暂存区还原成 HEAD 形态")
+        print("[lock] 暂存的 uv.lock 只剩索引 URL / revision 差异，已从暂存区还原成 HEAD 形态")
         index = _blob(f":{LOCK_NAME}", root) or index
         n_index = _normalize(index)
         # 工作树若还是被污染的那份，一并还原。

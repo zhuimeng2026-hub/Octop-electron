@@ -41,6 +41,15 @@ MIRROR_LOCK = CANON_LOCK.replace(
     "https://pypi.org/simple", "http://192.168.20.173:4874/simple"
 ).replace("https://files.pythonhosted.org", "http://192.168.20.173:4874")
 
+# 本机 uv（0.13）写出的 lock 头部 revision 是 5，仓库约定的形态是 3。
+# 这不是依赖变更，只是本机工具版本差异——与索引 URL 污染同性质。
+REVISION_DRIFT_LOCK = CANON_LOCK.replace("revision = 3", "revision = 5")
+
+# revision 漂移 + 索引 URL 漂移同时出现（真实场景：门禁跑完 uv run 就是这个形态）
+REVISION_AND_MIRROR_LOCK = REVISION_DRIFT_LOCK.replace(
+    "https://pypi.org/simple", "http://192.168.20.173:4874/simple"
+).replace("https://files.pythonhosted.org", "http://192.168.20.173:4874")
+
 # 依赖确有变化：多一个包，索引源也跟着换。
 CHANGED_LOCK = MIRROR_LOCK.replace(
     'name = "acme"\nversion = "5.6.0"',
@@ -124,6 +133,51 @@ def test_staged_pollution_is_restored_to_head(tmp_path: Path) -> None:
     assert "已从暂存区还原成 HEAD 形态" in proc.stdout
     assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
     assert _git(repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+    assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+@needs_git
+def test_revision_drift_alone_is_treated_as_pollution(tmp_path: Path) -> None:
+    """只有 revision 漂移（本机 uv 写成 5，仓库约定 3）→ 视为污染并还原。
+
+    这不是依赖变更，只是本机 uv 的文件格式版本差异。不还原的话，bump
+    版本时会把 revision = 5 提交进仓库——CNB 镜像侧 uv 版本不同，写回时
+    又变回别的值，两边一提交就分叉（origin/main 的 uv.lock revision = 5
+    就是这么来的）。
+    """
+    repo = _make_repo(tmp_path, staged=CANON_LOCK, worktree=REVISION_DRIFT_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert "已还原成暂存形态" in proc.stdout
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
+    assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+@needs_git
+def test_staged_revision_drift_is_restored_to_head(tmp_path: Path) -> None:
+    """暂存区里只有 revision 漂移 → 还原成 HEAD 形态，不让它进提交。"""
+    repo = _make_repo(tmp_path, staged=REVISION_DRIFT_LOCK, worktree=REVISION_DRIFT_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert "已从暂存区还原成 HEAD 形态" in proc.stdout
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
+    assert _git(repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+
+
+@needs_git
+def test_revision_and_index_drift_together_are_restored(tmp_path: Path) -> None:
+    """revision 漂移 + 索引 URL 漂移同时出现（门禁跑完 uv run 的真实形态）。
+
+    两者同性质，必须一起还原成暂存区形态，而不是只认其中一种。
+    """
+    repo = _make_repo(tmp_path, staged=CANON_LOCK, worktree=REVISION_AND_MIRROR_LOCK)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert "已还原成暂存形态" in proc.stdout
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
     assert _git(repo, "status", "--porcelain").stdout.strip() == ""
 
 
