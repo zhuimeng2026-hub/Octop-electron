@@ -547,7 +547,7 @@ describe("VideoReRenderModal", () => {
         mocks.entry,
         expect.objectContaining({
           workspaceDir: "/studio/output/run1",
-          sceneId: "1",
+          sceneId: 1,
           videoPrompt: "a cat running",
         }),
       ),

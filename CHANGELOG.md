@@ -6,10 +6,24 @@
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-08
+
+本次是一个**发布链路修复版**：桌面端功能代码相对 v1.6.0 无变化，改动集中在「怎么把包正确发出去」这一段——v1.6.0 的绿色版首次以 zip + portable exe 双产物的形式发布，但过程中暴露出发布脚本的三个缺陷，本版一并修掉。
+
 ### 修复
-- 发布前证据检查（`utils/release_preflight.py`）的范围匹配：判定改为只认范围名，括号里的说明当措辞处理。此前与写入方（`utils/nightly/full-test/run-full-test.sh`）逐字比对裸字符串，而写入方在 12-02 给 `--full` 的范围行加了 `（--full，可作为发布门禁）` 后缀（`29a9c9a0`），两边自此对不上——`--full` 跑出来的**完整范围**报告被误判成「范围不完整」，发布流程卡死。局部范围（`--backend-only` / `--js-only`）仍按组件齐全与否判定，说明里写着「不可作为发布门禁」的报告一律不认。回归测试见 `tests/unit/test_release_preflight.py`
-- Docker 与 fNOS 镜像构建（`deploy/docker/Dockerfile`、`fnos/docker/Dockerfile`）的前端阶段补拷 `desktop/src/`。`dashboard/vite.config.ts` 的 `writeDashboardBuildInfo` 在 `closeBundle` 阶段读 `../desktop/src/shared/ipc-contract.ts`（并回落到 `../desktop/src/package.json`），而此前只 `COPY` 了 `dashboard/`，于是 `vite build` 以 `ENOENT: ... /build/desktop/src/shared/ipc-contract.ts` 失败。Docker Publish 与 fNOS FPK 只在打 tag 时触发，自 v1.5.5 起每次发布都挂在这里（v1.5.4 是最后一个绿的镜像）。已在真实 Docker 下构建 `frontend-builder` 阶段验证通过
-- 桌面端 `tool-paths.test.ts` 的「PATH 候选逐条列出」用例改为自建 stub：此前读进程真实 `PATH` 并断言「至少有一条」，等于要求 runner 恰好装了 ffmpeg——Linux 通过、Windows runner 没有就红（v1.6.0 的 `Octop Desktop Package` windows-amd64）。现在用例内写入临时 stub 并把本轮 `PATH` 指向它，空 PATH 的 runner 上也能稳定通过
+- 发布脚本基线不再取 CNB 镜像（`origin/main`）。镜像落后主干且存在独有提交，`merge --ff-only` 必然分叉失败（exit 128）；改为从主干源 `github/main` 以 detached HEAD 检出构建，分叉不再阻塞发布，构建用的确实是远程主干代码
+- 修复发布脚本调用底层打包脚本时的参数传递错误：`@buildArgs` 是 splatting，只把首个元素绑给形参，后续 `-File <脚本> -Target both` 全被丢弃，导致子进程以交互模式启动并卡在等待输入——父脚本把交互壳退出的 0 当成「构建成功」，继续验收**旧产物**。现在传整个数组变量，构建参数完整
+- 发布脚本的收尾改为用 detached 标志**无条件切回原分支**。旧逻辑只在「原分支 ≠ 发布分支」时切回，而从 main 启动时原分支恰好就是 main，会把脚本停在游离 HEAD
+- 绿色版发布改为**一次构建产出 zip + portable exe 两个产物**并一并发布到 Release，不再只出单文件 exe
+
+### 变更
+- CI 质量门禁改为**阻塞**：`.cnb.yml` 三处 test 步骤移除 `allowFailure`，全量测试红点真正拦住合并。此前测试挂了流水线照样绿，「CI 通过」只是没人看的日志
+- `main` 分支启用 GitHub 分支保护：只接受 PR 合入、禁止直接 push、禁止强推与删除。main 是生产代码分支，其每个提交都应处于可发布状态
+
+### 新增
+- 发布脚本新增**版本号预检**（构建之前）：目标 Tag 已发布且带附件时直接停住并提示 bump `pyproject.toml` 的 version。此前代码变了但版本号没 bump 时，脚本会复用旧 Release 与旧附件名，同名同大小就跳过上传——用户下载到的仍是上一次的旧代码，且全程无任何报错
+- 发布脚本上传阶段改用 **SHA256 比对**代替文件大小比对（CNB 附件接口返回 `hash_algo` / `hash_value`）。只比大小会把「内容不同但字节数恰好相同」的旧包当成同一个而跳过上传
+- 修复双产物场景下的上传遗漏：附件已存在时原逻辑 `exit 0`，会导致后续附件根本不上传；改为只跳过当前附件
 
 ## [1.6.0] - 2026-12-07
 
