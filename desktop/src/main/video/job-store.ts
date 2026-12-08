@@ -8,8 +8,10 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+
+import { writeFileAtomic } from "../storage/atomic-write";
 
 import type { VideoJob, VideoJobRecord } from "./job-types";
 
@@ -44,12 +46,10 @@ export class VideoJobStore {
 
   /** Write a job record atomically, so a crash never leaves a half file. */
   async persist(record: VideoJobRecord): Promise<void> {
-    const dir = this.ownerDir(record.job.ownerId);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
     const target = this.jobPath(record.job.ownerId, record.job.id);
-    const temp = `${target}.tmp`;
-    await writeFile(temp, JSON.stringify(record, null, 2), { mode: 0o600 });
-    await rename(temp, target);
+    // The atomic write retries the rename, so the dashboard polling this job
+    // while the shell writes it does not fail the write over a transient lock.
+    await writeFileAtomic(target, JSON.stringify(record, null, 2));
   }
 
   /**
