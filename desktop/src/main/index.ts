@@ -36,7 +36,7 @@ import {
 } from "../shared/ipc-contract";
 import { resolveAppVersion } from "./app-version";
 import { DEV_PARENT_PID_ENV, isProcessAlive, watchParentProcess } from "./dev/parent-watch";
-import { DEV_RELAUNCH_EXIT_CODE, DEV_RESTART_MARKER_ENV, watchDevRestart } from "./dev/dev-restart";
+import { DEV_LOCK_BUSY_EXIT_CODE, DEV_RELAUNCH_EXIT_CODE, DEV_RESTART_MARKER_ENV, watchDevRestart } from "./dev/dev-restart";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
 import { sanitizeRendererLog } from "./log/renderer-log";
 import { DeviceCredentialStore } from "./session/device-credential";
@@ -2320,7 +2320,20 @@ async function boot(): Promise<void> {
   if (strictGreenStartupFailure) return;
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
-    app.quit();
+    // Another shell owns the lock. In development that is almost always a
+    // leftover process from an earlier session: it holds the lock, the disk
+    // cache and port 5173, so this instance would quit immediately and the
+    // launcher would read that as "the user closed the app" and end the
+    // session. The dedicated exit code tells the launcher to clear the
+    // stale process and start again.
+    if (!app.isPackaged) {
+      desktopLog().warn(
+        `[dev] another instance owns the single-instance lock; exiting with ${DEV_LOCK_BUSY_EXIT_CODE}`,
+      );
+      app.exit(DEV_LOCK_BUSY_EXIT_CODE);
+    } else {
+      app.quit();
+    }
     return;
   }
 

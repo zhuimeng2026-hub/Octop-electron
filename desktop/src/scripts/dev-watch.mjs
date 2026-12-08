@@ -7,6 +7,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULT_DEBOUNCE_MS, RESTART_ROOTS, isIgnored } from "./dev-watch-rules.mjs";
+import {
+  classifyShellExit,
+  classifyShellProcess,
+  descendantsOf,
+  parseProcessList,
+} from "./dev-watch-process.mjs";
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const shellDir = resolve(scriptDir, "..");
@@ -35,6 +41,24 @@ env.OCTOP_DASHBOARD_DEV_PORT ??= "5173";
 env.OCTOP_DEV_RESTART_MARKER = restartMarker;
 env.OCTOP_PARENT_PID = String(process.pid);
 
+/**
+ * Chromium's own storage for this checkout.
+ *
+ * The helper processes of a shell carry `--user-data-dir=<this path>`, so it
+ * is how the launcher recognises the leftovers of an earlier session — they
+ * hold the disk cache the successor needs to move.
+ */
+const userDataDir = env.OCTOP_DESKTOP_DATA_DIR ?? join(repoRoot, ".octop", "desktop-data");
+
+/** Consecutive starts that lost the single-instance lock before giving up. */
+const LOCK_BUSY_RETRIES = 3;
+/** Pause between clearing a stale instance and starting again. */
+const LOCK_BUSY_DELAY_MS = 1500;
+/** A shell that survives this long is healthy; the retry counter resets. */
+const HEALTHY_AFTER_MS = 20_000;
+/** How long to wait for a predecessor's tree to disappear before killing it. */
+const STALE_WAIT_MS = 6000;
+
 const log = (message) => console.log(`[dev] ${message}`);
 const report = (message) => console.error(`[dev] ${message}`);
 const shellInputs = RESTART_ROOTS.map((name) => join(shellDir, name));
@@ -53,6 +77,9 @@ let restartRequested = false;
 let debounceTimer;
 let buildRunning = false;
 let pendingChange = false;
+let lockBusyAttempts = 0;
+let recoveringLock = false;
+let healthyTimer;
 const watchers = [];
 
 function forceStop(child) {
@@ -71,21 +98,128 @@ function forceStop(child) {
   }
 }
 
+const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+
+/**
+ * Every `electron.exe` on the machine, with the parent id it was started
+ * with.
+ *
+ * Windows keeps that parent id after the parent is gone, so a shell's helpers
+ * stay recognisable once the shell itself has exited.
+ */
+function listElectronProcesses() {
+  return new Promise((resolveList) => {
+    if (process.platform !== "win32") return resolveList([]);
+    const script =
+      "$ErrorActionPreference='SilentlyContinue'; " +
+      "Get-CimInstance Win32_Process -Filter \"Name='electron.exe'\" | " +
+      "ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CommandLine)\" }";
+    const probe = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    let output = "";
+    probe.stdout?.on("data", (chunk) => {
+      output += chunk;
+    });
+    probe.once("error", () => resolveList([]));
+    probe.once("close", () => resolveList(parseProcessList(output)));
+  });
+}
+
+/** Kill a process and everything it started. */
+function killProcessTree(pid) {
+  return new Promise((resolveKill) => {
+    if (!pid) return resolveKill(false);
+    const killer = spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    killer.once("error", () => resolveKill(false));
+    killer.once("close", (code) => resolveKill(code === 0));
+  });
+}
+
+/**
+ * Wait for the tree of `rootPids` to disappear, then kill whatever is left.
+ *
+ * A shell that exits leaves Chromium's helpers behind for a moment: the GPU
+ * process and the network service still hold the disk cache, and the next
+ * instance fails with "Unable to move the cache: access denied (0x5)" before
+ * it even reaches the single-instance lock. The successor has to wait for
+ * them rather than race them.
+ */
+async function waitForTreeGone(rootPids) {
+  if (process.platform !== "win32" || !rootPids.length) return;
+  const deadline = Date.now() + STALE_WAIT_MS;
+  let stragglers = [];
+  while (Date.now() < deadline) {
+    stragglers = descendantsOf(rootPids, await listElectronProcesses());
+    if (!stragglers.length) return;
+    await delay(250);
+  }
+  for (const entry of stragglers) await killProcessTree(entry.pid);
+}
+
+/**
+ * Clear the shells left behind by an earlier session.
+ *
+ * They own the single-instance lock, the disk cache and port 5173, so the
+ * new session cannot start until they are gone. Only the browser process of
+ * this checkout is targeted; killing its tree takes the helpers and the
+ * Dashboard's Vite server with it.
+ */
+async function stopStaleShells() {
+  if (process.platform !== "win32") return;
+  const stale = (await listElectronProcesses()).filter((entry) =>
+    classifyShellProcess(entry.commandLine, { shellDir, userDataDir }),
+  );
+  if (!stale.length) return;
+  const mains = stale.filter(
+    (entry) => classifyShellProcess(entry.commandLine, { shellDir, userDataDir })?.role === "main",
+  );
+  report(`clearing ${mains.length || stale.length} leftover shell process(es) from an earlier session`);
+  for (const entry of mains) await killProcessTree(entry.pid);
+  await waitForTreeGone(mains.map((entry) => entry.pid));
+  const left = (await listElectronProcesses()).filter((entry) =>
+    classifyShellProcess(entry.commandLine, { shellDir, userDataDir }),
+  );
+  for (const entry of left) await killProcessTree(entry.pid);
+}
+
 async function runBuild() {
   await rm(stagingDir, { recursive: true, force: true });
   return new Promise((resolveBuild) => {
     log("building Electron shell");
+    // The build runs with its own pipes instead of inheriting this process's
+    // streams. The Electron app is launched with inherited streams, and
+    // Chromium reconfigures the console handles it was given — when the host
+    // denies it access to its disk cache ("Unable to move the cache: access
+    // denied (0x5)"), the handles it touches are left in a state where the
+    // *next* inherited child dies before it can print anything. The build
+    // then failed with exit code 5 and no output at all, which reads like a
+    // broken toolchain.
     buildProcess = spawn(process.execPath, [electronVite, "build", "--outDir", stagingDir], {
       cwd: shellDir,
       env,
-      stdio: "inherit",
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+    });
+    let buildStderr = "";
+    buildProcess.stdout?.on("data", (chunk) => {
+      process.stdout.write(chunk);
+    });
+    buildProcess.stderr?.on("data", (chunk) => {
+      buildStderr = `${buildStderr}${chunk}`.slice(-4000);
+      process.stderr.write(chunk);
     });
     buildProcess.once("error", (error) => {
       report(`build could not start: ${error.message}`);
       resolveBuild(false);
     });
-    buildProcess.once("exit", (code) => {
+    // 'close' waits for the stdio streams to end, so the captured stderr is
+    // complete by the time the outcome is known.
+    buildProcess.once("close", (code) => {
       buildProcess = undefined;
       if (code === 0) {
         const required = [
@@ -105,7 +239,11 @@ async function runBuild() {
         log("shell build complete");
         resolveBuild(true);
       } else {
-        report(`shell build failed (exit ${code ?? "unknown"})`);
+        report(
+          `shell build failed (exit ${code ?? "unknown"})${
+            buildStderr.trim() ? `: ${buildStderr.trim().slice(-800)}` : ""
+          }`,
+        );
         resolveBuild(false);
       }
     });
@@ -141,23 +279,67 @@ function startApp() {
     stdio: "inherit",
     windowsHide: false,
   });
+  clearTimeout(healthyTimer);
+  healthyTimer = setTimeout(() => {
+    // The shell survived its startup, so whatever went wrong before is over.
+    if (appProcess) lockBusyAttempts = 0;
+  }, HEALTHY_AFTER_MS);
+  healthyTimer.unref?.();
   appProcess.once("error", (error) => {
     report(`Electron launch failed: ${error.message}`);
     stop(1);
   });
   appProcess.once("exit", (code, signal) => {
     appProcess = undefined;
-    if (restartRequested && !stopped) {
-      restartRequested = false;
-      if (code !== 0) return;
+    const wasRestart = restartRequested;
+    restartRequested = false;
+    const verdict = classifyShellExit(code, { restartRequested: wasRestart });
+    if (verdict === "restart" && !stopped) {
+      // We asked this process to quit, so the successor takes over — whatever
+      // exit code it produced.
+      return;
     }
-    if (code !== 0 && !stopped && !noWatch) {
+    if (verdict === "lock-busy" && !stopped) {
+      report("another instance owns the single-instance lock; clearing it and starting again");
+      void recoverFromLockBusy();
+      return;
+    }
+    if (verdict === "crash" && !stopped && !noWatch) {
       report(`Electron exited unexpectedly (${code ?? signal ?? "unknown"}); waiting for a corrected save`);
       return;
     }
     log(`Electron exited (${code ?? signal ?? "unknown"}); stopping watcher`);
     stop(code ?? 0);
   });
+}
+
+/**
+ * Start again after losing the single-instance lock.
+ *
+ * The predecessor is still alive and owns the lock, the disk cache and port
+ * 5173. Clearing it and waiting a moment is enough — the new shell then
+ * starts against a clean slate instead of quitting on the spot.
+ */
+async function recoverFromLockBusy() {
+  if (recoveringLock || stopped) return;
+  recoveringLock = true;
+  try {
+    if (lockBusyAttempts >= LOCK_BUSY_RETRIES) {
+      report(
+        `the shell could not take the single-instance lock after ${LOCK_BUSY_RETRIES} attempts; giving up`,
+      );
+      stop(1);
+      return;
+    }
+    lockBusyAttempts += 1;
+    log(`starting again (attempt ${lockBusyAttempts}/${LOCK_BUSY_RETRIES})`);
+    await stopStaleShells();
+    await delay(LOCK_BUSY_DELAY_MS);
+    if (stopped) return;
+    startApp();
+  } finally {
+    recoveringLock = false;
+  }
 }
 
 function requestAppQuit() {
@@ -196,8 +378,12 @@ async function rebuildAndRestart() {
     if (stopped || !success) return;
     if (hadRunningApp && appProcess) {
       restartRequested = true;
+      const oldPid = appProcess.pid;
       log("waiting for the current app to shut down");
       await requestAppQuit();
+      // The shell is gone, but Chromium's helpers may still be holding the
+      // disk cache; the successor has to wait for them.
+      await waitForTreeGone([oldPid]);
     }
     if (stopped) return;
     try {
