@@ -6,8 +6,12 @@ serial number (sn). The build log list is the only place that reports the
 outcome, so this polls the log list and matches the sn.
 
 Usage:
-  python scripts/poll_cnb_npc.py <repo> <sn> [--interval 30] [--timeout 3600]
+  python scripts/poll_cnb_npc.py <repo> <sn> [<sn> ...] [--interval 30] [--timeout 3600]
+
+More than one sn may be given; each is tracked independently and the exit code
+is 0 only when every dispatch ends in success.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -29,8 +33,9 @@ FINAL = {"success", "error", "canceled", "cancelled", "failed", "skipped"}
 
 def fetch_logs(repo: str, token: str) -> list[dict]:
     url = f"{API}/{repo}/-/build/logs?page=1&page_size=30"
-    req = urllib.request.Request(url, headers={"accept": "application/json",
-                                               "Authorization": f"Bearer {token}"})
+    req = urllib.request.Request(
+        url, headers={"accept": "application/json", "Authorization": f"Bearer {token}"}
+    )
     with urllib.request.urlopen(req, timeout=45) as resp:
         data = json.loads(resp.read().decode("utf-8", "replace"))
     if isinstance(data, list):
@@ -48,10 +53,11 @@ def find(logs: list[dict], sn: str) -> dict | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("repo")
-    ap.add_argument("sn")
+    ap.add_argument("sn", nargs="+", help="one or more dispatch sn values")
     ap.add_argument("--interval", type=int, default=30)
     ap.add_argument("--timeout", type=int, default=3600)
     args = ap.parse_args()
+    sns = list(dict.fromkeys(args.sn))
 
     try:
         token = resolve_cnb_token()
@@ -60,27 +66,38 @@ def main() -> int:
         return 3
 
     deadline = time.time() + args.timeout
-    seen: str | None = None
-    while time.time() < deadline:
+    # One state per pending sn. A final state is recorded once and not re-fetched.
+    final: dict[str, str] = {}
+    seen: dict[str, str] = {}
+    pending = set(sns)
+    while time.time() < deadline and pending:
         try:
-            row = find(fetch_logs(args.repo, token), args.sn)
+            logs = fetch_logs(args.repo, token)
         except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
             print(f"[poll] transient error: {exc}", flush=True)
             time.sleep(args.interval)
             continue
-        if row is None:
-            print("[poll] sn not in the log list yet", flush=True)
-        else:
+        for sn in sorted(pending):
+            row = find(logs, sn)
+            if row is None:
+                print(f"[poll] {sn} not in the log list yet", flush=True)
+                continue
             status = str(row.get("status") or "")
-            if status != seen:
-                seen = status
-                print(f"[poll] status={status}", flush=True)
+            if status != seen.get(sn):
+                seen[sn] = status
+                print(f"[poll] {sn} status={status}", flush=True)
             if status in FINAL:
-                print(json.dumps(row, ensure_ascii=False, indent=2))
-                return 0 if status == "success" else 1
-        time.sleep(args.interval)
-    print("[poll] timed out", flush=True)
-    return 2
+                final[sn] = status
+                pending.discard(sn)
+                print(json.dumps(row, ensure_ascii=False, indent=2), flush=True)
+        if pending:
+            time.sleep(args.interval)
+
+    for sn in sorted(pending):
+        print(f"[poll] {sn} timed out", flush=True)
+    if pending:
+        return 2
+    return 0 if all(status == "success" for status in final.values()) else 1
 
 
 if __name__ == "__main__":

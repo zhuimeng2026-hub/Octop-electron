@@ -20,6 +20,7 @@
 param(
     [switch]$WithBrowser,
     [switch]$NoBuild,
+    [switch]$DesktopOnly,
     [switch]$InstallNode24,
     [string]$NodePath,
     [switch]$CheckNode
@@ -199,25 +200,28 @@ $env:TMP = $env:OCTOP_LOCAL_TEMP
 # ---------------------------------------------------------------- 2. uv / Python 3.12
 $uvExe = Join-Path $tools "uv\uv.exe"
 $projectNode = Join-Path $tools "node\node.exe"
-if ($InstallNode24 -or $NodePath -or -not (Test-Path -LiteralPath $uvExe) -or -not (Test-Path -LiteralPath $projectNode)) {
+if ($InstallNode24 -or $NodePath -or (-not $DesktopOnly -and -not (Test-Path -LiteralPath $uvExe)) -or -not (Test-Path -LiteralPath $projectNode)) {
     $bootstrap = Join-Path $repo "utils\bootstrap-local.ps1"
     if (-not (Test-Path -LiteralPath $bootstrap)) { Fail "missing toolchain bootstrap: $bootstrap" }
     Info "preparing project-local Node/uv toolchain"
     $bootstrapArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $bootstrap, "-PrepareOnly")
+    if ($DesktopOnly) { $bootstrapArgs += "-DesktopOnly" }
     if ($InstallNode24) { $bootstrapArgs += "-ForceNode" }
     if ($NodePath) { $bootstrapArgs += @("-NodePath", $NodePath) }
     & powershell @bootstrapArgs
     if ($LASTEXITCODE -ne 0) { Fail "bootstrap-local.ps1 failed (exit $LASTEXITCODE)" }
 }
-if (-not (Test-Path -LiteralPath $uvExe)) { Fail "project-local uv unavailable: $uvExe" }
-$env:PATH = ((Join-Path $tools "uv") + ";" + $env:PATH)
-Info "uv = $(& $uvExe --version) ($uvExe)"
+if (-not $DesktopOnly) {
+    if (-not (Test-Path -LiteralPath $uvExe)) { Fail "project-local uv unavailable: $uvExe" }
+    $env:PATH = ((Join-Path $tools "uv") + ";" + $env:PATH)
+    Info "uv = $(& $uvExe --version) ($uvExe)"
 
-Run $uvExe @("python", "install", "3.12") $repo
-Run $uvExe @("sync", "--frozen", "--managed-python", "--python", "3.12") $repo
-$venvPython = Join-Path $repo ".venv\Scripts\python.exe"
-if (-not (Test-Path $venvPython)) { Fail "venv python not created: $venvPython" }
-Info "venv python = $venvPython"
+    Run $uvExe @("python", "install", "3.12") $repo
+    Run $uvExe @("sync", "--frozen", "--managed-python", "--python", "3.12") $repo
+    $venvPython = Join-Path $repo ".venv\Scripts\python.exe"
+    if (-not (Test-Path $venvPython)) { Fail "venv python not created: $venvPython" }
+    Info "venv python = $venvPython"
+}
 
 # ---------------------------------------------------------------- 3. Node / npm (Dashboard)
 # WorkBuddy 管理的 Node 只在 WorkBuddy 自己的 shell 里进 PATH；用户新开的 PowerShell 里没有。
