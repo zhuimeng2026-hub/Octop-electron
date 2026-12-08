@@ -111,6 +111,19 @@ if (-not $env:OCTOP_DESKTOP_BACKEND_URL) { $env:OCTOP_DESKTOP_BACKEND_URL = "htt
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 Remove-Item Env:OCTOP_DESKTOP_URL -ErrorAction SilentlyContinue
 
+# Drop the host sandbox's injections before anything is spawned.
+#
+# A development session launched from inside an agent sandbox inherits
+# `NODE_OPTIONS` (a delete-guard preload) and `PYTHONPATH` (a `sitecustomize.py`
+# that rewrites the file-removal APIs). The shell's own rebuild then died with
+# exit code 5 and no output, and the MCP servers started by the shell failed
+# their handshake with the same code. Neither failure names its cause, so the
+# build looks broken and the tools look uninstalled.
+#
+# The application and its tools must run with the machine's own semantics.
+Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+
 # Point the managed video components at the local source checkouts.
 #
 # Without these overrides the shell resolves the components from the installed

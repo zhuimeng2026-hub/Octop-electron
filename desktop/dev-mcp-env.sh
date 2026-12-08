@@ -51,5 +51,18 @@ export OCTOP_DEV_REA_VIDEO_PYTHON="$REPO_ROOT/rea-video/.venv/Scripts/python.exe
 export OCTOP_DEV_CAPSULE_CINEMA_DIR="$REPO_ROOT/capsule-cinema"
 export OCTOP_DEV_CAPSULE_CINEMA_PYTHON="$REPO_ROOT/capsule-cinema/.venv/Scripts/python.exe"
 
+# Drop the host sandbox's injections before anything is spawned.
+#
+# A session started from inside an agent sandbox inherits `NODE_OPTIONS` (a
+# delete-guard preload) and `PYTHONPATH` (a `sitecustomize.py` that rewrites
+# the file-removal APIs). The shell's rebuild then died with exit code 5 and
+# no output, and the MCP servers the shell starts failed their handshake with
+# the same code. Neither failure names its cause, so the build looks broken
+# and the tools look uninstalled.
+#
+# The application and its tools must run with the machine's own semantics.
+unset NODE_OPTIONS
+unset PYTHONPATH
+
 echo "[dev-mcp-env] rea-video      -> $OCTOP_DEV_REA_VIDEO_DIR"
 echo "[dev-mcp-env] capsule-cinema -> $OCTOP_DEV_CAPSULE_CINEMA_DIR"

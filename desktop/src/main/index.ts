@@ -2476,6 +2476,15 @@ async function boot(): Promise<void> {
       return env;
     },
   });
+  // Report the managed components at boot. Their state decides whether the
+  // video tools can be started at all, and it used to be invisible: a
+  // component that was never installed produced only a generic failure much
+  // later, with nothing in the log to explain why.
+  for (const component of externalApps.listManagedComponents()) {
+    desktopLog().info(
+      `[external-apps] managed ${component.id} state=${component.state} ${component.message}`,
+    );
+  }
   reaVideoClient = new ReaVideoClient(externalApps);
 
   // The video components are fetched on demand rather than shipped: the two
