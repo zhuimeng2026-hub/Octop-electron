@@ -104,20 +104,24 @@ if (-not (Test-Path -LiteralPath $builder)) { Fail "找不到底层打包脚本�
 # ---------------------------------------------------------------- 0. 前置检查
 # build-exe.ps1 -Check 会核对工具链 / Dashboard 产物 / 图标。
 Info "前置检查（build-exe.ps1 -Check）..."
-$preflightArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $builder, "-Check")
-if ($NodePath) { $preflightArgs += @("-NodePath", $NodePath) }
-if ($NoDashboard) { $preflightArgs += "-NoDashboard" }
-& powershell @preflightArgs
-if ($LASTEXITCODE -ne 0 -and $Bootstrap -and -not $Check -and -not $Verify) {
+function Invoke-Preflight {
+    $preflight = @{ Check = $true }
+    if ($NodePath) { $preflight.NodePath = $NodePath }
+    if ($NoDashboard) { $preflight.NoDashboard = $true }
+    & $builder @preflight
+    return $LASTEXITCODE
+}
+$preflightExit = Invoke-Preflight
+if ($preflightExit -ne 0 -and $Bootstrap -and -not $Check -and -not $Verify) {
     # A one-click green build may run on a machine that never built the desktop
     # shell. Prepare only the desktop toolchain (Node / npm), then retry once;
     # the Python backend is not needed for a green package.
     Info "前置检查失败，-Bootstrap 先准备仓库内的桌面构建依赖..."
     & (Join-Path $scriptDir "setup-local-deps.ps1") -DesktopOnly -NoBuild
     if ($LASTEXITCODE -ne 0) { Fail "桌面构建依赖准备失败（exit $LASTEXITCODE）。" }
-    & powershell @preflightArgs
+    $preflightExit = Invoke-Preflight
 }
-if ($LASTEXITCODE -ne 0) { Fail "前置检查失败（exit $LASTEXITCODE）。先跑 utils\setup-local-deps.ps1，或加 -Bootstrap。" }
+if ($preflightExit -ne 0) { Fail "前置检查失败（exit $preflightExit）。先跑 utils\setup-local-deps.ps1，或加 -Bootstrap。" }
 Good "前置检查通过"
 
 if ($Check) { Good "check-only 完成：工具链与产物就绪，未执行构建。"; exit 0 }
