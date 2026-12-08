@@ -19,6 +19,7 @@
 > - [rea-video-integration-parameters.md](./rea-video-integration-parameters.md) —— rea-video 全参数面（17 个操作）
 > - [rea-video-feature-tasks.md](./rea-video-feature-tasks.md) —— rea-video 分步缓存 F1–F8（本文档的姊妹任务书）
 > - [desktop-external-apps-mcp.md](./desktop-external-apps-mcp.md) —— 外部应用接入手册（三段链路的权威）
+> - [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md) —— **两工具交接面的细节展开**（三条路线 R1 复刻 / R2 胶囊草稿 / R3 分镜交接、文件契约、executor 三态、11 条坑位、6 项缺口）
 > - [video-toolchain-call-placement-analysis.md](./video-toolchain-call-placement-analysis.md) —— 调用位置（各自仓库根）与协议选择（MCP/CLI 各管一段）的核实依据
 > - [capsule-preview-checkpoints-progress.md](./capsule-preview-checkpoints-progress.md) —— 预览检查点（审阅分镜 / 单镜试做）的实施进度与落点
 > - [design/video-production-workbench/rerender-result-preview.md](./design/video-production-workbench/rerender-result-preview.md) —— 成片预览与验收
@@ -106,6 +107,14 @@
 
 > **需要拍板**：交接的定位是「造分镜供人改」还是「一条龙出片」。
 > 这决定 A2 的做法，也决定 §3.3 要不要做。
+
+> **⚠️ 2026-12-08 补充：这里有个前置问题，比「画面从哪来」更关键。**
+> R3 现在只把拆解结论的**一句自然语言**传给影棚
+> （`capHandoff.ts` 的 `requirements: input.verdict`），
+> 影棚**要靠 LLM 重新猜**每镜几秒、什么景位、切点在哪。
+> → **先做 C2（结构化交接），再做 A2**，否则生成出来的画面跟原片节奏对不上，
+> 补画面只是把错的分镜填满。
+> 详见 [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md) §4.2。
 
 ---
 
@@ -304,6 +313,15 @@ Octop 侧**已在用**（`--no-ocr` / `--no-stems` / `--no-asr` / `--no-packagin
 每镜的时长、景别、节奏、字幕建议），让影棚的 `produce_video` 收到更准的要求。
 这比传一句总结靠谱得多。
 
+> **✅ 2026-12-08 补充：不用从零设计，函数已现成。**
+> `rea_video/integrations/capsule_cinema.py` 的 `export_capsule_analysis()`
+> 已经产出**影棚自己认得**的契约结构
+> （`segments[]` / `capsule_recipe` / `content_scope` 等），
+> R2 胶囊草稿路线正在用它。
+> C2 应改为「**复用并扩展** `export_capsule_analysis()`」，
+> 而不是新造一套 JSON。
+> 详见 [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md) §4.2 / §7 G1。
+
 ---
 
 ### C3（P1）`plan_remake` 与影棚工作区的关系
@@ -321,6 +339,23 @@ run_dir = capsule_root / "output" / f"rea_remake_{slug}_{stamp}"
 **要做的**：把这两条路线的关系写清楚 —— 是「复刻」还是「重渲染」？
 产品上这是两种不同的事：**复刻** = 按原片重做（`remake.mp4`）；
 **重渲染** = 改字幕配音后重新合成（`final_video.mp4`）。文档要分清。
+
+> **✅ 2026-12-08 已澄清。**「复刻 vs 重渲染」的关系与三条交接路线
+> （R1 复刻 / R2 胶囊草稿 / R3 分镜交接）已写进
+> [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md) §0.1 / §0.3。
+>
+> 补充两点本文没记的：
+> - R1 的 `handoff.json`（schema `rea_video.remake_handoff.v1`）确实是影棚的
+>   `remake_assembly.load_handoff()` 读的（影棚侧 `lib/src/remake_assembly.py:42`）。
+> - R1 的作业**确实落在影棚 `output/` 下**，且影棚 `remake_runner.select_jobs()`
+>   会**再校验一遍**输出目录 —— 上面「天然满足守卫」的结论成立。
+>
+> 另记两处双份定义（改动时两边要同步）：
+> `handoff.json` schema 常量在 rea-video `capsule_cinema.py:256` 与
+> 影棚 `remake_assembly.py:27` 各写一份；
+> `jobs.json` 的 runner 在 rea-video `integrations/run_remake.py` 与
+> 影棚 `lib/src/remake_runner.py` 各有一套实现，能力有差异
+> （影棚版支持 `task_id` 断点续跑，rea-video 版不支持）。
 
 ---
 
@@ -406,3 +441,4 @@ run_dir = capsule_root / "output" / f"rea_remake_{slug}_{stamp}"
 |---|---|
 | 2026-12-03 | 建档：2026-12-03 排查「重新渲染视频」工作区报错时查清的两个工具交接面，按「Octop 侧 / capsule-cinema 侧 / rea-video 侧 / 待拍板」分四类列出待实施项，附落点、判定标准与实施顺序 |
 | 2026-12-03 | 关联会话断点文档：把本轮实机验证结论、已提交变更与「探针与侧栏导航」未提交改动的取舍/验收清单放到 [session-handoff-2026-12-03-video-toolchain.md](./session-handoff-2026-12-03-video-toolchain.md) |
+| 2026-12-08 | 建 [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md)（交接面细节展开：三条路线、文件契约、executor 三态、11 条坑位、6 项缺口）；据此澄清 C3（复刻 vs 重渲染）、给 C2 找到现成函数 `export_capsule_analysis()`、给 A2 补前置条件（先 C2 再 A2） |
