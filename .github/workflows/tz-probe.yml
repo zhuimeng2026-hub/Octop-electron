@@ -1,0 +1,38 @@
+name: TZ probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+          python-version: "3.12"
+      - name: probe zoneinfo
+        run: |
+          echo "TZ env = ${TZ:-<unset>}"
+          echo "--- /usr/share/zoneinfo exists? ---"
+          ls -d /usr/share/zoneinfo 2>&1 | head -n 2
+          echo "--- python probe ---"
+          uv run --with tzdata python - <<'PY'
+          import os, sys
+          from zoneinfo import ZoneInfo, TZPATH
+          from datetime import datetime, timezone
+          print("TZ env =", os.environ.get("TZ"))
+          print("TZPATH =", TZPATH)
+          try:
+              import tzdata; print("tzdata pkg =", tzdata.__file__)
+          except ImportError as e:
+              print("tzdata pkg = MISSING", e)
+          for name in ["UTC", "Asia/Shanghai"]:
+              try:
+                  z = ZoneInfo(name)
+                  print(f"ZoneInfo({name!r}) OK ->", datetime(2026,7,1,15,30,tzinfo=timezone.utc).astimezone(z).strftime("%H:%M %Z"))
+              except Exception as e:
+                  print(f"ZoneInfo({name!r}) FAIL {type(e).__name__}: {e}")
+          print("format ts:", datetime.fromtimestamp(1700000000, tz=ZoneInfo("UTC")).strftime("%Y-%m-%d %H:%M:%S"))
+          PY
