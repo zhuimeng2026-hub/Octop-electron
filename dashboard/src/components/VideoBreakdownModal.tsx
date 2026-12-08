@@ -20,6 +20,7 @@ import {
   cancelReaVideoJob,
   getReaVideoCapabilities,
   getReaVideoJob,
+  installReaVideoExtras,
   isShellErrorCode,
   listReaVideoJobs,
   loadReaVideoEntry,
@@ -192,6 +193,9 @@ export default function VideoBreakdownModal({
     null,
   );
   const [capabilitiesChecked, setCapabilitiesChecked] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [installError, setInstallError] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [handoffRunning, setHandoffRunning] = useState(false);
   const [handoffError, setHandoffError] = useState("");
@@ -239,6 +243,46 @@ export default function VideoBreakdownModal({
     setEntry(found);
     return found;
   }, []);
+  const recheckCapabilities = useCallback(async () => {
+    if (!entry) return;
+    setRechecking(true);
+    try {
+      setCapabilities(await getReaVideoCapabilities(entry));
+      setCapabilitiesChecked(true);
+    } catch {
+      // keep the last report and let the status line show it is stale
+    } finally {
+      setRechecking(false);
+    }
+  }, [entry]);
+  const installExtras = useCallback(async () => {
+    if (!entry || installing) return;
+    const missing = [
+      ...(!capabilities?.ocr ? ["ocr"] : []),
+      ...(!capabilities?.asr ? ["asr"] : []),
+    ];
+    if (!missing.length) return;
+    setInstalling(true);
+    setInstallError("");
+    try {
+      const result = await installReaVideoExtras(entry, missing.join(","));
+      if (!result.ok) {
+        setInstallError(result.error || t("videoBreakdown.env.installFailed"));
+        return;
+      }
+      message.success(t("videoBreakdown.env.installDone"));
+      await recheckCapabilities();
+    } finally {
+      setInstalling(false);
+    }
+  }, [
+    capabilities?.asr,
+    capabilities?.ocr,
+    entry,
+    installing,
+    recheckCapabilities,
+    t,
+  ]);
 
   /**
    * Load the breakdowns the tool still remembers.
@@ -1146,13 +1190,16 @@ export default function VideoBreakdownModal({
               <>
                 <span>
                   {t("videoBreakdown.env.ocr")} {capabilities.ocr ? "✅" : "❌"}
+                  {capabilities.ocr
+                    ? ""
+                    : ` (${t("videoBreakdown.env.notInstalled")})`}
                 </span>
                 <span style={{ margin: "0 8px" }}>·</span>
                 <span>
                   {t("videoBreakdown.env.asr")} {capabilities.asr ? "✅" : "❌"}
                   {capabilities.asr
                     ? ""
-                    : ` (${t("videoBreakdown.env.paused")})`}
+                    : ` (${t("videoBreakdown.env.notInstalled")})`}
                 </span>
                 <span style={{ margin: "0 8px" }}>·</span>
                 <span>
@@ -1169,12 +1216,63 @@ export default function VideoBreakdownModal({
                   : t("videoBreakdown.probe.checking")}
               </span>
             )}
+            <Button
+              type="link"
+              size="small"
+              loading={rechecking}
+              onClick={() => void recheckCapabilities()}
+              style={{ fontSize: 12, padding: "0 4px", height: "auto" }}
+            >
+              {t("videoBreakdown.env.reload")}
+            </Button>
           </div>
         )}
-        {entry && capabilities && !capabilities.asr && (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t("videoBreakdown.env.asrMissing")}
-          </Typography.Text>
+        {entry && capabilities && (!capabilities.ocr || !capabilities.asr) && (
+          <div style={{ fontSize: 12 }}>
+            {!capabilities.ocr && (
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t("videoBreakdown.env.ocrMissing")}
+                </Typography.Text>
+              </div>
+            )}
+            {!capabilities.asr && (
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t("videoBreakdown.env.asrMissing")}
+                </Typography.Text>
+              </div>
+            )}
+            <div style={{ marginTop: 4 }}>
+              <Button
+                size="small"
+                loading={installing}
+                disabled={installing || rechecking}
+                onClick={() => void installExtras()}
+              >
+                {t("videoBreakdown.env.installNow")}
+              </Button>
+            </div>
+            {installError && (
+              <div style={{ marginTop: 4 }}>
+                <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                  {installError}
+                </Typography.Text>
+                <div>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t("videoBreakdown.env.installHint")}
+                  </Typography.Text>
+                </div>
+                <Typography.Paragraph
+                  code
+                  copyable
+                  style={{ fontSize: 12, marginBottom: 0 }}
+                >
+                  {t("videoBreakdown.env.installCommand")}
+                </Typography.Paragraph>
+              </div>
+            )}
+          </div>
         )}
         {entry && capabilities && !capabilities.vlm && (
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
