@@ -2330,10 +2330,6 @@ async function boot(): Promise<void> {
       desktopLog().warn(
         `[dev] another instance owns the single-instance lock; exiting with ${DEV_LOCK_BUSY_EXIT_CODE}`,
       );
-      // Exit code 4 is the contract with the development launcher: it tells the
-      // launcher that this instance never started, so it should clear the
-      // leftovers and try again instead of treating the exit as "the user
-      // closed the app" and ending the session.
       app.exit(DEV_LOCK_BUSY_EXIT_CODE);
     } else {
       app.quit();
