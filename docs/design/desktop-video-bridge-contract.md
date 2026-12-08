@@ -2,8 +2,8 @@
 
 > 类型：规范
 > 状态：活文档
-> 最新核实：2026-11-26
-> 代码基线：Electron 壳 `desktop/src/`（`main/video/`、`main/library/`、`preload/`）。
+> 最新核实：2026-12-08
+> 代码基线：Electron 壳 `desktop/src/`（`main/video/`、`main/library/`、`main/external-apps/`、`preload/`）。
 > 文中 `desktop/src/video.go` / `library_bridge.go` 是迁移前的 Go 实现，已随 Go 壳删除，
 > 仅作为语义对照的出处保留。
 > 取代关系：取代 [archive/desktop-auto-video-2026-10/](./../archive/desktop-auto-video-2026-10/) 下的
@@ -73,6 +73,46 @@ window.octopDesktopVideo = {
 | `saveLocal` / `saveLocalBatch` | 本机成片保存（单个 / 批量） |
 | `jobStatus` | 本机渲染任务状态 |
 
+### 2.3 外部应用 MCP 桥（`desktop/src/main/external-apps/`）
+
+这条链与 §2.1 / §2.2 的动作清单**不是一回事**，别把两者的「action」混着数：
+
+- 走 preload 的 `window.octopDesktop.externalApps`，与 §1 的 `window.octopDesktopVideo` 是**两个对象**；
+- **壳侧不硬编码任何工具名**，只提供通用的 `tools/call`（`externalApps.invoke(id, {tool, payload, timeoutMs})`），
+  工具名与载荷由前端给出 → **新增一个 MCP 工具不需要改桌面端**，只改前端；
+- 外部应用是独立的 MCP server，**不感知 Octop**，能被任何 MCP 客户端调用。
+
+当前前端调用到的工具（影棚一共注册了 15 个工具，完整目录见
+[胶囊影棚 Agent UI 设计稿](../capsule-cinema-agent-ui-design.md)；这里只列 Octop 前端会调用的）：
+
+| tool | payload | result | 说明 |
+|---|---|---|---|
+| `reassemble_workspace` | `{workspace_dir}` | 影棚 envelope | 重新合成成片（重跑配音/字幕/音乐 + 拼接）；**不调用付费供应商** |
+| `repair_scene` | `{workspace_dir, scene_id, image_prompt?, video_prompt?, skip_image?}` | 影棚 envelope | 定向重生成单个分镜；**可能调用付费视频供应商** |
+
+`repair_scene` 的载荷约定：
+
+- `workspace_dir`：运行目录，绝对路径或相对影棚根的相对路径。前端 `resolveWorkspaceDir()` 把它补成
+  `<影棚>/output/<name>`，发起调用前再用 `isWorkspaceInsideStudio()` 预检一次；影棚侧同样只认
+  `output/` 下的目录（越界拦截落在影棚内部更深的层，不在 MCP 工具层——见接入手册 §4.4）。
+- `scene_id`：**数字**，不是字符串。影棚按分镜的 `index` 认，没有 `index` 时按 1 起的序号认；
+  前端镜头面板显示的编号用的是同一套规则。
+- `image_prompt` / `video_prompt`：可选；留空则沿用影棚里已有的提示词。
+- `skip_image`：可选，置真表示保留原图、只重生成视频（省一次付费调用）。
+
+结果一律是影棚自己的信封（影棚侧是 `{ok, status, data, issues}`，前端解包成
+`{ok, data, error, code, stderrTail}`）。**MCP 传输成功不等于活干成了**：`ok: false` 的信封
+是一次失败的重渲染，前端必须解包后再判成败（`unwrapCapsuleCinemaResult()`）。
+
+两条与「重渲染」有关的硬约束：
+
+1. `repair_scene` 改写影棚的 `storyboard.json`，**修好的镜头要等随后一次 `reassemble_workspace` 才会进成片**。
+2. 渲染类调用走长预算：前端显式传 `timeoutMs = REASSEMBLE_TIMEOUT_MS`（1 小时），桌面端透传；
+   默认的 180 秒不够跑 ffmpeg。
+
+链路的其余细节（stdio JSON-RPC、握手、路径守卫落在哪一层、失败语义、打包坑）见
+[桌面端外部应用接入手册](../desktop-external-apps-mcp.md)，那份是这条链的权威说明。
+
 ## 3. 数据形状与状态机
 
 `VideoJob`：
@@ -125,6 +165,10 @@ window.octopDesktopVideo = {
 素材桥：`AUTH_REQUIRED`、`LIBRARY_NOT_FOUND`、`LIBRARY_INVALID`、`LIBRARY_IO`、`INTERNAL`、`CANCELLED`、
 `RUNTIME_MISSING`、`SAVE_FAILED`、`BUSY`、`INVALID_TARGETS`、`BATCH_UNAVAILABLE`。
 
+外部应用 MCP 桥：`UNKNOWN_APP`、`INVALID_CONFIG`、`NOT_FOUND`、`COMMAND_MISSING`、`NOT_A_DIRECTORY`、
+`NOT_EXECUTABLE`、`PATH_EMPTY`、`LAUNCH_FAILED`、`MCP_HANDSHAKE_FAILED`、`MCP_TIMEOUT`、`MCP_TOOL_FAILED`。
+影棚自己报的码（如 `BAD_WORKSPACE`、`GUARD`）由壳**原样透传**，不是壳侧定义的。
+
 前端负责把这些码映射到 zh/en 文案，**不得直接透出裸码**。
 
 ## 5. 安全不变量（不得破坏）
@@ -149,4 +193,5 @@ window.octopDesktopVideo = {
 | 四阶段步骤模型、多平台输出规格、防回退不变量 | [工作台 PRD](./video-production-workbench/PRD.md) |
 | 本机素材库与本机五步的产品落点 | [本机素材库与分步视频制作](./video-production-workbench/local-library-wizard.md) |
 | 服务端接口契约 | [api.md](../api.md) |
+| 外部应用（胶囊影棚等）MCP 链路、侧栏动作行 | [desktop-external-apps-mcp.md](../desktop-external-apps-mcp.md) |
 | 旧方案（已归档，勿据此实现） | [archive/desktop-auto-video-2026-10/](../archive/desktop-auto-video-2026-10/) |
