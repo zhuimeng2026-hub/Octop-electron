@@ -1,10 +1,25 @@
 # 开发态「视频拆解」不可用 —— 交接文档（移交给 CNB Bot）
 
-> **文档状态**：2026-12-08 15:20 快照。
-> **分支**：`develop`（本地 `bcae1683`，领先 `github/develop` 2 个提交，**未推送**）
-> **工作区**：有未提交改动（见 §6），本机**未推送**，CNB 侧看不到这些改动。
+> **文档状态**：2026-12-08 15:20 快照；**2026-12-08 15:56 更新：Bot 已交付并合并**（见 §9）。
+> **分支**：`develop`（现为 `8ba040e5`，已推 `github/develop` 与 CNB 镜像）
+> **工作区**：干净。
 > **处置意见**：本机受 WorkBuddy 沙箱限制，Electron 真实启动/重启链路无法在本机可靠复现；
 > 按用户要求，把已收集的事实与已落地的修复整理成本文，移交 CNB Bot 继续处理。
+
+> ## ✅ 结论：已闭环（2026-12-08 15:56）
+>
+> Bot 在 `develop` 之上交付了 `8ba040e5`（分支 `fix/dev-lock-busy-recovery`），
+> 已快进合并回 `develop` 并推送两处远端。本机复核冒烟全绿：
+> `node --test scripts/dev-watch-process.test.mjs` → **14 pass**；
+> `tsc --noEmit`（desktop）→ **exit 0**；`npx tsc -b`（dashboard）→ **exit 0**。
+>
+> Bot 修正了本交接文档 §3.3 里的**一个未经实证的假设**：
+> 「Windows 在父进程退出后仍保留子进程的 ParentProcessId」**并不可靠**
+> （父 pid 会被复用、辅助进程可能被重新挂载），因此残留识别不能只靠进程树。
+> 详见 §9.2。
+>
+> 仍未在本机验证的：**Electron 真实启动/重启链路**（沙箱起不来 Electron），
+> 以及 §7 的 6 条验收标准 —— 这部分需要你在自己的终端里跑一次手工构建来确认。
 
 ---
 
@@ -311,3 +326,76 @@ pytest 会在 fixture setup 阶段 `SystemExit`）。
 - [desktop 单实例与启动器](./desktop-dashboard-hot-update.md) — 热更新协议与发布流程
 - [AGENTS.md §1](../AGENTS.md) — 本地验证规则（只做冒烟）
 - [cnb-issue-bot-workflow.md](./cnb-issue-bot-workflow.md) — CNB 派单与复核流程
+
+---
+
+## 9. Bot 交付结果（2026-12-08 15:56 更新）
+
+### 9.1 交付概况
+
+| 项 | 值 |
+|---|---|
+| 派单 sn | `cnb-2f3-1k9a8elv5` |
+| 构建状态 | **success**（耗时 403558 ms ≈ 6.7 分钟，流水线 1/1 成功） |
+| Bot 分支 | `fix/dev-lock-busy-recovery` |
+| 提交 | **`8ba040e5`** 「fix(dev): 收紧单实例锁握手协议的退出码分类与残留清理」 |
+| 基线 | `36bde407`（本文档 §2、§3 中已落地的版本） |
+| 合并方式 | 快进合并回 `develop`，已推 `github/develop` + CNB 镜像 |
+
+改动文件（4 个，+58 / −2）：
+
+```
+AGENTS.md                                      | 10 ++++++++++
+desktop/src/scripts/dev-watch-process.mjs      |  8 ++++++++
+desktop/src/scripts/dev-watch-process.test.mjs | 24 ++++++++++++++++++++++++
+desktop/src/scripts/dev-watch.mjs              | 18 ++++++++++++++++--
+```
+
+### 9.2 Bot 做的三处加固（复核通过）
+
+| # | 内容 | 价值 |
+|---|---|---|
+| 1 | `classifyShellExit` 把**退出码 3 独立判为 `restart`** | 此前落到 `crash` —— 壳因重建重启时退出码正是 3，若启动器没主动写 marker（marker 写失败等边缘情况），会被误判成崩溃 |
+| 2 | 新增**跨模块断言**：读 `main/dev/dev-restart.ts` 源码里的 `DEV_LOCK_BUSY_EXIT_CODE` / `DEV_RELAUNCH_EXIT_CODE`，与启动器侧常量比对 | 把「两边常量必须同步」从口头约定变成**可执行断言**，防单边漂移 |
+| 3 | `waitForTreeGone` 增加**按本 checkout 路径兜底**识别残留（不再只靠进程树）+ 强杀后再等 500 ms | **修正了本文档 §3.3 的一个错误假设** |
+
+> **关于第 3 点的重要更正**：本文档 §3.3 原写「Windows 在父进程退出后仍保留子进程的
+> ParentProcessId」——**这个假设不可靠**。父 pid 会被系统复用，辅助进程也可能被重新挂载
+> 到别的父进程下。Bot 改为**双路识别**：进程树 ∪ 本 checkout 的 `shellDir`/`userDataDir` 路径匹配。
+> 后者在这里是安全的，因为这段代码只在**继任实例启动之前**运行。
+
+### 9.3 Bot 补的文档（AGENTS.md §1）
+
+新增了一段「Electron single-instance lock / exit-code contract (dev launcher)」，
+明确写出 3 / 4 / 0 / 其它非零四种退出码的语义、强调「抢不到锁**必须**退出 4，绝不能是 0」，
+并指明本区域的本地验证方式（`node --test scripts/dev-watch-process.test.mjs` + `tsc --noEmit`）。
+
+### 9.4 本机复核结果
+
+在独立 worktree（`D:/Octop-electron-wt/cnb-review`，已清理）复核 Bot 分支，
+**node_modules 用目录联接**指向主工作区（Git Bash 的 `cmd //c mklink` 会报
+「参数格式不正确」，**改用 PowerShell 的 `New-Item -ItemType Junction`**）。
+
+| 命令 | 结果 |
+|---|---|
+| `node --test scripts/dev-watch-process.test.mjs` | **14 pass / 0 fail** |
+| `desktop/src` 的 `./node_modules/.bin/tsc --noEmit` | **exit 0** |
+| `dashboard` 的 `npx tsc -b` | **exit 0** |
+
+（合并回 `develop` 后在主工作区重跑，同样 14 pass / tsc 0 / dashboard tsc 0。）
+
+### 9.5 仍待人工确认
+
+§7 的 6 条验收标准里，**第 1–6 条都需要真实 Electron 进程**，本机沙箱起不来。
+请在你自己终端里跑一次手工构建脚本：
+
+```text
+powershell -NoProfile -ExecutionPolicy Bypass -File "D:\Octop-electron\utils\dev-build-manual.ps1" -Port 5173
+```
+
+然后按 §7 逐条核对，重点看两处：
+
+1. 手工起第二个实例，日志应出现
+   `another instance owns the single-instance lock`，且**不应**出现「stopping watcher」；
+2. 改一个壳源文件后，构建应有**日志输出**（不再 `exit 5` 零输出），
+   且新实例起来时**不再报** `Unable to move the cache: 拒绝访问 (0x5)`。
