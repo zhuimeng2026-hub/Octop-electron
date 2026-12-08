@@ -26,6 +26,11 @@ import {
   loadCapsuleCinemaEntry,
   type CapsuleCinemaEntry,
 } from "./capsuleCinema";
+import {
+  loadReaVideoEntry,
+  exportReaVideoStoryboard,
+  isStudioStoryboardPath,
+} from "./reaVideo";
 
 /**
  * The studio tool that turns a requirement into a shot list.
@@ -166,6 +171,12 @@ export async function handoffBreakdownToStudio(
     targetDuration?: number;
     /** Aspect ratio of the source, e.g. `9:16`. */
     aspectRatio?: string;
+    /**
+     * Absolute path of a locked storyboard.json under the studio output tree.
+     * When present the studio reads the per-shot facts instead of planning
+     * the shot list from the verdict text.
+     */
+    storyboardPath?: string;
   },
 ): Promise<CapsuleHandoffResult> {
   const result = await invokeExternalApp(entry.id, {
@@ -175,6 +186,9 @@ export async function handoffBreakdownToStudio(
       // The cheapest route: the studio writes the shot list and the
       // workspace, and generates no media at all.
       storyboard_only: true,
+      ...(input.storyboardPath
+        ? { storyboard_path: input.storyboardPath }
+        : {}),
       ...(input.targetDuration
         ? { target_duration: Math.round(input.targetDuration) }
         : {}),
@@ -219,6 +233,14 @@ export async function handoffBreakdown(input: {
   verdict: string;
   targetDuration?: number;
   aspectRatio?: string;
+  /**
+   * The breakdown's own output directory. When given, the structured
+   * storyboard is exported from it before the handoff. A caller that already
+   * has a storyboard path can pass {@link storyboardPath} instead.
+   */
+  breakdownDir?: string;
+  /** Pre-exported storyboard path; skips the export step. */
+  storyboardPath?: string;
 }): Promise<CapsuleHandoffResult> {
   const entry = await loadCapsuleCinemaEntry();
   if (!entry) {
@@ -229,7 +251,29 @@ export async function handoffBreakdown(input: {
     };
   }
   try {
-    return await handoffBreakdownToStudio(entry, input);
+    let storyboardPath = input.storyboardPath ?? "";
+    if (!storyboardPath && input.breakdownDir) {
+      const reaEntry = await loadReaVideoEntry();
+      if (reaEntry) {
+        const exported = await exportReaVideoStoryboard(
+          reaEntry,
+          input.breakdownDir,
+        );
+        // Only a path the studio will accept is worth sending. Everything
+        // else — an older rea-video without the tool, a tool that wrote
+        // outside output/, a shell failure — degrades to the text-only
+        // handoff instead of failing the whole flow.
+        if (exported && isStudioStoryboardPath(exported)) {
+          storyboardPath = exported;
+        }
+      }
+    }
+    return await handoffBreakdownToStudio(entry, {
+      verdict: input.verdict,
+      targetDuration: input.targetDuration,
+      aspectRatio: input.aspectRatio,
+      storyboardPath,
+    });
   } catch (err) {
     return {
       ok: false,
