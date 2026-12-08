@@ -45,7 +45,7 @@ Bot 在 CNB 侧完成**。本地不重复实现已在 Issue 里交付的功能�
 |---|---|
 | API 基地址 | `https://api.cnb.cool`（**不是** `cnb.cool`，见 §7 坑 2） |
 | 仓库标识 | `组织/仓库名`，不带 `.git`，如 `mengxa.com/Octop-electron` |
-| 令牌来源 | `~/.ssh/.cnb_token`（旧路径 `~/.cnb_token` 也接受），见下 |
+| 令牌来源 | `~/.ssh/.cnb_token`（旧路径 `~/.cnb_token` 也接受），或用 `CNB_TOKEN_FILE` 指向别的凭据文件，见下 |
 | 令牌权限 | 创建/评论 Issue 需 `repo-issue:rw`；派单需 `repo-cnb-history:r` 等 |
 | 触发 Bot | 正文首行写 `@npc/CodeBuddy(deepseek-v4.1-flash)` |
 
@@ -66,6 +66,24 @@ Bot 在 CNB 侧完成**。本地不重复实现已在 Issue 里交付的功能�
 创建时间: <时间>
 令牌: <27 位字母数字>
 ```
+
+`resolve_cnb_token()` 认得下面几种写法，命中任一即可：
+
+| 形式 | 例子 | 出处 |
+|---|---|---|
+| `cnb:` 前缀（git 凭据） | `cnb:ay0MJXIiUYf10894X9rjqNba6fD` | `~/.cnb_token`（与 `readCnbToken()` 一致，取冒号后的密码段） |
+| `令牌:` / `Token:` 标签 | `Token: ay0MJXIiUYf10894X9rjqNba6fD` | CNB 网页复制出的文本块 |
+| 裸值 | `ay0MJXIiUYf10894X9rjqNba6fD` | 单值文件 |
+| `CNB_TOKEN=` | `CNB_TOKEN=ay0MJXIiUYf10894X9rjqNba6fD` | KEY=VALUE 文件 |
+
+> [!NOTE]
+> 一个文件里有多段令牌（如 `octop-electron-three-git-repo-npc-start` 与
+> `octop-deploy-key` 并列）时，解析器**取第一个**。本机的多令牌布局在
+> `~/.ssh/cnb.cool.txt`，用 `CNB_TOKEN_FILE` 指向它即可：
+>
+> ```bash
+> export CNB_TOKEN_FILE="$HOME/.ssh/cnb.cool.txt"
+> ```
 
 所以取令牌必须**按标签取值**，不能 `cat` 整个文件：
 
