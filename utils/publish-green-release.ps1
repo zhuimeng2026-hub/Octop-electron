@@ -235,8 +235,14 @@ function Invoke-CnbApi {
     if ($authToken) { $headers["Authorization"] = "Bearer $authToken" }
     $params = @{ Method = $Method; Uri = $Url; Headers = $headers; TimeoutSec = $TimeoutSec; UseBasicParsing = $true }
     if ($null -ne $Body) {
-        $headers["Content-Type"] = "application/json"
-        $params["Body"] = ($Body | ConvertTo-Json -Depth 10 -Compress)
+        $headers["Content-Type"] = "application/json; charset=utf-8"
+        # 必须把 body 转成 UTF-8 字节再传，不能直接传字符串。
+        # Windows PowerShell 5.1 的 Invoke-WebRequest 在 Content-Type 不带 charset 时
+        # 会用 ASCII 编码字符串 body——不可映射的中文字符被替换成 '?'，
+        # 服务端收到的就是 {"body":"???"}，页面显示全是问号（不是乱码方块，
+        # 那种才是 UTF-8 被当 latin-1 解码）。传 byte[] 则不做任何编码转换。
+        $json = ($Body | ConvertTo-Json -Depth 10 -Compress)
+        $params["Body"] = [Text.Encoding]::UTF8.GetBytes($json)
     }
     try {
         $resp = Invoke-WebRequest @params

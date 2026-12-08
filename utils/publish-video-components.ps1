@@ -47,9 +47,15 @@ if (-not $token) { Fail "$tokenFile 是空的" }
 $headers = @{
     Authorization  = "Bearer $token"
     Accept         = "application/json"
-    "Content-Type" = "application/json"
+    "Content-Type" = "application/json; charset=utf-8"
 }
 $api = "https://api.cnb.cool/$Slug"
+
+# Windows PowerShell 5.1 的 Invoke-RestMethod 对字符串 body 会用 ASCII 编码，
+# 中文被替换成 '?'。统一在这里把 JSON 转成 UTF-8 字节再发。
+function ConvertTo-Utf8Json($value) {
+    return [Text.Encoding]::UTF8.GetBytes(($value | ConvertTo-Json -Depth 10 -Compress))
+}
 
 # --- 校验文件 -----------------------------------------------------------
 $resolved = @()
@@ -91,8 +97,8 @@ $releaseBody = @{
     target_commitish = $head
     name             = $Tag
     body             = if ($Body) { $Body } else { "视频组件分发产物" }
-} | ConvertTo-Json
-$release = Invoke-RestMethod -Uri "$api/-/releases" -Method Post -Headers $headers -Body $releaseBody -TimeoutSec 30
+}
+$release = Invoke-RestMethod -Uri "$api/-/releases" -Method Post -Headers $headers -Body (ConvertTo-Utf8Json $releaseBody) -TimeoutSec 30
 Good "Release 已创建：id=$($release.id) tag=$($release.tag_name)"
 
 # --- 上传每个文件 ---------------------------------------------------------
@@ -100,7 +106,7 @@ foreach ($path in $resolved) {
     $name = Split-Path -Leaf $path
     $size = (Get-Item -LiteralPath $path).Length
 
-    $uploadBody = @{ asset_name = $name; size = $size; overwrite = $true } | ConvertTo-Json
+    $uploadBody = ConvertTo-Utf8Json @{ asset_name = $name; size = $size; overwrite = $true }
     $slot = Invoke-RestMethod -Uri "$api/-/releases/$($release.id)/asset-upload-url" -Method Post -Headers $headers -Body $uploadBody -TimeoutSec 30
 
     # 预签名地址不需要鉴权头。
