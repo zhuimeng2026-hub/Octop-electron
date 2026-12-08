@@ -70,6 +70,7 @@ import {
   REA_VIDEO_COMPONENT_MANIFEST,
 } from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
+import { resolveExternalAppEntry } from "./external-apps/entry-resolution";
 import { fetchComponentDownloadConfig } from "./external-apps/component-download";
 import {
   fetchRuntimeModelEnv,
@@ -1334,7 +1335,7 @@ async function confirmReaVideoOutput(input: Record<string, unknown>, allowCancel
   const appId = typeof input.appId === "string" ? input.appId : "";
   const jobId = typeof input.jobId === "string" ? input.jobId : "";
   const output = typeof input.outDir === "string" ? input.outDir.trim() : "";
-  const entry = externalApps.find(appId);
+  const entry = resolveExternalApp(appId);
   if (!entry || !isReaVideoApp(entry) || !jobId || !isAbsolute(output)) throw new Error("INVALID_CONFIG");
   // Trust the path only after the configured MCP confirms it for this job.
   const status = await externalApps.invoke(appId, { tool: "get_job", payload: { job_id: jobId }, timeoutMs: 120_000 });
@@ -1404,13 +1405,17 @@ function isCapsuleApp(entry: ExternalAppConfig): boolean {
  * The Capsule Cinema studio is normally a managed component, so it is not in
  * the user's external-app store; looking only at `list()` made every IPC that
  * needs its directory treat a ready studio as "not configured".
+ *
+ * A configured entry that the shell cannot start is skipped: the legacy
+ * preset still points at `D:\rea-video`, which does not exist on this
+ * machine, and it shadowed the managed component the shell had ready.
  */
 function resolveExternalApp(appId: string): ExternalAppConfig | null {
-  const configured = externalApps.find(appId);
-  if (configured) return configured;
-  return externalApps
-    .listManagedComponents()
-    .find((item) => item.entry?.id === appId)?.entry ?? null;
+  return resolveExternalAppEntry(
+    appId,
+    externalApps.list(),
+    externalApps.listManagedComponents(),
+  );
 }
 
 async function capsuleOutputRoot(appId: string): Promise<string | null> {

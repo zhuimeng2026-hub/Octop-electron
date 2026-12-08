@@ -22,6 +22,7 @@ import {
   listExternalApps,
   listManagedComponents,
 } from "./externalApps";
+import { isUsableExternalApp } from "../utils/externalAppPath";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import { getDesktopBridge } from "../utils/desktopBridge";
 import type {
@@ -78,11 +79,17 @@ export interface CapsuleCinemaEntry {
  * `scripts/run_concat.py`). Matching on `mcp` alone made the studio
  * invisible to the re-render flow while the very same component was
  * registered and reported as ready.
+ *
+ * Only an entry the shell says it can start is picked. A manual entry whose
+ * application directory was removed matched the id rules and was returned, so
+ * the loader never reached the managed component the shell had ready — every
+ * call then failed with the stale path instead of using the working one. A
+ * manual entry that still validates keeps its precedence.
  */
 export function findCapsuleCinemaEntry(
   entries: ExternalAppEntry[],
 ): CapsuleCinemaEntry | null {
-  const candidates = entries.filter((entry) => entry.enabled);
+  const candidates = entries.filter((entry) => isUsableExternalApp(entry));
   // Preferred: the shell's stable manifest/instance id. This is how a
   // manifest-declared extension is recognised — no path or name guessing.
   const byId = candidates.find(

@@ -18,6 +18,33 @@
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+# The shell validates these paths with `isFullyQualifiedAbsolutePath`, which
+# on Windows requires a drive letter or a UNC share. Git Bash reports its own
+# working directory as a virtual path (`/d/work/repo`), so exporting `pwd`
+# directly produced a path the registry rejected with "源码目录必须是完整的绝对路径"
+# and the component stayed uninstalled. `pwd -W` prints the same directory as
+# a native Windows path (`D:/work/repo`), which is what the shell needs.
+#
+# `pwd -W` only exists in Git Bash / MSYS; elsewhere (Linux, macOS) the
+# POSIX path is already an absolute path and is kept as is.
+to_native_path() {
+  local target="$1"
+  if [[ -n "${MSYSTEM:-}" ]]; then
+    # `pwd -W` reports the *current* directory, so the target has to be
+    # entered first — otherwise the conversion silently yields the wrong
+    # path (the shell's cwd instead of the repository root).
+    local native
+    native="$(cd "$target" && pwd -W 2>/dev/null || true)"
+    if [[ -n "$native" ]]; then
+      printf '%s' "$native"
+      return 0
+    fi
+  fi
+  printf '%s' "$target"
+}
+
+REPO_ROOT="$(to_native_path "$REPO_ROOT")"
+
 export OCTOP_DEV_REA_VIDEO_DIR="$REPO_ROOT/rea-video"
 export OCTOP_DEV_REA_VIDEO_PYTHON="$REPO_ROOT/rea-video/.venv/Scripts/python.exe"
 
