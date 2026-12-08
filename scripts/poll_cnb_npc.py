@@ -18,16 +18,19 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-TOKEN = "9UbypkBDL81d39eUU1CzPFhfZsM"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from cnb_npc_token import resolve_cnb_token  # noqa: E402
+
 API = "https://api.cnb.cool"
 # A dispatch that is still running is not a failure; only a final state is.
 FINAL = {"success", "error", "canceled", "cancelled", "failed", "skipped"}
 
 
-def fetch_logs(repo: str) -> list[dict]:
+def fetch_logs(repo: str, token: str) -> list[dict]:
     url = f"{API}/{repo}/-/build/logs?page=1&page_size=30"
     req = urllib.request.Request(url, headers={"accept": "application/json",
-                                               "Authorization": f"Bearer {TOKEN}"})
+                                               "Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(req, timeout=45) as resp:
         data = json.loads(resp.read().decode("utf-8", "replace"))
     if isinstance(data, list):
@@ -50,11 +53,17 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=3600)
     args = ap.parse_args()
 
+    try:
+        token = resolve_cnb_token()
+    except RuntimeError as exc:
+        print("token error:", exc, file=sys.stderr)
+        return 3
+
     deadline = time.time() + args.timeout
     seen: str | None = None
     while time.time() < deadline:
         try:
-            row = find(fetch_logs(args.repo), args.sn)
+            row = find(fetch_logs(args.repo, token), args.sn)
         except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
             print(f"[poll] transient error: {exc}", flush=True)
             time.sleep(args.interval)
