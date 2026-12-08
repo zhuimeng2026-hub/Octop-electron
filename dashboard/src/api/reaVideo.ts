@@ -19,6 +19,7 @@ import {
   listExternalApps,
   listManagedComponents,
 } from "./externalApps";
+import { isUsableExternalApp } from "../utils/externalAppPath";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import type {
   ExternalAppEntry,
@@ -78,12 +79,19 @@ export interface ReaVideoEntry {
  * `rea-video/scripts/rea_video_mcp.py`, so the app directory carries that
  * name. The entry name is checked too, so a checkout installed under another
  * folder is still found.
+ *
+ * Only an entry the shell says it can start is picked. A manual entry whose
+ * application directory was removed (the legacy preset still points at
+ * `D:\rea-video`, which does not exist on this machine) matched the path
+ * rules and was returned, so the loader never reached the managed component
+ * the shell had ready — every call then failed with "目录不存在：D:\rea-video".
+ * A manual entry that still validates keeps its precedence.
  */
 export function findReaVideoEntry(
   entries: ExternalAppEntry[],
 ): ReaVideoEntry | null {
   const candidates = entries.filter(
-    (entry) => entry.kind === "mcp" && entry.enabled,
+    (entry) => entry.kind === "mcp" && isUsableExternalApp(entry),
   );
   const match =
     candidates.find((entry) =>
