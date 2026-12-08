@@ -8,19 +8,25 @@
 
 ## [1.6.1] - 2026-12-08
 
-本次是一个**发布链路修复版**：桌面端功能代码相对 v1.6.0 无变化，改动集中在「怎么把包正确发出去」这一段——v1.6.0 的绿色版首次以 zip + portable exe 双产物的形式发布，但过程中暴露出发布脚本的三个缺陷，本版一并修掉。
+本版包含两批改动：**桌面端功能**与**发布链路修复**。桌面侧新通了胶囊影棚的编辑工作流、重渲染与单镜重生成、Agent 面板，视频工具的输出目录改为用户可配置，微信快登做了一轮耗时压缩；发布侧修掉 v1.6.0 首次以 zip + portable exe 双产物发布时暴露的脚本缺陷。
 
 ### 修复
 - 发布脚本基线不再取 CNB 镜像（`origin/main`）。镜像落后主干且存在独有提交，`merge --ff-only` 必然分叉失败（exit 128）；改为从主干源 `github/main` 以 detached HEAD 检出构建，分叉不再阻塞发布，构建用的确实是远程主干代码
 - 修复发布脚本调用底层打包脚本时的参数传递错误：`@buildArgs` 是 splatting，只把首个元素绑给形参，后续 `-File <脚本> -Target both` 全被丢弃，导致子进程以交互模式启动并卡在等待输入——父脚本把交互壳退出的 0 当成「构建成功」，继续验收**旧产物**。现在传整个数组变量，构建参数完整
 - 发布脚本的收尾改为用 detached 标志**无条件切回原分支**。旧逻辑只在「原分支 ≠ 发布分支」时切回，而从 main 启动时原分支恰好就是 main，会把脚本停在游离 HEAD
 - 绿色版发布改为**一次构建产出 zip + portable exe 两个产物**并一并发布到 Release，不再只出单文件 exe
+- 视频重渲染弹窗的两条前端用例修绿：`Login.ssoRedirect.test.tsx` 的 `vi.mock` 补上 `desktopSsoBridge` 导出（`Login/index.tsx` 新增该导入后 mock 的导出清单没跟上，vitest 直接抛 `No "desktopSsoBridge" export is defined`）；`VideoReRenderModal.test.tsx` 的 `sceneId` 断言由字符串 `"1"` 改成数字 `1`——实现与契约（`SceneRepairRequest.sceneId: number`）本就是数字，只有断言写错
 
 ### 变更
 - CI 质量门禁改为**阻塞**：`.cnb.yml` 三处 test 步骤移除 `allowFailure`，全量测试红点真正拦住合并。此前测试挂了流水线照样绿，「CI 通过」只是没人看的日志
 - `main` 分支启用 GitHub 分支保护：只接受 PR 合入、禁止直接 push、禁止强推与删除。main 是生产代码分支，其每个提交都应处于可发布状态
 
 ### 新增
+- **胶囊影棚重渲染与单镜重生成**：视频重渲染弹窗接入胶囊影棚 MCP 的 `reassemble_workspace` 与 `repair_scene`——前者重跑配音/字幕/音乐并重新合成成片（不调用付费供应商），后者定向重生成单个分镜（**可能调用付费视频供应商**，可改写图像/视频提示词、或保留原图只重做视频）。修好的镜头要等随后一次 `reassemble_workspace` 才会进成片。桥接动作已同步登记在[桌面视频桥接契约 §2.3](./design/desktop-video-bridge-contract.md)
+- **胶囊影棚 MCP 编辑工作流**：重渲弹窗内可直接编辑工作区——画面局部、镜头片段与配音/字幕编辑。新增 `CapsuleEditDialog` 与 read/preview/status/render/pickReference 五种编辑动作，由主进程校验工作区边界后调用影棚 MCP，并为候选产物生成受限播放 URL；既有直渲、历史与本地复刻能力保留
+- **胶囊 Agent 面板**：桌面端新增只读的 Agent 计划通道，前端新增可采纳提案的 Agent 面板（`CapsuleAgentPanel`）；设计稿与交接文档见 `docs/capsule-cinema-agent-ui-design.md`、`docs/cnb-handoff-capsule-agent-ui.md`
+- **视频工具输出目录可配置**：rea-video 的拆解结果不再默认写进组件目录（`<组件>/out/<视频名>`——组件装在只读目录或绿色包里时写不进去，结果也散落在用户找不到的地方），改由用户在壳里设置。壳新增 output-directory 存储与 get/set/validate 三条 IPC，校验「存在（可创建）/ 确实是目录 / 可写」——渲染进程没有文件系统访问权，只能在壳侧校验；启动拆解前先校验，目录不可用直接拒绝，不让工具先跑起来再在第一次写入时死掉。同时区分了壳的错误码（大写，`NOT_FOUND` 等，表示调用没到达工具）与工具自己的错误码（小写，`not_found` 等，表示工具找了没找到）——此前壳的码被丢掉，「目录不存在」被误报成「视频文件损坏」
+- **微信快登耗时压缩**：分段实测定位真实成本是三次冷 TLS 握手而非首屏体积。桌面壳为后端单独开一个直连 session 绕开系统代理（探测失败自动回落、网络变化后重探）；`AuthGuard` 的 `/setup/status` 与 `/auth/me` 并行发起，登录后 bootstrap 由两次串行往返降为一次；新增 `--preload` 在窗口隐藏时先完成 WebView2 预热，`connectingPage` 占位页取代白窗；登录页在桌面端仅有一个微信 provider 时**自动发起授权**（授权期间显示状态文案而非按钮，取消/失败/登出后改为手动触发）
 - 发布脚本新增**版本号预检**（构建之前）：目标 Tag 已发布且带附件时直接停住并提示 bump `pyproject.toml` 的 version。此前代码变了但版本号没 bump 时，脚本会复用旧 Release 与旧附件名，同名同大小就跳过上传——用户下载到的仍是上一次的旧代码，且全程无任何报错
 - 发布脚本上传阶段改用 **SHA256 比对**代替文件大小比对（CNB 附件接口返回 `hash_algo` / `hash_value`）。只比大小会把「内容不同但字节数恰好相同」的旧包当成同一个而跳过上传
 - 修复双产物场景下的上传遗漏：附件已存在时原逻辑 `exit 0`，会导致后续附件根本不上传；改为只跳过当前附件

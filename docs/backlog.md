@@ -389,8 +389,12 @@ uv run pytest tests/unit/i18n -q
 
 **完成后回写**：`docs/design/video-production-workbench/PRD.md` §6 与 §7 的状态；`docs/eval/README.md` 的 VPW 登记与计数行；`docs/PRD.md` §3.2 的配音配乐路径限制（若本机向导已接入）；本条目状态。
 
-**后续项（未排期，进度不计入本条目）**：单镜头重生成与版本对比、模板库、智能素材推荐、批量产品出片、多个分镜方案 A/B 对比。
+**后续项（未排期，进度不计入本条目）**：版本对比、模板库、智能素材推荐、批量产品出片、多个分镜方案 A/B 对比。
 （来源：2026-11-25 前的 `docs/design/video-production-workbench/PRD.md`「P1 — 成本优化与易用性增强（后续）」；随本次合并保留，避免想法随文档收敛丢失。）
+
+**已从本列表移出**：单镜头重生成——已实现为胶囊影棚 MCP 工具 `repair_scene`（`c998b164` 合入 develop），
+前端入口在视频重渲染弹窗，桥接动作见[桌面视频桥接契约 §2.3](./design/desktop-video-bridge-contract.md)；
+该能力**可能调用付费视频供应商**。同一行里的「版本对比」仍未排期。
 
 
 ---
