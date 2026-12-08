@@ -27,6 +27,7 @@
 [CmdletBinding()]
 param(
     [switch]$PrepareOnly,
+    [switch]$DesktopOnly,  # 只准备桌面构建需要的 Node / npm 工具链，跳过 Python / uv
     [switch]$Check,        # 只检测并报告状态，不修改任何文件
     [switch]$NoBuild,      # 只装依赖，跳过 Dashboard / Electron 构建
     [switch]$UseSystemNode,# 复用系统里已有的 Node（默认强制使用项目内 Node）
@@ -234,28 +235,33 @@ $env:PATH = (@($nodeDir) + @($env:PATH -split ';' | Where-Object { $_ -and $_ -n
 Info "node = $(Get-NodeVer $nodeExe) ($nodeExe)"
 
 # ---------------------------------------------------------------- 3. 项目内 uv
-$uvExe = Join-Path $uvTools "uv.exe"
-if (-not (Test-Path -LiteralPath $uvExe)) {
-    Info "installing uv into project tools (.tools\uv)..."
-    try {
-        # Never pass the installer body via -Command: PowerShell re-parses the
-        # string and apostrophes in HelpMessage text (e.g. "Don't add ...")
-        # break the script. Write it to a file and execute with -File instead.
-        $installer = Invoke-RestMethod -Uri "https://astral.sh/uv/install.ps1" -TimeoutSec 60
-        $installerFile = Join-Path $env:TEMP "octop-uv-install.ps1"
-        [System.IO.File]::WriteAllText($installerFile, $installer, (New-Object System.Text.UTF8Encoding($true)))
-        & powershell -NoProfile -ExecutionPolicy Bypass -File $installerFile
-        $installerExit = $LASTEXITCODE
-        Remove-Item -LiteralPath $installerFile -Force -ErrorAction SilentlyContinue
-        if ($installerExit -ne 0) { throw "installer exit $installerExit" }
+# -DesktopOnly skips the Python side entirely: a Windows green build only needs
+# Node / npm / electron-vite, and installing uv would fail on a machine that has
+# no Python backend to run.
+if (-not $DesktopOnly) {
+    $uvExe = Join-Path $uvTools "uv.exe"
+    if (-not (Test-Path -LiteralPath $uvExe)) {
+        Info "installing uv into project tools (.tools\uv)..."
+        try {
+            # Never pass the installer body via -Command: PowerShell re-parses the
+            # string and apostrophes in HelpMessage text (e.g. "Don't add ...")
+            # break the script. Write it to a file and execute with -File instead.
+            $installer = Invoke-RestMethod -Uri "https://astral.sh/uv/install.ps1" -TimeoutSec 60
+            $installerFile = Join-Path $env:TEMP "octop-uv-install.ps1"
+            [System.IO.File]::WriteAllText($installerFile, $installer, (New-Object System.Text.UTF8Encoding($true)))
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $installerFile
+            $installerExit = $LASTEXITCODE
+            Remove-Item -LiteralPath $installerFile -Force -ErrorAction SilentlyContinue
+            if ($installerExit -ne 0) { throw "installer exit $installerExit" }
+        }
+        catch { Fail "failed to provision project uv: $_" }
     }
-    catch { Fail "failed to provision project uv: $_" }
+    if (-not (Test-Path -LiteralPath $uvExe)) { Fail "uv missing after install: $uvExe" }
+    $env:PATH = (@($uvTools) + @($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $uvTools })) -join ';'
+    Info "uv = $(& $uvExe --version) ($uvExe)"
 }
-if (-not (Test-Path -LiteralPath $uvExe)) { Fail "uv missing after install: $uvExe" }
-$env:PATH = (@($uvTools) + @($env:PATH -split ';' | Where-Object { $_ -and $_ -ne $uvTools })) -join ';'
-Info "uv = $(& $uvExe --version) ($uvExe)"
 if ($PrepareOnly) {
-    Info "prepare-only: project-local Node/uv/cache are ready; skipping dependency setup."
+    Info "prepare-only: project-local tools and caches are ready; skipping dependency setup."
     exit 0
 }
 

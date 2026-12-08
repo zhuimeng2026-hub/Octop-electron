@@ -28,6 +28,7 @@ import {
   startReaVideoBreakdown,
   type ReaVideoCapabilities,
   type ReaVideoEntry,
+  type ReaVideoInstallOutcome,
   type ReaVideoJob,
   type ReaVideoJobListEntry,
   type ReaVideoStage,
@@ -36,9 +37,15 @@ import { message } from "../utils/antdMessage";
 import {
   getDesktopBridge,
   type CapsuleSceneInfo,
+  type ExternalAppEntry,
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
 import { handoffBreakdown } from "../api/capHandoff";
+import {
+  listExternalApps,
+  listManagedComponents,
+  removeExternalApp,
+} from "../api/externalApps";
 import {
   breakdownOutputDir,
   getOutputDirectory,
@@ -195,7 +202,13 @@ export default function VideoBreakdownModal({
   const [capabilitiesChecked, setCapabilitiesChecked] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const [installing, setInstalling] = useState(false);
-  const [installError, setInstallError] = useState("");
+  const [installOutcome, setInstallOutcome] =
+    useState<ReaVideoInstallOutcome | null>(null);
+  /** A user-configured rea-video entry that shadows the managed component. */
+  const [legacyEntry, setLegacyEntry] = useState<ExternalAppEntry | null>(null);
+  /** True when a managed rea-video is ready behind that manual entry. */
+  const [managedReady, setManagedReady] = useState(false);
+  const [removingLegacy, setRemovingLegacy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [handoffRunning, setHandoffRunning] = useState(false);
   const [handoffError, setHandoffError] = useState("");
@@ -238,23 +251,64 @@ export default function VideoBreakdownModal({
     },
     [jobKey],
   );
-  const reloadEntry = useCallback(async () => {
-    const found = await loadReaVideoEntry();
-    setEntry(found);
-    return found;
+  // loadReaVideoEntry prefers a configured entry over the managed one, so a
+  // stale manual clone can silently serve an old component. This loader also
+  // resolves whether such a healthy entry is shadowing a ready managed one,
+  // which is what the warning and the remove button act on (A5 / C1).
+  const resolveEntryWithShadow = useCallback(async () => {
+    const [found, configured, managed] = await Promise.all([
+      loadReaVideoEntry(),
+      listExternalApps(),
+      listManagedComponents(),
+    ]);
+    const ready = managed.some(
+      (item) => item.id.includes("rea-video") && item.state === "ready",
+    );
+    // Only a *healthy* manual entry shadows the managed component (the
+    // shell's resolveExternalAppEntry prefers it whenever it validates).
+    // A broken one is already skipped in favour of the managed one.
+    const manual = configured.find(
+      (item) =>
+        item.kind === "mcp" &&
+        item.validation?.ok !== false &&
+        (item.path.toLowerCase().includes("rea-video") ||
+          item.name.toLowerCase().includes("rea-video") ||
+          item.name.toLowerCase().includes("视频拆解")),
+    );
+    return {
+      found,
+      ready,
+      legacy: ready && manual && found?.id === manual.id ? manual : null,
+    };
   }, []);
-  const recheckCapabilities = useCallback(async () => {
-    if (!entry) return;
-    setRechecking(true);
-    try {
-      setCapabilities(await getReaVideoCapabilities(entry));
-      setCapabilitiesChecked(true);
-    } catch {
-      // keep the last report and let the status line show it is stale
-    } finally {
-      setRechecking(false);
-    }
-  }, [entry]);
+  const applyEntryResolution = useCallback(
+    (resolution: Awaited<ReturnType<typeof resolveEntryWithShadow>>) => {
+      setEntry(resolution.found);
+      setManagedReady(resolution.ready);
+      setLegacyEntry(resolution.legacy);
+    },
+    [],
+  );
+  const reloadEntry = useCallback(async () => {
+    const resolution = await resolveEntryWithShadow();
+    applyEntryResolution(resolution);
+    return resolution.found;
+  }, [applyEntryResolution, resolveEntryWithShadow]);
+  const recheckCapabilities = useCallback(
+    async (target: ReaVideoEntry | null = entry) => {
+      if (!target) return;
+      setRechecking(true);
+      try {
+        setCapabilities(await getReaVideoCapabilities(target));
+        setCapabilitiesChecked(true);
+      } catch {
+        // keep the last report and let the status line show it is stale
+      } finally {
+        setRechecking(false);
+      }
+    },
+    [entry],
+  );
   const installExtras = useCallback(async () => {
     if (!entry || installing) return;
     const missing = [
@@ -263,11 +317,11 @@ export default function VideoBreakdownModal({
     ];
     if (!missing.length) return;
     setInstalling(true);
-    setInstallError("");
+    setInstallOutcome(null);
     try {
       const result = await installReaVideoExtras(entry, missing.join(","));
       if (!result.ok) {
-        setInstallError(result.error || t("videoBreakdown.env.installFailed"));
+        setInstallOutcome(result);
         return;
       }
       message.success(t("videoBreakdown.env.installDone"));
@@ -283,6 +337,22 @@ export default function VideoBreakdownModal({
     recheckCapabilities,
     t,
   ]);
+
+  /** Remove the manual entry so the managed component can serve the calls. */
+  const removeLegacy = useCallback(async () => {
+    if (!legacyEntry || removingLegacy) return;
+    setRemovingLegacy(true);
+    try {
+      await removeExternalApp(legacyEntry.id);
+      message.success(t("videoBreakdown.env.legacyRemoved"));
+      const found = await reloadEntry();
+      setInstallOutcome(null);
+      // Probe the newly resolved entry, not the removed one from this closure.
+      await recheckCapabilities(found);
+    } finally {
+      setRemovingLegacy(false);
+    }
+  }, [legacyEntry, recheckCapabilities, reloadEntry, removingLegacy, t]);
 
   /**
    * Load the breakdowns the tool still remembers.
@@ -369,10 +439,11 @@ export default function VideoBreakdownModal({
       if (cancelled) return;
       setOutputRoot(settings.outputRoot);
     });
-    void loadReaVideoEntry()
-      .then((found) => {
+    void resolveEntryWithShadow()
+      .then((resolution) => {
         if (cancelled) return;
-        setEntry(found);
+        applyEntryResolution(resolution);
+        const found = resolution.found;
         setResolving(false);
         if (!found) return;
         // The history is loaded next to the entry, not on demand: an old
@@ -397,7 +468,15 @@ export default function VideoBreakdownModal({
     return () => {
       cancelled = true;
     };
-  }, [open, jobKey, videoKey, persist, loadHistory]);
+  }, [
+    open,
+    jobKey,
+    videoKey,
+    persist,
+    loadHistory,
+    resolveEntryWithShadow,
+    applyEntryResolution,
+  ]);
 
   // A single timeout schedules a single request; slow calls never overlap.
   // Closing the modal does not stop the background job watcher.
@@ -1178,6 +1257,26 @@ export default function VideoBreakdownModal({
             onClose={() => setError("")}
           />
         )}
+        {entry && shellAvailable && managedReady && legacyEntry && (
+          <Alert
+            type="warning"
+            showIcon
+            style={{ fontSize: 12 }}
+            message={t("videoBreakdown.env.staleComponentHint")}
+            description={
+              <Space size={8} wrap>
+                <Popconfirm
+                  title={t("videoBreakdown.env.removeLegacyEntry")}
+                  onConfirm={() => void removeLegacy()}
+                >
+                  <Button size="small" loading={removingLegacy}>
+                    {t("videoBreakdown.env.removeLegacyEntry")}
+                  </Button>
+                </Popconfirm>
+              </Space>
+            }
+          />
+        )}
         {entry && shellAvailable && (
           <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
             <Typography.Text
@@ -1253,10 +1352,40 @@ export default function VideoBreakdownModal({
                 {t("videoBreakdown.env.installNow")}
               </Button>
             </div>
-            {installError && (
+            {installOutcome?.kind === "stale-component" && (
               <div style={{ marginTop: 4 }}>
                 <Typography.Text type="danger" style={{ fontSize: 12 }}>
-                  {installError}
+                  {t("videoBreakdown.env.staleComponent")}
+                </Typography.Text>
+                <div>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t("videoBreakdown.env.staleComponentHint")}
+                  </Typography.Text>
+                </div>
+                <Space size={8} wrap style={{ marginTop: 4 }}>
+                  <ManagedComponentInstall
+                    componentId="rea-video"
+                    title={t("videoBreakdown.env.upgradeComponent")}
+                    onInstalled={reloadEntry}
+                  />
+                  {legacyEntry && (
+                    <Popconfirm
+                      title={t("videoBreakdown.env.removeLegacyEntry")}
+                      onConfirm={() => void removeLegacy()}
+                    >
+                      <Button size="small" loading={removingLegacy}>
+                        {t("videoBreakdown.env.removeLegacyEntry")}
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </Space>
+              </div>
+            )}
+            {installOutcome?.kind === "failed" && (
+              <div style={{ marginTop: 4 }}>
+                <Typography.Text type="danger" style={{ fontSize: 12 }}>
+                  {installOutcome.error ||
+                    t("videoBreakdown.env.installFailed")}
                 </Typography.Text>
                 <div>
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>

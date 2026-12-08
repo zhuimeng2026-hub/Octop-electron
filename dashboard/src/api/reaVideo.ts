@@ -934,17 +934,44 @@ export interface ReaVideoCapabilities {
 export const REA_VIDEO_INSTALL_TIMEOUT_MS = 15 * 60_000;
 
 /**
+ * Outcome of installing rea-video's optional OCR / ASR extras.
+ *
+ * `kind` keeps "the component is too old to have this tool" distinct from an
+ * ordinary install failure: the two need opposite next steps (upgrade vs.
+ * retry / run the pip command), so one bare `error` string cannot carry them.
+ */
+export type ReaVideoInstallOutcome = {
+  ok: boolean;
+  /** `stale-component` = the component does not know `install_extras`. */
+  kind?: "stale-component" | "failed";
+  error?: string;
+};
+
+/**
+ * Whether an error text is the MCP SDK's "tool does not exist" failure.
+ *
+ * The old component never returns a structured `{"ok": false, "error": …}`:
+ * the MCP SDK raises `ToolError("Unknown tool: install_extras")`, which the
+ * shell forwards as free text. Both the tool name and the `Unknown tool`
+ * phrase must be present — a pip error mentioning either alone is not stale.
+ */
+export function isStaleComponentError(text: string): boolean {
+  return /unknown\s+tool/i.test(text) && /install_extras/.test(text);
+}
+
+/**
  * Install rea-video's optional OCR / ASR extras in its own Python environment.
  *
  * The tool is exposed by rea-video itself (not the desktop shell): its MCP
  * server runs on the component's interpreter, so `sys.executable` targets the
- * right venv. Older components do not have this tool and report an error —
- * the caller then falls back to the manual install hint.
+ * right venv. Older components do not have this tool — the MCP SDK reports an
+ * `Unknown tool` error, which we classify as `stale-component` so the caller
+ * offers an upgrade instead of a useless pip command.
  */
 export async function installReaVideoExtras(
   entry: ReaVideoEntry,
   extras: string,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<ReaVideoInstallOutcome> {
   const result = unwrapReaVideoResult(
     await invokeExternalApp(entry.id, {
       tool: "install_extras",
@@ -953,10 +980,11 @@ export async function installReaVideoExtras(
     }),
   );
   if (result?.ok) return { ok: true };
-  return {
-    ok: false,
-    error: result?.error || result?.code || "install failed",
-  };
+  const error = result?.error || result?.code || "install failed";
+  if (isStaleComponentError(error)) {
+    return { ok: false, kind: "stale-component", error };
+  }
+  return { ok: false, kind: "failed", error };
 }
 
 /**

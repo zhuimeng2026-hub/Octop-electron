@@ -33,6 +33,7 @@ interface RuntimeModelResponse {
   model: string;
   base_url: string;
   api_key: string;
+  vision_models?: string[];
 }
 
 /**
@@ -52,6 +53,54 @@ export function isCapsuleCinemaEntry(entry: {
   );
 }
 
+/** Whether an entry is the video decomposition tool (rea-video). */
+export function isReaVideoEntry(entry: {
+  id?: string;
+  name: string;
+  path: string;
+}): boolean {
+  if (entry.id === "managed-rea-video" || entry.id === "rea-video") return true;
+  return (
+    entry.name.toLowerCase().includes("rea-video") ||
+    entry.path.toLowerCase().includes("rea-video")
+  );
+}
+
+/** The server's answer, kept alongside the studio env for VLM model selection. */
+export interface RuntimeModelConfigInfo {
+  provider_name: string;
+  model: string;
+  base_url: string;
+  api_key: string;
+  vision_models: string[];
+}
+
+/** The environment rea-video reads its VLM configuration from. */
+export interface ReaVideoVlmEnv extends Record<string, string> {
+  REA_VLM_BASE_URL: string;
+  REA_VLM_API_KEY: string;
+  REA_VLM_MODEL: string;
+}
+
+/**
+ * Turn the server's model configuration into rea-video's VLM environment.
+ *
+ * Only a model supporting image input may be used: a text-only model would
+ * make video decomposition fail repeatedly, so nothing is injected when the
+ * server cannot name a vision-capable model.
+ */
+export function reaVideoVlmEnv(
+  info: RuntimeModelConfigInfo,
+): ReaVideoVlmEnv | undefined {
+  const vision = info.vision_models.find((id) => id.trim());
+  if (!vision) return undefined;
+  return {
+    REA_VLM_BASE_URL: info.base_url,
+    REA_VLM_API_KEY: info.api_key,
+    REA_VLM_MODEL: vision,
+  };
+}
+
 /**
  * Read the active model's coordinates from the server.
  *
@@ -59,11 +108,11 @@ export function isCapsuleCinemaEntry(entry: {
  * allowed to read providers, or when the request fails. The caller decides
  * what to do about it; a missing model must not crash the tool.
  */
-export async function fetchRuntimeModelEnv(
+export async function fetchRuntimeModelInfo(
   baseURL: string | null,
   token: string,
   options?: { fetchImpl?: typeof fetch },
-): Promise<RuntimeModelEnv | null> {
+): Promise<RuntimeModelConfigInfo | null> {
   if (!baseURL || !token) return null;
   const fetchImpl = options?.fetchImpl ?? fetch;
   const endpoint = `${baseURL.replace(/\/$/, "")}${RUNTIME_MODEL_PATH}`;
@@ -74,18 +123,61 @@ export async function fetchRuntimeModelEnv(
     });
     if (!response.ok) return null;
     const body = (await response.json()) as Partial<RuntimeModelResponse>;
+    const providerName =
+      typeof body.provider_name === "string" ? body.provider_name.trim() : "";
     const model = typeof body.model === "string" ? body.model.trim() : "";
     const baseUrl = typeof body.base_url === "string" ? body.base_url.trim() : "";
     const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
-    if (!model || !baseUrl || !apiKey) return null;
+    if (!providerName || !model || !baseUrl || !apiKey) return null;
     return {
-      CREW_MODEL_NAME: model,
-      CREW_API_KEY: apiKey,
-      CREW_BASE_URL: baseUrl.replace(/\/$/, ""),
+      provider_name: providerName,
+      model,
+      base_url: baseUrl.replace(/\/$/, ""),
+      api_key: apiKey,
+      vision_models: Array.isArray(body.vision_models)
+        ? body.vision_models.filter((m): m is string => typeof m === "string")
+        : [],
     };
   } catch {
     // The server may be unreachable or the caller may lack the permission.
     // The tool then runs with whatever it has on its own.
     return null;
   }
+}
+
+/** The studio environment the shell injects into Capsule Cinema. */
+export function studioEnv(info: RuntimeModelConfigInfo): RuntimeModelEnv {
+  return {
+    CREW_MODEL_NAME: info.model,
+    CREW_API_KEY: info.api_key,
+    CREW_BASE_URL: info.base_url,
+  };
+}
+
+/**
+ * Studio environment with gateway media credentials, injected only when the
+ * active provider is the gateway: the studio's NewApi tools call standard
+ * gateway endpoints (/v1/images/generations, /v1/videos), so injecting an
+ * official provider's base URL would make them fail with a 404.
+ */
+export function studioGatewayEnv(info: RuntimeModelConfigInfo): RuntimeModelEnv {
+  const env: RuntimeModelEnv = studioEnv(info);
+  if (info.provider_name === "newapi") {
+    return {
+      ...env,
+      NEW_API_BASE: info.base_url,
+      NEW_API_TOKEN: info.api_key,
+    };
+  }
+  return env;
+}
+
+/** Backwards-compatible wrapper used by the studio handoff. */
+export async function fetchRuntimeModelEnv(
+  baseURL: string | null,
+  token: string,
+  options?: { fetchImpl?: typeof fetch },
+): Promise<RuntimeModelEnv | null> {
+  const info = await fetchRuntimeModelInfo(baseURL, token, options);
+  return info ? studioEnv(info) : null;
 }

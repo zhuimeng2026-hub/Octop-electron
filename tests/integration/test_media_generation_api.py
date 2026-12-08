@@ -92,6 +92,7 @@ async def test_media_provider_presets_include_all_p0_adapters(
         "volcengine",
         "dashscope",
         "minimax",
+        "newapi",
         "tencent-tokenhub",
     ]
     presets = {item["provider"]: item for item in response.json()}
@@ -102,6 +103,8 @@ async def test_media_provider_presets_include_all_p0_adapters(
     assert "qwen-image-3.0-pro" in presets["dashscope"]["image_models"]
     assert "wan3.0-video-prime" in presets["dashscope"]["video_models"]
     assert "image-01-live" in presets["minimax"]["image_models"]
+    assert "image-01-live" in presets["newapi"]["image_models"]
+    assert "MiniMax-Hailuo-2.3" in presets["newapi"]["video_models"]
     assert presets["tencent-tokenhub"]["base_url"] == "https://tokenhub.tencentmaas.com/v1"
     assert "hy-image-v3.5-preview" in presets["tencent-tokenhub"]["image_models"]
     assert "hy-video-v1.5" in presets["tencent-tokenhub"]["video_models"]

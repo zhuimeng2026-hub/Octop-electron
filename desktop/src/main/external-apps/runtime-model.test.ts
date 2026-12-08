@@ -4,6 +4,9 @@ import test from "node:test";
 import {
   fetchRuntimeModelEnv,
   isCapsuleCinemaEntry,
+  isReaVideoEntry,
+  reaVideoVlmEnv,
+  studioGatewayEnv,
 } from "./runtime-model";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -85,4 +88,56 @@ test("the studio is recognised by its directory or its name", () => {
     isCapsuleCinemaEntry({ name: "rea-video", path: "D:\\rea-video" }),
     false,
   );
+});
+
+test("rea-video is recognised by managed id, name or path", () => {
+  assert.equal(
+    isReaVideoEntry({ id: "managed-rea-video", name: "Video", path: "D:\\tools\\octop" }),
+    true,
+  );
+  assert.equal(isReaVideoEntry({ name: "rea-video", path: "D:\\tools\\octop" }), true);
+  assert.equal(isReaVideoEntry({ name: "Video", path: "D:\\apps\\rea-video" }), true);
+  assert.equal(
+    isReaVideoEntry({ id: "managed-capsule-cinema", name: "Studio", path: "D:\\capsule-cinema" }),
+    false,
+  );
+});
+
+test("only a vision model becomes the rea-video VLM environment", () => {
+  const info = {
+    provider_name: "newapi",
+    model: "MiniMax-M2.5",
+    base_url: "https://aikey4k.mengxa.com:8443/v1",
+    api_key: "sk-secret",
+    vision_models: ["MiniMax-M3.1-Flash-Preview"],
+  };
+  const env = reaVideoVlmEnv(info);
+  assert.deepEqual(env, {
+    REA_VLM_BASE_URL: "https://aikey4k.mengxa.com:8443/v1",
+    REA_VLM_API_KEY: "sk-secret",
+    REA_VLM_MODEL: "MiniMax-M3.1-Flash-Preview",
+  });
+
+  const textOnly = reaVideoVlmEnv({ ...info, vision_models: [] });
+  assert.equal(textOnly, undefined);
+});
+
+test("gateway media credentials are injected only for the gateway provider", () => {
+  const info = {
+    provider_name: "newapi",
+    model: "MiniMax-M2.5",
+    base_url: "https://aikey4k.mengxa.com:8443/v1",
+    api_key: "sk-secret",
+    vision_models: [],
+  };
+
+  const gatewayEnv = studioGatewayEnv(info);
+  assert.equal(gatewayEnv.NEW_API_BASE, "https://aikey4k.mengxa.com:8443/v1");
+  assert.equal(gatewayEnv.NEW_API_TOKEN, "sk-secret");
+  assert.equal(gatewayEnv.CREW_BASE_URL, "https://aikey4k.mengxa.com:8443/v1");
+
+  const officialEnv = studioGatewayEnv({ ...info, provider_name: "minimax" });
+  assert.equal(officialEnv.NEW_API_BASE, undefined);
+  assert.equal(officialEnv.NEW_API_TOKEN, undefined);
+  assert.equal(officialEnv.CREW_MODEL_NAME, "MiniMax-M2.5");
 });

@@ -9666,6 +9666,11 @@
       "installFailed": "自动安装失败，可手动安装后重新检测。",
       "installHint": "在 rea-video 安装目录执行下面的命令，装完点「重新检测」。",
       "installCommand": "pip install -e \".[ocr,asr]\"",
+      "staleComponent": "组件版本过旧，请升级后重试。",
+      "staleComponentHint": "旧的手工安装条目可能遮蔽了新版组件，请先移除旧条目。",
+      "upgradeComponent": "重新下载组件",
+      "removeLegacyEntry": "移除旧的 rea-video 条目",
+      "legacyRemoved": "旧条目已移除，已改用受管组件。",
       "vlmMissing": "未配置多模态模型，实拍/AI/3D 的区分只靠像素统计，可信度有限。",
       "reload": "重新检测"
     },
