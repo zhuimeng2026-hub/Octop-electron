@@ -638,6 +638,11 @@ async def verify_media_model(
         create_media_provider,
     )
 
+    from octop.infra.agents.settings.gateway_media_provider import (  # noqa: PLC0415
+        register_gateway_provider,
+    )
+
+    register_gateway_provider()
     media_mod = importlib.import_module("octop_harness.media")
     supported_providers = getattr(media_mod, "BUILTIN_MEDIA_PROVIDERS", ())
     if supported_providers and item.provider not in supported_providers:
@@ -1004,6 +1009,11 @@ class MediaGenerationSettingsStore:
             MediaProviderConfig,
         )
 
+        from octop.infra.agents.settings.gateway_media_provider import (  # noqa: PLC0415
+            register_gateway_provider,
+        )
+
+        register_gateway_provider()
         media_mod = importlib.import_module("octop_harness.media")
         supported_providers = set(getattr(media_mod, "BUILTIN_MEDIA_PROVIDERS", ()))
 
