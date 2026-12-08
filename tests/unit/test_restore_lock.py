@@ -153,6 +153,9 @@ def test_revision_drift_alone_is_treated_as_pollution(tmp_path: Path) -> None:
 
     proc = _run(repo)
     assert proc.returncode == 0, proc.stderr
+    # 提示语来自第 1 步（整体还原成暂存形态）：第 0 步把 revision 剥掉后，
+    # 暂存区与工作树内容一致，走的是「还原成暂存形态」那条路径。
+    # 关键断言是最终内容——revision 回到了 3。
     assert "已还原成暂存形态" in proc.stdout
     assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
     assert _git(repo, "status", "--porcelain").stdout.strip() == ""
