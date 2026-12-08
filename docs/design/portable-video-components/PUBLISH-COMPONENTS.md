@@ -103,11 +103,19 @@ cd D:\Octop-electron
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ExportVideoComponents
 
 # 2. 上传到 CNB 私有仓库的 Release
+#    清单文件必须叫 manifest.json（客户端按这个名字取）。
+#    发布脚本会自动把每个分片的下载地址写进清单（见 §5.1）。
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-components.ps1 `
     -Slug "mengxa.com/octop-electron-deploy" -Tag "components-v2" -Replace `
     -Files "desktop\src\release\video-components-dist\rea-video-<sha>.zip", `
            "desktop\src\release\video-components-dist\capsule-cinema-<sha>.zip", `
            "desktop\src\release\video-components-dist\manifest.json"
+
+# 2b. 只更新清单（ZIP 没变时不必重传 1.7 GB）
+#     -UpdateOnly 复用已存在的 Release，不删除重建
+powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-components.ps1 `
+    -Slug "mengxa.com/octop-electron-deploy" -Tag "components-v2" -UpdateOnly `
+    -Files "desktop\src\release\video-components-dist\manifest.json"
 
 # 3. 后端配三个 setting（见 §6.4），运维动作
 
@@ -115,6 +123,26 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-compon
 #    OCTOP_DESKTOP_VIDEO_COMPONENTS_URL=https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/components-v2/manifest.json
 #    OCTOP_DESKTOP_VIDEO_COMPONENTS_TOKEN=<token>   （缺省回退到 ~/.cnb_token）
 ```
+
+### 5.1 清单里的 `urls` 必须填（2026-12-08 修）
+
+打包阶段（`build-exe.ps1`）只写版本、大小和 SHA256，`urls` 留空——那时还不知道
+Release 的 tag 和附件名。**发布环节必须补上**，否则客户端拿到的清单里每个分片
+都没有下载地址，`resolvePartURLs()` 返回空数组，安装必然失败。
+
+`publish-video-components.ps1` 会在上传前把清单里每个 part 的 `urls` 写成该 ZIP 的
+Release 直链：
+
+```
+https://api.cnb.cool/<slug>/-/releases/download/<tag>/<组件 id>-<版本>.zip
+```
+
+写全 URL 而不是相对文件名：清单可能被镜像到别的目录，相对路径会指错地方。
+写回时用 **UTF-8 无 BOM**（打包阶段 `Set-Content -Encoding utf8` 会带 BOM，
+不剥掉的话 `ConvertFrom-Json` 直接报「无效的 JSON 基元」）。
+
+> ⚠️ `-Files` 里的清单文件名必须是 `manifest.json`，不能是 `release-manifest.json`
+> ——客户端按 `manifest.json` 这个附件名取清单。
 
 ## 6. 决策：使用 CNB 私有仓库（已定，2026-12-06）
 
@@ -182,6 +210,12 @@ CNB 约快 **14 倍**，且**支持 Range**（实测 `Accept-Ranges: bytes`，
 
 > **分发仓库只有一个**：`mengxa.com/octop-electron-deploy`（私有）。
 > 组件包、Remotion 运行时、两份清单都在这个仓库里，用不同的 Release tag 区分。
+>
+> ⚠️ **`dw.mengxa.com` 已冻结（2026-12-08）**，不再作为分发通道。
+> 那个站上放的是 Remotion 渲染器清单（schema `octop-desktop-video-components/1`，
+> core + browser），**不是** rea-video / capsule-cinema 的组件清单，
+> 两者不能互换。组件清单只走 `api.cnb.cool` 的私有仓库 Release 附件。
+> 仓库是私有的，网页匿名访问返回 404——这是设计如此，客户端用专用 token 下载。
 > ⚠️ 不要用 `mengxa.com/rea-video`——那是组件**源码**仓库，不放分发产物，
 > 而且下载专用令牌对它没有权限。
 

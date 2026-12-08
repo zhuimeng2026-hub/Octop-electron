@@ -24,7 +24,9 @@ param(
     # Release 说明
     [string]$Body = "",
     # 已存在的同 tag Release 是删除重建，还是复用
-    [switch]$Replace
+    [switch]$Replace,
+    # 只更新已存在 Release 的附件，不删除重建
+    [switch]$UpdateOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -69,6 +71,36 @@ foreach ($f in $Files) {
     $resolved += (Resolve-Path -LiteralPath $path).Path
 }
 
+# --- 填清单里的下载地址 ---------------------------------------------------
+# 打包阶段（build-exe.ps1）只写版本、大小和 SHA256，urls 留空，因为那时还不知道
+# Release 的 tag 和附件名。客户端把清单里的相对地址拼到「清单自身的目录」上
+# 去下载，所以这里必须补上附件名，否则客户端拿到的是零个下载地址。
+# 写全 URL 而不是相对文件名：清单可能被镜像到别的目录，相对路径会指错地方。
+$catalog = $resolved | Where-Object { (Split-Path -Leaf $_) -eq "manifest.json" } | Select-Object -First 1
+if ($catalog) {
+    # 按字节读再剥 BOM：打包阶段用 Set-Content -Encoding utf8 生成的文件带
+    # UTF-8 BOM（EF BB BF），不剥掉的话 ConvertFrom-Json 会直接报
+    # 「无效的 JSON 基元」。Get-Content 的编码推断在这台机器上不可靠，
+    # 所以自己按字节处理。
+    $catalogBytes = [System.IO.File]::ReadAllBytes($catalog)
+    $catalogText = [System.Text.Encoding]::UTF8.GetString($catalogBytes)
+    if ($catalogText.Length -gt 0 -and [int]$catalogText[0] -eq 0xFEFF) {
+        $catalogText = $catalogText.Substring(1)
+    }
+    $catalogJson = ConvertFrom-Json -InputObject $catalogText
+    foreach ($component in $catalogJson.components) {
+        foreach ($part in $component.parts) {
+            # 附件名就是 <组件 id>-<版本>.zip，与打包阶段的命名一致。
+            $assetName = "$($component.id)-$($component.version).zip"
+            $part.urls = @("$api/-/releases/download/$Tag/$assetName")
+        }
+    }
+    # 用 UTF-8（无 BOM）写回：BOM 会让部分 JSON 解析器直接失败。
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($catalog, ($catalogJson | ConvertTo-Json -Depth 12), $utf8NoBom)
+    Info "清单已写入下载地址（$Tag）"
+}
+
 # --- 取仓库 HEAD（target_commitish 必填） --------------------------------
 $env:GIT_TERMINAL_PROMPT = "0"
 $user = if ($separator -ge 0) { $raw.Substring(0, $separator) } else { "cnb" }
@@ -88,22 +120,31 @@ try {
     $existing = $null
 }
 if ($existing) {
-    if (-not $Replace) {
-        Fail "tag=$Tag 的 Release 已存在（id=$($existing.id)）。加 -Replace 可删除重建。"
+    if ($UpdateOnly) {
+        Info "复用已存在的 Release（id=$($existing.id)），只更新附件"
+    } else {
+        if (-not $Replace) {
+            Fail "tag=$Tag 的 Release 已存在（id=$($existing.id)）。加 -Replace 可删除重建。"
+        }
+        Info "删除已存在的 Release（id=$($existing.id)）"
+        Invoke-RestMethod -Uri "$api/-/releases/$($existing.id)" -Method Delete -Headers $headers -TimeoutSec 30 | Out-Null
     }
-    Info "删除已存在的 Release（id=$($existing.id)）"
-    Invoke-RestMethod -Uri "$api/-/releases/$($existing.id)" -Method Delete -Headers $headers -TimeoutSec 30 | Out-Null
 }
 
 # --- 创建 Release ---------------------------------------------------------
-$releaseBody = @{
-    tag_name         = $Tag
-    target_commitish = $head
-    name             = $Tag
-    body             = if ($Body) { $Body } else { "视频组件分发产物" }
+if ($UpdateOnly) {
+    if (-not $existing) { Fail "-UpdateOnly 要求 tag=$Tag 的 Release 已存在，但没找到" }
+    $release = $existing
+} else {
+    $releaseBody = @{
+        tag_name         = $Tag
+        target_commitish = $head
+        name             = $Tag
+        body             = if ($Body) { $Body } else { "视频组件分发产物" }
+    }
+    $release = Invoke-RestMethod -Uri "$api/-/releases" -Method Post -Headers $headers -Body (ConvertTo-Utf8Json $releaseBody) -TimeoutSec 30
+    Good "Release 已创建：id=$($release.id) tag=$($release.tag_name)"
 }
-$release = Invoke-RestMethod -Uri "$api/-/releases" -Method Post -Headers $headers -Body (ConvertTo-Utf8Json $releaseBody) -TimeoutSec 30
-Good "Release 已创建：id=$($release.id) tag=$($release.tag_name)"
 
 # --- 上传每个文件 ---------------------------------------------------------
 foreach ($path in $resolved) {
@@ -147,4 +188,4 @@ foreach ($path in $resolved) {
     Info "  $api/-/releases/download/$Tag/$name"
 }
 Info ""
-Info "清单文件请另行提交到仓库 main 分支根目录：release-manifest.json"
+Info "清单已作为本 Release 的 manifest.json 附件下发，客户端用它取各组件的分片地址。"
