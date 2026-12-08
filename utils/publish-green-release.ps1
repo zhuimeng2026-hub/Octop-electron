@@ -524,6 +524,9 @@ try {
         $body = (Get-Content -LiteralPath $BodyFile -Raw) -replace "`r", ""
     } else {
         $rows = ($assets | ForEach-Object { "| ``$($_.Name)`` | $($_.Kind) | $([math]::Round($_.Item.Length / 1MB, 1)) MB | `n$($_.Hash) |" }) -join "`n"
+        # 这里不写后台地址：Release 是公开页面，任何人都能匿名下载，
+        # 后台 URL 属于内部信息，不该出现在上面。后台地址只用于构建时烘焙
+        # 进 main bundle 与产物校验（见上面两处），不进说明文字。
         $body = @"
 ## Octop Windows 绿色版 $Version
 
@@ -534,7 +537,6 @@ try {
 $rows
 
 - 构建基线：$sourceRemote/$Branch @ $(if ($NoFetch) { '当前工作区' } else { (git -C $repoRoot rev-parse --short HEAD).Trim() })
-- 后台：$BackendUrl
 "@
     }
 
