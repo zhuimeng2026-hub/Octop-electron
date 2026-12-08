@@ -528,27 +528,28 @@ here and both look like "the feature was never implemented":
 ### Branching & release
 
 ```
-feature/* ──PR──► develop ──► release/x.y.z ──PR──► main ──tag v*──► publish
+feature/* ──PR──► develop ──PR──► main ──tag v*──► publish
+                   (optional release/x.y.z freeze before the PR)
 hotfix/* ──PR──► main (+ tag) and ──PR──► develop
 ```
 
 | Branch | Role |
 |--------|------|
-| `main` | Production source of truth; **default branch**; only release / hotfix merges; **only `v*` tags on `main` are production** |
+| `main` | Production source of truth; **default branch**; accepts PR merges from `release/*`, `hotfix/*` or `develop`; **only `v*` tags on `main` are production** |
 | `develop` | Daily integration; **base for feature PRs** |
-| `release/x.y.z` | Temporary freeze (version bump / CHANGELOG / bugfixes); **delete after ship** |
+| `release/x.y.z` | Optional temporary freeze (version bump / CHANGELOG / bugfixes) before the PR into `main`; **delete after ship** |
 
 **Rules**
 
-- Never push `develop` directly onto `main` — ship via `release/*` → `main` (or hotfix → `main`) only. Do **not** bulk-merge `develop` → `main`; it forks history and breaks post-release sync.
-- Merge `release/*` → `main` with a **merge commit** (not squash) so `main` stays reconcilable with `develop`.
-- Release sequence: cut `release/*` from latest `develop` → PR into `main` → **tag `v*` on main tip only after merge** → delete `release/*` → Actions syncs `main` → `develop` (`sync-main-to-develop.yml`; opens `chore/sync-develop-after-*` on conflict / branch protection).
+- `main` MUST only move through a **pull request merged on GitHub** — never a direct push, and never a local merge that bypasses the PR. Development content (whether a `release/x.y.z` snapshot or `develop` itself) MUST reach `main` by PR; the PR is the review and CI gate, not a specific intermediate branch.
+- Merge into `main` with a **merge commit** (not squash), whichever source branch is used, so `main` stays reconcilable with `develop`.
+- Release sequence: cut `release/*` from latest `develop` (**MAY** be skipped — `develop` itself can be the PR source) → PR into `main` → **tag `v*` on main tip only after merge** → delete `release/*` if one was cut → Actions syncs `main` → `develop` (`sync-main-to-develop.yml`; opens `chore/sync-develop-after-*` on conflict / branch protection).
 - Keep **`main` an ancestor of `develop`** after every release. Do not use legacy `head=main` → `develop` sync PRs.
 - Do **not** push a production tag from a release/feature branch before it is on `main`.
 - Hotfix: branch from `main`, PR to `main` (and tag if shipping), then PR into `develop`.
 - Day-to-day feature work: branch from `develop`, open PR **into `develop`** (not `main`).
 - A worktree with uncommitted in-flight work is snapshotted onto `wip/<topic>` — never merged wholesale into `develop`; replay item by item. Rules and the delete criteria: `docs/wip-branch-workflow.md`.
-- Production deployments come from a **`v*` tag on `main`** — never from a WIP snapshot, an unmerged branch, or a dirty worktree. `develop` is the always-present integration branch: after tests pass it flows `release/*` → `main` → `v*` tag, and production checks out that tag.
+- Production deployments come from a **`v*` tag on `main`** — never from a WIP snapshot, an unmerged branch, or a dirty worktree. `develop` is the always-present integration branch: after tests pass its content reaches `main` by PR (directly or via `release/*`) and is tagged `v*` on the merged tip; production checks out that tag.
 - **Protected branches (GitHub branch protection, 2026-12-04)**: `develop` and `feature/wechat-webview2-sso-host` have *no deletion*, *no force push*, and *admins included*. Deleting them requires lifting the rule in the repo settings first; never work around it with `--force`. `feature/wechat-webview2-sso-host` carries the Go/Wails WebView2 WeChat login host (`desktop/sso-host/`); its content is also preserved by the merge in `develop` and by tag `keep/wechat-webview2-sso-host-2026-12-04`.
 - Human detail: `CONTRIBUTING.md`. Agent publish flow: `.cursor/skills/publish`.
 

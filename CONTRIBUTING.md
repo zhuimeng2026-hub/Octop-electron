@@ -38,20 +38,21 @@ make check-all        # full stack quality gate
 
 | Branch | Role |
 |--------|------|
-| `main` | Production source of truth; GitHub default branch; only release / hotfix merges |
+| `main` | Production source of truth; GitHub default branch; only PR merges (release / hotfix / develop) |
 | `develop` | Daily integration; **open feature PRs against `develop`** |
-| `release/x.y.z` | Temporary release snapshot; deleted after the version ships |
+| `release/x.y.z` | Optional temporary release snapshot; deleted after the version ships |
 | `hotfix/*` | Emergency fix from `main`; merge to `main` and back to `develop` |
 
 ```
-feature/* ──PR──► develop ──► release/x.y.z ──PR──► main ──tag v*──► publish
+feature/* ──PR──► develop ──PR──► main ──tag v*──► publish
+                   (optional release/x.y.z freeze before the PR)
 hotfix/* ──PR──► main (+ tag) and ──PR──► develop
 ```
 
 **Rules:**
 
-- Never push `develop` directly to `main` — ship only via `release/x.y.z` → `main` (or hotfix → `main`). Do **not** open `develop` → `main` bulk merges; they fork history and break post-release sync.
-- Merge `release/x.y.z` → `main` with a **merge commit** (not squash). Squash drops shared ancestry with `develop`.
+- **`main` can only move through a pull request merged on GitHub** — never a direct push or a local merge that bypasses the PR. Development content reaches `main` by PR, whether the source is a `release/x.y.z` snapshot or `develop` itself; the PR is the review and CI gate, not a specific intermediate branch.
+- Merge into `main` with a **merge commit** (not squash), whichever source branch is used. Squash drops shared ancestry with `develop`.
 - Production `v*` tags are created **on `main` after** the release PR merges — not on the release branch before merge.
 - After a release, `main` must stay an **ancestor** of `develop`. GitHub Actions runs `sync-main-to-develop.yml` (merge first; on conflict, a `chore/sync-develop-after-*` PR). Do not open legacy `head=main` → `develop` PRs.
 
@@ -196,8 +197,8 @@ make check-all        # 全栈质量门禁
 
 **规则：**
 
-- 禁止 `develop` 直推/直 merge 到 `main` — 发版必须走 `release/x.y.z` → `main`（或 hotfix → `main`）。不要开 `develop` → `main` 大包 PR，否则历史分叉、发版后 sync 必冲突。
-- `release/x.y.z` → `main` 请用 **merge commit** 合并，不要 squash。
+- **`main` 只能通过 GitHub 上的 PR 合入** —— 禁止直推，也禁止绕过 PR 的本地合并。开发内容一律走 PR 进 `main`，源头可以是 `release/x.y.z`，也可以是 `develop` 本身；PR 才是评审与 CI 门禁，不强制某个中间分支。
+- 合入 `main` 一律用 **merge commit**（不要 squash），无论来源分支是哪个。
 - 生产 `v*` tag 仅在 release PR **合入 `main` 之后**打在 main tip 上。
 - 发版后 `main` 必须是 `develop` 的祖先；由 Actions `sync-main-to-develop.yml` 自动 sync（冲突或分支保护时会开 `chore/sync-develop-after-*` PR）。不要再用 `head=main` → `develop` 的老 sync PR。
 
