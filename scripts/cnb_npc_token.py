@@ -31,6 +31,10 @@ _TOKEN_RE = re.compile(r"^[A-Za-z0-9]{27}$")
 
 DEFAULT_TOKEN_FILE = Path.home() / ".ssh" / ".cnb_token"
 
+# Older setups keep the token at the home directory root. Both are accepted so
+# an existing machine keeps working after the path moved under .ssh/.
+LEGACY_TOKEN_FILE = Path.home() / ".cnb_token"
+
 
 def _token_from_text(text: str) -> str:
     """Return the first token in a CNB credential block, or an empty string."""
@@ -53,28 +57,40 @@ def _token_from_text(text: str) -> str:
 
 
 def resolve_cnb_token() -> str:
-    """The CNB API token from the environment, else from the credential file.
+    """The CNB API token from the environment, else from a credentials file.
 
-    Raises ``RuntimeError`` with an actionable message when neither has it, so
-    a caller fails loudly instead of calling the API unauthenticated.
+    The file is looked up at ``CNB_TOKEN_FILE`` when set, then at the default
+    location and the legacy one. Only the first file that actually carries a
+    token counts, so an empty leftover does not mask the real one.
+
+    Raises ``RuntimeError`` with an actionable message when no source has it,
+    so a caller fails loudly instead of calling the API unauthenticated.
     """
     from_env = os.environ.get("CNB_TOKEN", "").strip()
     if from_env:
         return from_env
 
-    path = Path(os.environ.get("CNB_TOKEN_FILE", DEFAULT_TOKEN_FILE))
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-    token = _token_from_text(text)
-    if token:
-        return token
+    override = os.environ.get("CNB_TOKEN_FILE", "").strip()
+    candidates = [Path(override)] if override else [DEFAULT_TOKEN_FILE, LEGACY_TOKEN_FILE]
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        token = _token_from_text(text)
+        if token:
+            return token
 
+    looked = ", ".join(str(p) for p in candidates)
     raise RuntimeError(
-        "CNB token not found. Set CNB_TOKEN, or put the token in "
-        f"{path} (the line labelled 令牌:), or point CNB_TOKEN_FILE at it."
+        "CNB token not found. Set CNB_TOKEN, or put the token in a "
+        f"credentials file (the line labelled 令牌:) at one of: {looked}. "
+        "CNB_TOKEN_FILE overrides the path."
     )
 
 
-__all__ = ["DEFAULT_TOKEN_FILE", "resolve_cnb_token"]
+__all__ = [
+    "DEFAULT_TOKEN_FILE",
+    "LEGACY_TOKEN_FILE",
+    "resolve_cnb_token",
+]
