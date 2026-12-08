@@ -47,9 +47,10 @@ renderer/
 ## 启动参数
 
 ```sh
-node renderer/launch.mjs --project .          # Studio 预览
-node renderer/launch.mjs --project . --render  # 写入 out/final.mp4
-node renderer/launch.mjs --project . --dry-run # 仅校验并打印计划
+# 以下命令在解压后的导出包根目录执行（renderer/ 由打包时从 remotion/ 复制而来）
+node <导出包>/renderer/launch.mjs --project .          # Studio 预览
+node <导出包>/renderer/launch.mjs --project . --render  # 写入 out/final.mp4
+node <导出包>/renderer/launch.mjs --project . --dry-run # 仅校验并打印计划
 ```
 
 模板开发可用 `npm test` 运行启动器测试，`npm run render:draft -- --project <目录>` 生成低分辨率草稿。

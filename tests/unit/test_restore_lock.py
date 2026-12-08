@@ -153,11 +153,34 @@ def test_revision_drift_alone_is_treated_as_pollution(tmp_path: Path) -> None:
 
     proc = _run(repo)
     assert proc.returncode == 0, proc.stderr
-    # 提示语来自第 1 步（整体还原成暂存形态）：第 0 步把 revision 剥掉后，
-    # 暂存区与工作树内容一致，走的是「还原成暂存形态」那条路径。
-    # 关键断言是最终内容——revision 回到了 3。
-    assert "已还原成暂存形态" in proc.stdout
+    # 第 0 步剥掉工作树的 revision 漂移（5 → 3），随后暂存区与工作树
+    # 内容一致，第 1 步再走一次索引还原。两条提示都会出现。
+    assert "工作树的 uv.lock 的 revision" in proc.stdout
+    assert "已还原为 revision = 3" in proc.stdout
     assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
+    assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+@needs_git
+def test_revision_drift_on_crlf_worktree_is_still_stripped(tmp_path: Path) -> None:
+    """工作树按 CRLF 检出时，revision 漂移仍然要被剥掉。
+
+    回归用例：`_REVISION_RE` 曾用 `^revision = \\d+$`，在 CRLF 行尾下
+    `$` 前还有一个 `\\r`，正则匹配不到，剥离被静默跳过——Windows 上
+    这个分支从来没跑过，只有 Linux CI 绿。行尾捕获组修好后两边一致。
+    """
+    # 只把 revision 那一行改成 CRLF（真实场景：git 按 core.autocrlf 检出），
+    # 其余行保持 LF，否则整份文件都算「实质改动」，走不到 revision 分支。
+    # 必须用二进制写入：`write_text` 在 Windows 上会把 \n 再转成 \r\n，
+    # 构造出来的是 \r\r\n，不是被测的形态。
+    crlf_drift = REVISION_DRIFT_LOCK.replace("revision = 5\n", "revision = 5\r\n")
+    repo = _make_repo(tmp_path, staged=CANON_LOCK, worktree=CANON_LOCK)
+    (repo / "uv.lock").write_bytes(crlf_drift.encode("utf-8"))
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert "工作树的 uv.lock 的 revision" in proc.stdout
+    assert "已还原为 revision = 3" in proc.stdout
     assert _git(repo, "status", "--porcelain").stdout.strip() == ""
 
 

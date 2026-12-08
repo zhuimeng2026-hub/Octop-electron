@@ -99,7 +99,7 @@ desktop/src/main/index.ts:694  ipcMain.handle(IPC_CHANNELS.capsuleEdit, …)
         │            status→get_edit_job, render→render_edit_version
         ▼
 desktop/src/main/external-apps/mcp-client.ts   ← 手写 JSON-RPC 2.0 over stdio
-        │  spawn(python scripts/mcp_server.py)
+        │  spawn(managed capsule-cinema 运行环境里的 scripts/mcp_server.py)
         ▼
 capsule-cinema MCP server (15 tools)
 ```

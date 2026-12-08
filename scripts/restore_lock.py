@@ -70,7 +70,10 @@ _REGISTRY_RE = re.compile(rb'registry = "https?://([^/"\s]+)')
 # 后者就是 CNB 镜像侧分叉（origin/main 的 uv.lock revision = 5）的来源。
 #
 # 只抹掉头部那一处（全文只出现一次），不动其他包的 version 字段。
-_REVISION_RE = re.compile(rb"(?m)^revision = \d+$")
+# 行尾允许可选的 \r：Windows 上工作树按 CRLF 检出时，`$` 之前会多一个 \r，
+# 不带 `\r?` 的正则在那里根本匹配不到，revision 漂移会被静默跳过。
+# `\r` 放进捕获组，替换时原样带回，CRLF 行尾不会被破坏。
+_REVISION_RE = re.compile(rb"(?m)^(revision = \d+)(\r?)$")
 
 
 def _git(
@@ -125,13 +128,18 @@ def _strip_revision(data: bytes, keep: bytes | None) -> bytes:
     用于「lock 里既有真实依赖变更、又有本机 uv 的 revision 漂移」的情形：
     前者要保留，后者要剥掉——两件事混在同一份 lock 里，不能靠「全有或全无」
     的判定处理。
+
+    CRLF 行尾原样保留（见 `_REVISION_RE` 的捕获组）：替换只改 `revision = N`
+    这一段，行尾的 `\\r` 由 group(2) 带回。
     """
     if keep is None:
-        return _REVISION_RE.sub(b"revision = 3", data)
-    m = _REVISION_RE.search(keep)
-    if not m:
-        return data
-    return _REVISION_RE.sub(m.group(0), data)
+        target = b"revision = 3"
+    else:
+        m = _REVISION_RE.search(keep)
+        if not m:
+            return data
+        target = m.group(1)
+    return _REVISION_RE.sub(lambda m: target + m.group(2), data)
 
 
 def _apply_revision(root: Path, data: bytes) -> bool:
@@ -223,15 +231,15 @@ def main() -> int:
     # 剥的目标值取 HEAD 的 revision（仓库的规范形态）；HEAD 没有这一行时
     # 用 3（uv.lock 的 revision 起点值）。
     canon_revision = _REVISION_RE.search(head) if head is not None else None
-    want = canon_revision.group(0) if canon_revision else b"revision = 3"
+    want = canon_revision.group(1) if canon_revision else b"revision = 3"
     for staged_one in (True, False):
         blob = index if staged_one else work
         m = _REVISION_RE.search(blob)
-        if not m or m.group(0) == want:
+        if not m or m.group(1) == want:
             continue
         print(
             f"[lock] {'暂存的' if staged_one else '工作树的'} uv.lock 的 revision"
-            f"（{m.group(0).decode()}）与仓库约定不符，已还原为 {want.decode()}"
+            f"（{m.group(1).decode()}）与仓库约定不符，已还原为 {want.decode()}"
         )
         cleaned = _strip_revision(blob, want)
         if staged_one:

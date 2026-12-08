@@ -58,6 +58,12 @@ dependencies = [
     "firecrawl-anydoc>=0.2.4",
     "pyotp>=2.10.0",
     "webauthn>=3.0.1",
+    # zoneinfo 的时区数据。缺它时 ZoneInfo("UTC") **不报错**，而是按宿主的
+    # 本地时区生效——CNB 容器是 UTC+8，于是 format_unix_datetime(ts, "UTC")
+    # 返回 +8 的时间，care window 的 09:00-22:00 判断也跟着偏 8 小时。
+    # 本机是 +8、GitHub runner 是 UTC，两边都"看起来对"，只有 CNB 红。
+    # 显式声明这个包，让时区数据跟着 wheel 走，不依赖宿主。
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]
