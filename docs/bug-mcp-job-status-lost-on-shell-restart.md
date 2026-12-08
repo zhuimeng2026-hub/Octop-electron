@@ -152,6 +152,59 @@ pid       = 16740
 |---|---|
 | 第二个实例抢不到锁 → 退出码 **4** | ✅ 实测 `退出码 = 4`，stderr：`another instance owns the single-instance lock; exiting with 4` |
 | 改源文件 → 构建成功 + 新实例起来 | ✅ 无 `shell build failed`、无 `Unable to move the cache 0x5`、无 `stopping watcher` |
-| 反复重启无残留 | ✅ 主进程 6 次更替（34760→17680→30496→1128→34052→35724），残留 electron 始终只有当前会话的 5 个，5173 单一监听者 |
+| 反复重启无残留 | ✅ 主进程 6 次更替（34760→17680→30496→1128→34052→35724→37496），残留 electron 始终只有当前会话的 5 个，5173 单一监听者 |
 | 组件源码指向 | ✅ `managed rea-video state=ready`、`managed capsule-cinema state=ready` |
 | 真实拆解 | ✅ 24 镜全部分类，产物齐全 |
+
+---
+
+## 7. 修复结果（2026-12-08 16:40 更新）
+
+**Bot 已交付并合并**：`cnb/fix/job-status-after-mcp-restart` → 提交 **`5812a60`**，
+快进合并进 `develop`（`da98475` → `5812a60`），已推 CNB 与 GitHub。
+
+### 7.1 Bot 的核心改动
+
+| 落点 | 内容 |
+|---|---|
+| `rea_video/api.py` `_infer_job()` | **新的状态推导**：日志有最终 JSON ∪ 产物目录完整 → `completed`；PID 已死且两者皆无 → `failed`；否则 `running`。**PID 存活不再作为充分的完成依据** |
+| `rea_video/api.py` `_sync_job_status()` | 幂等的回写函数；`op_get_job` 与 `op_list_jobs` 都走它 |
+| `rea_video/api.py` `_decompose_summary()` | 只认带 `out`/`verdict`/`shots`/`report` 四个键的 JSON —— 避免把 VLM 的中间输出误认成最终摘要 |
+| `rea_video/api.py` `_artifacts_complete()` | 独立信号：`breakdown.json` + `report.html` + `report.md` 齐全 |
+| `rea_video/api.py` `_watch_job()` | 保留为「快车道」，但不再是唯一途径 |
+| `tests/test_api_job_status.py` | 新增 138 行回归（C1–C4 / B1–B4） |
+
+### 7.2 本机复核结果
+
+| 验证 | 结果 |
+|---|---|
+| `pytest tests/test_api_job_status.py -q` | **10 passed** |
+| 复刻原场景（PID 存活 + 日志有最终 JSON + 产物齐全） | ✅ → `completed` / `exit_code=0` / summary 有 24 镜 / 回写落盘 |
+| 真实任务 `225dc4eeb86c`（旧代码留下的卡死状态） | ✅ → `completed` / `exit_code=0` / `finished` 已落盘 |
+
+> 复刻原场景用的是真实日志与真实产物（`传奇园境…` 那个任务），
+> 在临时目录里重建「status=running + PID 存活」的初始状态后跑新逻辑。
+
+### 7.3 本机补的一处修正（提交 `b18d67c`）
+
+Bot 的 `_sync_job_status` 对已是终态的 job 直接早退，于是**旧版本遗留的
+`exit_code=-1` 不会被纠正** —— 那个值是当年「PID 已死且无最终 JSON」的占位值，
+读起来像失败，与 `completed` 自相矛盾。
+
+补了一条：终态是 `completed` 但 `exit_code != 0` 时纠正为 `0` 并落盘，
+并加了一条回归用例（`test_b3_legacy_completed_job_reports_exit_code_zero`）。
+
+### 7.4 遗留问题（不属于本次修复范围，未改动）
+
+**`rea-video/.gitignore` 第 21 行有 `tests/`**，导致该仓库的测试文件默认**不进版本控制**
+（Bot 提交时用了 `git add -f`）。当前库里只有 `tests/test_api_job_status.py` 一个测试文件。
+
+→ 回归保护形同虚设：**其它测试没进库，就等于没有 CI 保护**。
+→ 这条**未擅自改动**（可能是仓库有意为之），需要维护者确认后再改 `.gitignore`。
+
+### 7.5 相关提交
+
+| 仓库 | 提交 | 内容 |
+|---|---|---|
+| `rea-video` | `5812a60` | Bot 的状态推导修复 |
+| `rea-video` | `b18d67c` | 本机补的 `exit_code` 自洽修正 + 回归用例 |
