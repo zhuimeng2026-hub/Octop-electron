@@ -1,97 +1,85 @@
-#!/usr/bin/env python
-"""Poll a CNB npc/start dispatch until it leaves the pending/running state.
+#!/usr/bin/env python3
+"""Poll a CNB NPC dispatch until it leaves pending/running, then report the outcome.
+
+The dispatch was created with POST /{repo}/-/npc/start, which returns a build
+serial number (sn). The build log list is the only place that reports the
+outcome, so this polls the log list and matches the sn.
 
 Usage:
-    python scripts/poll_cnb_npc.py <sn> [--interval 30] [--max-wait 3600]
-
-The CNB token lives in ~/.ssh/cnb.cool.txt (multi-record, three lines per
-record: name / Git Username / Token). Records may carry Chinese notes between
-them, so the token is found by locating the target record name and taking the
-first following "Token:" line -- never by a fixed grep -A2 offset.
+  python scripts/poll_cnb_npc.py <repo> <sn> [--interval 30] [--timeout 3600]
 """
-
 from __future__ import annotations
 
 import argparse
-import base64
 import json
-import os
 import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
-REPO = "mengxa.com/Octop-electron"
-TOKEN_RECORD = "octop-electron-three-git-repo-npc-start"
-TERMINAL = {"success", "error", "failed", "cancelled", "canceled"}
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from cnb_npc_token import resolve_cnb_token  # noqa: E402
 
-def read_token() -> str:
-    path = os.path.expanduser("~/.ssh/cnb.cool.txt")
-    with open(path, encoding="utf-8-sig", errors="replace") as handle:
-        lines = [line.strip() for line in handle]
-    name = ""
-    for line in lines:
-        if line.startswith("Token:"):
-            if name and TOKEN_RECORD in name:
-                return line.split(":", 1)[1].strip()
-            continue
-        if not line or line.startswith("#"):
-            continue
-        if line.startswith("Git Username"):
-            continue
-        name = line
-    raise SystemExit(f"token record {TOKEN_RECORD!r} not found in {path}")
+API = "https://api.cnb.cool"
+# A dispatch that is still running is not a failure; only a final state is.
+FINAL = {"success", "error", "canceled", "cancelled", "failed", "skipped"}
 
 
-def fetch(sn: str, token: str) -> dict:
-    auth = base64.b64encode(f"cnb:{token}".encode()).decode()
-    url = f"https://api.cnb.cool/{REPO}/-/build/logs?page=1&page_size=20"
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Authorization": "Basic " + auth,
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        payload = json.loads(response.read().decode())
-    items = payload.get("data") or payload.get("list") or []
-    if isinstance(items, dict):
-        items = items.get("list") or items.get("items") or []
-    for item in items:
-        if item.get("sn") == sn:
-            return item
-    return {}
+def fetch_logs(repo: str, token: str) -> list[dict]:
+    url = f"{API}/{repo}/-/build/logs?page=1&page_size=30"
+    req = urllib.request.Request(url, headers={"accept": "application/json",
+                                               "Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    if isinstance(data, list):
+        return data
+    return data.get("items") or data.get("data") or []
+
+
+def find(logs: list[dict], sn: str) -> dict | None:
+    for row in logs:
+        if row.get("sn") == sn:
+            return row
+    return None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("sn")
-    parser.add_argument("--interval", type=int, default=30)
-    parser.add_argument("--max-wait", type=int, default=3600)
-    args = parser.parse_args()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("repo")
+    ap.add_argument("sn")
+    ap.add_argument("--interval", type=int, default=30)
+    ap.add_argument("--timeout", type=int, default=3600)
+    args = ap.parse_args()
 
-    token = read_token()
-    deadline = time.time() + args.max_wait
-    last = ""
+    try:
+        token = resolve_cnb_token()
+    except RuntimeError as exc:
+        print("token error:", exc, file=sys.stderr)
+        return 3
+
+    deadline = time.time() + args.timeout
+    seen: str | None = None
     while time.time() < deadline:
         try:
-            item = fetch(args.sn, token)
-        except (urllib.error.URLError, OSError, json.JSONDecodeError) as error:
-            print(f"[poll] {args.sn} query failed: {error}", flush=True)
+            row = find(fetch_logs(args.repo, token), args.sn)
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            print(f"[poll] transient error: {exc}", flush=True)
             time.sleep(args.interval)
             continue
-        status = str(item.get("status") or "unknown")
-        if status != last:
-            print(f"[poll] {args.sn} status={status}", flush=True)
-            last = status
-        if status in TERMINAL:
-            print(json.dumps(item, ensure_ascii=False, indent=2)[:2000], flush=True)
-            return 0 if status == "success" else 1
+        if row is None:
+            print("[poll] sn not in the log list yet", flush=True)
+        else:
+            status = str(row.get("status") or "")
+            if status != seen:
+                seen = status
+                print(f"[poll] status={status}", flush=True)
+            if status in FINAL:
+                print(json.dumps(row, ensure_ascii=False, indent=2))
+                return 0 if status == "success" else 1
         time.sleep(args.interval)
-    print(f"[poll] {args.sn} timed out after {args.max_wait}s", flush=True)
+    print("[poll] timed out", flush=True)
     return 2
 
 

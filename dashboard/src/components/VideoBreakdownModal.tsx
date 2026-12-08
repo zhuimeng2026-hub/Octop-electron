@@ -584,6 +584,7 @@ export default function VideoBreakdownModal({
         verdict:
           saved?.job.summary?.trim() ||
           t("videoBreakdown.handoff.defaultRequirement"),
+        breakdownDir: saved?.job.outDir ?? "",
       });
       if (!result.ok || !result.workspaceDir) {
         setHandoffError(
@@ -609,7 +610,7 @@ export default function VideoBreakdownModal({
     } finally {
       setHandoffRunning(false);
     }
-  }, [handoffRunning, saved?.job.summary, t]);
+  }, [handoffRunning, saved?.job.summary, saved?.job.outDir, t]);
 
   const handleRemakeProject = async (action: "create" | "open") => {
     const bridge = shell?.reaVideoResult;

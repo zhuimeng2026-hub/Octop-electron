@@ -5,11 +5,6 @@ POST /{repo}/-/npc/start triggers the NPC on the given branch and returns a
 build serial number. The build log list is the only place that reports the
 outcome, so this polls it by sn.
 
-The token is read from the credential file rather than hardcoded: the CNB
-tokens in this setup expire, and a stale one fails with
-`401 {"errcode":10008,"errmsg":"The task will not run because the credentials
-have expired."}` — which reads like a permission problem but is not.
-
 Usage:
   python scripts/dispatch_cnb_npc.py <repo> <branch> <body.md> [--title T] [--wait]
 """
@@ -18,44 +13,26 @@ from __future__ import annotations
 import argparse
 import base64
 import json
-import os
 import pathlib
-import re
+import sys
 import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from cnb_npc_token import resolve_cnb_token  # noqa: E402
+
 API = "https://api.cnb.cool"
-CRED_FILE = pathlib.Path.home() / ".ssh" / "cnb.cool.txt"
-TOKEN_NAME = "octop-electron-three-git-repo-npc-start"
 FINAL = {"success", "error", "canceled", "cancelled", "failed", "skipped"}
-
-
-def read_token(path: pathlib.Path = CRED_FILE, name: str = TOKEN_NAME) -> str:
-    """Find the token by its label in the credential file.
-
-    The file holds several blocks in a three-line format (label / username /
-    token) with Chinese remarks between them, so the token has to be located
-    by its label and then the first ``Token:`` line after it. Grepping for
-    ``Token:`` with a fixed offset lands on the wrong block.
-    """
-    if not path.exists():
-        raise SystemExit(f"credential file not found: {path}")
-    lines = path.read_text(encoding="utf-8-sig").splitlines()
-    for index, line in enumerate(lines):
-        if name not in line:
-            continue
-        for candidate in lines[index : index + 12]:
-            match = re.match(r"^\s*Token\s*[:：]\s*(\S+)\s*$", candidate, re.IGNORECASE)
-            if match:
-                return match.group(1)
-    raise SystemExit(f"token {name!r} not found in {path}")
 
 
 def dispatch(repo: str, branch: str, body: str, title: str, token: str) -> dict:
     payload = {
         "npc": "@CodeBuddy",
         "userPrompt": body,
+        # The API reads the prompt from either field; sending both keeps the
+        # request compatible with the bot's current expectation.
         "body": body,
         "branch": branch,
         "title": title,
@@ -79,12 +56,11 @@ def dispatch(repo: str, branch: str, body: str, title: str, token: str) -> dict:
 
 def status_of(repo: str, sn: str, token: str) -> str | None:
     url = f"{API}/{repo}/-/build/logs?page=1&page_size=30"
-    req = urllib.request.Request(
-        url, headers={"accept": "application/json", "Authorization": f"Bearer {token}"}
-    )
+    req = urllib.request.Request(url, headers={"accept": "application/json",
+                                               "Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(req, timeout=45) as resp:
         data = json.loads(resp.read().decode("utf-8", "replace"))
-    rows = data if isinstance(data, list) else (data.get("data") or data.get("items") or [])
+    rows = data if isinstance(data, list) else (data.get("items") or data.get("data") or [])
     for row in rows:
         if row.get("sn") == sn:
             return str(row.get("status") or "")
@@ -102,9 +78,13 @@ def main() -> int:
     ap.add_argument("--timeout", type=int, default=2700)
     args = ap.parse_args()
 
-    token = os.environ.get("CNB_TOKEN") or read_token()
     body = pathlib.Path(args.body).read_text(encoding="utf-8")
     title = args.title or f"[CNB dispatch] {args.repo} {args.branch}"
+    try:
+        token = resolve_cnb_token()
+    except RuntimeError as exc:
+        print("token error:", exc, file=sys.stderr)
+        return 3
     try:
         result = dispatch(args.repo, args.branch, body, title, token)
     except urllib.error.HTTPError as exc:

@@ -11,6 +11,7 @@ import {
   getReaVideoPackFile,
   isLowConfidenceShot,
   isShellErrorCode,
+  isStudioStoryboardPath,
   listReaVideoJobs,
   listReaVideoPack,
   loadReaVideoEntry,
@@ -850,5 +851,30 @@ describe("rea-video extra args", () => {
     ];
     // The tool then picks its own default instead of an empty directory.
     expect(options.payload).not.toHaveProperty("out_dir");
+  });
+});
+
+describe("isStudioStoryboardPath", () => {
+  it("accepts absolute storyboards under a studio output run directory", () => {
+    expect(
+      isStudioStoryboardPath("D:/capsule-cinema/output/run_01/storyboard.json"),
+    ).toBe(true);
+    expect(
+      isStudioStoryboardPath(
+        "/home/me/capsule-cinema/output/run_01/storyboard.json",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects relative paths, wrong file names, and paths outside output", () => {
+    expect(isStudioStoryboardPath("output/run_01/storyboard.json")).toBe(false);
+    expect(isStudioStoryboardPath("D:/out/ref/storyboard.json")).toBe(false);
+    expect(isStudioStoryboardPath("/studio/output/storyboard.json")).toBe(
+      false,
+    );
+    expect(isStudioStoryboardPath("/studio/output/run_01/other.json")).toBe(
+      false,
+    );
+    expect(isStudioStoryboardPath("")).toBe(false);
   });
 });
