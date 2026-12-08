@@ -64,8 +64,13 @@ fi
 
 # 比对：把索引主机抹掉后两份 lock 应完全一致，否则说明依赖集合真的变了
 # （registry 的 simple/ 末尾斜杠两套源写法不同，一并归一）
+#
+# 头部 revision 一并抹掉：它记录的是写这份 lock 的 uv 的文件格式版本，属于
+# 「本机工具造成的差异」而非依赖变更（本机 uv 0.13 写 5，仓库约定是 3）。
+# 任何一次 uv lock 都会改写它，与是否改依赖无关。
+# 口径必须与 scripts/restore_lock.py 的 _normalize 完全一致。
 normalize() {
-    sed -E 's#https?://[^/]+#<INDEX>#g; s#<INDEX>/simple/#<INDEX>/simple#g' "$1"
+    sed -E 's#https?://[^/]+#<INDEX>#g; s#<INDEX>/simple/#<INDEX>/simple#g; s#^revision = [0-9]+$#revision = <REV>#' "$1"
 }
 if diff -q <(normalize "$CANON") <(normalize uv.lock) >/dev/null; then
     git checkout HEAD -- uv.lock
