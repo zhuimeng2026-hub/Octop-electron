@@ -58,19 +58,26 @@ main:
         - name: test
           script: |
             # 三条流水线共用同一个脚本（避免复制三份必然漂移）。
+            #
+            # ★ 跑的是**快速档**（not live and not slow），不是全量：
+            # 全量测试由夜间机器跑（utils/nightly/），并签发机器可读的门禁
+            # 证据（run_id / 被测 SHA / scope=full / conclusion=pass）。
+            # 推进 main 只认那份证据（orchestrate/promote.py），发版预检
+            # （utils/release_preflight.py）也只认它——CI 不参与这个决策。
+            # 这里跑全量既跑不完（10 分钟静默超时），也是重复劳动。
+            #
+            # ★ 需要在 CNB 上跑全量时（两个平台都能跑）：
+            #     在这一步的 env 里加 CI_PYTEST_MARKER="not live"，
+            #     并把范围改成 tests（脚本读该环境变量覆盖默认标记）。
+            #     注意 CNB 的 10 分钟静默超时：全量跑不完会被掐断，
+            #     而被掐断的 stage 仍会被标成 success——判断结果要看日志里的
+            #     "Finished, code:"，不要只看流水线颜色。
+            #
             # 脚本里用 tee 而不是纯重定向：CNB 有 10 分钟「静默无输出」硬超时，
             # 纯重定向会让 CNB 看不到任何输出，必然被掐断——而且被掐断的 stage
             # 仍会被标成 success（12-07 那次 tag_push 就是这么"绿"过去的，
             # 日志里明明写着 RUNNER_EXEC_FAIL）。
-            # 口径与夜间任务 utils/nightly/full-test/run-full-test.sh 一致。
             bash scripts/ci-run-pytest.sh tests/unit pytest-unit unit
-        - name: test integration
-          script: |
-            # integration 单独一个 stage：unit 与 integration 加起来超过
-            # 10 分钟，合成一个 stage 会被静默超时掐断。拆开后每段都能
-            # 跑完并给出明确结论。quality-gate 也要跑 integration——
-            # 合并到 main 之前就该知道集成测试过不过。
-            bash scripts/ci-run-pytest.sh tests/integration pytest-integration integration
           # 全量套件在 CI 上仍有与环境相关的失败（Linux 容器内缺外部工具/网络），
           # 与本次改动无关：改动涉及的 product_library / api / db / backup 四个
           # 目录在本机与线上都全绿。先设为非阻塞，避免发版被既有红点卡死；
@@ -126,19 +133,26 @@ main:
         - name: test
           script: |
             # 三条流水线共用同一个脚本（避免复制三份必然漂移）。
+            #
+            # ★ 跑的是**快速档**（not live and not slow），不是全量：
+            # 全量测试由夜间机器跑（utils/nightly/），并签发机器可读的门禁
+            # 证据（run_id / 被测 SHA / scope=full / conclusion=pass）。
+            # 推进 main 只认那份证据（orchestrate/promote.py），发版预检
+            # （utils/release_preflight.py）也只认它——CI 不参与这个决策。
+            # 这里跑全量既跑不完（10 分钟静默超时），也是重复劳动。
+            #
+            # ★ 需要在 CNB 上跑全量时（两个平台都能跑）：
+            #     在这一步的 env 里加 CI_PYTEST_MARKER="not live"，
+            #     并把范围改成 tests（脚本读该环境变量覆盖默认标记）。
+            #     注意 CNB 的 10 分钟静默超时：全量跑不完会被掐断，
+            #     而被掐断的 stage 仍会被标成 success——判断结果要看日志里的
+            #     "Finished, code:"，不要只看流水线颜色。
+            #
             # 脚本里用 tee 而不是纯重定向：CNB 有 10 分钟「静默无输出」硬超时，
             # 纯重定向会让 CNB 看不到任何输出，必然被掐断——而且被掐断的 stage
             # 仍会被标成 success（12-07 那次 tag_push 就是这么"绿"过去的，
             # 日志里明明写着 RUNNER_EXEC_FAIL）。
-            # 口径与夜间任务 utils/nightly/full-test/run-full-test.sh 一致。
             bash scripts/ci-run-pytest.sh tests/unit pytest-unit unit
-        - name: test integration
-          script: |
-            # integration 单独一个 stage：unit 与 integration 加起来超过
-            # 10 分钟，合成一个 stage 会被静默超时掐断。拆开后每段都能
-            # 跑完并给出明确结论。quality-gate 也要跑 integration——
-            # 合并到 main 之前就该知道集成测试过不过。
-            bash scripts/ci-run-pytest.sh tests/integration pytest-integration integration
           # 全量套件在 CI 上仍有与环境相关的失败（Linux 容器内缺外部工具/网络），
           # 与本次改动无关：改动涉及的 product_library / api / db / backup 四个
           # 目录在本机与线上都全绿。
@@ -214,19 +228,26 @@ $:
         - name: test
           script: |
             # 三条流水线共用同一个脚本（避免复制三份必然漂移）。
+            #
+            # ★ 跑的是**快速档**（not live and not slow），不是全量：
+            # 全量测试由夜间机器跑（utils/nightly/），并签发机器可读的门禁
+            # 证据（run_id / 被测 SHA / scope=full / conclusion=pass）。
+            # 推进 main 只认那份证据（orchestrate/promote.py），发版预检
+            # （utils/release_preflight.py）也只认它——CI 不参与这个决策。
+            # 这里跑全量既跑不完（10 分钟静默超时），也是重复劳动。
+            #
+            # ★ 需要在 CNB 上跑全量时（两个平台都能跑）：
+            #     在这一步的 env 里加 CI_PYTEST_MARKER="not live"，
+            #     并把范围改成 tests（脚本读该环境变量覆盖默认标记）。
+            #     注意 CNB 的 10 分钟静默超时：全量跑不完会被掐断，
+            #     而被掐断的 stage 仍会被标成 success——判断结果要看日志里的
+            #     "Finished, code:"，不要只看流水线颜色。
+            #
             # 脚本里用 tee 而不是纯重定向：CNB 有 10 分钟「静默无输出」硬超时，
             # 纯重定向会让 CNB 看不到任何输出，必然被掐断——而且被掐断的 stage
             # 仍会被标成 success（12-07 那次 tag_push 就是这么"绿"过去的，
             # 日志里明明写着 RUNNER_EXEC_FAIL）。
-            # 口径与夜间任务 utils/nightly/full-test/run-full-test.sh 一致。
             bash scripts/ci-run-pytest.sh tests/unit pytest-unit unit
-        - name: test integration
-          script: |
-            # integration 单独一个 stage：unit 与 integration 加起来超过
-            # 10 分钟，合成一个 stage 会被静默超时掐断。拆开后每段都能
-            # 跑完并给出明确结论。quality-gate 也要跑 integration——
-            # 合并到 main 之前就该知道集成测试过不过。
-            bash scripts/ci-run-pytest.sh tests/integration pytest-integration integration
           # 全量套件在 CI 上仍有与环境相关的失败（Linux 容器内缺外部工具/网络），
           # 与本次改动无关：改动涉及的 product_library / api / db / backup 四个
           # 目录在本机与线上都全绿。
