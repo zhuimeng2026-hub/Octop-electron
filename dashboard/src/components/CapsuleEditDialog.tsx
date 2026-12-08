@@ -19,6 +19,7 @@ import {
   type CapsuleEdit,
   type CapsuleEditRequest,
 } from "../utils/desktopBridge";
+import CapsuleAgentPanel from "./CapsuleAgentPanel";
 
 /** Structured fields a CapsuleAgentPanel hands over for pre-filling. */
 export type CapsuleEditDraft = {
@@ -74,7 +75,10 @@ export default function CapsuleEditDialog({
   initialDraft,
 }: Props) {
   const { t } = useTranslation();
-  const call = getDesktopBridge()?.externalApps?.capsuleEdit;
+  const bridge = getDesktopBridge()?.externalApps;
+  const call = bridge?.capsuleEdit;
+  // Older desktop shells have no read-only plan channel; keep the form path for them.
+  const planAvailable = Boolean(bridge?.capsuleAgentPlan);
   const [project, setProject] = useState<Project | null>(null);
   const [shotId, setShotId] = useState("");
   const [kind, setKind] = useState("image_region");
@@ -93,6 +97,22 @@ export default function CapsuleEditDialog({
     {},
   );
   const [referencePath, setReferencePath] = useState("");
+  // The editing page starts with the read-only Agent planner; the form-based
+  // workspace only appears after a proposal is adopted.
+  const [adoptedDraft, setAdoptedDraft] = useState<CapsuleEditDraft | null>(
+    initialDraft ?? null,
+  );
+
+  const applyDraft = useCallback((draft: CapsuleEditDraft, shots?: Shot[]) => {
+    if (draft.kind) setKind(draft.kind);
+    if (draft.shot_id && shots?.some((s) => s.id === draft.shot_id))
+      setShotId(draft.shot_id);
+    if (draft.prompt !== undefined) setPrompt(draft.prompt);
+    if (draft.rect) setRect(draft.rect);
+    if (draft.language) setLanguage(draft.language);
+    if (draft.voice_id) setVoiceId(draft.voice_id);
+    if (draft.dialogue) setDialogueDraft(draft.dialogue);
+  }, []);
 
   const invoke = useCallback(
     async (request: CapsuleEditRequest) => {
@@ -124,22 +144,9 @@ export default function CapsuleEditDialog({
       setCandidates([]);
       setSelected([]);
     }
-    if (initialDraft) {
-      if (initialDraft.kind) setKind(initialDraft.kind);
-      if (
-        initialDraft.shot_id &&
-        next.shots?.some((s) => s.id === initialDraft.shot_id)
-      ) {
-        setShotId(initialDraft.shot_id);
-      }
-      if (initialDraft.prompt !== undefined) setPrompt(initialDraft.prompt);
-      if (initialDraft.rect) setRect(initialDraft.rect);
-      if (initialDraft.language) setLanguage(initialDraft.language);
-      if (initialDraft.voice_id) setVoiceId(initialDraft.voice_id);
-      if (initialDraft.dialogue) setDialogueDraft(initialDraft.dialogue);
-    }
+    if (initialDraft) applyDraft(initialDraft, next.shots);
     setLoaded(true);
-  }, [appId, initialDraft, invoke, workspaceDir]);
+  }, [appId, applyDraft, initialDraft, invoke, workspaceDir]);
 
   useEffect(() => {
     void reload().catch((e) => setError(String(e)));
@@ -265,17 +272,31 @@ export default function CapsuleEditDialog({
         | null
     )?.voices ?? []
   ).filter((v) => v.language === language);
+  const agentStage = !adoptedDraft && planAvailable;
   return (
     <Modal
       open
-      width={1040}
-      title={t("capsuleEdit.title")}
+      width={agentStage ? 720 : 1040}
+      title={
+        agentStage
+          ? t("capsuleAgent.title", "Agent 编辑助手")
+          : t("capsuleEdit.title")
+      }
       onCancel={busy ? undefined : onClose}
       footer={
         <Space wrap>
           <Button onClick={onClose} disabled={busy}>
             {t("common.close")}
           </Button>
+          {!agentStage && (
+            <Button
+              type="link"
+              onClick={() => setAdoptedDraft(null)}
+              disabled={busy}
+            >
+              {t("capsuleAgent.replan", "重新用 Agent 描述")}
+            </Button>
+          )}
           <Button
             type="primary"
             onClick={() => void render()}
@@ -291,7 +312,17 @@ export default function CapsuleEditDialog({
       {notice && (
         <Alert type="success" showIcon message={t(`capsuleEdit.${notice}`)} />
       )}
-      {!project ? (
+      {agentStage ? (
+        <CapsuleAgentPanel
+          appId={appId}
+          workspaceDir={workspaceDir}
+          disabled={busy}
+          onAdopt={(draft) => {
+            applyDraft(draft, project?.shots);
+            setAdoptedDraft(draft);
+          }}
+        />
+      ) : !project ? (
         <Spin />
       ) : (
         <div
