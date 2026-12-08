@@ -59,6 +59,10 @@ CHANGED_LOCK = MIRROR_LOCK.replace(
     "acme-5.7.0",
 )
 
+# bump 版本号的真实形态：uv 重写 lock 时同时改了头部 revision 和某个包的
+# version。前者要剥、后者要留——两件事在同一份 lock 里，不能「全有或全无」。
+BUMPED_LOCK = CHANGED_LOCK.replace("revision = 3", "revision = 5")
+
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -156,14 +160,20 @@ def test_revision_drift_alone_is_treated_as_pollution(tmp_path: Path) -> None:
 
 @needs_git
 def test_staged_revision_drift_is_restored_to_head(tmp_path: Path) -> None:
-    """暂存区里只有 revision 漂移 → 还原成 HEAD 形态，不让它进提交。"""
+    """暂存区里只有 revision 漂移 → 剥掉，不让它进提交。
+
+    行为说明：revision 在第 0 步被**单独剥掉**（只改这一个字段），而不是
+    把整个暂存区还原成 HEAD——后者会连带丢掉同一份 lock 里的真实改动。
+    """
     repo = _make_repo(tmp_path, staged=REVISION_DRIFT_LOCK, worktree=REVISION_DRIFT_LOCK)
 
     proc = _run(repo)
     assert proc.returncode == 0, proc.stderr
-    assert "已从暂存区还原成 HEAD 形态" in proc.stdout
+    assert "revision" in proc.stdout
     assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
     assert _git(repo, "diff", "--cached", "--name-only").stdout.strip() == ""
+    # 暂存区里的 revision 也已剥掉。
+    assert "revision = 3" in _git(repo, "show", ":uv.lock").stdout
 
 
 @needs_git
@@ -179,6 +189,38 @@ def test_revision_and_index_drift_together_are_restored(tmp_path: Path) -> None:
     assert "已还原成暂存形态" in proc.stdout
     assert (repo / "uv.lock").read_text(encoding="utf-8") == CANON_LOCK
     assert _git(repo, "status", "--porcelain").stdout.strip() == ""
+
+
+@needs_git
+def test_bump_keeps_real_change_but_strips_revision(tmp_path: Path) -> None:
+    """bump 版本号的真实形态：真实变更保留，revision 漂移剥掉。
+
+    uv 重写 lock 时同时改了头部 revision 和 octop 包的 version。这两件事
+    性质不同：前者是本机 uv 造成的工具差异，后者是开发者的真实改动。
+    混在一起时不能「全有或全无」——必须把 revision 剥掉、把真实变更留下。
+
+    不剥 revision 的话，`revision = 5` 会跟着提交进仓库；CNB 镜像侧 uv 版本
+    不同、写回时值不同，两边一提交就分叉。
+    """
+    # 索引源合规（公网 PyPI），否则会先被索引漂移检查拦下，看不到剥离行为。
+    bumped_canon = BUMPED_LOCK.replace(
+        "http://192.168.20.173:4874/simple", "https://pypi.org/simple"
+    ).replace("http://192.168.20.173:4874", "https://files.pythonhosted.org")
+    repo = _make_repo(tmp_path, staged=bumped_canon, worktree=bumped_canon)
+
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert "revision" in proc.stdout
+
+    # 暂存区里：revision 回到 3，真实依赖变更（acme 5.7.0）保留。
+    staged = _git(repo, "show", ":uv.lock").stdout
+    assert "revision = 3" in staged
+    assert "revision = 5" not in staged
+    assert 'name = "acme"\nversion = "5.7.0"' in staged
+    # 工作树同步还原。
+    assert (repo / "uv.lock").read_text(encoding="utf-8") == bumped_canon.replace(
+        "revision = 5", "revision = 3"
+    )
 
 
 @needs_git

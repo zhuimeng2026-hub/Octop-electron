@@ -73,10 +73,13 @@ _REGISTRY_RE = re.compile(rb'registry = "https?://([^/"\s]+)')
 _REVISION_RE = re.compile(rb"(?m)^revision = \d+$")
 
 
-def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+def _git(
+    *args: str, cwd: Path | None = None, input: bytes | None = None
+) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
         ["git", *args],
         cwd=str(cwd) if cwd else None,
+        input=input,
         capture_output=True,
         check=False,
     )
@@ -114,6 +117,54 @@ def _normalize(data: bytes) -> bytes:
 def _registry_hosts(data: bytes) -> set[str]:
     """lock 里 registry 字段用过的索引主机。"""
     return {m.decode("utf-8", "replace") for m in _REGISTRY_RE.findall(data)}
+
+
+def _strip_revision(data: bytes, keep: bytes | None) -> bytes:
+    """把头部 revision 换成目标值（keep 给了就用它的值）。
+
+    用于「lock 里既有真实依赖变更、又有本机 uv 的 revision 漂移」的情形：
+    前者要保留，后者要剥掉——两件事混在同一份 lock 里，不能靠「全有或全无」
+    的判定处理。
+    """
+    if keep is None:
+        return _REVISION_RE.sub(b"revision = 3", data)
+    m = _REVISION_RE.search(keep)
+    if not m:
+        return data
+    return _REVISION_RE.sub(m.group(0), data)
+
+
+def _apply_revision(root: Path, data: bytes) -> bool:
+    """把工作树的 uv.lock 改成给定内容。失败返回 False。"""
+    lock = root / LOCK_NAME
+    try:
+        lock.write_bytes(data)
+    except OSError as exc:
+        print(f"[lock] ✗ 写回 uv.lock 失败：{exc}")
+        return False
+    return True
+
+
+def _write_blob_and_update_index(root: Path, data: bytes) -> bool:
+    """把给定内容写进 git 对象库，并更新暂存区里的 uv.lock。
+
+    暂存区不是工作树文件，得走 `hash-object -w` + `update-index` 才能改。
+    模式固定 100644：uv.lock 是普通文本文件，仓库里一直是这个模式。
+    """
+    proc = _git("hash-object", "-w", "--stdin", cwd=root, input=data)
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", "replace").strip()
+        print(f"[lock] ✗ 写入还原后的 uv.lock 对象失败：{err}")
+        return False
+    blob_sha = proc.stdout.decode("ascii", "replace").strip()
+    if not blob_sha:
+        print("[lock] ✗ 写入还原后的 uv.lock 对象失败：没拿到对象 SHA")
+        return False
+    return _run_git(
+        ["update-index", "--cacheinfo", f"100644,{blob_sha},{LOCK_NAME}"],
+        root,
+        "更新暂存区的 uv.lock",
+    )
 
 
 def _blob(spec: str, root: Path) -> bytes | None:
@@ -162,6 +213,36 @@ def main() -> int:
         return 0
     work = lock.read_bytes()
 
+    # 0) 先剥离 revision 漂移，再做其余判定。
+    #
+    # 顺序很关键：revision 是本机 uv 造成的工具差异（不是依赖变更），
+    # 必须先从暂存区和工作树里剥掉，后面的「只有差异吗」判定才不会被它
+    # 干扰。反过来做的话，第 1 步会把工作树还原成**还带 revision 漂移的**
+    # 暂存形态，剥离就漏掉了工作树这一份。
+    #
+    # 剥的目标值取 HEAD 的 revision（仓库的规范形态）；HEAD 没有这一行时
+    # 用 3（uv.lock 的 revision 起点值）。
+    canon_revision = _REVISION_RE.search(head) if head is not None else None
+    want = canon_revision.group(0) if canon_revision else b"revision = 3"
+    for staged_one in (True, False):
+        blob = index if staged_one else work
+        m = _REVISION_RE.search(blob)
+        if not m or m.group(0) == want:
+            continue
+        print(
+            f"[lock] {'暂存的' if staged_one else '工作树的'} uv.lock 的 revision"
+            f"（{m.group(0).decode()}）与仓库约定不符，已还原为 {want.decode()}"
+        )
+        cleaned = _strip_revision(blob, want)
+        if staged_one:
+            if not _write_blob_and_update_index(root, cleaned):
+                return 1
+            index = _blob(f":{LOCK_NAME}", root) or index
+        else:
+            if not _apply_revision(root, cleaned):
+                return 1
+            work = lock.read_bytes()
+
     n_head = _normalize(head) if head is not None else None
     n_index = _normalize(index)
     n_work = _normalize(work)
@@ -170,7 +251,7 @@ def main() -> int:
     if work != index and n_work == n_index:
         if not _run_git(["checkout", "--", LOCK_NAME], root, "还原工作树的 uv.lock"):
             return 1
-        print("[lock] uv.lock 只剩索引 URL / revision 差异，已还原成暂存形态")
+        print("[lock] uv.lock 只剩索引 URL 差异，已还原成暂存形态")
         work = lock.read_bytes()
         n_work = _normalize(work)
 
@@ -183,7 +264,7 @@ def main() -> int:
             "还原暂存区的 uv.lock",
         ):
             return 1
-        print("[lock] 暂存的 uv.lock 只剩索引 URL / revision 差异，已从暂存区还原成 HEAD 形态")
+        print("[lock] 暂存的 uv.lock 只剩索引 URL 差异，已从暂存区还原成 HEAD 形态")
         index = _blob(f":{LOCK_NAME}", root) or index
         n_index = _normalize(index)
         # 工作树若还是被污染的那份，一并还原。
