@@ -5,14 +5,15 @@
 .DESCRIPTION
     流程（全部在一个脚本里）：
       1) 保存当前工作区改动（默认自动 stash）→ fetch github/main 并以 detached HEAD 检出构建；
-      2) 调用底层打包脚本 build-exe.ps1 -Target exe，产出
-        Octop-desktop-windows-amd64-<version>.exe（旧分支无 -Target 时才临时改写配置）；
-      3) 校验 exe（PE 头 / 体积 / 后台地址烘焙）并算 SHA256；
-      4) 调 CNB OpenAPI 建或复用 Release，三步上传附件
+      2) 调用底层打包脚本 build-exe.ps1 -Target both，一次产出
+        Octop-desktop-windows-amd64-<version>.zip 与 .exe；
+      3) 校验两个产物（体积 / SHA256；exe 另验 PE 头 / 后台地址烘焙）；
+      4) 调 CNB OpenAPI 建或复用 Release，逐个上传两个附件
          （asset-upload-url → 预签名 PUT → verify_url 确认）；
       5) finally 里还原 electron-builder 配置、切回原分支并恢复 stash。
 
-    不产出 zip、不产出 NSIS 安装器；单个 exe 双击即跑（portable 自解压到临时目录）。
+    一次构建同时产出 zip（绿色包）与单个 portable exe，两个附件都发布到 Release。
+    不产出 NSIS 安装器；exe 双击即跑（portable 自解压到临时目录）。
 
     发布目标（默认 $Repo = mengxa.com/ZHIYINGJIANG）是**公开发布仓库**：
     任何人都能匿名下载 Release 附件。
@@ -163,8 +164,11 @@ if (-not $Version) { $Version = Read-ProjectVersion }
 if (-not $Tag) { $Tag = "v$Version" }
 if ($Ttl -lt 0 -or $Ttl -gt 180) { Fail "-Ttl 必须是 0（永久）到 180 之间的天数" }
 
-$assetName = "Octop-desktop-windows-amd64-$Version.exe"
-$asset     = Join-Path $releaseDir $assetName
+$versionBase = "Octop-desktop-windows-amd64-$Version"
+$assets = @(
+    @{ Name = "$versionBase.zip"; Path = (Join-Path $releaseDir "$versionBase.zip"); Min = 50MB; Kind = "zip 绿色包" },
+    @{ Name = "$versionBase.exe"; Path = (Join-Path $releaseDir "$versionBase.exe"); Min = 50MB; Kind = "portable exe" }
+)
 $mainBundle = Join-Path $shellDir "out\main\index.js"
 
 Info "日志     = $LogPath"
@@ -173,7 +177,7 @@ Info "Tag      = $Tag"
 Info "代码基线 = github/$Branch（主干源；origin 只是 CNB 镜像，可能落后并分叉）"
 Info "仓库     = $Repo"
 Info "后台     = $BackendUrl"
-Info "产物     = $asset"
+Info "产物     = $($assets.Name -join ', ')"
 Info "模式     = $(if ($DryRun) { 'DryRun（只读）' } elseif ($CheckToken) { 'token 自检（只读）' } elseif ($SkipBuild) { '只发布，不构建' } else { '拉代码 + 构建 + 发布' })"
 
 if (-not $BackendUrl.StartsWith("https://")) { Fail "后台必须是 https:// 地址：$BackendUrl" }
@@ -330,12 +334,13 @@ if (-not $DryRun) {
 
 # ---------------------------------------------------------------- DryRun
 if ($DryRun) {
-    $exists = Test-Path -LiteralPath $asset
     Info "DryRun：将 fetch github/$Branch 并以 detached HEAD 检出构建（本次不执行）"
-    Info "DryRun：将用 build-exe.ps1 -Target exe 打 portable exe（旧分支回退为临时改配置；本次不执行）"
-    Info "DryRun：将创建/复用 Release $Tag，并上传附件 $assetName"
+    Info "DryRun：将用 build-exe.ps1 -Target both 打 zip + portable exe（本次不执行）"
+    Info "DryRun：将创建/复用 Release $Tag，并上传附件 $($assets.Name -join ', ')"
     Info "DryRun：API = $Api/$Repo/-/releases"
-    Info "DryRun：产物当前$(if ($exists) { '已存在' } else { '不存在（需先构建）' })：$asset"
+    foreach ($a in $assets) {
+        Info "DryRun：产物$(if (Test-Path -LiteralPath $a.Path) { '已存在' } else { '不存在（需先构建）' })：$($a.Path)"
+    }
     Good "DryRun 结束，未修改任何文件、未发起网络请求。"
     Log-Line "===== publish 运行结束 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
     Write-Host "[publish] 完整日志：$LogPath" -ForegroundColor Yellow
@@ -390,13 +395,16 @@ try {
     if ($versionNow -ne $Version) {
         Warn "代码同步后版本从 $Version 变为 $versionNow，按最新代码更新 Tag 与产物名"
         $Version = $versionNow
-        $assetName = "Octop-desktop-windows-amd64-$Version.exe"
-        $asset = Join-Path $releaseDir $assetName
+        $versionBase = "Octop-desktop-windows-amd64-$Version"
+        $assets = @(
+            @{ Name = "$versionBase.zip"; Path = (Join-Path $releaseDir "$versionBase.zip"); Min = 50MB; Kind = "zip 绿色包" },
+            @{ Name = "$versionBase.exe"; Path = (Join-Path $releaseDir "$versionBase.exe"); Min = 50MB; Kind = "portable exe" }
+        )
         if (-not $tagExplicit) { $Tag = "v$Version" }
-        Info "更新后：版本=$Version，Tag=$Tag，产物=$asset"
+        Info "更新后：版本=$Version，Tag=$Tag，产物=$($assets.Name -join ', ')"
     }
 
-    # ---------------------------------------------------------------- 2. 构建 portable exe
+    # ---------------------------------------------------------------- 2. 构建 zip + portable exe
     if (-not $SkipBuild) {
         # 打包脚本的位置随分支而变（main 在根目录、develop 在 utils\），
         # 所以到这里——切分支已经完成——才解析路径。
@@ -404,27 +412,20 @@ try {
         Info "打包脚本 = $builder"
         if (-not (Test-Path -LiteralPath $builderCfg)) { Fail "找不到 electron-builder 配置：$builderCfg" }
 
-        # 新版 build-exe.ps1 用 -Target exe 经 OCTOP_WIN_TARGETS 选目标，不再改文件。
-        # 旧分支两边缺任一边就退回「临时改配置」——只支持一半会静默只出 zip，
-        # 所以这里必须同时检测脚本与配置，不能只看其中一个。
+        # 新版 build-exe.ps1 用 -Target both 经 OCTOP_WIN_TARGETS 一次产出 zip + exe，
+        # 不再改文件。旧分支两边缺任一边就退回「临时改配置」——只支持一半会静默
+        # 只出 zip，所以这里必须同时检测脚本与配置，不能只看其中一个。
         $supportsTargetParam = [bool](Select-String -LiteralPath $builder -Pattern 'OCTOP_WIN_TARGETS' -Quiet)
         $supportsTargetCfg   = [bool](Select-String -LiteralPath $builderCfg -Pattern 'OCTOP_WIN_TARGETS' -Quiet)
         $buildArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $builder, '-Mirror')
         if ($supportsTargetParam -and $supportsTargetCfg) {
-            $buildArgs += @('-Target', 'exe')
-            Info "新版打包链：build-exe.ps1 -Target exe（不改写 electron-builder 配置）"
+            $buildArgs += @('-Target', 'both')
+            Info "新版打包链：build-exe.ps1 -Target both（zip + exe，不改写 electron-builder 配置）"
         }
         else {
-            $configBackup = Read-Utf8 $builderCfg
-            if ($configBackup -notmatch 'target:\s*\["zip"\]') {
-                Fail "electron-builder.config.ts 的 win.target 不再是 ['zip']，脚本不知道怎么安全改写；请人工确认。"
-            }
-            $patched = $configBackup -replace 'target:\s*\["zip"\]', 'target: ["portable"]'
-            Write-Utf8NoBom $builderCfg $patched
-            $cfgChanged = $true
-            Info "旧版打包链：临时把 win.target 改为 portable"
+            Fail "打包脚本或 electron-builder 配置不支持 OCTOP_WIN_TARGETS，无法一键产出双产物；请先把 develop 的打包链合过来。"
         }
-        Info "调用 build-exe.ps1 打 portable exe（可能几分钟）..."
+        Info "调用 build-exe.ps1 打 zip + portable exe（可能几分钟）..."
         # build-exe.ps1 没有 -BackendUrl 参数：后台地址由 electron.vite.config.ts
         # 从 OCTOP_DESKTOP_BACKEND_URL 烘焙进 out/main/index.js，所以用环境变量传。
         $savedBackend = $env:OCTOP_DESKTOP_BACKEND_URL
@@ -454,41 +455,48 @@ try {
     }
 
     # ---------------------------------------------------------------- 3. 验收产物
-    if (-not (Test-Path -LiteralPath $asset)) { Fail "找不到产物：$asset" }
-    $item = Get-Item -LiteralPath $asset
-    if ($item.Length -lt 50MB) { Fail "exe 体积异常（$([math]::Round($item.Length / 1MB, 1)) MB）：$asset" }
-    $stream = [IO.File]::OpenRead($asset)
+    # 两个产物都要验收，缺一个就不发布——避免只发了 zip 没发 exe（或反之）。
+    foreach ($a in $assets) {
+        if (-not (Test-Path -LiteralPath $a.Path)) { Fail "找不到产物：$($a.Path)" }
+        $a.Item = Get-Item -LiteralPath $a.Path
+        if ($a.Item.Length -lt $a.Min) {
+            Fail "$($a.Kind) 体积异常（$([math]::Round($a.Item.Length / 1MB, 1)) MB）：$($a.Path)"
+        }
+        $a.Hash = (Get-FileHash -LiteralPath $a.Path -Algorithm SHA256).Hash.ToLowerInvariant()
+        Good "产物验收通过：$($a.Name)（$([math]::Round($a.Item.Length / 1MB, 1)) MB，SHA256 $($a.Hash)）"
+    }
+    # exe 额外验 PE 头，挡住半截下载/中断产生的坏文件。
+    $exeAsset = $assets | Where-Object { $_.Name -like '*.exe' } | Select-Object -First 1
+    $stream = [IO.File]::OpenRead($exeAsset.Path)
     try {
         $magic = New-Object byte[] 2
         [void]$stream.Read($magic, 0, 2)
     } finally { $stream.Dispose() }
-    if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { Fail "不是 PE 可执行文件（MZ 头缺失）：$asset" }
+    if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { Fail "不是 PE 可执行文件（MZ 头缺失）：$($exeAsset.Path)" }
     if (Test-Path -LiteralPath $mainBundle) {
         if ((Get-Content -LiteralPath $mainBundle -Raw).IndexOf($BackendUrl) -lt 0) {
             Fail "真实后台未烘焙进 main bundle：$BackendUrl。检查 OCTOP_DESKTOP_BACKEND_URL 是否被覆盖。"
         }
         Good "后台地址已烘焙：$BackendUrl"
     }
-    $hash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-    Good "产物验收通过：$assetName（$([math]::Round($item.Length / 1MB, 1)) MB，SHA256 $hash）"
 
     # ---------------------------------------------------------------- 4. 发布到 CNB Release
     if ($BodyFile) {
         if (-not (Test-Path -LiteralPath $BodyFile)) { Fail "找不到 Release 说明文件：$BodyFile" }
         $body = (Get-Content -LiteralPath $BodyFile -Raw) -replace "`r", ""
     } else {
+        $rows = ($assets | ForEach-Object { "| ``$($_.Name)`` | $($_.Kind) | $([math]::Round($_.Item.Length / 1MB, 1)) MB | `n$($_.Hash) |" }) -join "`n"
         $body = @"
 ## Octop Windows 绿色版 $Version
 
-单文件 exe，双击即可运行，无需安装、无需解压。
+两种形态任选：zip 解压即用，exe 双击自解压到临时目录运行。都无需安装。
 
-| 文件 | 说明 |
-| --- | --- |
-| ``$assetName`` | Windows amd64 portable exe |
+| 文件 | 说明 | 大小 | SHA256 |
+| --- | --- | --- | --- |
+$rows
 
 - 构建基线：$sourceRemote/$Branch @ $(if ($NoFetch) { '当前工作区' } else { (git -C $repoRoot rev-parse --short HEAD).Trim() })
 - 后台：$BackendUrl
-- SHA256：$hash
 "@
     }
 
@@ -519,76 +527,83 @@ try {
 
     $releaseId = $release.id
     $existing = @{}
-    foreach ($a in @($release.assets)) { if ($a.name) { $existing[$a.name] = $a } }
-    if ($existing.ContainsKey($assetName)) {
-        $remoteSize = $existing[$assetName].size
-        if ($remoteSize -eq $item.Length -and -not $Overwrite) {
-            Good "附件已存在且大小一致，跳过上传：$assetName（要重传加 -Overwrite）"
-            exit 0
-        }
-        if (-not $Overwrite) {
-            Fail "同名附件已存在（远端 $remoteSize / 本地 $($item.Length) 字节）。确认替换就加 -Overwrite。"
-        }
-    }
+    foreach ($x in @($release.assets)) { if ($x.name) { $existing[$x.name] = $x } }
 
-    $uploadReq = Invoke-CnbApi "POST" "$Api/$Repo/-/releases/$releaseId/asset-upload-url" @{
-        asset_name = $assetName; size = $item.Length; overwrite = [bool]$Overwrite; ttl = $Ttl
-    }
-    if ($uploadReq.Status -ne 201 -and $uploadReq.Status -ne 200) {
-        Fail "获取上传地址失败（HTTP $($uploadReq.Status)）：$($uploadReq.Text.Substring(0, [Math]::Min(500, $uploadReq.Text.Length)))"
-    }
-    $upload = Parse-JsonOrFail $uploadReq.Text "获取上传地址"
-    $uploadUrl = $upload.upload_url
-    $verifyUrl = $upload.verify_url
-    if (-not $uploadUrl -or -not $verifyUrl) { Fail "上传地址响应缺少 upload_url / verify_url" }
+    # 逐个上传两个附件。注意：这里不能用 exit 0 跳过已存在附件——那会让后续
+    # 附件根本不上传；用 continue 才只跳过当前这一个。
+    foreach ($a in $assets) {
+        $aName = $a.Name
+        $aItem = $a.Item
+        if ($existing.ContainsKey($aName)) {
+            $remoteSize = $existing[$aName].size
+            if ($remoteSize -eq $aItem.Length -and -not $Overwrite) {
+                Good "附件已存在且大小一致，跳过：$aName（要重传加 -Overwrite）"
+                continue
+            }
+            if (-not $Overwrite) {
+                Fail "同名附件已存在（远端 $remoteSize / 本地 $($aItem.Length) 字节）。确认替换就加 -Overwrite。"
+            }
+        }
 
-    # 预签名上传 token 是一次性的：一旦某次 PUT 被拒就不能复用，必须重新申请。
-    # 偶发 400（服务端/网络瞬时问题）靠这里自动重取地址重试一次，避免整包白传。
-    $maxAttempts = 2
-    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-        # $asset 是 Join-Path 返回的字符串，取 .FullName 恒为 $null；
-        # 而 -InFile $null 不报错，会发一个空 body 的 PUT，服务端随即回 400「大小不符」。
-        # 必须用 Get-Item 的 FileInfo.FullName（即 $item.FullName）。
-        $uploadFile = $item.FullName
-        if (-not (Test-Path -LiteralPath $uploadFile)) { Fail "上传文件不存在：$uploadFile" }
-        if ((Get-Item -LiteralPath $uploadFile).Length -ne $item.Length) {
-            Fail "上传文件大小与已声明的 $($item.Length) 字节不一致：$uploadFile"
+        $uploadReq = Invoke-CnbApi "POST" "$Api/$Repo/-/releases/$releaseId/asset-upload-url" @{
+            asset_name = $aName; size = $aItem.Length; overwrite = [bool]$Overwrite; ttl = $Ttl
         }
-        Info "PUT 上传 $assetName（$([math]::Round($item.Length / 1MB, 1)) MB，第 $attempt/$maxAttempts 次）..."
-        Log-Line "PUT   文件 = $uploadFile（$($item.Length) 字节）"
-        try {
-            # 预签名地址不带鉴权头；-InFile 流式上传，避免整包进内存。
-            Invoke-WebRequest -Method Put -Uri $uploadUrl -InFile $uploadFile -TimeoutSec 900 -UseBasicParsing | Out-Null
-            Log-Line "PUT   $assetName 上传成功（第 $attempt 次）"
-            break
+        if ($uploadReq.Status -ne 201 -and $uploadReq.Status -ne 200) {
+            Fail "获取上传地址失败（HTTP $($uploadReq.Status)）：$($uploadReq.Text.Substring(0, [Math]::Min(500, $uploadReq.Text.Length)))"
         }
-        catch {
-            $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode.value__ } else { 0 }
-            $body = ""
-            if ($_.Exception.Response) {
-                try {
-                    $stream = $_.Exception.Response.GetResponseStream()
-                    $reader = New-Object IO.StreamReader($stream)
-                    $body = $reader.ReadToEnd()
-                    $reader.Dispose()
-                } catch { }
+        $upload = Parse-JsonOrFail $uploadReq.Text "获取上传地址"
+        $uploadUrl = $upload.upload_url
+        $verifyUrl = $upload.verify_url
+        if (-not $uploadUrl -or -not $verifyUrl) { Fail "上传地址响应缺少 upload_url / verify_url" }
+
+        # 预签名上传 token 是一次性的：一旦某次 PUT 被拒就不能复用，必须重新申请。
+        # 偶发 400（服务端/网络瞬时问题）靠这里自动重取地址重试一次，避免整包白传。
+        $maxAttempts = 2
+        for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+            # 必须用 FileInfo.FullName：Join-Path 返回的字符串取 .FullName 恒为 $null，
+            # -InFile $null 会发空 body 的 PUT，服务端随即回 400「大小不符」。
+            $uploadFile = $aItem.FullName
+            if (-not (Test-Path -LiteralPath $uploadFile)) { Fail "上传文件不存在：$uploadFile" }
+            if ((Get-Item -LiteralPath $uploadFile).Length -ne $aItem.Length) {
+                Fail "上传文件大小与已声明的 $($aItem.Length) 字节不一致：$uploadFile"
             }
-            Warn "PUT 第 $attempt 次失败：HTTP $code $body"
-            if ($attempt -ge $maxAttempts) { Fail "PUT 上传失败（HTTP $code）：$body" }
-            $uploadReq = Invoke-CnbApi "POST" "$Api/$Repo/-/releases/$releaseId/asset-upload-url" @{
-                asset_name = $assetName; size = $item.Length; overwrite = $true; ttl = $Ttl
+            Info "PUT 上传 $aName（$([math]::Round($aItem.Length / 1MB, 1)) MB，第 $attempt/$maxAttempts 次）..."
+            Log-Line "PUT   文件 = $uploadFile（$($aItem.Length) 字节）"
+            try {
+                # 预签名地址不带鉴权头；-InFile 流式上传，避免整包进内存。
+                Invoke-WebRequest -Method Put -Uri $uploadUrl -InFile $uploadFile -TimeoutSec 900 -UseBasicParsing | Out-Null
+                Log-Line "PUT   $aName 上传成功（第 $attempt 次）"
+                break
             }
-            if ($uploadReq.Status -ne 201 -and $uploadReq.Status -ne 200) {
-                Fail "重新获取上传地址失败（HTTP $($uploadReq.Status)）：$($uploadReq.Text)"
+            catch {
+                $code = if ($_.Exception.Response) { [int]$_.Exception.Response.StatusCode.value__ } else { 0 }
+                $errBody = ""
+                if ($_.Exception.Response) {
+                    try {
+                        $stream = $_.Exception.Response.GetResponseStream()
+                        $reader = New-Object IO.StreamReader($stream)
+                        $errBody = $reader.ReadToEnd()
+                        $reader.Dispose()
+                    } catch { }
+                }
+                Warn "PUT 第 $attempt 次失败：HTTP $code $errBody"
+                if ($attempt -ge $maxAttempts) { Fail "PUT 上传失败（HTTP $code）：$errBody" }
+                $uploadReq = Invoke-CnbApi "POST" "$Api/$Repo/-/releases/$releaseId/asset-upload-url" @{
+                    asset_name = $aName; size = $aItem.Length; overwrite = $true; ttl = $Ttl
+                }
+                if ($uploadReq.Status -ne 201 -and $uploadReq.Status -ne 200) {
+                    Fail "重新获取上传地址失败（HTTP $($uploadReq.Status)）：$($uploadReq.Text)"
+                }
+                $upload = Parse-JsonOrFail $uploadReq.Text "重新获取上传地址"
+                $uploadUrl = $upload.upload_url
+                $verifyUrl = $upload.verify_url
+                if (-not $uploadUrl -or -not $verifyUrl) { Fail "上传地址响应缺少 upload_url / verify_url" }
             }
-            $upload = Parse-JsonOrFail $uploadReq.Text "重新获取上传地址"
-            $uploadUrl = $upload.upload_url
-            $verifyUrl = $upload.verify_url
-            if (-not $uploadUrl -or -not $verifyUrl) { Fail "上传地址响应缺少 upload_url / verify_url" }
         }
+        $confirm = Invoke-CnbApi "POST" $verifyUrl   # verify_url 必须带 Authorization，否则 401
+        if ($confirm.Status -ne 200) { Fail "确认上传失败（HTTP $($confirm.Status)）：$($confirm.Text.Substring(0, [Math]::Min(500, $confirm.Text.Length)))" }
+        Good "附件发布成功：$aName"
     }
-    $confirm = Invoke-CnbApi "POST" $verifyUrl   # verify_url 必须带 Authorization，否则 401
-    if ($confirm.Status -ne 200) { Fail "确认上传失败（HTTP $($confirm.Status)）：$($confirm.Text.Substring(0, [Math]::Min(500, $confirm.Text.Length)))" }
 
     # $Repo 形如 mengxa.com/ZHIYINGJIANG；页面路径是 /<org>/-/repos/<name>/...（注意与 API 路径形状相反）。
     # 这里只是打印用，任何意外都不该把已经成功的发布判成失败。
@@ -597,9 +612,9 @@ try {
         $parts = $Repo.Split('/', 2)
         if ($parts.Count -eq 2) { $page = "https://cnb.cool/$($parts[0])/-/repos/$($parts[1])/-/releases/tag/$Tag" }
     } catch { }
-    Good "发布完成：$assetName → $Tag"
+    Good "发布完成：$($assets.Name -join ', ') → $Tag"
     if ($page) { Info "Release 页面：$page" }
-    Info "SHA256：$hash"
+    foreach ($a in $assets) { Info "SHA256 $($a.Name)：$($a.Hash)" }
 }
 catch {
     # Fail() 抛出的异常已写日志；这里兜住未预期异常（如 $_.Trim 空引用），
