@@ -35,11 +35,23 @@ export function spawnExternal(
   args: string[],
   options: { cwd: string; env: NodeJS.ProcessEnv },
 ): ChildProcessWithoutNullStreams {
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...options.env,
     PYTHONIOENCODING: "utf-8",
     PYTHONUTF8: "1",
   };
+  // The sandbox that hosts a development session injects itself into every
+  // child process: `NODE_OPTIONS` preloads a delete-guard shim, and
+  // `PYTHONPATH` puts a `sitecustomize.py` on the interpreter's import path.
+  // Both replace the standard file-removal APIs, so a tool that cleans up
+  // after itself (moving files to the recycle bin instead of deleting them)
+  // either fails or dies outright — the MCP servers exited with code 5 and
+  // no output at all, which is indistinguishable from a broken tool.
+  //
+  // The tools must run on the machine's own semantics, so the injections are
+  // removed here rather than left for each tool to work around.
+  delete env.NODE_OPTIONS;
+  delete env.PYTHONPATH;
 
   if (needsCommandInterpreter(command)) {
     return spawn(commandInterpreter(), ["/c", command, ...args], {

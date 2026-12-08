@@ -49,6 +49,16 @@ Navigation guide for AI coding agents working in this repository.
 | Desktop (`desktop/**`) | `pnpm run typecheck` in `desktop/src`, run the **changed** test file via `node --test` | `pnpm run test` (whole suite) |
 | Migrations | Apply against a scratch DB, check the version watermark | Migrating a shared database |
 
+**Electron single-instance lock / exit-code contract (dev launcher).** The development
+launcher (`desktop/src/scripts/dev-watch.mjs`) and the shell (`desktop/src/main/dev/dev-restart.ts`)
+share an exit-code handshake that MUST stay in sync: **3** = rebuild restart (launcher starts a
+successor), **4** = single-instance lock busy (launcher clears leftovers and retries), **0** = user
+closed the app (launcher stops), any other non-zero = crash (launcher keeps watching). A shell that
+loses the lock MUST exit with **4**, never 0 — exiting 0 ends the whole dev session. The constants
+live in both files; `scripts/dev-watch-process.test.mjs` asserts they agree. Local verification for
+this area is the focused `node --test scripts/dev-watch-process.test.mjs` plus `tsc --noEmit`; the
+real Electron start/restart cycle only runs on Windows and is CI's job.
+
 - If a change spans several areas, run **one focused command per area** — never the union.
 - Say plainly in the summary which commands you ran and what they proved.
 - If a change is broad enough that a smoke test cannot prove it, **say so** and let CI decide —

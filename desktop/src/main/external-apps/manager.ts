@@ -525,7 +525,7 @@ export class ExternalAppManager {
     });
     if ("error" in started) {
       this.logger.warn(
-        `[external-apps] mcp handshake failed entry=${entry.id} code=${started.error.code}`,
+        `[external-apps] mcp handshake failed entry=${entry.id} code=${started.error.code} message=${started.error.message}`,
       );
       return null;
     }

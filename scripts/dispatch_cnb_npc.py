@@ -31,6 +31,9 @@ def dispatch(repo: str, branch: str, body: str, title: str, token: str) -> dict:
     payload = {
         "npc": "@CodeBuddy",
         "userPrompt": body,
+        # The API reads the prompt from either field; sending both keeps the
+        # request compatible with the bot's current expectation.
+        "body": body,
         "branch": branch,
         "title": title,
         "workMode": True,
@@ -47,7 +50,7 @@ def dispatch(repo: str, branch: str, body: str, title: str, token: str) -> dict:
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=120) as resp:
+    with urllib.request.urlopen(req, timeout=180) as resp:
         return json.loads(resp.read().decode("utf-8", "replace"))
 
 
