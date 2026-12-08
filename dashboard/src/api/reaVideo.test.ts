@@ -9,6 +9,7 @@ import {
   getReaVideoCapabilities,
   getReaVideoJob,
   getReaVideoPackFile,
+  installReaVideoExtras,
   isLowConfidenceShot,
   isShellErrorCode,
   isStudioStoryboardPath,
@@ -757,6 +758,42 @@ describe("rea-video capabilities", () => {
       invoke: vi.fn().mockResolvedValue(null),
     });
     await expect(getReaVideoCapabilities(ENTRY)).resolves.toBeNull();
+  });
+});
+
+describe("rea-video install_extras", () => {
+  afterEach(() => {
+    delete window.octopDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("passes the missing extras with a long timeout", async () => {
+    const invoke = stubInvoke({
+      ok: true,
+      op: "install_extras",
+      data: { extras: "asr", installed: { asr: true }, steps: ["pip_install"] },
+    });
+    await expect(installReaVideoExtras(ENTRY, "asr")).resolves.toEqual({
+      ok: true,
+    });
+    expect(invoke).toHaveBeenCalledWith("app-1", {
+      tool: "install_extras",
+      payload: { extras: "asr" },
+      timeoutMs: expect.any(Number),
+    });
+    expect(invoke.mock.calls[0][1].timeoutMs).toBeGreaterThan(120_000);
+  });
+
+  it("surfaces a tool error instead of claiming success", async () => {
+    stubInvoke({
+      ok: false,
+      op: "install_extras",
+      error: { code: "failed", message: "install failed (asr)" },
+    });
+    await expect(installReaVideoExtras(ENTRY, "asr")).resolves.toEqual({
+      ok: false,
+      error: "install failed (asr)",
+    });
   });
 });
 

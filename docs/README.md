@@ -150,6 +150,7 @@
 | [cnb-issue-bot-workflow.md](./cnb-issue-bot-workflow.md) | **向 CNB 提需求、让 Bot 承接开发的完整流程**（令牌来源与安全规则 `scripts/cnb_npc_token.py`、派单脚本 `dispatch_cnb_npc.py` / `poll_cnb_npc.py`、Issue 正文固定骨架、`@npc/CodeBuddy` 触发、**「请开好权限」段**、复核回帖分级、9 条踩坑；配 `scripts/cnb-issue.sh`） |
 | [cnb-branch-analysis.md](./cnb-branch-analysis.md) | CNB 分支情况每日分析机制（每日 01:30 自动出带日期的快照，活文档） |
 | [branch-inventory-2026-12-07.md](./branch-inventory-2026-12-07.md) | **仓库分支盘点与清理建议**（本地 16 / origin 17 / CNB 19 的分类判定、可删清单、keep 标签实际指向、CNB 独有分支的捞回顺序；只做判定不执行删除） |
+| [branch-status-2026-12-08.md](./branch-status-2026-12-08.md) | **分支合并现状与清理建议**（回答「哪些分支已并入 develop、能否清理」：可删清单、minimax 网关簇的取舍、v1.6.0 release 分支已可删、孤儿 `cnb/`+`cnbcheck/` 引用；只做判定不执行删除） |
 | [cnb-release.md](./cnb-release.md) | CNB(cnb.cool) 发布通道（**当前**；规则见 `scripts/cnb-release/assets.py` 与 [RELEASE-MATRIX.md](./RELEASE-MATRIX.md)） |
 | [gitee-release.md](./gitee-release.md) | Gitee 发布通道（**已废弃**，仅作决策沿革） |
 | [git-history-rewrite.md](./git-history-rewrite.md) | 提交签名验证失败与历史改写踩坑（签名错误、fsck 日期格式、强推三端、查流水线状态） |
