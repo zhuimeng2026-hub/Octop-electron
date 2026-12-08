@@ -166,9 +166,16 @@ def test_native_protocol_is_the_default() -> None:
     assert adapters._minimax_model(row) == "speech-02-hd"
 
 
-def test_unknown_model_falls_back_to_the_default() -> None:
+def test_registered_cheap_model_is_not_replaced() -> None:
+    row = _row(extra_json='{"model": "speech-01-hd"}')
+    assert adapters._minimax_model(row) == "speech-01-hd"
+
+
+def test_unknown_model_is_rejected_instead_of_upgraded() -> None:
     row = _row(extra_json='{"model": "speech-99"}')
-    assert adapters._minimax_model(row) == "speech-02-hd"
+    with pytest.raises(OctopError) as excinfo:
+        adapters._minimax_model(row)
+    assert excinfo.value.code == ErrorCode.VOICE_PRESET_UNSUPPORTED
 
 
 def test_every_preset_voice_is_a_real_minimax_id() -> None:

@@ -26,7 +26,7 @@ from octop.infra.agents.providers.codex_oauth import (
     request_device_code,
 )
 from octop.infra.agents.providers.magpie import MAGPIE_DEFAULT_BASE_URL, discover_local_magpie
-from octop.infra.agents.providers.model_flags import is_local_runtime_provider
+from octop.infra.agents.providers.model_flags import is_local_runtime_provider, is_vision_model
 from octop.infra.agents.providers.presets import load_provider_presets
 from octop.infra.agents.providers.probe import (
     fetch_openai_compatible_models,
@@ -439,6 +439,15 @@ class RuntimeModelConfig(BaseModel):
     model: str = Field(description="Model id to request.")
     base_url: str = Field(description="OpenAI-compatible base URL of the provider.")
     api_key: str = Field(description="API key for the provider.")
+    input_modalities: list[str] = Field(
+        description="Modalities the active model accepts; includes 'image' for vision models.",
+    )
+    vision_models: list[str] = Field(
+        description=(
+            "Vision-capable models on the active provider, so a local tool can pick "
+            "a multimodal model without switching the server's active model."
+        ),
+    )
 
 
 @router.get(
@@ -479,11 +488,20 @@ async def get_runtime_model_config(
             ErrorCode.NOT_FOUND,
             f"provider {provider_name} has no API key configured",
         )
+    model_extra: dict[str, Any] = next(
+        (m for m in row.get_models() if str(m.get("id") or "") == model_id),
+        {},
+    )
+    vision_models = [
+        str(m["id"]) for m in row.get_models() if is_vision_model(m) and str(m.get("id") or "")
+    ]
     return RuntimeModelConfig(
         provider_name=provider_name,
         model=model_id,
         base_url=base_url,
         api_key=api_key,
+        input_modalities=list(model_extra.get("input") or ["text"]),
+        vision_models=vision_models,
     )
 
 

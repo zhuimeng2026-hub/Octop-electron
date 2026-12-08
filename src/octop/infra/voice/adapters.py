@@ -316,6 +316,12 @@ MINIMAX_TTS_MODELS = (
     "speech-02-turbo",
     "speech-2.5-hd-preview",
     "speech-2.5-turbo-preview",
+    "speech-2.6-hd",
+    "speech-2.6-turbo",
+    "speech-01-hd",
+    "speech-01-turbo",
+    "speech-2.8-hd",
+    "speech-2.8-turbo",
 )
 
 #: Wire protocols the adapter can speak.
@@ -338,9 +344,22 @@ def _minimax_protocol(row: VoiceProviderRow) -> str:
 
 
 def _minimax_model(row: VoiceProviderRow) -> str:
-    """The configured model, falling back to the high-quality default."""
+    """The configured model; unknown ids are a caller error, not a downgrade.
+
+    Silently falling back to ``speech-02-hd`` made an unsupported or newly
+    registered cheaper model bill at the higher price, so the request now
+    fails the same way an unknown voice id does.
+    """
     model = str(row.get_extra().get("model") or "").strip()
-    return model if model in MINIMAX_TTS_MODELS else "speech-02-hd"
+    if not model:
+        return "speech-02-hd"
+    if model in MINIMAX_TTS_MODELS:
+        return model
+    raise OctopError(
+        ErrorCode.VOICE_PRESET_UNSUPPORTED,
+        f"unknown MiniMax TTS model {model!r}",
+        details={"provider": "minimax", "model": model},
+    )
 
 
 def _minimax_endpoint(base_url: str, path: str) -> str:

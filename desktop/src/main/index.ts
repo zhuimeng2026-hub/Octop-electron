@@ -73,8 +73,11 @@ import { newExternalAppId } from "./external-apps/ids";
 import { resolveExternalAppEntry } from "./external-apps/entry-resolution";
 import { fetchComponentDownloadConfig } from "./external-apps/component-download";
 import {
-  fetchRuntimeModelEnv,
+  fetchRuntimeModelInfo,
   isCapsuleCinemaEntry,
+  isReaVideoEntry,
+  reaVideoVlmEnv,
+  studioGatewayEnv,
 } from "./external-apps/runtime-model";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
@@ -2475,22 +2478,38 @@ async function boot(): Promise<void> {
       CAPSULE_CINEMA_COMPONENT_MANIFEST,
     ], readManagedComponentDeveloperOverrides(process.env, app.isPackaged)),
     strictGreenRoot: strictGreen?.root,
-    // The studio calls the model itself, so the shell hands it the server's
-    // active model when it starts. The studio then follows the server's
-    // model settings without a copy of them in its own files.
+    // The studio and rea-video both call the model themselves. Each reads a
+    // different set of variables, so the shell resolves the server's model
+    // once and injects only the variables that entry understands.
     envForEntry: async (entry, token) => {
-      if (!isCapsuleCinemaEntry(entry)) return undefined;
-      const env = await fetchRuntimeModelEnv(backendBase, token);
-      if (!env) {
+      const isStudio = isCapsuleCinemaEntry(entry);
+      const isReaVideo = !isStudio && isReaVideoEntry(entry);
+      if (!isStudio && !isReaVideo) return undefined;
+      const info = await fetchRuntimeModelInfo(backendBase, token);
+      if (!info) {
         desktopLog().info(
-          `desktop ${appVersion} no runtime model for ${entry.id}; the studio keeps its own configuration`,
+          `desktop ${appVersion} no runtime model for ${entry.id}; the tool keeps its own configuration`,
         );
         return undefined;
       }
+      if (isReaVideo) {
+        const vlm = reaVideoVlmEnv(info);
+        if (!vlm) {
+          desktopLog().info(
+            `desktop ${appVersion} no vision model for ${entry.id}; rea-video keeps VLM disabled`,
+          );
+          return undefined;
+        }
+        desktopLog().info(
+          `desktop ${appVersion} runtime VLM for ${entry.id}: ${vlm.REA_VLM_MODEL}`,
+        );
+        return vlm;
+      }
+      const studio = studioGatewayEnv(info);
       desktopLog().info(
-        `desktop ${appVersion} runtime model for ${entry.id}: ${env.CREW_MODEL_NAME}`,
+        `desktop ${appVersion} gateway env for ${entry.id}`,
       );
-      return env;
+      return studio;
     },
   });
   // Report the managed components at boot. Their state decides whether the
