@@ -260,7 +260,11 @@ describe("VideoReRenderModal", () => {
       openDialog();
       await startRender();
 
-      expect(await screen.findByText(error)).toBeVisible();
+      // The alert text reaches the DOM before antd's appear animation has
+      // settled its styles, so a bare findByText can observe the element
+      // before it is visible. Poll the visibility, like the other assertions
+      // in this file do.
+      await waitFor(() => expect(screen.getByText(error)).toBeVisible());
       expect(screen.queryByText("videoReRender.outputMissing")).toBeNull();
       expect(mocks.resolve).toHaveBeenCalledTimes(1);
     },

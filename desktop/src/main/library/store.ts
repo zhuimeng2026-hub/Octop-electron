@@ -15,8 +15,10 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
+
+import { writeFileAtomic } from "../storage/atomic-write";
 
 import {
   LibraryError,
@@ -128,10 +130,11 @@ export class LocalLibraryStore {
     idx.version = INDEX_VERSION;
     idx.assets.sort((a, b) => a.createdAt - b.createdAt);
     const data = JSON.stringify(idx, null, 2);
-    const tmp = `${this.indexPath}.tmp`;
     try {
-      await writeFile(tmp, data, { mode: 0o600 });
-      await rename(tmp, this.indexPath);
+      // The atomic write retries the rename, so a reader holding the index
+      // open — the dashboard polls the library while the shell writes it —
+      // does not turn into a spurious LIBRARY_IO.
+      await writeFileAtomic(this.indexPath, data);
     } catch {
       throw new LibraryError("LIBRARY_IO");
     }
