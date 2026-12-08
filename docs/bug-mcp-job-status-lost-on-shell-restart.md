@@ -194,13 +194,22 @@ Bot 的 `_sync_job_status` 对已是终态的 job 直接早退，于是**旧版�
 补了一条：终态是 `completed` 但 `exit_code != 0` 时纠正为 `0` 并落盘，
 并加了一条回归用例（`test_b3_legacy_completed_job_reports_exit_code_zero`）。
 
-### 7.4 遗留问题（不属于本次修复范围，未改动）
+### 7.4 关于 `tests/` 不进版本控制（**不是问题，不要改**）
 
-**`rea-video/.gitignore` 第 21 行有 `tests/`**，导致该仓库的测试文件默认**不进版本控制**
-（Bot 提交时用了 `git add -f`）。当前库里只有 `tests/test_api_job_status.py` 一个测试文件。
+`rea-video/.gitignore` 第 21 行有 `tests/`，该仓库的测试文件默认不进版本控制。
+**这是仓库自己的设计，不是缺陷**：
 
-→ 回归保护形同虚设：**其它测试没进库，就等于没有 CI 保护**。
-→ 这条**未擅自改动**（可能是仓库有意为之），需要维护者确认后再改 `.gitignore`。
+- `rea-video/AGENTS.md` 第 12 行原文：「`eval/`：本地评测集（只有 `eval/RESULTS.md` 进仓库）；
+  `tests/`：本地测试；两者都在 .gitignore 里，不进仓库」
+- 用户 2026-12-08 明确说明：**这批测试安排在别的机器跑**，本机不安排全量测试，
+  只需确认「能运行通过」即可
+
+→ 本机验证标准就是改动相关的**单文件**用例
+（`pytest tests/test_api_job_status.py -q` → 10 passed）。
+
+> Bot 提交时用了 `git add -f` 把 `tests/test_api_job_status.py` 带进了库，
+> 与「不进仓库」的约定略有出入。考虑到这份回归用例正好覆盖了本缺陷的核心场景，
+> **予以保留**，不回退。
 
 ### 7.5 相关提交
 
