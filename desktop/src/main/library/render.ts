@@ -15,8 +15,10 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative } from "node:path";
+
+import { writeFileAtomic } from "../storage/atomic-write";
 
 import AdmZip from "adm-zip";
 
@@ -94,11 +96,10 @@ function jobFile(store: LocalLibraryStore, id: string): string {
 }
 
 async function persist(store: LocalLibraryStore, record: VideoJobRecord): Promise<void> {
-  const file = jobFile(store, record.job.id);
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.tmp`;
-  await writeFile(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
-  await rename(tmp, file);
+  // The dashboard polls this record while the render is running, so the
+  // destination is regularly locked by an open reader handle. The atomic
+  // write retries the rename instead of failing the render over that.
+  await writeFileAtomic(jobFile(store, record.job.id), JSON.stringify(record, null, 2));
 }
 
 async function loadFromDisk(

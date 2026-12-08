@@ -930,6 +930,35 @@ export interface ReaVideoCapabilities {
   python?: string;
 }
 
+/** A pip install can download large wheels; give it a much longer budget than a probe. */
+export const REA_VIDEO_INSTALL_TIMEOUT_MS = 15 * 60_000;
+
+/**
+ * Install rea-video's optional OCR / ASR extras in its own Python environment.
+ *
+ * The tool is exposed by rea-video itself (not the desktop shell): its MCP
+ * server runs on the component's interpreter, so `sys.executable` targets the
+ * right venv. Older components do not have this tool and report an error —
+ * the caller then falls back to the manual install hint.
+ */
+export async function installReaVideoExtras(
+  entry: ReaVideoEntry,
+  extras: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const result = unwrapReaVideoResult(
+    await invokeExternalApp(entry.id, {
+      tool: "install_extras",
+      payload: { extras },
+      timeoutMs: REA_VIDEO_INSTALL_TIMEOUT_MS,
+    }),
+  );
+  if (result?.ok) return { ok: true };
+  return {
+    ok: false,
+    error: result?.error || result?.code || "install failed",
+  };
+}
+
 /**
  * Read what this machine can do.
  *
