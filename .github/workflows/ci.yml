@@ -83,7 +83,17 @@ jobs:
           tests/unit/api/test_product_library.py
 
       - name: Test
-        run: make test PYTEST_JOBS=logical
+        # 默认快速档（not live and not slow）。
+        #
+        # 全量测试由夜间机器跑（utils/nightly/），并签发机器可读的门禁证据
+        # （run_id / 被测 SHA / scope=full / conclusion=pass）。推进 main 只认
+        # 那份证据（orchestrate/promote.py），发版预检（utils/release_preflight.py）
+        # 也只认它——CI 不参与这个决策。
+        #
+        # ★ 需要在 CI 上跑全量时，改成 `make test PYTEST_JOBS=logical`
+        #   （GitHub runner 的时限比 CNB 宽松，跑得完）。两个平台都能跑全量，
+        #   默认走快速档只是为了快，不是不能跑。
+        run: make test-fast PYTEST_JOBS=logical
 
   # 上游 #3221 把桌面壳检查放在它自己的 dashboard job 里；CNB 的 dashboard
   # job 是二开的完整构建版（见上方注释），同名会造成 YAML 重复键并让整个

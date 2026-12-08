@@ -15,7 +15,7 @@
 ## 日间合入
 
 1. 每项功能或 Bug 修复使用独立功能分支，提交 PR 到 `develop`。
-2. 普通改动的 PR 检查覆盖候选合并结果的构建、类型检查和相关专项测试。必须以最新 `develop` 为基线验证。
+2. 普通改动的 PR 检查覆盖候选合并结果的构建、类型检查和相关专项测试。必须以最新 `develop` 为基线验证。CI 侧的 pytest 默认是**快速档**（见[三个平台各自的测试职责](#三个平台各自的测试职责)）；高风险改动按下一节在合入前跑三组件全量。
 3. 常规检查通过后可以在白天合入。本文将“当天 11 点截止”按当日 23:00（Asia/Shanghai）理解，即 23:00 后不再新增当天的 `develop` 合入。该时间用于协作安排，脚本不强制拦截。开发继续留在各自功能分支，等待后续验证窗口。
 4. 若 PR 检查与实际合入之间 `develop` 前进，重新验证更新后的候选合并结果。
 
@@ -54,6 +54,25 @@ env -u OCTOP_JOB_SHA \
 00:30 作业从 GitHub `origin/develop` 获取一次最新提交 SHA，将该完整 SHA 固定为本轮测试对象，运行 Python 后端、Dashboard 和 Electron 桌面壳三组检查。它验证当天已经合入的代码组合，不在此时合并尚未进入 `develop` 的功能分支。工作树、日志、报告和状态都必须绑定同一完整 SHA 与运行 ID。
 
 测试期间 `develop` 即使继续前进，报告仍然只代表锁定的那一个 SHA。后续合入的提交由下一轮夜间回归覆盖。发布候选仍须遵循 `docs/release-readiness.md` 的固定版本验收。
+
+## 三个平台各自的测试职责
+
+三个地方都能跑测试，职责不重叠：
+
+| 环境 | 默认跑什么 | 角色 |
+|---|---|---|
+| **夜间机器**（`utils/nightly/`） | 全量三件套（后端 + Dashboard + 桌面壳） | **唯一权威**。签发机器可读的门禁证据（`run_id` / 被测 SHA / `scope=full` / `conclusion=pass`）。推进 `main` 只认这份证据（`orchestrate/promote.py`：没有证据 / 不是完整范围 / 不是 pass → 不推），发版预检（`utils/release_preflight.py`）也只认它 |
+| **GitHub CI**（`.github/workflows/ci.yml`） | 快速档：`make test-fast`（`not live and not slow`） | 日间快速反馈 |
+| **CNB**（`.cnb.yml`） | 快速档：`scripts/ci-run-pytest.sh` | 同上；`main` 的推送在这里过一遍 |
+
+CI 默认只跑快速档，是因为全量套件（185 个测试文件）在 CI 上跑不完——CNB 有 10 分钟「静默无输出」硬超时，跑也是白跑。**两个平台都能跑全量，必要时可启用**：
+
+- **GitHub CI**：把 `ci.yml` 的 `make test-fast` 改成 `make test`。GitHub runner 的时限比 CNB 宽松，跑得完。
+- **CNB**：在该 stage 的 `env` 里加 `CI_PYTEST_MARKER: "not live"`，并把范围改成 `tests`（脚本读该环境变量覆盖默认标记）。
+
+启用全量后判断结果要看日志里的 `Finished, code:`，**不要只看流水线颜色**——CNB 上被静默超时掐断的 stage 仍会被标成 success（12-07 那次 tag_push 就是这么"绿"过去的，日志里明明写着 `RUNNER_EXEC_FAIL`）。
+
+CI 跑全量**不能替代**夜间机器的证据：门禁证据要求 `scope=full`（三组件齐全）且绑定被测 SHA，CI 跑出来的结果不满足这个口径，也不能用于推进 `main`。
 
 ## 失败处理与升级
 
