@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     流程（全部在一个脚本里）：
-      1) 保存当前工作区改动（默认自动 stash）→ fetch / 切到 origin/main 并快进；
+      1) 保存当前工作区改动（默认自动 stash）→ fetch github/main 并以 detached HEAD 检出构建；
       2) 调用底层打包脚本 build-exe.ps1 -Target exe，产出
         Octop-desktop-windows-amd64-<version>.exe（旧分支无 -Target 时才临时改写配置）；
       3) 校验 exe（PE 头 / 体积 / 后台地址烘焙）并算 SHA256；
@@ -41,7 +41,7 @@
 param(
     [string]$Version,                       # 默认读 pyproject.toml 的 version
     [string]$Tag,                           # 默认 v<version>
-    [string]$Branch = "main",               # 生产代码来源（fetch origin 后快进）
+    [string]$Branch = "main",               # 生产代码来源（fetch github 后以 detached HEAD 检出）
     [string]$Repo = "mengxa.com/ZHIYINGJIANG",   # 发布目标：公开仓库，任何人可下载 Release 附件
     [string]$Api = "https://api.cnb.cool",
     [string]$Token,
@@ -170,7 +170,7 @@ $mainBundle = Join-Path $shellDir "out\main\index.js"
 Info "日志     = $LogPath"
 Info "版本     = $Version"
 Info "Tag      = $Tag"
-Info "代码基线 = origin/$Branch"
+Info "代码基线 = github/$Branch（主干源；origin 只是 CNB 镜像，可能落后并分叉）"
 Info "仓库     = $Repo"
 Info "后台     = $BackendUrl"
 Info "产物     = $asset"
@@ -331,7 +331,7 @@ if (-not $DryRun) {
 # ---------------------------------------------------------------- DryRun
 if ($DryRun) {
     $exists = Test-Path -LiteralPath $asset
-    Info "DryRun：将 fetch origin/$Branch 并快进（本次不执行）"
+    Info "DryRun：将 fetch github/$Branch 并以 detached HEAD 检出构建（本次不执行）"
     Info "DryRun：将用 build-exe.ps1 -Target exe 打 portable exe（旧分支回退为临时改配置；本次不执行）"
     Info "DryRun：将创建/复用 Release $Tag，并上传附件 $assetName"
     Info "DryRun：API = $Api/$Repo/-/releases"
@@ -343,7 +343,16 @@ if ($DryRun) {
 }
 
 # ---------------------------------------------------------------- 1. 同步最新生产代码
+# 主干源是 github；origin 只是 CNB 镜像，可能落后几十个提交，还可能带镜像侧独有
+# 提交而与本地分叉（2026-12-08 实测：本地 main 与 github/main 一致，却与
+# origin/main 呈 ahead 30 / behind 1，--ff-only 必然失败）。
+# 因此发布基线取 github/$Branch，并检出 FETCH_HEAD 的 detached HEAD 来构建：
+#   * 不改动本地分支指针，分叉不再阻塞发布；
+#   * 构建用的确实是远程主干最新代码，而不是可能落后的本地工作区。
+# finally 会切回原分支，脚本结束后工作区状态与运行前一致。
+$sourceRemote = "github"
 $originalBranch = (git -C $repoRoot rev-parse --abbrev-ref HEAD).Trim()
+$headDetached = $false
 $stashed = $false
 $cfgChanged = $false
 $configBackup = $null
@@ -361,15 +370,15 @@ try {
             if ($rc -ne 0) { Fail "git stash 失败（exit $rc）" }
             $stashed = $true
         }
-        Info "fetch origin/$Branch ..."
-        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'fetch', 'origin', $Branch)
-        if ($rc -ne 0) { Fail "git fetch origin $Branch 失败（exit $rc）" }
-        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'checkout', $Branch)
-        if ($rc -ne 0) { Fail "git checkout $Branch 失败（exit $rc）" }
-        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'merge', '--ff-only', "origin/$Branch")
-        if ($rc -ne 0) { Fail "本地 $Branch 与 origin/$Branch 分叉，无法快进（exit $rc）。请人工处理后再发布。" }
+        Info "fetch $sourceRemote/$Branch ..."
+        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'fetch', $sourceRemote, $Branch)
+        if ($rc -ne 0) { Fail "git fetch $sourceRemote $Branch 失败（exit $rc）" }
+        # 以远程主干为基线：detached HEAD 不碰本地分支，也没有 ff-only 的分叉前提。
+        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'checkout', '--detach', 'FETCH_HEAD')
+        if ($rc -ne 0) { Fail "git checkout --detach FETCH_HEAD 失败（exit $rc）" }
+        $headDetached = $true
         $head = (git -C $repoRoot rev-parse --short HEAD).Trim()
-        Good "已切到最新 $Branch @ $head"
+        Good "已检出 $sourceRemote/$Branch @ $head（detached HEAD；原分支 $originalBranch 不变）"
     }
 
     # 切分支后版本可能变了（例如当前分支 1.5.3、origin/main 已到 1.5.4）：
@@ -422,7 +431,11 @@ try {
         $rc = -1
         try {
             $env:OCTOP_DESKTOP_BACKEND_URL = $BackendUrl
-            $rc = Invoke-LoggedNative powershell @buildArgs
+            # 这里必须传整个数组变量。写成 @buildArgs 是 splatting，只会把第一个
+            # 元素 -NoProfile 绑给 $ArgList，其余参数全丢——powershell 会以交互
+            # 模式启动并永久等待 stdin，看起来像"构建很慢"（2026-12-08 实测卡死
+            # 12 分钟，CPU 0.64s、无子进程、日志无输出）。
+            $rc = Invoke-LoggedNative powershell $buildArgs
         }
         finally {
             if ($null -eq $savedBackend) {
@@ -473,7 +486,7 @@ try {
 | --- | --- |
 | ``$assetName`` | Windows amd64 portable exe |
 
-- 构建基线：$Branch @ $(if ($NoFetch) { '当前工作区' } else { (git -C $repoRoot rev-parse --short HEAD).Trim() })
+- 构建基线：$sourceRemote/$Branch @ $(if ($NoFetch) { '当前工作区' } else { (git -C $repoRoot rev-parse --short HEAD).Trim() })
 - 后台：$BackendUrl
 - SHA256：$hash
 "@
@@ -600,11 +613,13 @@ finally {
         Write-Utf8NoBom $builderCfg $configBackup
         Warn "已还原 electron-builder.config.ts"
     }
+    # 原分支可能就等于 $Branch（本次失败场景：已在 main 上发布 main）；
+    # 只要检出过 detached HEAD，就必须无条件切回，否则脚本结束会停在游离 HEAD。
+    if ($headDetached -and $originalBranch -and $originalBranch -ne 'HEAD') {
+        $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'checkout', $originalBranch)
+        if ($rc -ne 0) { Warn "切回原分支 $originalBranch 失败（exit $rc），请人工处理。" }
+    }
     if (-not $NoFetch) {
-        if ($originalBranch -and $originalBranch -ne $Branch) {
-            $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'checkout', $originalBranch)
-            if ($rc -ne 0) { Warn "切回原分支 $originalBranch 失败（exit $rc），请人工处理。" }
-        }
         if ($stashed) {
             $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'stash', 'pop')
             if ($rc -ne 0) { Warn "stash pop 失败（exit $rc），改动仍在 stash 里，请人工处理。" }
