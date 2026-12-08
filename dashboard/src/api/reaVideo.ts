@@ -19,6 +19,7 @@ import {
   listExternalApps,
   listManagedComponents,
 } from "./externalApps";
+import { isUsableExternalApp } from "../utils/externalAppPath";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import type {
   ExternalAppEntry,
@@ -52,6 +53,9 @@ export const LIST_PACK_TOOL = "list_pack";
 /** The tool that reads one file of a breakdown pack. */
 export const GET_PACK_TOOL = "get_pack";
 
+/** The tool that exports a rea-video breakdown as a studio storyboard. */
+export const STORYBOARD_EXPORT_TOOL = "storyboard_export";
+
 /**
  * How long a single MCP call may run.
  *
@@ -78,12 +82,19 @@ export interface ReaVideoEntry {
  * `rea-video/scripts/rea_video_mcp.py`, so the app directory carries that
  * name. The entry name is checked too, so a checkout installed under another
  * folder is still found.
+ *
+ * Only an entry the shell says it can start is picked. A manual entry whose
+ * application directory was removed (the legacy preset still points at
+ * `D:\rea-video`, which does not exist on this machine) matched the path
+ * rules and was returned, so the loader never reached the managed component
+ * the shell had ready — every call then failed with "目录不存在：D:\rea-video".
+ * A manual entry that still validates keeps its precedence.
  */
 export function findReaVideoEntry(
   entries: ExternalAppEntry[],
 ): ReaVideoEntry | null {
   const candidates = entries.filter(
-    (entry) => entry.kind === "mcp" && entry.enabled,
+    (entry) => entry.kind === "mcp" && isUsableExternalApp(entry),
   );
   const match =
     candidates.find((entry) =>
@@ -950,4 +961,60 @@ export async function getReaVideoCapabilities(
     vlmError: asString(data.vlm_error),
     python: asString(data.python),
   };
+}
+
+/**
+ * Export a finished breakdown as the studio's structured `storyboard.json`.
+ *
+ * This is the bridge for the storyboard handoff: rea-video already knows the
+ * per-shot facts (duration, frame size, camera, cut points) and writes them
+ * in the shape the studio's locked-storyboard reader accepts, so the studio
+ * can skip its planner instead of re-guessing the shot list from one line of
+ * prose.
+ *
+ * rea-video writes under the studio's `output/` tree (it knows the studio
+ * root from its own preferences) and reports the absolute path back. The
+ * caller MUST check that path before using it, so a tool that wrote outside
+ * the studio tree never reaches the studio as `storyboard_path`.
+ *
+ * Returns null on any failure: a missing tool on an older rea-video, a read
+ * error, or a shell failure. The handoff degrades to text-only in that case,
+ * so an export problem never fails the whole handoff.
+ */
+export async function exportReaVideoStoryboard(
+  entry: ReaVideoEntry,
+  outDir: string,
+): Promise<string | null> {
+  if (!outDir) return null;
+  try {
+    const result = unwrapReaVideoResult(
+      await invokeExternalApp(entry.id, {
+        tool: STORYBOARD_EXPORT_TOOL,
+        payload: { out_dir: outDir },
+        timeoutMs: REA_VIDEO_TIMEOUT_MS,
+      }),
+    );
+    if (!result?.ok) return null;
+    const data = result.data ?? {};
+    return asString(data.path) ?? asString(data.output_path) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a path is an absolute `storyboard.json` inside a studio `output/`
+ * tree. The studio refuses storyboards elsewhere, so a path that fails this
+ * check is treated as a failed export and the handoff falls back to text.
+ */
+export function isStudioStoryboardPath(path: string): boolean {
+  if (!path) return false;
+  const value = path.replace(/\\/g, "/").trim();
+  if (!value.toLowerCase().endsWith("/storyboard.json")) return false;
+  // Windows drive roots (C:/…) and UNC/paths starting with / both count.
+  if (!/^[a-z]:\//i.test(value) && !value.startsWith("/")) return false;
+  const parts = value.split("/").filter(Boolean);
+  const output = parts.lastIndexOf("output");
+  // Must have a segment after `output` (the run dir) and the file itself.
+  return output >= 1 && parts.length - output >= 3;
 }

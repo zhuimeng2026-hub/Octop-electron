@@ -63,6 +63,27 @@ describe("findCapsuleCinemaEntry", () => {
     expect(found).toBeNull();
   });
 
+  it("skips an entry whose application directory is gone", () => {
+    // The legacy preset points at `D:\capsule-cinema`, which does not exist
+    // on this machine. It matched the id rules and was returned, so the
+    // loader never reached the managed component the shell had ready.
+    const found = findCapsuleCinemaEntry([
+      entry({
+        id: "preset-capsule-cinema",
+        name: "胶囊影棚",
+        path: "D:\\capsule-cinema",
+        validation: {
+          id: "preset-capsule-cinema",
+          ok: false,
+          code: "NOT_FOUND",
+          message: "目录不存在：D:\\capsule-cinema",
+        },
+      }),
+      entry({ id: "working", name: "胶囊影棚", path: "C:\\studio" }),
+    ]);
+    expect(found?.id).toBe("working");
+  });
+
   it("returns null when nothing matches", () => {
     const found = findCapsuleCinemaEntry([
       entry({ id: "a", name: "rea-video", path: "C:\\rea-video" }),

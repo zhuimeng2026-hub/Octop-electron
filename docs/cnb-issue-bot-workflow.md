@@ -45,22 +45,78 @@ Bot 在 CNB 侧完成**。本地不重复实现已在 Issue 里交付的功能�
 |---|---|
 | API 基地址 | `https://api.cnb.cool`（**不是** `cnb.cool`，见 §7 坑 2） |
 | 仓库标识 | `组织/仓库名`，不带 `.git`，如 `mengxa.com/Octop-electron` |
-| 令牌来源 | `~/.cnb_token`，内容形如 `cnb:<token>` |
-| 令牌权限 | 创建/评论 Issue 需 `repo-issue:rw` |
+| 令牌来源 | `~/.ssh/.cnb_token`（旧路径 `~/.cnb_token` 也接受），或用 `CNB_TOKEN_FILE` 指向别的凭据文件，见下 |
+| 令牌权限 | 创建/评论 Issue 需 `repo-issue:rw`；派单需 `repo-cnb-history:r` 等 |
 | 触发 Bot | 正文首行写 `@npc/CodeBuddy(deepseek-v4.1-flash)` |
 
 ### 取令牌
 
+> [!IMPORTANT] 令牌不得写进源码
+> 本仓库是**公开**仓库。任何把 token 硬编码进 `.py` / `.sh` 的写法都会随
+> `git push` 永久留在历史里，等于公开泄露——删除文件也抹不掉。
+>
+> **统一入口**：`scripts/cnb_npc_token.py` 的 `resolve_cnb_token()`。
+> 优先级：`CNB_TOKEN` 环境变量 → 凭据文件（`CNB_TOKEN_FILE` 可覆盖路径，
+> 默认 `~/.ssh/.cnb_token`，回退 `~/.cnb_token`）。
+
+凭据文件是 **CNB 网页复制出来的文本块**，不是单个值：
+
+```
+名称: <token 名>
+创建时间: <时间>
+令牌: <27 位字母数字>
+```
+
+`resolve_cnb_token()` 认得下面几种写法，命中任一即可：
+
+| 形式 | 例子 | 出处 |
+|---|---|---|
+| `cnb:` 前缀（git 凭据） | `cnb:ay0MJXIiUYf10894X9rjqNba6fD` | `~/.cnb_token`（与 `readCnbToken()` 一致，取冒号后的密码段） |
+| `令牌:` / `Token:` 标签 | `Token: ay0MJXIiUYf10894X9rjqNba6fD` | CNB 网页复制出的文本块 |
+| 裸值 | `ay0MJXIiUYf10894X9rjqNba6fD` | 单值文件 |
+| `CNB_TOKEN=` | `CNB_TOKEN=ay0MJXIiUYf10894X9rjqNba6fD` | KEY=VALUE 文件 |
+
+> [!NOTE]
+> 一个文件里有多段令牌（如 `octop-electron-three-git-repo-npc-start` 与
+> `octop-deploy-key` 并列）时，解析器**取第一个**。本机的多令牌布局在
+> `~/.ssh/cnb.cool.txt`，用 `CNB_TOKEN_FILE` 指向它即可：
+>
+> ```bash
+> export CNB_TOKEN_FILE="$HOME/.ssh/cnb.cool.txt"
+> ```
+
+所以取令牌必须**按标签取值**，不能 `cat` 整个文件：
+
 ```bash
-# 取令牌：文件里有 "cnb:" 前缀，要剥掉，只取后面的 token 部分
-TOK=$(tr -d '\r\n' < ~/.cnb_token | sed 's/^cnb://')
+# 推荐：走统一模块（自动处理标签、中英文、多个 token 取首个）
+export CNB_TOKEN="$(python -c 'import sys; sys.path.insert(0,"scripts"); from cnb_npc_token import resolve_cnb_token; print(resolve_cnb_token())')"
+
+# 或直接用环境变量（CI 里推荐）
+export CNB_TOKEN=...
 ```
 
 > ⚠️ **不要用 `~/.git-credentials` 里的那条**。那里的 cnb 凭据与 API 令牌不同源，
 > 实测带 `Authorization: Bearer` 调用 API 返回 401
 > `{"errcode":16,"errmsg":"The task will not run because the user is not logged in."}`。
-> 正确来源是 `~/.cnb_token`（由 `~/.config/git/credential-file-helper.sh` 读取）。
 > 详见 [git-credentials.md](./git-credentials.md)。
+
+> ⚠️ **令牌一旦进过公开仓库，必须视为已泄露**：立刻去 CNB 后台吊销并重新签发。
+> 改代码只是止住后续泄露，历史里的旧值仍在（吊销后即失效，但代码扫描会持续告警）。
+
+### 派单脚本
+
+两个脚本封装了「派单 → 等构建结束」，替代手工 `curl`：
+
+```bash
+# 派单并阻塞等待（--wait），返回 0=success 1=失败 2=超时 3=缺令牌
+python scripts/dispatch_cnb_npc.py <repo> <branch> <body.md> [--title T] [--wait]
+
+# 只轮询某个 sn 的结果
+python scripts/poll_cnb_npc.py <repo> <sn> [--interval 30] [--timeout 3600]
+```
+
+两者都不接受 token 参数——统一从 `resolve_cnb_token()` 取。缺令牌时以退出码 3
+结束并给出可操作提示，**不会**带着空凭据调用 API。
 
 ---
 

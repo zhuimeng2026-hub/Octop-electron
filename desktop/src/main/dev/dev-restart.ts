@@ -15,10 +15,25 @@
  * other code (including 0, the user closing the window) means stop for real.
  * Keeping the number here — rather than duplicated in the launcher — is what
  * documents the code at the point where Electron exits.
+ *
+ * Exit code 4 is the other half of that contract: "I never started, because
+ * another instance owns the single-instance lock". Without it the launcher
+ * would read that as the user closing the app and end the session.
  */
 
 /** Process exit code used for a launcher-requested restart. */
 export const DEV_RELAUNCH_EXIT_CODE = 3;
+
+/**
+ * Process exit code used when another shell already owns the single-instance
+ * lock.
+ *
+ * The launcher has to tell this apart from "the user closed the app", because
+ * both arrive as a process that went away. Exit code 0 means the user closed
+ * the window and the development session is over; this code means the
+ * predecessor is still alive and the launcher should clear it and start again.
+ */
+export const DEV_LOCK_BUSY_EXIT_CODE = 4;
 
 /** Where the launcher points us at its restart marker file. */
 export const DEV_RESTART_MARKER_ENV = "OCTOP_DEV_RESTART_MARKER";

@@ -11,6 +11,7 @@ import {
   getReaVideoPackFile,
   isLowConfidenceShot,
   isShellErrorCode,
+  isStudioStoryboardPath,
   listReaVideoJobs,
   listReaVideoPack,
   loadReaVideoEntry,
@@ -140,6 +141,66 @@ describe("rea-video api", () => {
       invoke: vi.fn(),
     });
     const found = await loadReaVideoEntry();
+    expect(found?.id).toBe("mine");
+  });
+
+  it("skips a manual entry whose application directory is gone", () => {
+    // The legacy preset still points at `D:\rea-video`, which does not exist
+    // on this machine. It matched the path rules and was returned, so the
+    // loader never reached the managed component the shell had ready and
+    // every call failed with "目录不存在：D:\rea-video".
+    const found = findReaVideoEntry([
+      mcpEntry({
+        id: "preset-rea-video",
+        path: "D:\\rea-video",
+        validation: {
+          id: "preset-rea-video",
+          ok: false,
+          code: "NOT_FOUND",
+          message: "目录不存在：D:\\rea-video",
+        },
+      }),
+      mcpEntry({ id: "working", path: "C:\\rea-video" }),
+    ]);
+    expect(found?.id).toBe("working");
+  });
+
+  it("falls back to the managed component when the only manual entry is broken", async () => {
+    window.octopDesktop = fakeBridge({
+      list: vi.fn().mockResolvedValue([
+        mcpEntry({
+          id: "preset-rea-video",
+          path: "D:\\rea-video",
+          validation: {
+            id: "preset-rea-video",
+            ok: false,
+            code: "NOT_FOUND",
+            message: "目录不存在：D:\\rea-video",
+          },
+        }),
+      ]),
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "abc",
+          state: "ready",
+          message: "",
+          entryId: "managed-rea-video",
+          missingPaths: [],
+        },
+      ]),
+      invoke: vi.fn(),
+    });
+    const found = await loadReaVideoEntry();
+    expect(found?.id).toBe("managed-rea-video");
+  });
+
+  it("keeps a manual entry that still validates", () => {
+    // A working manual entry must keep its precedence over the managed
+    // component: the user pointed the shell at that checkout on purpose.
+    const found = findReaVideoEntry([
+      mcpEntry({ id: "mine", path: "C:\\rea-video" }),
+    ]);
     expect(found?.id).toBe("mine");
   });
 
@@ -790,5 +851,30 @@ describe("rea-video extra args", () => {
     ];
     // The tool then picks its own default instead of an empty directory.
     expect(options.payload).not.toHaveProperty("out_dir");
+  });
+});
+
+describe("isStudioStoryboardPath", () => {
+  it("accepts absolute storyboards under a studio output run directory", () => {
+    expect(
+      isStudioStoryboardPath("D:/capsule-cinema/output/run_01/storyboard.json"),
+    ).toBe(true);
+    expect(
+      isStudioStoryboardPath(
+        "/home/me/capsule-cinema/output/run_01/storyboard.json",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects relative paths, wrong file names, and paths outside output", () => {
+    expect(isStudioStoryboardPath("output/run_01/storyboard.json")).toBe(false);
+    expect(isStudioStoryboardPath("D:/out/ref/storyboard.json")).toBe(false);
+    expect(isStudioStoryboardPath("/studio/output/storyboard.json")).toBe(
+      false,
+    );
+    expect(isStudioStoryboardPath("/studio/output/run_01/other.json")).toBe(
+      false,
+    );
+    expect(isStudioStoryboardPath("")).toBe(false);
   });
 });

@@ -133,9 +133,17 @@ test("every PATH candidate is listed, not just the first", async () => {
     // caller has to see both so it can skip the one that cannot do the job.
     const candidates = listMediaToolCandidates("ffmpeg", dir);
     const onPath = candidates.filter((candidate) => candidate.source === "path");
+    // The lookup builds the candidate from PATHEXT, whose Windows entries are
+    // upper case (".EXE"), so the returned path spells the extension that way
+    // even though the stub on disk is lower case. Windows resolves both to
+    // the same file, so the comparison follows the filesystem and ignores
+    // case there — the assertion is about *which* entry was found, not about
+    // how its name is spelled.
+    const spell = (path: string) =>
+      process.platform === "win32" ? path.toLowerCase() : path;
     assert.deepEqual(
-      onPath.map((candidate) => candidate.path),
-      [stub],
+      onPath.map((candidate) => spell(candidate.path)),
+      [spell(stub)],
       "every PATH entry for the tool is listed",
     );
   } finally {

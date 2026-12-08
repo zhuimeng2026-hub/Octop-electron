@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { dedupeExternalApps, normalizeExternalAppDir } from "./externalAppPath";
+import {
+  dedupeExternalApps,
+  isUsableExternalApp,
+  normalizeExternalAppDir,
+} from "./externalAppPath";
 
 describe("normalizeExternalAppDir", () => {
   it("lowercases and turns separators into slashes", () => {
@@ -61,5 +65,34 @@ describe("dedupeExternalApps", () => {
       entry({ id: "b", enabled: true }),
     ]);
     expect(result.map((item) => item.id)).toEqual(["b"]);
+  });
+});
+
+describe("isUsableExternalApp", () => {
+  it("accepts an enabled entry the shell validated", () => {
+    expect(
+      isUsableExternalApp({ enabled: true, validation: { ok: true } }),
+    ).toBe(true);
+  });
+
+  it("rejects an entry whose application directory is gone", () => {
+    expect(
+      isUsableExternalApp({
+        enabled: true,
+        validation: { ok: false },
+      }),
+    ).toBe(false);
+  });
+
+  it("rejects a disabled entry", () => {
+    expect(
+      isUsableExternalApp({ enabled: false, validation: { ok: true } }),
+    ).toBe(false);
+  });
+
+  it("accepts an entry without a verdict", () => {
+    // An older shell may not report one; refusing to use the entry would
+    // break a configuration that works.
+    expect(isUsableExternalApp({ enabled: true })).toBe(true);
   });
 });

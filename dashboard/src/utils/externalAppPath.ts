@@ -27,6 +27,42 @@ export interface ExternalAppLike {
 }
 
 /**
+ * The parts of the shell's validation verdict this module needs.
+ *
+ * Only the `ok` flag matters here; the rest of the verdict is rendered by
+ * the drawer, which shows the full reason.
+ */
+export interface ExternalAppVerdictLike {
+  /** Whether the entry can be started. */
+  ok?: boolean;
+}
+
+/**
+ * Whether an entry can actually serve a call.
+ *
+ * A configured entry is not the same as a usable one. The shell validates
+ * every entry against the filesystem, and one whose application directory
+ * was removed comes back with `ok: false` ("目录不存在：D:\rea-video").
+ *
+ * Such an entry must not be picked over a working one: the feature then
+ * fails with a stale path even though the shell has a healthy component
+ * ready. A manual entry that still validates keeps its precedence — only a
+ * broken one steps aside.
+ *
+ * An entry without a verdict counts as usable: an older shell may not report
+ * one, and refusing to use it would break a working configuration.
+ */
+export function isUsableExternalApp(entry: {
+  /** Disabled entries are not in use. */
+  enabled?: boolean;
+  /** The shell's verdict for this entry. */
+  validation?: ExternalAppVerdictLike;
+}): boolean {
+  if (entry.enabled === false) return false;
+  return entry.validation?.ok !== false;
+}
+
+/**
  * Keep one entry per application directory.
  *
  * The first entry for a directory wins, so a hand-added entry listed before a

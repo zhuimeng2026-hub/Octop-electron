@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
 import {
+  handoffBreakdown,
   handoffBreakdownToStudio,
   readHandoffError,
   readWorkspaceDir,
@@ -9,6 +10,12 @@ import {
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   check: vi.fn(),
+  loadReaVideoEntry: vi.fn(async () => ({
+    id: "rea",
+    name: "rea-video",
+    path: "",
+  })),
+  exportStoryboard: vi.fn(async () => null as string | null),
 }));
 
 vi.mock("./externalApps", () => ({
@@ -30,12 +37,26 @@ vi.mock("./capsuleCinema", () => ({
   })),
 }));
 
+vi.mock("./reaVideo", () => ({
+  loadReaVideoEntry: mocks.loadReaVideoEntry,
+  exportReaVideoStoryboard: mocks.exportStoryboard,
+  // Keep the real path guard: the degradation cases depend on it.
+  isStudioStoryboardPath: (path: string) =>
+    /^([a-z]:\/|\/).*\/output\/[^/]+\/storyboard\.json$/i.test(path),
+}));
+
 const entry = { id: "studio", name: "Capsule Cinema", path: "/studio" };
 
 describe("capHandoff", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.check.mockResolvedValue(true);
+    mocks.loadReaVideoEntry.mockResolvedValue({
+      id: "rea",
+      name: "rea-video",
+      path: "",
+    });
+    mocks.exportStoryboard.mockResolvedValue(null);
   });
 
   it("reads the workspace from the studio envelope", () => {
@@ -170,5 +191,112 @@ describe("capHandoff", () => {
     const result = await handoffBreakdownToStudio(entry, { verdict: "x" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("WORKSPACE_INCOMPLETE");
+  });
+});
+
+describe("handoffBreakdown storyboard export", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.check.mockResolvedValue(true);
+    mocks.loadReaVideoEntry.mockResolvedValue({
+      id: "rea",
+      name: "rea-video",
+      path: "",
+    });
+    mocks.exportStoryboard.mockResolvedValue(null);
+  });
+
+  function studioSuccess() {
+    return {
+      ok: true,
+      code: "",
+      message: "",
+      data: { ok: true, data: { workspace_dir: "/studio/output/run_01" } },
+    };
+  }
+
+  it("passes a valid exported storyboard_path to the studio", async () => {
+    mocks.exportStoryboard.mockResolvedValue(
+      "/studio/output/run_01/storyboard.json",
+    );
+    mocks.invoke.mockResolvedValue(studioSuccess());
+
+    const result = await handoffBreakdown({
+      verdict: "混合制作",
+      breakdownDir: "/out/ref",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.exportStoryboard).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "rea" }),
+      "/out/ref",
+    );
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "studio",
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          storyboard_path: "/studio/output/run_01/storyboard.json",
+        }),
+      }),
+    );
+  });
+
+  it("falls back to text-only when the export fails", async () => {
+    mocks.exportStoryboard.mockResolvedValue(null);
+    mocks.invoke.mockResolvedValue(studioSuccess());
+
+    const result = await handoffBreakdown({
+      verdict: "混合制作",
+      breakdownDir: "/out/ref",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "studio",
+      expect.objectContaining({
+        payload: expect.not.objectContaining({
+          storyboard_path: expect.anything(),
+        }),
+      }),
+    );
+  });
+
+  it("rejects a storyboard path outside the studio output tree", async () => {
+    mocks.exportStoryboard.mockResolvedValue("/tmp/storyboard.json");
+    mocks.invoke.mockResolvedValue(studioSuccess());
+
+    const result = await handoffBreakdown({
+      verdict: "x",
+      breakdownDir: "/out/ref",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "studio",
+      expect.objectContaining({
+        payload: expect.not.objectContaining({
+          storyboard_path: expect.anything(),
+        }),
+      }),
+    );
+  });
+
+  it("uses a caller-provided storyboardPath without exporting", async () => {
+    mocks.invoke.mockResolvedValue(studioSuccess());
+
+    await handoffBreakdown({
+      verdict: "x",
+      storyboardPath: "/studio/output/run_01/storyboard.json",
+    });
+
+    expect(mocks.exportStoryboard).not.toHaveBeenCalled();
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "studio",
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          storyboard_path: "/studio/output/run_01/storyboard.json",
+        }),
+      }),
+    );
   });
 });

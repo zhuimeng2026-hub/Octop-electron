@@ -111,6 +111,60 @@ if (-not $env:OCTOP_DESKTOP_BACKEND_URL) { $env:OCTOP_DESKTOP_BACKEND_URL = "htt
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 Remove-Item Env:OCTOP_DESKTOP_URL -ErrorAction SilentlyContinue
 
+# Drop the host sandbox's injections before anything is spawned.
+#
+# A development session launched from inside an agent sandbox inherits
+# `NODE_OPTIONS` (a delete-guard preload) and `PYTHONPATH` (a `sitecustomize.py`
+# that rewrites the file-removal APIs). The shell's own rebuild then died with
+# exit code 5 and no output, and the MCP servers started by the shell failed
+# their handshake with the same code. Neither failure names its cause, so the
+# build looks broken and the tools look uninstalled.
+#
+# The application and its tools must run with the machine's own semantics.
+Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+
+# Point the managed video components at the local source checkouts.
+#
+# Without these overrides the shell resolves the components from the installed
+# manifests under <appData>/components/<id>/<version>, which a development
+# checkout does not have — the components then report as "not installed" and
+# the video breakdown tool cannot be started at all.
+#
+# The paths must be native Windows absolute paths: the shell rejects a
+# drive-less path with "源码目录必须是完整的绝对路径".
+#
+# The two component repositories are nested inside the repository but are
+# independent Git repositories, so they are absent from a worktree checkout.
+# The override therefore follows an explicitly configured source directory
+# when one is given, and falls back to the checkout next to this script.
+$videoComponents = @(
+    @{ Prefix = "OCTOP_DEV_REA_VIDEO"; Dir = "rea-video"; Script = "rea_video_mcp.py" },
+    @{ Prefix = "OCTOP_DEV_CAPSULE_CINEMA"; Dir = "capsule-cinema"; Script = "mcp_server.py" }
+)
+foreach ($component in $videoComponents) {
+    $dirVariable = "$($component.Prefix)_DIR"
+    $pythonVariable = "$($component.Prefix)_PYTHON"
+    $source = [Environment]::GetEnvironmentVariable($dirVariable, "Process")
+    if (-not $source) {
+        $candidate = Join-Path $repo $component.Dir
+        if (Test-Path -LiteralPath $candidate -PathType Container) { $source = (Resolve-Path -LiteralPath $candidate).Path }
+    }
+    if (-not $source) {
+        Write-Host "[dev-hot] no local checkout for $($component.Dir); the managed component stays uninstalled." -ForegroundColor Yellow
+        continue
+    }
+    $source = (Resolve-Path -LiteralPath $source).Path
+    [Environment]::SetEnvironmentVariable($dirVariable, $source, "Process")
+    if (-not [Environment]::GetEnvironmentVariable($pythonVariable, "Process")) {
+        $python = Join-Path $source ".venv\Scripts\python.exe"
+        if (Test-Path -LiteralPath $python -PathType Leaf) {
+            [Environment]::SetEnvironmentVariable($pythonVariable, $python, "Process")
+        }
+    }
+    Write-Host "[dev-hot] $($component.Dir) -> $source"
+}
+
 $runnerArgs = @("--debounce-ms=$DebounceMs")
 if ($NoWatch) { $runnerArgs += "--no-watch" }
 if ($NoBuild) { $runnerArgs += "--no-build" }

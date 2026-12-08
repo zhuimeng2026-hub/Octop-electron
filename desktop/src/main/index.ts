@@ -36,7 +36,7 @@ import {
 } from "../shared/ipc-contract";
 import { resolveAppVersion } from "./app-version";
 import { DEV_PARENT_PID_ENV, isProcessAlive, watchParentProcess } from "./dev/parent-watch";
-import { DEV_RELAUNCH_EXIT_CODE, DEV_RESTART_MARKER_ENV, watchDevRestart } from "./dev/dev-restart";
+import { DEV_LOCK_BUSY_EXIT_CODE, DEV_RELAUNCH_EXIT_CODE, DEV_RESTART_MARKER_ENV, watchDevRestart } from "./dev/dev-restart";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
 import { sanitizeRendererLog } from "./log/renderer-log";
 import { DeviceCredentialStore } from "./session/device-credential";
@@ -70,6 +70,7 @@ import {
   REA_VIDEO_COMPONENT_MANIFEST,
 } from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
+import { resolveExternalAppEntry } from "./external-apps/entry-resolution";
 import { fetchComponentDownloadConfig } from "./external-apps/component-download";
 import {
   fetchRuntimeModelEnv,
@@ -1334,7 +1335,7 @@ async function confirmReaVideoOutput(input: Record<string, unknown>, allowCancel
   const appId = typeof input.appId === "string" ? input.appId : "";
   const jobId = typeof input.jobId === "string" ? input.jobId : "";
   const output = typeof input.outDir === "string" ? input.outDir.trim() : "";
-  const entry = externalApps.find(appId);
+  const entry = resolveExternalApp(appId);
   if (!entry || !isReaVideoApp(entry) || !jobId || !isAbsolute(output)) throw new Error("INVALID_CONFIG");
   // Trust the path only after the configured MCP confirms it for this job.
   const status = await externalApps.invoke(appId, { tool: "get_job", payload: { job_id: jobId }, timeoutMs: 120_000 });
@@ -1404,13 +1405,17 @@ function isCapsuleApp(entry: ExternalAppConfig): boolean {
  * The Capsule Cinema studio is normally a managed component, so it is not in
  * the user's external-app store; looking only at `list()` made every IPC that
  * needs its directory treat a ready studio as "not configured".
+ *
+ * A configured entry that the shell cannot start is skipped: the legacy
+ * preset still points at `D:\rea-video`, which does not exist on this
+ * machine, and it shadowed the managed component the shell had ready.
  */
 function resolveExternalApp(appId: string): ExternalAppConfig | null {
-  const configured = externalApps.find(appId);
-  if (configured) return configured;
-  return externalApps
-    .listManagedComponents()
-    .find((item) => item.entry?.id === appId)?.entry ?? null;
+  return resolveExternalAppEntry(
+    appId,
+    externalApps.list(),
+    externalApps.listManagedComponents(),
+  );
 }
 
 async function capsuleOutputRoot(appId: string): Promise<string | null> {
@@ -2315,7 +2320,24 @@ async function boot(): Promise<void> {
   if (strictGreenStartupFailure) return;
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
-    app.quit();
+    // Another shell owns the lock. In development that is almost always a
+    // leftover process from an earlier session: it holds the lock, the disk
+    // cache and port 5173, so this instance would quit immediately and the
+    // launcher would read that as "the user closed the app" and end the
+    // session. The dedicated exit code tells the launcher to clear the
+    // stale process and start again.
+    if (!app.isPackaged) {
+      desktopLog().warn(
+        `[dev] another instance owns the single-instance lock; exiting with ${DEV_LOCK_BUSY_EXIT_CODE}`,
+      );
+      // Exit code 4 is the contract with the development launcher: it tells the
+      // launcher that this instance never started, so it should clear the
+      // leftovers and try again instead of treating the exit as "the user
+      // closed the app" and ending the session.
+      app.exit(DEV_LOCK_BUSY_EXIT_CODE);
+    } else {
+      app.quit();
+    }
     return;
   }
 
@@ -2471,6 +2493,15 @@ async function boot(): Promise<void> {
       return env;
     },
   });
+  // Report the managed components at boot. Their state decides whether the
+  // video tools can be started at all, and it used to be invisible: a
+  // component that was never installed produced only a generic failure much
+  // later, with nothing in the log to explain why.
+  for (const component of externalApps.listManagedComponents()) {
+    desktopLog().info(
+      `[external-apps] managed ${component.id} state=${component.state} ${component.message}`,
+    );
+  }
   reaVideoClient = new ReaVideoClient(externalApps);
 
   // The video components are fetched on demand rather than shipped: the two
