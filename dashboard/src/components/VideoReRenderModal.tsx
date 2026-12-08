@@ -40,8 +40,7 @@ import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 import LocalRemakeEditor from "./LocalRemakeEditor";
 import ManagedComponentInstall from "./ManagedComponentInstall";
-import CapsuleEditDialog, { type CapsuleEditDraft } from "./CapsuleEditDialog";
-import CapsuleAgentPanel from "./CapsuleAgentPanel";
+import CapsuleEditDialog from "./CapsuleEditDialog";
 
 const RESULT_KEY = "octop:capsule-cinema:last-result";
 const LEGACY_WORKSPACE_KEY = "octop:capsule-cinema:workspace-dir";
@@ -157,7 +156,6 @@ export default function VideoReRenderModal({
   } | null>(null);
   const [resolving, setResolving] = useState(false);
   const [capsuleEditOpen, setCapsuleEditOpen] = useState(false);
-  const [agentDraft, setAgentDraft] = useState<CapsuleEditDraft | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -671,11 +669,7 @@ export default function VideoReRenderModal({
       <CapsuleEditDialog
         appId={entry.id}
         workspaceDir={workspace}
-        initialDraft={agentDraft ?? undefined}
-        onClose={() => {
-          setCapsuleEditOpen(false);
-          setAgentDraft(null);
-        }}
+        onClose={() => setCapsuleEditOpen(false)}
       />
     );
   }
@@ -823,28 +817,12 @@ export default function VideoReRenderModal({
           )}
         </div>
         {entry && workspaceDir && shell?.externalApps?.capsuleEdit && (
-          <>
-            <Button
-              onClick={() => {
-                setAgentDraft(null);
-                setCapsuleEditOpen(true);
-              }}
-              disabled={running || resolving}
-            >
-              {t("capsuleEdit.open")}
-            </Button>
-            {shell.externalApps.capsuleAgentPlan && (
-              <CapsuleAgentPanel
-                appId={entry.id}
-                workspaceDir={workspace}
-                onAdopt={(draft) => {
-                  setAgentDraft(draft);
-                  setCapsuleEditOpen(true);
-                }}
-                disabled={running || resolving}
-              />
-            )}
-          </>
+          <Button
+            onClick={() => setCapsuleEditOpen(true)}
+            disabled={running || resolving}
+          >
+            {t("capsuleEdit.openAgent", "打开 Agent 编辑工作区")}
+          </Button>
         )}
         {shots.length > 0 && (
           <div
