@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Poll a CNB NPC dispatch until it leaves pending/running, then report the outcome.
+
+The dispatch was created with POST /{repo}/-/npc/start, which returns a build
+serial number (sn). The build log list is the only place that reports the
+outcome, so this polls the log list and matches the sn.
+
+Usage:
+  python scripts/poll_cnb_npc.py <repo> <sn> [--interval 30] [--timeout 3600]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+TOKEN = "9UbypkBDL81d39eUU1CzPFhfZsM"
+API = "https://api.cnb.cool"
+# A dispatch that is still running is not a failure; only a final state is.
+FINAL = {"success", "error", "canceled", "cancelled", "failed", "skipped"}
+
+
+def fetch_logs(repo: str) -> list[dict]:
+    url = f"{API}/{repo}/-/build/logs?page=1&page_size=30"
+    req = urllib.request.Request(url, headers={"accept": "application/json",
+                                               "Authorization": f"Bearer {TOKEN}"})
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        data = json.loads(resp.read().decode("utf-8", "replace"))
+    if isinstance(data, list):
+        return data
+    return data.get("items") or data.get("data") or []
+
+
+def find(logs: list[dict], sn: str) -> dict | None:
+    for row in logs:
+        if row.get("sn") == sn:
+            return row
+    return None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("repo")
+    ap.add_argument("sn")
+    ap.add_argument("--interval", type=int, default=30)
+    ap.add_argument("--timeout", type=int, default=3600)
+    args = ap.parse_args()
+
+    deadline = time.time() + args.timeout
+    seen: str | None = None
+    while time.time() < deadline:
+        try:
+            row = find(fetch_logs(args.repo), args.sn)
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as exc:
+            print(f"[poll] transient error: {exc}", flush=True)
+            time.sleep(args.interval)
+            continue
+        if row is None:
+            print("[poll] sn not in the log list yet", flush=True)
+        else:
+            status = str(row.get("status") or "")
+            if status != seen:
+                seen = status
+                print(f"[poll] status={status}", flush=True)
+            if status in FINAL:
+                print(json.dumps(row, ensure_ascii=False, indent=2))
+                return 0 if status == "success" else 1
+        time.sleep(args.interval)
+    print("[poll] timed out", flush=True)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
