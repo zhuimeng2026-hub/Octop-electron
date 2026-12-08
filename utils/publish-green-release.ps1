@@ -15,6 +15,10 @@
     一次构建同时产出 zip（绿色包）与单个 portable exe，两个附件都发布到 Release。
     不产出 NSIS 安装器；exe 双击即跑（portable 自解压到临时目录）。
 
+    ⚠️ 版本号必须 bump：脚本在构建前会检查 Tag 是否已发布过。若 Tag 已存在且带附件，
+    直接停住——因为同名附件会被跳过上传，用户会拿到上一次的旧代码而全程无报错。
+    确实要重发同一版本才加 -Overwrite。
+
     发布目标（默认 $Repo = mengxa.com/ZHIYINGJIANG）是**公开发布仓库**：
     任何人都能匿名下载 Release 附件。
     注意：桌面端受管组件（rea-video / capsule-cinema 的 ZIP）走**另一个私有仓库**
@@ -48,7 +52,7 @@ param(
     [string]$Token,
     [string]$BackendUrl = "https://ocbot.aixifs.com/videogen",
     [string]$BodyFile,                      # Release 说明文件；不传则生成含 SHA256 的默认说明
-    [switch]$Overwrite,                     # 覆盖同名附件（默认同大小跳过、不同大小报错）
+    [switch]$Overwrite,                     # 覆盖同名附件（默认：内容一致则跳过，内容不同则报错要求 bump 版本）
     [int]$Ttl = 0,                          # 附件保留天数：0=永久，最大 180
     [switch]$SkipBuild,                     # 只发布已有的 exe（调试用）
     [switch]$NoFetch,                       # 不 fetch / 不切分支，用当前工作区代码构建
@@ -404,6 +408,34 @@ try {
         Info "更新后：版本=$Version，Tag=$Tag，产物=$($assets.Name -join ', ')"
     }
 
+    # ---------------------------------------------------------------- 1.5 版本号预检
+    # 在耗时构建之前先确认这个 Tag 是不是已经被发过。
+    #
+    # 最容易踩的坑：代码变了但 pyproject.toml 的 version 没 bump。此时 Tag 沿用
+    # 旧版本，脚本会复用旧 Release、沿用旧附件名——同名同内容就跳过上传，
+    # 用户下载到的还是上一次的旧代码，而且全程没有任何报错。
+    # 与其等 8 分钟构建完才发现发不出去，不如在这里就停住。
+    #
+    # 两个例外，都不是「忘了 bump」：
+    #   -Overwrite  显式要求覆盖同一 tag 下的附件
+    #   -SkipBuild  补传漏掉的附件（复用本地已构建的产物）
+    # 这两种情况交给后面的上传阶段按 SHA256 逐个附件比对。
+    if (-not $Overwrite -and -not $SkipBuild) {
+        $existingRelease = Get-ReleaseByTag $Tag
+        if ($null -ne $existingRelease) {
+            $remoteAssets = @($existingRelease.assets | Where-Object { $_.name })
+            if ($remoteAssets.Count -gt 0) {
+                $remoteNames = ($remoteAssets | ForEach-Object { $_.name }) -join ', '
+                Fail ("Release $Tag 已存在且带附件：$remoteNames`n" +
+                      "这个 Tag 之前发布过。若本次代码有改动，必须先 bump pyproject.toml 的 version " +
+                      "（否则会复用旧附件名，用户拿到的是旧代码）。`n" +
+                      "若本次就是要重发同一版本，加 -Overwrite 覆盖附件。`n" +
+                      "若只是补传漏掉的附件，用 -SkipBuild 复用本地已构建的产物。")
+            }
+            Warn "Release $Tag 已存在但没有附件，继续上传。"
+        }
+    }
+
     # ---------------------------------------------------------------- 2. 构建 zip + portable exe
     if (-not $SkipBuild) {
         # 打包脚本的位置随分支而变（main 在根目录、develop 在 utils\），
@@ -535,13 +567,44 @@ $rows
         $aName = $a.Name
         $aItem = $a.Item
         if ($existing.ContainsKey($aName)) {
-            $remoteSize = $existing[$aName].size
-            if ($remoteSize -eq $aItem.Length -and -not $Overwrite) {
-                Good "附件已存在且大小一致，跳过：$aName（要重传加 -Overwrite）"
-                continue
+            # 用 SHA256 而不是文件大小判断「是不是同一个东西」。
+            # 只比大小会把「代码变了但恰好字节数相同」的旧包当成同一个而跳过上传，
+            # 用户下载到的还是旧代码；反之大小不同就报错，又会挡住「确实换了内容」
+            # 的正常重发。CNB 的附件接口返回 hash_algo / hash_value（sha256），
+            # 可以直接跟本地算出的摘要精确比对。
+            $remoteHash = $existing[$aName].hash_value
+            if (-not $remoteHash) {
+                $remoteHash = $existing[$aName].digest
             }
-            if (-not $Overwrite) {
-                Fail "同名附件已存在（远端 $remoteSize / 本地 $($aItem.Length) 字节）。确认替换就加 -Overwrite。"
+            $localHash = $a.Hash
+            if ($remoteHash) {
+                $remoteHashNorm = ([string]$remoteHash).ToLowerInvariant().Trim()
+                # 远端可能是 "sha256:xxx" 形式，去掉前缀再比。
+                if ($remoteHashNorm -like "sha256:*") { $remoteHashNorm = $remoteHashNorm.Substring(7) }
+                if ($remoteHashNorm -eq $localHash -and -not $Overwrite) {
+                    Good "附件已存在且内容一致（SHA256 $localHash），跳过：$aName（要重传加 -Overwrite）"
+                    continue
+                }
+                if ($remoteHashNorm -ne $localHash -and -not $Overwrite) {
+                    # 同名但内容不同：多半是版本号没 bump。这是最容易踩的坑——
+                    # 脚本会复用旧 Release、旧附件名，用户拿到的还是旧代码。
+                    Fail ("同名附件内容不同：$aName`n" +
+                          "  远端 SHA256 = $remoteHashNorm`n" +
+                          "  本地 SHA256 = $localHash`n" +
+                          "这通常说明版本号没变但代码变了。请先 bump pyproject.toml 的 version 再发；" +
+                          "若确认要覆盖同一个 tag 下的附件，加 -Overwrite。")
+                }
+            }
+            else {
+                # 拿不到远端摘要时退回大小判断（老接口可能不返回 hash 字段）。
+                $remoteSize = $existing[$aName].size
+                if ($remoteSize -eq $aItem.Length -and -not $Overwrite) {
+                    Good "附件已存在且大小一致，跳过：$aName（要重传加 -Overwrite）"
+                    continue
+                }
+                if (-not $Overwrite) {
+                    Fail "同名附件已存在（远端 $remoteSize / 本地 $($aItem.Length) 字节）。确认替换就加 -Overwrite。"
+                }
             }
         }
 
