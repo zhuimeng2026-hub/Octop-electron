@@ -54,7 +54,11 @@ $api = "https://api.cnb.cool/$Slug"
 # Windows PowerShell 5.1 的 Invoke-RestMethod 对字符串 body 会用 ASCII 编码，
 # 中文被替换成 '?'。统一在这里把 JSON 转成 UTF-8 字节再发。
 function ConvertTo-Utf8Json($value) {
-    return [Text.Encoding]::UTF8.GetBytes(($value | ConvertTo-Json -Depth 10 -Compress))
+    $json = $value | ConvertTo-Json -Depth 10 -Compress
+    # PowerShell 的 return 会枚举 byte[]，让 Invoke-RestMethod 收到一串数字
+    # 而不是单个字节数组（API 报 "cannot unmarshal number into ...Form"）。
+    # 前置逗号强制作为单个对象返回。
+    return ,([Text.Encoding]::UTF8.GetBytes($json))
 }
 
 # --- 校验文件 -----------------------------------------------------------
