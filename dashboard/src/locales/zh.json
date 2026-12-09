@@ -9387,6 +9387,8 @@
     "generatePreview": "生成预览",
     "pickReference": "选择参考图像",
     "voiceRequired": "选择声音",
+    "videoModeText": "文生视频",
+    "videoModeImage": "图生视频",
     "applyRender": "应用 {{count}} 项已确认修改并渲染",
     "previewReady": "候选预览已就绪。选择要应用的候选结果。",
     "rendered": "已成功渲染确认的修改。",
@@ -9466,7 +9468,7 @@
       "missingWorkspace": "找不到这个工作区，请重新选择胶囊影棚的任务目录。",
       "planningOnly": "这个目录是参考视频的复刻项目。请回到「视频拆解」的结果页，打开「编辑复刻项目」来选择镜头素材并本地渲染。",
       "missingStoryboard": "这个工作区缺少可用的 storyboard.json。请选择已完成分镜制作的胶囊影棚工作区。",
-      "missingClips": "分镜表里没有可用的视频文件。请补齐分镜视频后重试。"
+      "missingClips": "分镜表里还没有可用的分镜视频。请先用「修复单个镜头」生成分镜视频，再回到这里重新渲染。"
     },
     "appMissing": "未找到胶囊影棚外部应用",
     "appMissingHint": "请先在「外部应用」中配置胶囊影棚的 MCP 服务（路径指向 capsule-cinema 目录）。",
@@ -9626,7 +9628,7 @@
     "handoff": {
       "ok": "已交给胶囊影棚，工作区：{{dir}}",
       "done": "已生成胶囊影棚工作区：{{dir}}",
-      "doneHint": "打开「重新渲染视频」，该工作区已被选中，可直接开始渲染。",
+      "doneHint": "打开「重新渲染视频」，该工作区已被选中。它只有分镜表，还需要先生成分镜视频才能渲染。",
       "failed": "交接给胶囊影棚失败。",
       "studioMissing": "未找到胶囊影棚外部应用，请先在「外部应用」中配置。",
       "incomplete": "胶囊影棚没有产出可渲染的工作区（缺少分镜文件）。请检查影棚的规划模型是否可用。",

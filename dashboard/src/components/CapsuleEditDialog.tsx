@@ -30,6 +30,12 @@ export type CapsuleEditDraft = {
   voice_id?: string;
   language?: "en" | "zh";
   dialogue?: Record<string, string>;
+  /**
+   * How a clip is started: from the shot's own still ("image") or from the
+   * prompt alone ("text"). The Agent proposes one, so it has to survive the
+   * trip into the studio.
+   */
+  mode?: "image" | "text";
 };
 
 type Props = {
@@ -63,6 +69,31 @@ type Candidate = {
   state: string;
   assets?: Asset[];
 };
+
+/**
+ * The video edit the studio receives.
+ *
+ * The studio starts a clip either from the shot's own still ("image") or from
+ * the prompt alone ("text"), and it can start from a confirmed still
+ * candidate instead of the source frame. The Agent proposes which one it
+ * meant, so the mode has to survive the trip into the studio.
+ */
+export function buildVideoEdit(args: {
+  shotId: string;
+  prompt: string;
+  mode: "image" | "text";
+  imagePreviewId?: string;
+}): CapsuleEdit {
+  return {
+    kind: "video",
+    shot_id: args.shotId,
+    mode: args.mode,
+    prompt: args.prompt,
+    ...(args.mode === "image" && args.imagePreviewId
+      ? { image_preview_id: args.imagePreviewId }
+      : {}),
+  };
+}
 const keyFor = (app: string, workspace: string) =>
   `octop:capsule-edit:${app}:${workspace}`;
 const record = (v: unknown): Record<string, unknown> =>
@@ -93,6 +124,9 @@ export default function CapsuleEditDialog({
   const [loaded, setLoaded] = useState(false);
   const [language, setLanguage] = useState<"en" | "zh">("en");
   const [voiceId, setVoiceId] = useState("");
+  // A clip starts from the shot's own still ("image") or from the prompt
+  // alone ("text"). The Agent may ask for either.
+  const [mode, setMode] = useState<"image" | "text">("text");
   const [dialogueDraft, setDialogueDraft] = useState<Record<string, string>>(
     {},
   );
@@ -111,6 +145,7 @@ export default function CapsuleEditDialog({
     if (draft.rect) setRect(draft.rect);
     if (draft.language) setLanguage(draft.language);
     if (draft.voice_id) setVoiceId(draft.voice_id);
+    if (draft.mode) setMode(draft.mode);
     if (draft.dialogue) setDialogueDraft(draft.dialogue);
   }, []);
 
@@ -180,7 +215,12 @@ export default function CapsuleEditDialog({
               ...(referencePath ? { reference_path: referencePath } : {}),
             }
           : kind === "video"
-          ? { kind, shot_id: shotId, mode: "text", prompt }
+          ? buildVideoEdit({
+              shotId,
+              prompt,
+              mode,
+              imagePreviewId: imageCandidate?.id,
+            })
           : {
               kind,
               language,
@@ -260,6 +300,12 @@ export default function CapsuleEditDialog({
   };
 
   const selectedShot = project?.shots.find((s) => s.id === shotId);
+  // The confirmed still of this shot, when there is one: a clip may start
+  // from that still instead of the source frame.
+  const imageCandidate = candidates.find(
+    (c) =>
+      c.shotId === shotId && c.kind === "image_region" && c.state === "ready",
+  );
   const previewImage = selectedShot?.image_asset
     ? project?.assets?.find((a) => a.id === selectedShot.image_asset)
     : undefined;
@@ -465,6 +511,16 @@ export default function CapsuleEditDialog({
                     }))}
                   />
                 </Space>
+              )}
+              {kind === "video" && (
+                <Select
+                  value={mode}
+                  onChange={setMode}
+                  options={[
+                    { value: "text", label: t("capsuleEdit.videoModeText") },
+                    { value: "image", label: t("capsuleEdit.videoModeImage") },
+                  ]}
+                />
               )}
               <Input.TextArea
                 value={prompt}

@@ -85,6 +85,36 @@ describe("CapsuleAgentPanel", () => {
       voice_id: "windows/zh-CN/Xiaoxiao",
       language: "zh",
       dialogue: { scene_02: "你好" },
+      mode: undefined,
+    });
+    // A clip the Agent asked to start from a still must reach the studio as
+    // such, not as a text-to-video request.
+    expect(
+      proposalToDraft({
+        ok: true,
+        status: "ready",
+        data: {
+          revision: "r",
+          proposal: {
+            kind: "video",
+            shot_id: "scene_02",
+            mode: "image",
+            prompt: "让橘猫跑起来",
+            paid: false,
+            rationale: "x",
+          },
+        },
+        issues: [],
+      }),
+    ).toEqual({
+      kind: "video",
+      shot_id: "scene_02",
+      prompt: "让橘猫跑起来",
+      rect: undefined,
+      voice_id: undefined,
+      language: undefined,
+      dialogue: undefined,
+      mode: "image",
     });
     const workspace: CapsuleAgentPlanResult = {
       ok: true,

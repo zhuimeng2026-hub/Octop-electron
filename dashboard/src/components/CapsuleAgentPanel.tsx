@@ -65,6 +65,9 @@ export function proposalToDraft(
     voice_id: proposal.voice_id,
     language: proposal.language,
     dialogue: proposal.dialogue,
+    // A clip the Agent asked to start from a still must not silently become
+    // a text-to-video request.
+    mode: proposal.mode,
   };
 }
 

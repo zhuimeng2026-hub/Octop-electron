@@ -9387,6 +9387,8 @@
     "generatePreview": "Generate preview",
     "pickReference": "Choose a reference image",
     "voiceRequired": "Choose a voice",
+    "videoModeText": "Text to video",
+    "videoModeImage": "Image to video",
     "applyRender": "Apply {{count}} confirmed edits and render",
     "previewReady": "Candidate preview is ready. Select the candidates to apply.",
     "rendered": "Confirmed edits rendered successfully.",
@@ -9466,7 +9468,7 @@
       "missingWorkspace": "Workspace not found. Choose a Capsule Cinema run folder again.",
       "planningOnly": "This is a reference-video remake project. Return to the breakdown result and choose Edit remake project to select footage and render it locally.",
       "missingStoryboard": "This workspace lacks a usable storyboard.json. Choose a Capsule Cinema production workspace with completed shots.",
-      "missingClips": "No usable video clips were found in the storyboard. Add the shot clips and try again."
+      "missingClips": "The storyboard has no shot clips yet. Generate them with Repair a shot below, then render again."
     },
     "appMissing": "Capsule Cinema external app not found",
     "appMissingHint": "Add the Capsule Cinema MCP server under External Apps first (point it at the capsule-cinema folder).",
@@ -9626,7 +9628,7 @@
     "handoff": {
       "ok": "Handed over to Capsule Cinema. Workspace: {{dir}}",
       "done": "Capsule Cinema workspace created: {{dir}}",
-      "doneHint": "Open Re-render video — the workspace is already selected and ready to render.",
+      "doneHint": "Open Re-render video — the workspace is already selected. It carries the shot list only; the shot videos still have to be generated before it can render.",
       "failed": "The handoff to Capsule Cinema failed.",
       "studioMissing": "Capsule Cinema external app not found. Add it under External Apps first.",
       "incomplete": "Capsule Cinema produced no re-renderable workspace (the storyboard file is missing). Check whether its planning model is available.",
