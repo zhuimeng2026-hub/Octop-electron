@@ -40,7 +40,7 @@ import {
   type ExternalAppEntry,
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
-import { handoffBreakdown } from "../api/capHandoff";
+import { handoffBreakdown, pickBreakdownHandoff } from "../api/capHandoff";
 import {
   listExternalApps,
   listManagedComponents,
@@ -214,6 +214,12 @@ export default function VideoBreakdownModal({
   const [handoffRunning, setHandoffRunning] = useState(false);
   const [handoffError, setHandoffError] = useState("");
   const [handoffDone, setHandoffDone] = useState("");
+  /**
+   * Which artifact the handoff left behind: the executable remake project
+   * or the studio's shot list. A remake project carries no storyboard, so
+   * the studio's shot panel belongs to the other one only.
+   */
+  const [handoffKind, setHandoffKind] = useState<"remake" | "studio" | "">("");
   /** The external app that served the studio, needed to read it back. */
   const [handoffAppId, setHandoffAppId] = useState("");
   /** The shot the user asked to try on its own. */
@@ -713,41 +719,88 @@ export default function VideoBreakdownModal({
   };
 
   /**
-   * Hand this breakdown over to Capsule Cinema.
+   * The remake project of this breakdown, created on first use.
    *
-   * The studio writes a workspace under its own `output/` tree — one the
-   * re-render dialog can actually pick — and reports where it landed. The
-   * new workspace is remembered for that dialog, so the user can render
-   * straight away instead of hunting for the folder.
+   * It is the executable form of the breakdown: it carries the source
+   * video, so the re-render dialog can open the local editor and render it
+   * there without asking the studio for a paid clip. The status says why it
+   * could not be made.
+   */
+  const ensureRemakeProject = useCallback(async (): Promise<{
+    directory: string;
+    status: string;
+  }> => {
+    const bridge = shell?.reaVideoResult;
+    if (!saved || saved.job.status !== "completed" || !bridge?.remakeProject)
+      return { directory: "", status: "failed" };
+    const result = await bridge.remakeProject(
+      saved.entry.id,
+      saved.job.id,
+      saved.job.outDir,
+      "create",
+    );
+    if (result.status !== "ready")
+      return { directory: "", status: result.status };
+    setRemakeProject({ jobId: saved.job.id, directory: result.directory });
+    return { directory: result.directory, status: "ready" };
+  }, [saved, shell]);
+
+  /**
+   * Hand this breakdown over to the re-render dialog.
+   *
+   * The remake project is what that dialog can actually execute: it carries
+   * the source video, so the dialog opens the local editor and renders it
+   * there. The studio's own shot list is the fallback — it plans a new video
+   * from the breakdown, but it carries no clips until they are generated,
+   * so it can only be rendered after that.
    */
   const handoffToStudio = useCallback(async () => {
     if (handoffRunning) return;
     setHandoffRunning(true);
     setHandoffError("");
     try {
-      const result = await handoffBreakdown({
-        verdict:
-          saved?.job.summary?.trim() ||
-          t("videoBreakdown.handoff.defaultRequirement"),
-        breakdownDir: saved?.job.outDir ?? "",
-      });
-      if (!result.ok || !result.workspaceDir) {
+      const remake = await ensureRemakeProject();
+      const studio = remake.directory
+        ? null
+        : await handoffBreakdown({
+            verdict:
+              saved?.job.summary?.trim() ||
+              t("videoBreakdown.handoff.defaultRequirement"),
+            breakdownDir: saved?.job.outDir ?? "",
+          });
+      if (studio && (!studio.ok || !studio.workspaceDir)) {
         setHandoffError(
-          result.error === "CAPSULE_NOT_CONFIGURED"
+          studio.error === "CAPSULE_NOT_CONFIGURED"
             ? t("videoBreakdown.handoff.studioMissing")
-            : result.error === "WORKSPACE_INCOMPLETE"
+            : studio.error === "WORKSPACE_INCOMPLETE"
             ? t("videoBreakdown.handoff.incomplete")
-            : result.error || t("videoBreakdown.handoff.failed"),
+            : studio.error || t("videoBreakdown.handoff.failed"),
         );
         return;
       }
-      // The re-render dialog reads this when it opens.
-      storageSet(HANDOFF_WORKSPACE_KEY, result.workspaceDir);
-      message.success(
-        t("videoBreakdown.handoff.ok", { dir: result.workspaceDir }),
+      const handoff = pickBreakdownHandoff(
+        remake.directory,
+        studio?.workspaceDir ?? "",
       );
-      setHandoffDone(result.workspaceDir);
-      setHandoffAppId(result.appId ?? "");
+      if (!handoff) {
+        setHandoffError(t("videoBreakdown.handoff.failed"));
+        return;
+      }
+      // The re-render dialog reads this when it opens.
+      storageSet(HANDOFF_WORKSPACE_KEY, handoff.workspaceDir);
+      message.success(
+        t(
+          handoff.kind === "remake"
+            ? "videoBreakdown.handoff.remakeOk"
+            : "videoBreakdown.handoff.ok",
+          { dir: handoff.workspaceDir },
+        ),
+      );
+      setHandoffKind(handoff.kind);
+      setHandoffDone(handoff.workspaceDir);
+      // The studio's shot panel only fits the studio route: a remake project
+      // carries no storyboard to read.
+      setHandoffAppId(handoff.kind === "studio" ? studio?.appId ?? "" : "");
     } catch (err) {
       setHandoffError(
         err instanceof Error ? err.message : t("videoBreakdown.handoff.failed"),
@@ -755,7 +808,13 @@ export default function VideoBreakdownModal({
     } finally {
       setHandoffRunning(false);
     }
-  }, [handoffRunning, saved?.job.summary, saved?.job.outDir, t]);
+  }, [
+    ensureRemakeProject,
+    handoffRunning,
+    saved?.job.summary,
+    saved?.job.outDir,
+    t,
+  ]);
 
   const handleRemakeProject = async (action: "create" | "open") => {
     const bridge = shell?.reaVideoResult;
@@ -769,6 +828,15 @@ export default function VideoBreakdownModal({
     setRemakeBusy(true);
     setError("");
     try {
+      if (action === "create") {
+        const made = await ensureRemakeProject();
+        if (!made.directory) {
+          setError(t(`videoBreakdown.remake.${made.status}`));
+          return;
+        }
+        if (bridge.localRemake) setEditingRemake(true);
+        return;
+      }
       const result = await bridge.remakeProject(
         saved.entry.id,
         saved.job.id,
@@ -777,7 +845,6 @@ export default function VideoBreakdownModal({
       );
       if (result.status === "ready") {
         setRemakeProject({ jobId: saved.job.id, directory: result.directory });
-        if (action === "create" && bridge.localRemake) setEditingRemake(true);
       } else {
         setError(t(`videoBreakdown.remake.${result.status}`));
       }
@@ -868,23 +935,30 @@ export default function VideoBreakdownModal({
               type="success"
               showIcon
               message={t("videoBreakdown.handoff.done", { dir: handoffDone })}
-              description={t("videoBreakdown.handoff.doneHint")}
+              description={t(
+                handoffKind === "remake"
+                  ? "videoBreakdown.handoff.remakeDoneHint"
+                  : "videoBreakdown.handoff.doneHint",
+              )}
             />
-            {handoffAppId && (
+            {handoffKind === "studio" && handoffAppId && (
               <CapsuleStoryboardPanel
                 appId={handoffAppId}
                 workspaceDir={handoffDone}
                 onTryScene={(scene) => setTryingScene(scene)}
               />
             )}
-            {handoffAppId && handoffDone && tryingScene && (
-              <CapsuleSceneTryPanel
-                appId={handoffAppId}
-                workspaceDir={handoffDone}
-                scene={tryingScene}
-                onClose={() => setTryingScene(null)}
-              />
-            )}
+            {handoffKind === "studio" &&
+              handoffAppId &&
+              handoffDone &&
+              tryingScene && (
+                <CapsuleSceneTryPanel
+                  appId={handoffAppId}
+                  workspaceDir={handoffDone}
+                  scene={tryingScene}
+                  onClose={() => setTryingScene(null)}
+                />
+              )}
           </>
         )}
         {!shellAvailable && (

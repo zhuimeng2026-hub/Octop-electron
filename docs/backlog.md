@@ -851,6 +851,103 @@ cd desktop/src && npm run typecheck
 
 ---
 
+### B-015 · 影棚编辑页的 Agent 全能力（阶段 A–F）
+
+**状态**：待实施        （登记日期：2026-12-10）
+**优先级**：P1 重要不紧急（适合夜间无人值守；阶段 F 需要人给素材与授权）
+**语义来源**：[capsule-editing.md §Agent 全能力（下一轮迭代）](./design/video-production-workbench/capsule-editing.md#agent-全能力下一轮迭代)
+—— **行为口径只以该节为准，本条目不得另立口径**
+**可无人值守执行**：部分（阶段 A–E 可；阶段 F 需人提供素材与生成授权）
+
+**背景**：Agent 已经能驱动影棚的编辑链路，但离影棚的**全部能力**还差七件事（G1–G7，见语义来源的
+差距清单）：改动卡够不到局部生成视频、Agent 不知道当前工作区能不能做这件事、前置条件不在契约里、
+候选与版本不能恢复、付费口径只有界面标签、逐句校对与区域一致性缺位、没有 eval。不做的后果是
+「Agent 提了方案但影棚执行不了」，每次失败都要用户自己猜缺了什么。
+
+**范围**（白名单，越界即停）：
+- `desktop/src/main/external-apps/capsule-agent.ts`
+- `desktop/src/main/external-apps/capsule-agent-llm.ts`
+- `desktop/src/main/external-apps/capsule-agent-llm.test.ts`
+- `desktop/src/main/external-apps/capsule-change-cards.ts`
+- `desktop/src/main/external-apps/capsule-change-cards.test.ts`
+- `desktop/src/main/external-apps/capsule-cinema-client.ts`
+- `desktop/src/main/index.ts`
+- `desktop/src/shared/ipc-contract.ts`
+- `desktop/src/preload/index.ts`
+- `dashboard/src/utils/desktopBridge.ts`
+- `dashboard/src/components/CapsuleAgentPanel.tsx`
+- `dashboard/src/components/CapsuleAgentPanel.test.tsx`
+- `dashboard/src/components/CapsuleChangeCardList.tsx`
+- `dashboard/src/components/CapsuleChangeCardList.test.tsx`
+- `dashboard/src/components/CapsuleEditDialog.tsx`
+- `dashboard/src/components/CapsuleEditDialog.test.tsx`
+- `dashboard/src/locales/en.json`、`dashboard/src/locales/zh.json`
+- 回写：`docs/design/video-production-workbench/capsule-editing.md`、本条目
+
+**不在范围**：不改后端（`src/octop/`）、不改影棚本体、不新增 MCP 工具、不改 `capsuleAgentPlan`
+的 5 参数签名、不做时间轴重排、不做云端部署、不在本条目里做真机验收（E2/E3 属人）。
+**不跑全量测试**：只跑本条目的验收命令与仓库门禁。
+
+**前置条件**：先读语义来源一节全文；读 `AGENTS.md` §7（i18n / 时区）与 §12（DoR / DoD）；
+读 `docs/eval/README.md` §3；确认工作区干净。
+
+**步骤**（按阶段推进，每阶段独立可提交、独立可停）：
+
+1. **阶段 A · 能力对齐**：把 `read_editable_project` 的 `capabilities` 与 `voices` 透进规划器输入；
+   做不了时返回缺项说明而不是产出注定失败的编辑。落点：`capsule-agent.ts`、`capsule-agent-llm.ts`、
+   `capsule-change-cards.ts`、`ipc-contract.ts`。
+2. **阶段 B · 覆盖四种编辑**：改动卡字段扩到 `video`（图生 / 文生 + `image_preview_id`）与
+   `image_region` 的参考图。落点：`capsule-change-cards.ts`、`desktopBridge.ts`、
+   `CapsuleChangeCardList.tsx`。
+3. **阶段 C · 候选、版本与恢复**：读 `get_edit_job` 的候选，按 `edits/` 版本恢复已确认候选与
+   `preview_ids`。落点：`desktop/src/main/index.ts`、`CapsuleEditDialog.tsx`、`desktopBridge.ts`。
+4. **阶段 D · 逐句校对与区域一致性**：整片换语音与换语音+字幕复用同一份校对文字与时间段；
+   烧录字幕先指定区域并预览擦除；区域外画面与片长可核对；两种配音模式互斥。落点：
+   `CapsuleEditDialog.tsx`、`ipc-contract.ts`。
+5. **阶段 E · 付费口径与授权**：提案带 `paid` / `provider` / 代价说明，界面在付费动作前显示并要求
+   显式确认；未知结果的付费请求不在后台自动重发。落点：`capsule-agent.ts`、`CapsuleAgentPanel.tsx`、
+   `CapsuleChangeCardList.tsx`。
+6. **阶段 F · 评测任务集**：按 eval 规范登记任务集并更新计数行。落点：`docs/eval/examples/`、
+   `docs/eval/README.md`。**需人提供素材与生成授权**，无人值守批次跳过本阶段。
+
+**验收命令**（可直接粘贴）：
+
+```bash
+# 桌面端：单镜头规划器 + 改动卡
+cd desktop/src
+node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test \
+  main/external-apps/capsule-agent-llm.test.ts main/external-apps/capsule-change-cards.test.ts
+node ../../node_modules/typescript/bin/tsc --noEmit -p .
+
+# 前端：三个组件 + 类型 + 打包
+cd ../../dashboard
+node node_modules/vitest/vitest.mjs run src/components/CapsuleAgentPanel.test.tsx \
+  src/components/CapsuleChangeCardList.test.tsx src/components/CapsuleEditDialog.test.tsx
+node node_modules/typescript/bin/tsc -b
+node node_modules/vite/bin/vite.js build
+
+# 中英 key 对齐
+cd ..
+python -m pytest tests/unit/i18n/test_dashboard_locale_keys.py -q
+```
+
+通过标准：以上四组命令全部 exit 0；每阶段新增用例覆盖该阶段的能力与失败分支。
+
+**停止条件**：
+- 本机没有配置胶囊影棚外部应用、或影棚不暴露 `read_editable_project` / `preview_edit` /
+  `get_edit_job` / `render_edit_version` —— **停下报告**，不要改契约去迁就旧版影棚；
+- 需要付费生成才能验证的分支（E2/E3 真机）—— **停下报告**，交给人；
+- 需要改动本条目白名单以外的文件 —— **停下报告**，先回写语义来源；
+- `uv run` 造成 `uv.lock` 实质改动 —— 按 `AGENTS.md` 的锁文件纪律用 `make restore-lock` 还原，
+  不要把主机索引源写进提交。
+
+**完成后回写**：
+- `docs/design/video-production-workbench/capsule-editing.md`：阶段 A–F 各自标「已实现」并补证据；
+- 本条目状态 → 已完成（附日期与 commit）；
+- 若新增 eval 任务：`docs/eval/README.md` 的计数行与 `docs/eval/examples/` 任务集同步登记。
+
+---
+
 ## 5. 与其它文档的关系
 
 - 需求条目自身待实施 → 该需求文档的「实现状态」+ eval 任务 `status: planned`（见 [eval/README.md §3](./eval/README.md)）
