@@ -298,7 +298,7 @@ export default function CapsuleAgentPanel({
             <CapsuleChangeCardList
               cards={cards.cards ?? []}
               source={cards.source}
-              busy={cardsBusy}
+              disabled={disabled}
               onAdopt={(draft) => onAdopt?.(draft)}
             />
           </>

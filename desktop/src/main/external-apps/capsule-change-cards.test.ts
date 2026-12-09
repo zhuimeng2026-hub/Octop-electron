@@ -84,7 +84,9 @@ test("a model reply becomes one card per shot, with its fields", () => {
   assert.equal(first.shotId, "shot_001");
   assert.equal(first.shotLabel, "橘猫特写");
   assert.deepEqual(first.changes, [
-    { field: "caption", before: "今天也营业", after: "今天也照常营业" },
+    // The subtitle is re-burned from the line the edit writes, so the card
+    // shows that line: it may not promise a wording it cannot write.
+    { field: "caption", before: "今天也营业", after: "今天也照常营业。" },
     { field: "dialogue", before: "今天也营业。", after: "今天也照常营业。" },
   ]);
   assert.equal(first.rationale, "第一镜的台词太生硬。");
@@ -164,6 +166,48 @@ test("a reply the studio could not execute yields no plan", async () => {
     { fetchImpl: async () => reply("I am not sure what you mean.") as never },
   );
   assert.equal(plan, null);
+});
+
+test("a card carries the voice and the language of the wording it writes", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", dialogue_after: "今天也照常营业。" }] },
+    shots,
+    snapshot.voices,
+  );
+
+  const card = cards[0];
+  assert.ok(card);
+  assert.equal(card.language, "zh");
+  assert.equal(card.voiceId, "windows/Xiaoxiao");
+});
+
+test("an English line asks for an English voice", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", dialogue_after: "Open today." }] },
+    shots,
+    [
+      { id: "windows/Xiaoxiao", language: "zh" },
+      { id: "windows/en-US-Jenny", language: "en" },
+    ],
+  );
+
+  const card = cards[0];
+  assert.ok(card);
+  assert.equal(card.language, "en");
+  assert.equal(card.voiceId, "windows/en-US-Jenny");
+});
+
+test("a card that changes no wording asks for no voice", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_003", image_prompt_after: "修复角色手部变形" }] },
+    shots,
+    snapshot.voices,
+  );
+
+  const card = cards[0];
+  assert.ok(card);
+  assert.equal(card.language, undefined);
+  assert.equal(card.voiceId, undefined);
 });
 
 test("the rules locate shots by their position and by the wording they quote", () => {

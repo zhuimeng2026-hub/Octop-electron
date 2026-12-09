@@ -911,9 +911,14 @@ function registerExternalAppsIpc(): void {
         typeof input.token === "string" ? input.token : "",
       );
       const modelPlan = credentials
-        ? await planChangeCardsWithModel(credentials, { intent, shots })
+        ? await planChangeCardsWithModel(credentials, {
+            intent,
+            shots,
+            voices: snapshot.voices,
+          })
         : null;
-      const plan = modelPlan ?? planChangeCardsWithRules({ intent, shots });
+      const plan =
+        modelPlan ?? planChangeCardsWithRules({ intent, shots, voices: snapshot.voices });
       return {
         ok: plan.ok,
         status: plan.ok ? "ready" : "needs_disambiguation",
