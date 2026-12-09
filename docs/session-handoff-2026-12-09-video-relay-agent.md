@@ -10,13 +10,13 @@
 
 | 项 | 当前状态 |
 |---|---|
-| 工作树 | `D:\Octop-electron\.worktrees\video-relay-agent`，分支 `feat/video-relay-agent`（从 `develop@335c1bbd` 拉出） |
-| 主检出 | `D:\Octop-electron` 仍在 `develop`，**本会话已把它恢复原状**，现在只剩其他会话的改动（`managed-registry.ts`、`build-exe.ps1`、两个 handoff 文档等） |
-| 已提交 | **无**。本会话没有 commit / 没有 push（用户没要求） |
-| 断点位置 | 三处缺口已实现，编译与定向用例全绿；**尚未提交**，接力清单见 §5 |
+| 工作树 | `D:\Octop-electron\.worktrees\video-relay-agent`，分支 `feat/video-relay-agent`（已 rebase 到 `develop@8b34433e`） |
+| 主检出 | `D:\Octop-electron`，分支 `develop`，**已快进到本次提交**（`1f089121`） |
+| 已提交 | `1f089121 feat(video): 让拆解与重渲染真正走中转站 LLM`（17 个文件），**已快进合并进 develop**；**尚未 push** |
+| 断点位置 | 三处缺口已实现、已提交、已合并进 develop，编译与定向用例全绿；真机 E2E 未跑完，接力清单见 §5 |
 | 全量测试 | 用户明确指示：凌晨统一跑。本会话只保证「编译通过 + 定向用例通过」，没有跑全量 |
 | 未动的仓库 | `capsule-cinema/`、`rea-video/` 是父仓库忽略的**独立 Git 仓库**，本会话一行未改 |
-| 接力第一件事 | 先跑一遍 §4 的验证命令确认当前树还是绿的，再决定提交与否 |
+| 接力第一件事 | 先跑一遍 §4 的验证命令确认当前树还是绿的，再决定要不要 push |
 
 **一句话定位**：把「拆解 → 中转站 LLM → 影棚 → agent 驱动重渲染」这条链路上三处
 **「看着接上了、其实没走 LLM」**的地方补成真的走 LLM。
@@ -165,22 +165,55 @@ cd <worktree>/dashboard && node_modules/.bin/vitest.cmd run \
 cd <worktree>/dashboard && node_modules/.bin/eslint.cmd <改动文件>
 ```
 
-**没有跑的**：全量 pytest / vitest、`make all`、真实中转站调用、真实影棚调用。
+**没有跑的**：全量 pytest / vitest、`make all`。
+
+### 4.1 真机证据（已拿到，跑了一半）
+
+真机验收脚本在 `C:\Users\huawei\AppData\Local\Temp\octop-e2e\`（stage A/B/C 三段，
+代码写完了）。**它被会话中断过两次**，所以只拿到前半段证据：
+
+```
+[A] capabilities.vlm        : True
+[A] capabilities.vlm_model  : MiniMax-M3.1-Flash-Preview    ← rea-video 真的看到了中转站模型
+[A] probe                  : 480x854 19.04s 9:16
+09:32:01 INFO detected 10 shots
+09:32:51 WARNING VLM MiniMax-M3.1-Flash-Preview answer cut off at max_tokens=2048; asking again with 4096
+```
+
+另一轮（salted_egg.mp4）的日志里，**逐镜判断带置信度**，说明模型真的在判镜头：
+
+```
+09:23:48 INFO shot_018 00:30.625-00:38.042 det=cg_3d(66%) dynamic
+```
+
+> **为什么中断**：rea-video 的拆解是 MCP 服务派生的**后台子进程**，会话一断，
+> 父进程被杀、子进程跟着死（实测 pid 36676 / 1320 均已死，日志停在中途）。
+> **要跑完必须让进程脱离会话**（`Start-Process` 独立起），或者放到凌晨批次。
+> 20s 视频的拆解约 10–15 分钟（逐镜问模型，思考模型会烧 token）。
+
+**没跑到**：拆解未完成 → 没有 `breakdown.json` → 所以 storyboard 导出、
+stage B（影棚交接 + 重渲染）、stage C（规划器打真中转站）**都还没验证**。
 
 ---
 
 ## 5. 未完成 / 接力清单
 
-1. **提交与推送**：工作树里改动尚未 commit。要提交请在
-   `D:\Octop-electron\.worktrees\video-relay-agent` 内操作，**只 add 本次这 16 个文件**
-   （`git add -A` 会把 `capsule-cinema/`、`rea-video/` 记成 gitlink(160000)）。
+1. **提交与推送**：已提交为 `1f089121`，并已快进合并进 `develop`（`8b34433e` → `1f089121`）。
+   **尚未 push** —— 需要推送时用 `git push github develop`；注意 develop 上还带着
+   其他会话的提交，一起会被推上去，推之前先跟那些会话对一下。
+   提交时只 add 了本次这 17 个文件（`git add -A` 会把 `capsule-cinema/`、`rea-video/`
+   记成 gitlink(160000)）。
 2. **全量测试**：按用户指示留给凌晨那批。
 3. **影棚自己的规划器仍不在交接路上跑**（§2.3）。若要让「影棚自己的 Agent 重新规划」
    参与交接，得让交接**不传** `storyboard_path`——这是产品取舍
    （`docs/video-toolchain-integration-plan.md` 的 Q1 / A2 还没拍板），本次没动。
 4. **重渲染本身仍不含 LLM**（`run_concat.py` 纯 ffmpeg），这是对的：重渲染是确定性合成。
-5. **中转站真机验证**：本会话只做了单测级的桩验证。真机跑一次需要
-   「设置 → 模型」里激活 `newapi` 预设，然后在拆解弹窗确认 VLM 提示里显示的是中转站模型名。
+5. **中转站真机验证（进行中，见 §4.1）**：relay VLM 已被证实在线并在逐镜判断；
+   但拆解没跑完，**交接与重渲染这两段还没在真机上验证过**。脚本在
+   `C:\Users\huawei\AppData\Local\Temp\octop-e2e\`，用脱离会话的方式跑即可接上。
+   注意：本机的 Octop DB 里 **providers 表是空的**，没有激活模型；
+   真机跑之前要么在「设置 → 模型」里激活 `newapi` 预设，要么像脚本那样直接读
+   `capsule-cinema/.env` 的 `CREW_*` / `NEW_API_*`（脚本走的就是后者）。
 
 ---
 
@@ -230,6 +263,17 @@ $env:PATH = 'D:\dev\node-v24.18.0-win-x64;' + $env:PATH   # node v24.18.0
 
 ### 6.6 工作树并行会话约定
 
-主检出 `D:\Octop-electron` 上有其他会话在改 `managed-registry.ts`、`build-exe.ps1`
-和两个 handoff 文档。**别碰它们**。本会话已把自己的改动全部搬进工作树，
-主检出恢复原状。
+本会话全程在 `D:\Octop-electron\.worktrees\video-relay-agent` 里干活，主检出
+`D:\Octop-electron` 上有别的会话在改东西（`managed-registry.ts`、`build-exe.ps1`、
+两个 handoff 文档、`issue_body*.md`、`utils/cleanup-stale-video-components.ps1` 等）。
+**别碰它们。**
+
+合并时确认过：本次这 17 个文件与那些未提交改动**零交集**，所以 `develop` 是直接
+快进过去的，没有覆盖任何人的在途修改。下一个接手的人如果也要往 develop 合，
+先跑一遍同样的交集检查：
+
+```powershell
+$dirty = (git -C $main status --porcelain | ForEach-Object { $_.Substring(3) })
+$mine  = (git -C $wt show --name-only --format='' <branch>)
+$dirty | Where-Object { $mine -contains $_ }
+```
