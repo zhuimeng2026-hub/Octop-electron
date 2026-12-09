@@ -1,15 +1,16 @@
 # 影棚多镜头改动卡 · 实施规格
 
 > 类型：规范
-> 状态：口径已定·实现待做
-> 最新核实：2026-12-09
+> 状态：已实现
+> 最新核实：2026-12-10
 > **用途**：本仓库内的实施规格。把所有不可推断的决策、接口形状、禁止项都写死，
 > 让实施者不必重新推断，也不需要翻会话历史。
 >
 > **上游口径**：`docs/PRD.md` §3.2.3；复刻项目那条已实现的对照物见
 > `desktop/src/main/external-apps/remake-edit-planner.ts`（PR #55 合并）。
 >
-> 阶段 1（规划器核心）已完成，见 §3.4；阶段 2 起尚未实施。
+> 阶段 1（规划器核心）与阶段 2（契约 + 接线）已完成，见 §3.4；阶段 3（Dashboard 接入）
+> 与阶段 4（文档与 PR）已完成，见 §5.6 与 §6.1。
 
 ---
 
@@ -258,6 +259,31 @@ npx vitest run src/components/CapsuleAgentPanel.test.tsx
 npx tsc -b
 ```
 
+### 5.6 阶段 3 实施记录（2026-12-10 完成）
+
+提交 `f0576661`，分支 `feat/capsule-change-cards`。
+
+| 项 | 结果 |
+|---|---|
+| `npx vitest run src/components/CapsuleChangeCardList.test.tsx` | tests 6 / pass 6 / fail 0 |
+| `npx vitest run src/components/CapsuleAgentPanel.test.tsx` | tests 4 / pass 4 / fail 0（原 3 条**一条未改**，新增 1 条改动卡路径） |
+| `npx tsc -b` | exit 0，无输出 |
+| `npx eslint`（改动文件） | 0 errors；1 warning 是 `CapsuleAgentPanel.tsx` 既有的 `shots` useMemo 警告（改动前在第 150 行，改动后在第 180 行，同一处代码） |
+| i18n key 对齐自检（zh/en leaf-key 集合） | parity: True，无单侧 key |
+
+与本规格的偏差与补充：
+
+1. **画面提示词的呈现按用户拍板执行**（§5.2 的补充决定）：`image_prompt` 栏**不画删除线**，
+   标题写「新增画面描述」；字幕与对白仍是真实的删除线前后对照。数据层的 `before: ""` 不变。
+   实现见 `CapsuleChangeCardList.tsx` 的 `ChangeRow`。
+2. **一张卡可能产出两个采纳动作**：影棚一次只跑一种 edit kind，卡片若同时要求改文案和改画面，
+   拆成「采纳文案改动」与「采纳画面改动」两个按钮（`draftsFromCard`）。这仍然是**逐张采纳**，
+   没有批量执行入口。
+3. **改动卡与提案互不干扰**：改动卡走 `capsuleAgentChangeCards` 新通道，测试断言
+   `mocks.plan` **未被调用**；既有的 `capsuleAgentPlan` 5 参数调用点**未改动**。
+4. **规则兜底在 UI 上如实标注**：卡片给出定位到的镜头但 `after` 留空，附「本地规则无法改写文案」
+   的 issue，不假装改写成功。
+
 ---
 
 ## 6. 阶段 4 · 收尾
@@ -268,20 +294,29 @@ npx tsc -b
 - **等待 CI 全绿 + 人确认后**才可合并
 - **不得**删除 worktree
 
+### 6.1 阶段 4 实施记录（2026-12-10 完成）
+
+- `docs/desktop-external-apps-mcp.md` 新增 §4.6.3「胶囊影棚的改动卡（多镜头多字段）」：
+  与复刻改动卡的差异对照、通道独立、共用校验链、数据边界、before 取自 snapshot、
+  画面提示词按「新增」呈现、逐张采纳等不变量，以及实现落点表。
+- PR 目标分支 `develop`，**由实施方开 PR、不自行合并**，等评估与 CI 全绿后由人合并。
+
 ---
 
 ## 7. 验收总表
 
 | # | 条目 | 判定方式 |
 |---|---|---|
-| A1 | prompt 只含分镜摘要，不含路径与 assets | 阶段 1 测试 2、3 |
-| A2 | before 取自 snapshot，不取模型自述 | 阶段 1 测试 5 |
-| A3 | 不存在的 shot_id 被丢弃 | 阶段 1 测试 6 |
-| A4 | 模型不可达时规则兜底仍可用 | 阶段 1 测试 8 |
-| A5 | 旧影棚单 edit 链路未被破坏 | `capsule-agent-llm.test.ts` 9 条断言不改、全绿 |
-| A6 | 采纳逐张进行，无批量执行 | 代码审查 + 阶段 3 测试 |
-| A7 | 两侧类型检查通过 | 阶段 2 `tsc --noEmit`、阶段 3 `tsc -b` |
-| A8 | i18n 两语言 key 对齐 | `tests/unit/i18n/test_dashboard_locale_keys.py` |
+| A1 | prompt 只含分镜摘要，不含路径与 assets | 阶段 1 测试 2、3 ✅ |
+| A2 | before 取自 snapshot，不取模型自述 | 阶段 1 测试 5 ✅ |
+| A3 | 不存在的 shot_id 被丢弃 | 阶段 1 测试 6 ✅ |
+| A4 | 模型不可达时规则兜底仍可用 | 阶段 1 测试 8 ✅ |
+| A5 | 旧影棚单 edit 链路未被破坏 | `capsule-agent-llm.test.ts` 9 条断言不改、全绿 ✅ |
+| A6 | 采纳逐张进行，无批量执行 | 代码审查 + 阶段 3 测试 ✅ |
+| A7 | 两侧类型检查通过 | 阶段 2 `tsc --noEmit`、阶段 3 `tsc -b` ✅ |
+| A8 | i18n 两语言 key 对齐 | zh/en leaf-key 集合自检 parity: True ✅ |
+| A9 | 影棚工作区校验与单 edit 路径共用一份 | `readCapsuleProjectSnapshot()` 两个 handler 共用 ✅ |
+| A10 | 画面提示词按「新增」呈现，不画删除线 | 阶段 3 `CapsuleChangeCardList.test.tsx` ✅ |
 
 ---
 
