@@ -31,7 +31,12 @@ export type CapsuleEditProposal = {
 
 export type CapsuleAgentPlanResult = {
   ok: boolean;
-  status: "ready" | "needs_disambiguation" | "invalid_request" | "failed";
+  status:
+    | "ready"
+    | "needs_disambiguation"
+    | "capability_missing"
+    | "invalid_request"
+    | "failed";
   data?: {
     revision: string;
     proposal?: CapsuleEditProposal;
@@ -141,6 +146,22 @@ export function matchShot(
 
 /** True for built-in system voices; calling those is free. */
 export const isFreeVoice = (voiceId: string): boolean => voiceId.startsWith("windows/");
+
+/**
+ * Whether the workspace can run an edit kind.
+ *
+ * The studio reports one entry per kind. A workspace that reports nothing is
+ * assumed to be able to do everything: that is what an older studio means,
+ * and refusing an edit there would break a machine that could run it.
+ */
+export function editCapability(
+  snapshot: CapsuleSnapshot | undefined,
+  kind: CapsuleEditProposal["kind"],
+): { enabled: boolean; reason?: string } {
+  const capability = snapshot?.capabilities?.[kind];
+  if (!capability) return { enabled: true };
+  return { enabled: capability.enabled, reason: capability.reason };
+}
 
 /** Annotate a proposal with the provider and whether it may incur a paid call. */
 export function estimateCost(

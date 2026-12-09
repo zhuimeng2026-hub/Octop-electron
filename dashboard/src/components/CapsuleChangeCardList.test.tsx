@@ -16,6 +16,13 @@ const wordingCard: CapsuleChangeCard = {
   rationale: "台词太生硬。",
 };
 
+const motionCard: CapsuleChangeCard = {
+  shotId: "scene_03",
+  shotLabel: "夜色街道",
+  changes: [{ field: "video", before: "", after: "让角色从画面左侧跑向右侧" }],
+  rationale: "第三镜的镜头太闷。",
+};
+
 const pictureCard: CapsuleChangeCard = {
   shotId: "scene_03",
   shotLabel: "夜色街道",
@@ -68,6 +75,26 @@ describe("CapsuleChangeCardList", () => {
     // The earlier wording is not shown at all — not even struck through.
     expect(screen.queryByText("旧的画面描述")).toBeNull();
     expect(screen.queryByText(`${key}.empty`)).toBeNull();
+  });
+
+  it("reads a motion change as a clip regenerated from the shot's own still", () => {
+    const adopted = vi.fn();
+    render(
+      <CapsuleChangeCardList
+        cards={[motionCard]}
+        source="model"
+        onAdopt={adopted}
+      />,
+    );
+    expect(screen.getByText(`${key}.video`)).toBeTruthy();
+    expect(screen.getByText("让角色从画面左侧跑向右侧")).toBeTruthy();
+    fireEvent.click(screen.getByText(`${key}.adoptVideo`));
+    expect(adopted).toHaveBeenCalledWith({
+      kind: "video",
+      shot_id: "scene_03",
+      mode: "image",
+      prompt: "让角色从画面左侧跑向右侧",
+    });
   });
 
   it("adopts one card at a time", () => {

@@ -9440,10 +9440,12 @@
       "caption": "Subtitle",
       "dialogue": "Dialogue wording",
       "imagePrompt": "New picture description",
+      "video": "New picture motion",
       "empty": "(empty)",
       "noChange": "No usable change could be proposed",
       "adoptWording": "Adopt the wording change",
-      "adoptPicture": "Adopt the picture change"
+      "adoptPicture": "Adopt the picture change",
+      "adoptVideo": "Adopt the picture motion change"
     }
   },
   "videoReRender": {

@@ -915,13 +915,20 @@ function registerExternalAppsIpc(): void {
             intent,
             shots,
             voices: snapshot.voices,
+            capabilities: snapshot.capabilities,
           })
         : null;
       const plan =
-        modelPlan ?? planChangeCardsWithRules({ intent, shots, voices: snapshot.voices });
+        modelPlan ??
+        planChangeCardsWithRules({
+          intent,
+          shots,
+          voices: snapshot.voices,
+          capabilities: snapshot.capabilities,
+        });
       return {
         ok: plan.ok,
-        status: plan.ok ? "ready" : "needs_disambiguation",
+        status: plan.status ?? (plan.ok ? "ready" : "needs_disambiguation"),
         cards: plan.cards,
         issues: plan.issues,
         source: plan.source,
