@@ -19,6 +19,11 @@
     直接停住——因为同名附件会被跳过上传，用户会拿到上一次的旧代码而全程无报错。
     确实要重发同一版本才加 -Overwrite。
 
+    出包基线默认 github/develop（不再默认 main）：main 只收 PR 且长期落后 develop，
+    一份旧的打包脚本 / 兜底分发 URL / 组件版本锁就能让绿包「能下载、装不上」。
+    因此构建前会做基线预检并硬拦：打包脚本解析错误、兜底 tag 404、版本锁≠线上清单。
+    确实要出 main 的包，显式传 -Branch main。
+
     发布目标（默认 $Repo = mengxa.com/ZHIYINGJIANG）是**公开发布仓库**：
     任何人都能匿名下载 Release 附件。
     注意：桌面端受管组件（rea-video / capsule-cinema 的 ZIP）走**另一个私有仓库**
@@ -46,8 +51,14 @@
 param(
     [string]$Version,                       # 默认读 pyproject.toml 的 version
     [string]$Tag,                           # 默认 v<version>
-    [string]$Branch = "main",               # 生产代码来源（fetch github 后以 detached HEAD 检出）
+    # 默认基线是 develop，不是 main。
+    # main 只收 PR（分支保护 strict=true + 6 项必需检查），长期落后 develop；
+    # 2026-12-09 实测 main 上的 build-exe.ps1 还有 PS 5.1 解析错误、兜底分发 URL
+    # 指向已删除的 tag、capsule 版本锁是旧值 —— 从 main 出包会静默产出「装不上组件」
+    # 的公开包（详见 §1.6 基线预检）。要出 main 的包就显式 -Branch main。
+    [string]$Branch = "develop",
     [string]$Repo = "mengxa.com/ZHIYINGJIANG",   # 发布目标：公开仓库，任何人可下载 Release 附件
+    [string]$DistRepo = "mengxa.com/octop-electron-deploy",  # 分发产物仓（组件/Remotion/runtime 清单与 ZIP）
     [string]$Api = "https://api.cnb.cool",
     [string]$Token,
     [string]$BackendUrl = "https://ocbot.aixifs.com/videogen",
@@ -159,6 +170,71 @@ function Resolve-Builder {
     try { $branch = (git -C $repoRoot rev-parse --abbrev-ref HEAD 2>$null).Trim() } catch { }
     $tried = ($candidates | ForEach-Object { "  - $_" }) -join "`n"
     Fail "找不到底层打包脚本。当前分支：$branch`n已尝试：`n$tried"
+}
+
+# 出包前必须确认「这份代码能打出可用的包」。三条都是 2026-12-09 实测踩过的故障，
+# 而且原脚本对它们全部静默：
+#   ① 打包脚本无法被 PS 5.1 解析（如 `$groupsLiteral:` 被当成驱动器限定符）
+#      → 构建一次都不执行，日志里只有一堆看不出根因的 ParserError；
+#   ② 壳里烤的兜底清单 URL 指向已被删除的 Release tag
+#      → 客户端 404，组件永远下载不到（main 上就是这个状态）；
+#   ③ 组件版本锁 ≠ 线上清单里的 version → 客户端报 PACKAGE_INVALID。
+# 宁可在这里停下，也不要发出一个「能下载、装不上」的公开包。
+function Assert-DistributionBaseline([string]$BuilderPath) {
+    $tokens = $null
+    $parseErrors = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($BuilderPath, [ref]$tokens, [ref]$parseErrors)
+    if ($parseErrors -and $parseErrors.Count -gt 0) {
+        $firstError = $parseErrors[0]
+        Fail ("打包脚本无法被 PowerShell 解析（$($parseErrors.Count) 个错误" +
+              "，首个在第 $($firstError.Extent.StartLineNumber) 行）：$($firstError.Message)`n" +
+              "文件：$BuilderPath")
+    }
+    Good "打包脚本解析通过：$BuilderPath"
+
+    $viteCfg = Join-Path $shellDir "electron.vite.config.ts"
+    if (-not (Test-Path -LiteralPath $viteCfg)) { Fail "找不到 $viteCfg" }
+    $tagList = @([regex]::Matches((Read-Utf8 $viteCfg), "releases/download/([^/""']+)/") |
+                 ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+    if ($tagList.Count -eq 0) {
+        Fail "$viteCfg 里没有 releases/download 兜底 URL：壳拿不到下载坐标，组件永远装不上。"
+    }
+    foreach ($t in $tagList) {
+        $probeTag = Invoke-CnbApi "GET" "$Api/$DistRepo/-/releases/tags/$([Uri]::EscapeDataString($t))"
+        if ($probeTag.Status -eq 404) {
+            Fail ("壳烤进去的分发 tag 不存在：$t（仓库 $DistRepo）`n" +
+                  "客户端会 404 → 组件永远下载不到。把 $viteCfg 的兜底 URL 换成现存 tag。")
+        }
+        if ($probeTag.Status -ne 200) { Fail "查询分发 Release $t 失败（HTTP $($probeTag.Status)）：$($probeTag.Text)" }
+    }
+    Good "兜底分发 tag 全部存在：$($tagList -join ', ')"
+
+    # 版本锁 vs 线上清单：任一侧读不到就只告警（不阻断发布），读到且不一致就硬拦。
+    $registry = Join-Path $shellDir "main\external-apps\managed-registry.ts"
+    $manifestTag = $tagList[0]
+    $manifestResp = Invoke-CnbApi "GET" "$Api/$DistRepo/-/releases/download/$([Uri]::EscapeDataString($manifestTag))/manifest.json"
+    $distManifest = $null
+    if ($manifestResp.Status -eq 200) {
+        try { $distManifest = $manifestResp.Text | ConvertFrom-Json } catch { }
+    }
+    if ($distManifest -and (Test-Path -LiteralPath $registry)) {
+        $onlineVersions = @(@($distManifest.components) | Where-Object { $_.id } | ForEach-Object { [string]$_.version })
+        $locks = @([regex]::Matches((Read-Utf8 $registry), 'version:\s*"([0-9a-f]{40})"') |
+                   ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+        $missing = @($locks | Where-Object { $onlineVersions -notcontains $_ })
+        if ($missing.Count -gt 0) {
+            Fail ("组件版本锁与线上清单不一致：`n" +
+                  "  锁（managed-registry.ts）：$($locks -join ', ')`n" +
+                  "  线上（manifest.json）     ：$($onlineVersions -join ', ')`n" +
+                  "  锁里有、线上没有          ：$($missing -join ', ')`n" +
+                  "客户端会报 PACKAGE_INVALID。先对齐 managed-registry.ts 与分发包。")
+        }
+        Good "组件版本锁与线上清单一致（$($locks.Count) 个）"
+    }
+    else {
+        Warn "跳过版本锁核对（取不到线上 manifest.json 或找不到 managed-registry.ts）"
+    }
+    return $tagList
 }
 
 # 启动时读到的版本只是预演值；切到生产分支后必须重读（见下方同步后对齐）。
@@ -450,6 +526,9 @@ try {
         Info "打包脚本 = $builder"
         if (-not (Test-Path -LiteralPath $builderCfg)) { Fail "找不到 electron-builder 配置：$builderCfg" }
 
+        # 1.6 分发基线预检：解析 / 兜底 tag 存在性 / 版本锁对齐（见函数注释）
+        $distributionTags = @(Assert-DistributionBaseline $builder)
+
         # 新版 build-exe.ps1 用 -Target both 经 OCTOP_WIN_TARGETS 一次产出 zip + exe，
         # 不再改文件。旧分支两边缺任一边就退回「临时改配置」——只支持一半会静默
         # 只出 zip，所以这里必须同时检测脚本与配置，不能只看其中一个。
@@ -512,10 +591,19 @@ try {
     } finally { $stream.Dispose() }
     if ($magic[0] -ne 0x4D -or $magic[1] -ne 0x5A) { Fail "不是 PE 可执行文件（MZ 头缺失）：$($exeAsset.Path)" }
     if (Test-Path -LiteralPath $mainBundle) {
-        if ((Get-Content -LiteralPath $mainBundle -Raw).IndexOf($BackendUrl) -lt 0) {
+        $bundleText = Get-Content -LiteralPath $mainBundle -Raw
+        if ($bundleText.IndexOf($BackendUrl) -lt 0) {
             Fail "真实后台未烘焙进 main bundle：$BackendUrl。检查 OCTOP_DESKTOP_BACKEND_URL 是否被覆盖。"
         }
         Good "后台地址已烘焙：$BackendUrl"
+        # 预检查的是「工作区里的配置」，这里查「真的进包的那份」——两者不一致
+        # 只能是 out\main 用了旧构建残留，或者 vite 没被重新编译。
+        foreach ($t in $distributionTags) {
+            if ($bundleText.IndexOf("releases/download/$t/") -lt 0) {
+                Fail "产物里的分发坐标不含 $t：out\main 可能是旧构建残留，或 electron.vite.config.ts 没被重新编译。"
+            }
+        }
+        if ($distributionTags.Count -gt 0) { Good "分发坐标已烘焙：$($distributionTags -join ', ')" }
     }
 
     # ---------------------------------------------------------------- 4. 发布到 CNB Release
