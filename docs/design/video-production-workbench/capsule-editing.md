@@ -2,7 +2,7 @@
 
 > 类型：设计
 > 状态：活文档
-> 最新核实：2026-12-05
+> 最新核实：2026-12-10
 
 [工作台 PRD](./PRD.md) · [成片结果](./rerender-result-preview.md) · [外部应用 MCP](../../desktop-external-apps-mcp.md) · [桌面桥接契约](../desktop-video-bridge-contract.md)
 
@@ -49,6 +49,93 @@
 - 任务产物、项目版本和重试元数据须位于工作区下的 `edits/`。已就绪的视频须通过 FFprobe 校验音视频、帧时长及文件存在性。Electron 必须对每个媒体路径做真实路径校验与文件类型映射，使用受限本地播放 URL，渲染页不直接读取磁盘。
 - 兼容两种已有项目来源：优先读取 `inputs/reference_sheet.json`，普通影棚项目可从 `storyboard.json` 读取。以可验证的源视频和分轨为准。对 rea-video 输出由桌面端用现有 job 验证手段解析来源，若素材位于影棚工作区外，先通过受控路径桥把该项目实际需要的来源（源视频、分轨）安置到工作区 `edits/source/`。保留源媒体。无足够信息的老项目仍可直接重渲。
 - 旧版影棚缺少新工具时，给出安装或更新提示，原入口仍可用。生成失败与渲染失败都必须保留当前表单和成功候选。未知结果的付费请求不得在后台自动重新发起。
+
+## Agent 全能力（下一轮迭代）
+
+> 状态：**规划中**（登记日期 2026-12-10）
+> 行为口径只以本文为准；可无人值守执行的规格见 [backlog.md B-015](../../backlog.md)。
+
+Agent 已经能驱动影棚的编辑链路，但要达到影棚的**全部能力**，还差七件事。本节给出差距清单与
+分期方案；本轮只跑通 MVP，其余按阶段推进。
+
+### 本轮已跑通（2026-12-10）
+
+| 能力 | 落点 | 状态 |
+|---|---|---|
+| 单镜头提案：四种编辑 kind 都能提 | `desktop/src/main/external-apps/capsule-agent-llm.ts` | 已实现 |
+| 多镜头改动卡：字幕 / 对白 / 画面提示词 | `desktop/src/main/external-apps/capsule-change-cards.ts` | 已实现 |
+| 卡片带音色与语种（影棚要求 `voice_id`） | 同上 `cardVoice()` | 已实现 |
+| `mode` 与 `image_preview_id` 透传到 `preview_edit` | `dashboard/src/components/CapsuleEditDialog.tsx` | 已实现 |
+| 影棚四件 MCP 工具接线 | `desktop/src/main/index.ts` 的 `toolByAction` | 已实现 |
+
+### 差距清单
+
+| # | 差距 | 证据（现状） | 后果 |
+|---|---|---|---|
+| G1 | 改动卡只覆盖 4 种编辑里的 2 种 | `capsule-change-cards.ts` 的字段只有 `caption` / `dialogue` / `image_prompt` | 局部生成视频（`video`）从改动卡链路不可达 |
+| G2 | Agent 不知道影棚当前能力 | 提案输入只有镜头摘要，没有 `capabilities` / `voices` | 会提出做不了的编辑（能力未启用、没有分轨、字幕未烧录） |
+| G3 | 前置条件不在编辑契约里 | `ipc-contract.ts` 的 `CapsuleEdit` 未强制 `burned_in` / `erase_rect` / 分轨前提 | 失败发生在影棚侧，用户只看到一句笼统的失败 |
+| G4 | 候选与版本语义不在 Agent 侧 | `get_edit_job` 的候选与 `edits/` 版本无人读取 | 关闭重开不能恢复已确认候选 |
+| G5 | 付费口径只有界面标签 | 代价在桌面端 `estimateCost` 里算，提案里没有 `paid` / `provider` 字段 | Agent 提的方案没法告诉用户要花多少钱 |
+| G6 | 逐句校对与区域一致性缺位 | 设计要求同一份校对文字与时间段、区域外画面与片长可核对 | 整片换语音/字幕无法保证字幕与配音一致 |
+| G7 | 没有 eval 任务集 | `docs/eval/` 无本能力条目 | 改 Agent 提示词无法判定好坏 |
+
+### 分期方案
+
+#### 阶段 A · 能力对齐：Agent 只提做得到的编辑
+
+- **目标**：提案前先读一次 `read_editable_project` 的 `capabilities` 与 `voices`，把「这个工作区
+  能不能做这件事」作为硬约束喂给规划器；做不了时返回缺项说明，而不是提一个注定失败的编辑。
+- **落点**：`desktop/src/main/external-apps/capsule-agent.ts`（快照能力透出）、
+  `capsule-agent-llm.ts` 与 `capsule-change-cards.ts`（提示词与能力约束）、
+  `desktop/src/shared/ipc-contract.ts`（能力字段镜像）。
+- **验收**：桌面端 `capsule-agent-llm.test.ts` 与 `capsule-change-cards.test.ts` 各增一条
+  「能力缺失时不产出该类编辑」的用例；`tsc --noEmit -p desktop/src` exit 0。
+
+#### 阶段 B · 覆盖四种编辑：改动卡也能提局部生成视频
+
+- **目标**：改动卡的字段扩到 `video`（图生 / 文生 + `image_preview_id`）与 `image_region` 的
+  参考图；四种编辑 kind 在提案与改动卡两条链路上都能表达。
+- **落点**：`desktop/src/main/external-apps/capsule-change-cards.ts`（字段与归一）、
+  `dashboard/src/utils/desktopBridge.ts`（类型镜像）、
+  `dashboard/src/components/CapsuleChangeCardList.tsx`（卡片与采纳）。
+- **验收**：改动卡测试覆盖每种 kind 的采纳形状；前端 vitest 全绿；`tsc -b` 无错。
+
+#### 阶段 C · 候选、版本与恢复
+
+- **目标**：Agent 读 `get_edit_job` 的候选，为「已确认候选」建立可恢复的集合；关闭或刷新后按
+  `edits/` 版本恢复已确认候选与所选 `preview_ids`。
+- **落点**：`desktop/src/main/index.ts`（候选读取）、`dashboard/src/components/CapsuleEditDialog.tsx`
+  （候选状态与恢复）、`dashboard/src/utils/desktopBridge.ts`（候选类型）。
+- **验收**：对话内「生成一项后重开界面」恢复确认状态；渲染失败重试同一版本不重复生成。
+
+#### 阶段 D · 逐句校对与区域一致性
+
+- **目标**：整片换语音与整片换语音+字幕复用同一份校对文字与时间段；烧录字幕先指定区域并预览
+  擦除效果；区域外画面与片长可核对；两种整片配音模式在同一版本互斥。
+- **落点**：`dashboard/src/components/CapsuleEditDialog.tsx`（校对表格、区域框、擦除预览）、
+  `desktop/src/shared/ipc-contract.ts`（`erase_rect` / `burned_in` 的镜像与校验）。
+- **验收**：逐句对照台词与字幕；核对覆盖前后帧与总时长；两种配音模式互斥的用例。
+
+#### 阶段 E · 付费口径与授权
+
+- **目标**：提案里带 `paid` / `provider` / 代价说明，界面在采纳前就显示「这一步会调用付费供应商」；
+  未知结果的付费请求不得在后台自动重新发起。
+- **落点**：`desktop/src/main/external-apps/capsule-agent.ts`（`estimateCost` 的结果上浮到提案）、
+  `dashboard/src/components/CapsuleAgentPanel.tsx` 与 `CapsuleChangeCardList.tsx`（代价标签）。
+- **验收**：提案 JSON 含代价字段；界面在付费动作前显示并要求用户显式确认。
+
+#### 阶段 F · 评测任务集
+
+- **目标**：按 [eval 规范](../../eval/README.md) 登记本能力的任务集，固定 L0–L3 判定，让「Agent 提的
+  方案能不能被执行」有可重复的证据。
+- **落点**：`docs/eval/examples/` 新任务集 + `docs/eval/README.md` 的计数行。
+- **验收**：`make test-eval`（或 eval 校验命令）通过；需求条目挂上任务 ID。
+
+### 本轮边界
+
+本轮只做到「MVP 跑通」：改动卡与单镜头提案都产出**影棚能接受的编辑形状**（音色、语种、`mode`、
+`image_preview_id` 齐备），并把交接后的工作区变成**可直接执行**的复刻项目。阶段 A–F 不在本轮。
 
 ## 验收与续跑
 
