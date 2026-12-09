@@ -64,6 +64,7 @@ import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, localRemak
 import { planRemakeEditsWithModel, planRemakeEditsWithRules, summaryFromDraft } from "./external-apps/remake-edit-planner";
 import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
 import { planCapsuleEditWithModel, type CapsuleLlmCredentials } from "./external-apps/capsule-agent-llm";
+import { changeShotsFromSnapshot, planChangeCardsWithModel, planChangeCardsWithRules } from "./external-apps/capsule-change-cards";
 import { readCapsuleStudioProfile } from "./external-apps/capsule-profile";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
 import {
@@ -856,22 +857,10 @@ function registerExternalAppsIpc(): void {
     const selectedShotId = typeof input.selectedShotId === "string" ? input.selectedShotId.trim() : "";
     const fail = (status: string, ...issues: string[]) => ({ ok: false, status, data: {}, issues });
     if (!appId || !intent || !isAbsolute(workspaceDir)) return fail("invalid_request", "appId, intent and an absolute workspace_dir are required");
-    const entry = resolveExternalApp(appId);
-    const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
-    if (!entry || !entry.enabled || !isCapsuleApp(entry) || (configuredEntry !== undefined && !configuredEntry.validation.ok)) return fail("unavailable", "Capsule Cinema is not available");
-    if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
-    const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
-    const workspace = await fs.realpath(workspaceDir).catch(() => null);
-    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
     try {
-      const tools = await externalApps.listTools(appId);
-      if (!tools.some((item) => item.name === "read_editable_project")) return fail("update-required", "Capsule Cinema does not expose read_editable_project");
-      const invoked = await externalApps.invoke(appId, { tool: "read_editable_project", payload: { workspace_dir: workspace }, timeoutMs: 120_000 });
-      if (!invoked.ok) return fail(invoked.code || "failed", invoked.message);
-      const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
-      const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
-      if (envelope.ok === false || data.ok === false) return fail(typeof envelope.status === "string" ? envelope.status : "failed", ...(Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message]));
-      const snapshot = data as unknown as CapsuleSnapshot;
+      const read = await readCapsuleProjectSnapshot(appId, workspaceDir);
+      if (!read.ok) return fail(read.status, ...read.issues);
+      const snapshot = read.snapshot;
       // The agent plan is written by the model the user configured, so the
       // natural-language intent ("fix the character in the third shot") is
       // read by a model rather than guessed by a keyword table. The rules stay
@@ -893,6 +882,47 @@ function registerExternalAppsIpc(): void {
       };
     } catch (error) {
       desktopLog().warn(`[capsule-agent] plan failed: ${error instanceof Error ? error.message : String(error)}`);
+      return fail("failed", "Capsule Cinema planning failed");
+    }
+  });
+  // Read-only multi-shot change-card planner. It shares the workspace read
+  // and every check with the planner above, so a card can never be planned
+  // for a workspace the single-shot path would refuse.
+  ipcMain.handle(IPC_CHANNELS.capsuleAgentChangeCards, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspaceDir = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const intent = typeof input.intent === "string" ? input.intent.trim() : "";
+    const fail = (status: string, ...issues: string[]) => ({
+      ok: false,
+      status,
+      cards: [],
+      issues,
+    });
+    if (!appId || !intent || !isAbsolute(workspaceDir)) return fail("invalid_request", "appId, intent and an absolute workspace_dir are required");
+    try {
+      const read = await readCapsuleProjectSnapshot(appId, workspaceDir);
+      if (!read.ok) return fail(read.status, ...read.issues);
+      const snapshot = read.snapshot;
+      // Only the shot summary leaves the machine: the cards are planned from
+      // the wording the studio already holds, never from a file path.
+      const shots = changeShotsFromSnapshot(snapshot);
+      const credentials = await resolveAgentCredentials(
+        typeof input.token === "string" ? input.token : "",
+      );
+      const modelPlan = credentials
+        ? await planChangeCardsWithModel(credentials, { intent, shots })
+        : null;
+      const plan = modelPlan ?? planChangeCardsWithRules({ intent, shots });
+      return {
+        ok: plan.ok,
+        status: plan.ok ? "ready" : "needs_disambiguation",
+        cards: plan.cards,
+        issues: plan.issues,
+        source: plan.source,
+      };
+    } catch (error) {
+      desktopLog().warn(`[capsule-agent] change cards failed: ${error instanceof Error ? error.message : String(error)}`);
       return fail("failed", "Capsule Cinema planning failed");
     }
   });
@@ -1476,6 +1506,38 @@ function resolveCapsuleRemakeRunner(appId?: string) {
 
 function isCapsuleApp(entry: ExternalAppConfig): boolean {
   return entry.path.toLowerCase().includes("capsule-cinema") || entry.name.toLowerCase().includes("capsule") || entry.name.includes("胶囊");
+}
+
+/**
+ * Read a workspace's editable snapshot.
+ *
+ * Both the single-shot planner and the change-card planner read the project
+ * through this one function, so the checks a workspace has to pass are the
+ * same for both — a change card can never be planned for a workspace the
+ * single-shot path would refuse.
+ */
+async function readCapsuleProjectSnapshot(
+  appId: string,
+  workspaceDir: string,
+): Promise<
+  | { ok: true; snapshot: CapsuleSnapshot }
+  | { ok: false; status: string; issues: string[] }
+> {
+  const entry = resolveExternalApp(appId);
+  const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
+  if (!entry || !entry.enabled || !isCapsuleApp(entry) || (configuredEntry !== undefined && !configuredEntry.validation.ok)) return { ok: false, status: "unavailable", issues: ["Capsule Cinema is not available"] };
+  if (entry.kind !== "mcp") return { ok: false, status: "update-required", issues: ["This Capsule Cinema installation needs an MCP editing companion"] };
+  const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
+  const workspace = await fs.realpath(workspaceDir).catch(() => null);
+  if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return { ok: false, status: "invalid_workspace", issues: ["Workspace is outside the registered Capsule output directory"] };
+  const tools = await externalApps.listTools(appId);
+  if (!tools.some((item) => item.name === "read_editable_project")) return { ok: false, status: "update-required", issues: ["Capsule Cinema does not expose read_editable_project"] };
+  const invoked = await externalApps.invoke(appId, { tool: "read_editable_project", payload: { workspace_dir: workspace }, timeoutMs: 120_000 });
+  if (!invoked.ok) return { ok: false, status: invoked.code || "failed", issues: [invoked.message] };
+  const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
+  const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
+  if (envelope.ok === false || data.ok === false) return { ok: false, status: typeof envelope.status === "string" ? envelope.status : "failed", issues: Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message] };
+  return { ok: true, snapshot: data as unknown as CapsuleSnapshot };
 }
 
 /**

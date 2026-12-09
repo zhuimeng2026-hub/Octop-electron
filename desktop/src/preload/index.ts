@@ -8,6 +8,7 @@ import {
   type CapsuleEditAction,
   type CapsuleEditResult,
   type CapsuleAgentPlanResult,
+  type CapsuleChangeCardsResult,
   type CapsuleStudioProfile,
   type ClientSettings,
   type DashboardUpdateResult,
@@ -268,6 +269,15 @@ const bridge = {
     },
     capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string, token?: string): Promise<CapsuleAgentPlanResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId, token });
+    },
+    /**
+     * Read-only multi-shot change-card planning.
+     *
+     * Never invokes a paid tool: it only reads the project and asks the
+     * model what should change.
+     */
+    capsuleAgentChangeCards(appId: string, workspaceDir: string, intent: string, token?: string): Promise<CapsuleChangeCardsResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentChangeCards, { appId, workspaceDir, intent, token });
     },
     /** What the studio can do on this machine; read-only and free. */
     capsuleStudioProfile(appId: string): Promise<CapsuleStudioProfile> {

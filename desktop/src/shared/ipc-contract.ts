@@ -588,6 +588,63 @@ export interface CapsuleAgentPlanResult {
 }
 
 /**
+ * One field of a change card.
+ *
+ * The field names are told apart because they do not end up in the same
+ * place: the caption is burned into the picture, the dialogue is the wording
+ * of the voice track.
+ */
+export type CapsuleChangeFieldName = "caption" | "dialogue" | "image_prompt";
+
+/** One field's before / after pair. */
+export interface CapsuleChangeField {
+  field: CapsuleChangeFieldName;
+  /**
+   * What the shot carries now.
+   *
+   * Always taken from the workspace, never from the model — a model that
+   * misremembers the old wording cannot make the card lie about it. Empty for
+   * `image_prompt`: the studio keeps the frame, not the prompt that made it.
+   */
+  before: string;
+  /** What the change would write. */
+  after: string;
+}
+
+/** One shot's proposed change. */
+export interface CapsuleChangeCard {
+  shotId: string;
+  shotLabel: string;
+  /** The fields this shot's change touches. */
+  changes: CapsuleChangeField[];
+  /** Why the agent proposes this change. */
+  rationale: string;
+}
+
+/** The result of planning change cards. */
+export interface CapsuleChangeCardsResult {
+  ok: boolean;
+  /**
+   * The outcome.
+   *
+   * "ready" when cards were produced, "needs_disambiguation" when the
+   * request did not say which shot it meant, and a failure code otherwise.
+   */
+  status: string;
+  /** The planned cards, one per shot. */
+  cards: CapsuleChangeCard[];
+  /** Why the plan is not usable, when it is not. */
+  issues: string[];
+  /**
+   * Whether the plan came from the model or from the local fallback rules.
+   *
+   * Absent when no plan ran at all — a workspace that could not be read is
+   * not the rules' doing.
+   */
+  source?: "model" | "rules";
+}
+
+/**
  * Which planner wrote a proposal.
  *
  * "model" is the relay-backed planner; "rules" is the local matcher. The
@@ -730,6 +787,13 @@ export const IPC_CHANNELS = {
   capsuleEdit: "octop:capsule-edit:request",
   /** Read-only natural-language intent planner; never invokes a paid tool. */
   capsuleAgentPlan: "octop:capsule-agent:plan",
+  /**
+   * Read-only multi-shot change-card planner.
+   *
+   * Separate from `capsuleAgentPlan` so the single-shot proposal path keeps
+   * its own channel and shape: the two answer different questions.
+   */
+  capsuleAgentChangeCards: "octop:capsule-agent:change-cards",
   /** What the studio can do on this machine; read-only and free. */
   capsuleStudioProfile: "octop:capsule-studio:profile",
   rerenderResultResolve: "octop:rerender-result:resolve",
