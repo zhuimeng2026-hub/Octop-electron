@@ -9627,6 +9627,8 @@
     "handoffToStudio": "Render from this breakdown",
     "handoff": {
       "ok": "Handed over to Capsule Cinema. Workspace: {{dir}}",
+      "remakeOk": "Handed over to Capsule Cinema. Open Re-render video and choose Edit remake project to render it: {{dir}}",
+      "remakeDoneHint": "Open Re-render video — the workspace is already selected and its main button becomes Edit remake project, where it can be rendered locally.",
       "done": "Capsule Cinema workspace created: {{dir}}",
       "doneHint": "Open Re-render video — the workspace is already selected. It carries the shot list only; the shot videos still have to be generated before it can render.",
       "failed": "The handoff to Capsule Cinema failed.",

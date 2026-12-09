@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   handoffBreakdown,
   handoffBreakdownToStudio,
+  pickBreakdownHandoff,
   readHandoffError,
   readWorkspaceDir,
 } from "./capHandoff";
@@ -191,6 +192,31 @@ describe("capHandoff", () => {
     const result = await handoffBreakdownToStudio(entry, { verdict: "x" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("WORKSPACE_INCOMPLETE");
+  });
+});
+
+describe("pickBreakdownHandoff", () => {
+  it("hands over the remake project: it is the one the dialog can render", () => {
+    expect(
+      pickBreakdownHandoff(
+        "/studio/output/remake-0123456789abcdef0123",
+        "/studio/output/run_01",
+      ),
+    ).toEqual({
+      kind: "remake",
+      workspaceDir: "/studio/output/remake-0123456789abcdef0123",
+    });
+  });
+
+  it("falls back to the studio's shot list when there is no remake project", () => {
+    expect(pickBreakdownHandoff("", "/studio/output/run_01")).toEqual({
+      kind: "studio",
+      workspaceDir: "/studio/output/run_01",
+    });
+  });
+
+  it("hands over nothing when neither artifact exists", () => {
+    expect(pickBreakdownHandoff("", "")).toBeNull();
   });
 });
 
