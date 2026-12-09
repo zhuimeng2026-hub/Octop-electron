@@ -21,6 +21,7 @@ import type {
 } from "../utils/desktopBridge";
 import VideoEditChatPanel from "./VideoEditChatPanel";
 import CapsuleEditDialog from "./CapsuleEditDialog";
+import VideoPreviewOverlay from "./VideoPreviewOverlay";
 import {
   loadCapsuleCinemaEntry,
   type CapsuleCinemaEntry,
@@ -60,6 +61,7 @@ export default function LocalRemakeEditor({
   const [appliedVersion, setAppliedVersion] = useState<number | undefined>(
     undefined,
   );
+  const [previewOpen, setPreviewOpen] = useState(false);
   const [studioEntry, setStudioEntry] = useState<CapsuleCinemaEntry | null>(
     null,
   );
@@ -311,6 +313,49 @@ export default function LocalRemakeEditor({
         {notice && (
           <Alert type="success" showIcon message={t(`${key}.${notice}`)} />
         )}
+        <VideoPreviewOverlay
+          open={previewOpen}
+          title={
+            state?.preview?.filename ??
+            t(`${key}.versionedVideo`, {
+              version: state?.preview?.version ?? "",
+            })
+          }
+          kind="video"
+          url={state?.preview?.playbackUrl ?? ""}
+          meta={
+            state?.preview
+              ? t(`${key}.versionRow`, {
+                  version: state.preview.version ?? "",
+                  state: t(`${key}.versionRendered`),
+                  size: 0,
+                })
+              : undefined
+          }
+          actions={
+            <Space wrap>
+              <Button onClick={() => setPreviewOpen(false)}>
+                {t("common.close")}
+              </Button>
+              <Button
+                disabled={Boolean(busy) || !draft}
+                onClick={() => {
+                  setPreviewOpen(false);
+                  if (draft) void submit({ action: "render", draft });
+                }}
+              >
+                {t(`${key}.renderAgain`)}
+              </Button>
+              <Button
+                disabled={Boolean(busy)}
+                onClick={() => void submit({ action: "open" })}
+              >
+                {t(`${key}.openVideo`)}
+              </Button>
+            </Space>
+          }
+          onClose={() => setPreviewOpen(false)}
+        />
         {studioOpen && studioEntry && studioWorkspaceDir && (
           <CapsuleEditDialog
             appId={studioEntry.id}
@@ -348,7 +393,7 @@ export default function LocalRemakeEditor({
           </Space>
         )}
         {state?.preview && (
-          <Space direction="vertical" style={{ width: "100%" }}>
+          <Space direction="vertical" size={8} style={{ width: "100%" }}>
             <Typography.Text strong>
               {state.preview.version === undefined
                 ? t(`${key}.lastVideo`)
@@ -362,12 +407,47 @@ export default function LocalRemakeEditor({
               src={state.preview.playbackUrl}
               style={{ width: "100%", maxHeight: "36vh", background: "#111" }}
             />
-            <Button
-              disabled={Boolean(busy)}
-              onClick={() => void submit({ action: "open" })}
-            >
-              {t(`${key}.openVideo`)}
-            </Button>
+            <Space wrap>
+              <Button
+                disabled={Boolean(busy)}
+                onClick={() => setPreviewOpen(true)}
+              >
+                {t(`${key}.fullScreenPreview`)}
+              </Button>
+              <Button
+                disabled={Boolean(busy) || !draft}
+                onClick={() =>
+                  draft && void submit({ action: "render", draft })
+                }
+              >
+                {t(`${key}.renderAgain`)}
+              </Button>
+              <Button
+                disabled={Boolean(busy)}
+                onClick={() => void submit({ action: "open" })}
+              >
+                {t(`${key}.openVideo`)}
+              </Button>
+            </Space>
+            {state.versions && state.versions.length > 0 && (
+              <Space direction="vertical" size={2} style={{ width: "100%" }}>
+                {state.versions.map((version) => (
+                  <Typography.Text
+                    key={version.version}
+                    type="secondary"
+                    style={{ fontSize: 12 }}
+                  >
+                    {t(`${key}.versionRow`, {
+                      version: version.version,
+                      state: version.rendered
+                        ? t(`${key}.versionRendered`)
+                        : t(`${key}.versionMissing`),
+                      size: Math.round(version.size / 1024),
+                    })}
+                  </Typography.Text>
+                ))}
+              </Space>
+            )}
           </Space>
         )}
         {state && draft && (

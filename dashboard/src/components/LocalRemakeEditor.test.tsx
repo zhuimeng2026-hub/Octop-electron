@@ -51,6 +51,76 @@ function open(request: ReturnType<typeof vi.fn>) {
 
 afterEach(cleanup);
 
+describe("LocalRemakeEditor preview loop", () => {
+  it("offers a full-screen preview and another render of the same draft", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        preview: {
+          playbackUrl: "octop://app/video/rerender/abc",
+          filename: "local-remake.mp4",
+          version: 2,
+        },
+        versions: [
+          {
+            version: 1,
+            relativePath: "release/v1/local-remake.mp4",
+            rendered: true,
+            size: 1024,
+            modifiedAt: 1,
+          },
+          {
+            version: 2,
+            relativePath: "release/v2/local-remake.mp4",
+            rendered: true,
+            size: 2048,
+            modifiedAt: 2,
+          },
+        ],
+      },
+    } satisfies LocalRemakeEditorResult);
+    render(
+      <LocalRemakeEditor
+        onClose={vi.fn()}
+        request={request}
+        studioWorkspaceDir="D:\\studio\\output\\remake-abc"
+      />,
+    );
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    // The preview is a first-class thing, not a footnote.
+    expect(screen.getByText(`${key}.fullScreenPreview`)).toBeTruthy();
+    expect(screen.getByText(`${key}.renderAgain`)).toBeTruthy();
+    // The renders this project has produced are listed, so the user can see
+    // that every round keeps its version.
+    expect(screen.getAllByText(`${key}.versionRow`).length).toBeGreaterThan(0);
+  });
+
+  it("renders another version from the current draft", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        preview: {
+          playbackUrl: "octop://app/video/rerender/abc",
+          filename: "local-remake.mp4",
+          version: 2,
+        },
+      },
+    } satisfies LocalRemakeEditorResult);
+    render(<LocalRemakeEditor onClose={vi.fn()} request={request} />);
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    fireEvent.click(screen.getByText(`${key}.renderAgain`));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "render" }),
+      ),
+    );
+  });
+});
+
 describe("LocalRemakeEditor studio bridge", () => {
   it("offers the studio's agent page for the same project", async () => {
     const request = vi.fn().mockResolvedValue({

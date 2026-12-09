@@ -9550,6 +9550,11 @@
       "lastVideo": "Last rendered video",
       "versionedVideo": "Rendered video · version v{{version}}",
       "openVideo": "Open rendered video",
+      "fullScreenPreview": "Full-screen preview",
+      "renderAgain": "Render another version",
+      "versionRow": "Version v{{version}} · {{state}} · {{size}} KB",
+      "versionRendered": "rendered",
+      "versionMissing": "no video",
       "chat": {
         "placeholder": "Say what to change in one sentence, e.g. \"change the first shot's caption to 25-inch carry-on\"",
         "send": "Propose changes",

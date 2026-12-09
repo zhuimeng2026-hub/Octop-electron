@@ -9550,6 +9550,11 @@
       "lastVideo": "最近一次成片",
       "versionedVideo": "成片 · 版本 v{{version}}",
       "openVideo": "打开成片",
+      "fullScreenPreview": "满屏预览",
+      "renderAgain": "再渲染一版",
+      "versionRow": "版本 v{{version}} · {{state}} · {{size}} KB",
+      "versionRendered": "已出片",
+      "versionMissing": "未出片",
       "chat": {
         "placeholder": "用一句话说明要改什么，例如「把第一个镜头的字幕改成登机箱 25 寸」",
         "send": "生成改动",
