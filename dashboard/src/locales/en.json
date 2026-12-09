@@ -9415,6 +9415,7 @@
     "context": "Shot context",
     "placeholder": "e.g. Fix the distortion in the third shot",
     "plan": "Plan edit (read-only)",
+    "planCards": "Plan change cards (read-only)",
     "disambiguation": "Shot candidates",
     "pickShot": "Which shot did you mean?",
     "proposal": "Edit proposal",
@@ -9428,7 +9429,20 @@
     "dialogue": "Dialogue",
     "caption": "Caption",
     "sourceModel": "Planned by the model",
-    "sourceRules": "Rule match"
+    "sourceRules": "Rule match",
+    "changeCard": {
+      "title": "Change card",
+      "model": "Planned by the model",
+      "rules": "Local rules",
+      "shotCount": "{{count}} shots",
+      "caption": "Subtitle",
+      "dialogue": "Dialogue wording",
+      "imagePrompt": "New picture description",
+      "empty": "(empty)",
+      "noChange": "No usable change could be proposed",
+      "adoptWording": "Adopt the wording change",
+      "adoptPicture": "Adopt the picture change"
+    }
   },
   "videoReRender": {
     "title": "Re-render video",

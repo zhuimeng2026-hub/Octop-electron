@@ -1,0 +1,267 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  buildChangeCardsPrompt,
+  changeShotsFromSnapshot,
+  matchChangeShots,
+  normalizeChangeCards,
+  planChangeCardsWithModel,
+  planChangeCardsWithRules,
+  type CapsuleChangeShot,
+} from "./capsule-change-cards";
+import type { CapsuleSnapshot } from "./capsule-agent";
+
+const snapshot: CapsuleSnapshot = {
+  revision: "rev-1",
+  duration_ms: 9000,
+  shots: [
+    { id: "shot_001", start_ms: 0, end_ms: 3000, label: "橘猫特写" },
+    { id: "shot_002", start_ms: 3000, end_ms: 6000, label: "摊位全景" },
+    { id: "shot_003", start_ms: 6000, end_ms: 9000, label: "夜色街道" },
+  ],
+  dialogue: [
+    { id: "shot_001", start_ms: 0, end_ms: 3000, text: "今天也营业。" },
+    { id: "shot_002", start_ms: 3000, end_ms: 6000, text: "欢迎光临。" },
+  ],
+  captions: [{ id: "shot_001", start_ms: 0, end_ms: 3000, text: "今天也营业" }],
+  assets: [{ id: "asset_1", kind: "image", path: "shots/shot_001.png" }],
+  capabilities: { image_region: { enabled: true } },
+  voices: [{ id: "windows/Xiaoxiao", language: "zh" }],
+};
+
+const shots: CapsuleChangeShot[] = changeShotsFromSnapshot(snapshot);
+
+function reply(content: string): Response {
+  return new Response(
+    JSON.stringify({ choices: [{ message: { content } }] }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+test("the prompt carries the shots, the wording and the intent", () => {
+  const prompt = buildChangeCardsPrompt({ intent: "把第三个镜头的角色修一下", shots });
+  assert.match(prompt, /shot_001/);
+  assert.match(prompt, /shot_003/);
+  assert.match(prompt, /今天也营业。/);
+  assert.match(prompt, /把第三个镜头的角色修一下/);
+});
+
+test("the prompt carries no local path", () => {
+  const prompt = buildChangeCardsPrompt({ intent: "把第三个镜头的角色修一下", shots });
+  assert.doesNotMatch(prompt, /[A-Za-z]:\\|\/home\/|\/Users\//);
+});
+
+test("the prompt carries no assets", () => {
+  const prompt = buildChangeCardsPrompt({ intent: "把第三个镜头的角色修一下", shots });
+  assert.doesNotMatch(prompt, /assets/);
+  assert.doesNotMatch(prompt, /shot_001\.png/);
+});
+
+test("a model reply becomes one card per shot, with its fields", () => {
+  const cards = normalizeChangeCards(
+    {
+      cards: [
+        {
+          shot_id: "shot_001",
+          caption_after: "今天也照常营业",
+          dialogue_after: "今天也照常营业。",
+          rationale: "第一镜的台词太生硬。",
+        },
+        {
+          shot_id: "shot_003",
+          image_prompt_after: "修复角色手部变形",
+          rationale: "第三镜的角色手部变形。",
+        },
+      ],
+    },
+    shots,
+  );
+
+  assert.equal(cards.length, 2);
+  const first = cards[0];
+  assert.ok(first);
+  assert.equal(first.shotId, "shot_001");
+  assert.equal(first.shotLabel, "橘猫特写");
+  assert.deepEqual(first.changes, [
+    // The subtitle is re-burned from the line the edit writes, so the card
+    // shows that line: it may not promise a wording it cannot write.
+    { field: "caption", before: "今天也营业", after: "今天也照常营业。" },
+    { field: "dialogue", before: "今天也营业。", after: "今天也照常营业。" },
+  ]);
+  assert.equal(first.rationale, "第一镜的台词太生硬。");
+
+  const second = cards[1];
+  assert.ok(second);
+  assert.equal(second.shotId, "shot_003");
+  assert.deepEqual(second.changes, [
+    { field: "image_prompt", before: "", after: "修复角色手部变形" },
+  ]);
+});
+
+test("the before wording comes from the shot, not from the model", () => {
+  const cards = normalizeChangeCards(
+    {
+      cards: [
+        {
+          shot_id: "shot_001",
+          caption_after: "今天也照常营业",
+          dialogue_after: "今天也照常营业。",
+          // A model that misremembers the old wording must not make the card
+          // lie about it.
+          caption_before: "模型记错的旧字幕",
+          dialogue_before: "模型记错的旧文案",
+        },
+      ],
+    },
+    shots,
+  );
+
+  const card = cards[0];
+  assert.ok(card);
+  assert.equal(card.changes[0]?.before, "今天也营业");
+  assert.equal(card.changes[1]?.before, "今天也营业。");
+});
+
+test("a reply naming a shot the workspace does not have is dropped", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_999", caption_after: "改一下" }] },
+    shots,
+  );
+  assert.equal(cards.length, 0);
+});
+
+test("a card that changes nothing is dropped", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", rationale: "没什么要改的" }] },
+    shots,
+  );
+  assert.equal(cards.length, 0);
+});
+
+test("an unreachable model yields no plan, so the rules can take over", async () => {
+  const plan = await planChangeCardsWithModel(
+    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    { intent: "把第三个镜头的角色修一下", shots },
+    {
+      fetchImpl: async () => {
+        throw new Error("network down");
+      },
+    },
+  );
+  assert.equal(plan, null);
+
+  // The rules still locate the shot the request names.
+  const fallback = planChangeCardsWithRules({ intent: "把第三个镜头的角色修一下", shots });
+  assert.equal(fallback.ok, true);
+  assert.equal(fallback.source, "rules");
+  assert.equal(fallback.cards.length, 1);
+  assert.equal(fallback.cards[0]?.shotId, "shot_003");
+});
+
+test("a reply the studio could not execute yields no plan", async () => {
+  const plan = await planChangeCardsWithModel(
+    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    { intent: "把第三个镜头的角色修一下", shots },
+    { fetchImpl: async () => reply("I am not sure what you mean.") as never },
+  );
+  assert.equal(plan, null);
+});
+
+test("a card carries the voice and the language of the wording it writes", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", dialogue_after: "今天也照常营业。" }] },
+    shots,
+    snapshot.voices,
+  );
+
+  const card = cards[0];
+  assert.ok(card);
+  assert.equal(card.language, "zh");
+  assert.equal(card.voiceId, "windows/Xiaoxiao");
+});
+
+test("an English line asks for an English voice", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", dialogue_after: "Open today." }] },
+    shots,
+    [
+      { id: "windows/Xiaoxiao", language: "zh" },
+      { id: "windows/en-US-Jenny", language: "en" },
+    ],
+  );
+
+  const card = cards[0];
+  assert.ok(card);
+  assert.equal(card.language, "en");
+  assert.equal(card.voiceId, "windows/en-US-Jenny");
+});
+
+test("a card that changes no wording asks for no voice", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_003", image_prompt_after: "修复角色手部变形" }] },
+    shots,
+    snapshot.voices,
+  );
+
+  const card = cards[0];
+  assert.ok(card);
+  assert.equal(card.language, undefined);
+  assert.equal(card.voiceId, undefined);
+});
+
+test("the rules locate shots by their position and by the wording they quote", () => {
+  assert.deepEqual(
+    matchChangeShots("第二个镜头", shots).map((shot) => shot.id),
+    ["shot_002"],
+  );
+  assert.deepEqual(
+    matchChangeShots("第一个和第三个镜头", shots).map((shot) => shot.id),
+    ["shot_001", "shot_003"],
+  );
+  assert.deepEqual(
+    matchChangeShots("把「今天也营业。」这句改口语一点", shots).map((shot) => shot.id),
+    ["shot_001"],
+  );
+});
+
+test("a request that names no shot yields no card", () => {
+  const plan = planChangeCardsWithRules({ intent: "随便改改", shots });
+  assert.equal(plan.ok, false);
+  assert.equal(plan.cards.length, 0);
+  assert.equal(plan.issues.length, 1);
+});
+
+test("the model request carries the model, the token and the prompt", async () => {
+  // A holder object rather than a plain variable: the assignment happens in a
+  // callback, and TypeScript narrows a plain `let` to `null` after the
+  // declaration, which makes every later read a type error.
+  const seen: {
+    value: { url: string; auth: string | null; body: Record<string, unknown> } | null;
+  } = { value: null };
+  const plan = await planChangeCardsWithModel(
+    { baseUrl: "https://relay.example/v1/", apiKey: "sk-secret", model: "m-1" },
+    { intent: "把第三个镜头的角色修一下", shots },
+    {
+      fetchImpl: async (url: string | URL | Request, init?: RequestInit) => {
+        seen.value = {
+          url: String(url),
+          auth: new Headers(init?.headers).get("Authorization"),
+          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+        };
+        return reply(
+          JSON.stringify({
+            cards: [{ shot_id: "shot_003", image_prompt_after: "修复角色手部变形" }],
+          }),
+        ) as never;
+      },
+    },
+  );
+
+  assert.ok(seen.value);
+  assert.equal(seen.value.url, "https://relay.example/v1/chat/completions");
+  assert.equal(seen.value.auth, "Bearer sk-secret");
+  assert.equal(seen.value.body.model, "m-1");
+  assert.equal(plan?.source, "model");
+  assert.equal(plan?.cards.length, 1);
+});

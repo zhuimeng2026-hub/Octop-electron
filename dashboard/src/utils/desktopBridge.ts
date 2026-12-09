@@ -285,6 +285,18 @@ export interface ExternalAppsBridge {
     selectedShotId?: string,
     token?: string,
   ): Promise<CapsuleAgentPlanResult>;
+  /**
+   * Read-only multi-shot change-card planning.
+   *
+   * Never triggers preview/render or a paid call: it only reads the project
+   * and asks the model what should change.
+   */
+  capsuleAgentChangeCards?(
+    appId: string,
+    workspaceDir: string,
+    intent: string,
+    token?: string,
+  ): Promise<CapsuleChangeCardsResult>;
   /** What the studio can do on this machine; read-only and free. */
   capsuleStudioProfile?(appId: string): Promise<CapsuleStudioProfile>;
   list(): Promise<ExternalAppEntry[]>;
@@ -418,6 +430,65 @@ export interface CapsuleAgentPlanResult {
     source?: "model" | "rules";
   };
   issues: string[];
+}
+
+/**
+ * The field of a shot a change card touches.
+ *
+ * The names are told apart because they do not end up in the same place: the
+ * caption is burned into the picture, the dialogue is the wording of the
+ * voice track.
+ */
+export type CapsuleChangeFieldName = "caption" | "dialogue" | "image_prompt";
+
+/** One field's before / after pair on a change card. */
+export interface CapsuleChangeField {
+  field: CapsuleChangeFieldName;
+  /**
+   * What the shot carries now.
+   *
+   * Always taken from the workspace, never from the model. Empty for
+   * `image_prompt`: the studio keeps the frame, not the prompt that made it.
+   */
+  before: string;
+  /** What the change would write. */
+  after: string;
+}
+
+/** One shot's proposed change. */
+export interface CapsuleChangeCard {
+  shotId: string;
+  shotLabel: string;
+  /** The fields this shot's change touches. */
+  changes: CapsuleChangeField[];
+  /** Why the agent proposes this change. */
+  rationale: string;
+  /** The voice that would speak the new wording. */
+  voiceId?: string;
+  /** The language of the new wording. */
+  language?: "en" | "zh";
+}
+
+/** A read-only set of change cards produced by the Agent. */
+export interface CapsuleChangeCardsResult {
+  ok: boolean;
+  status:
+    | "ready"
+    | "needs_disambiguation"
+    | "invalid_request"
+    | "failed"
+    | string;
+  /** The planned cards, one per shot. */
+  cards: CapsuleChangeCard[];
+  /** Why the plan is not usable, when it is not. */
+  issues: string[];
+  /**
+   * Which planner produced the cards.
+   *
+   * Absent when no plan ran at all — a workspace that could not be read is
+   * not the rules' doing.
+   */
+  source?: "model" | "rules";
 }
 
 /** One recipe the studio can run. */
@@ -905,7 +976,12 @@ export interface LocalRemakeEditorState {
 }
 
 export type LocalRemakeEditorResult =
-  | { status: "ready"; state: LocalRemakeEditorState; picked?: true; plan?: LocalRemakeEditPlan }
+  | {
+      status: "ready";
+      state: LocalRemakeEditorState;
+      picked?: true;
+      plan?: LocalRemakeEditPlan;
+    }
   | {
       status:
         | "missingProject"

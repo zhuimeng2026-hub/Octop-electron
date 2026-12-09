@@ -9415,6 +9415,7 @@
     "context": "片段上下文",
     "placeholder": "例如：把第三个镜头的角色变形修一下",
     "plan": "生成提案（只读）",
+    "planCards": "生成改动卡（只读）",
     "disambiguation": "消歧候选",
     "pickShot": "请选择要修改的镜头",
     "proposal": "编辑提案",
@@ -9428,7 +9429,20 @@
     "dialogue": "对白",
     "caption": "字幕",
     "sourceModel": "Agent 模型规划",
-    "sourceRules": "规则匹配"
+    "sourceRules": "规则匹配",
+    "changeCard": {
+      "title": "改动卡",
+      "model": "模型规划",
+      "rules": "本地规则",
+      "shotCount": "{{count}} 个镜头",
+      "caption": "字幕",
+      "dialogue": "对白文案",
+      "imagePrompt": "新增画面描述",
+      "empty": "（空）",
+      "noChange": "没能提出可用的改动",
+      "adoptWording": "采纳文案改动",
+      "adoptPicture": "采纳画面改动"
+    }
   },
   "videoReRender": {
     "title": "重新渲染视频",
