@@ -623,6 +623,10 @@ export interface CapsuleChangeCard {
   voiceId?: string;
   /** The language of the new wording. */
   language?: "en" | "zh";
+  /** Whether adopting this card may spend money. */
+  paid?: boolean;
+  /** Which provider would be called. */
+  provider?: string;
 }
 
 /** The result of planning change cards. */

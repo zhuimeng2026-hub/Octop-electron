@@ -91,6 +91,18 @@ test("a kind the workspace cannot run is named instead of planned", () => {
   assert.match(normalized.capabilityMissing?.reason ?? "", /没有配置改图供应商/);
 });
 
+test("the prompt tells the model what is already confirmed", () => {
+  const prompt = buildPlanPrompt({
+    intent: "修一下第三个镜头的角色",
+    snapshot: {
+      ...snapshot,
+      candidates: [{ id: "preview-1", kind: "image_region", shot_id: "shot_001" }],
+    },
+  });
+  assert.match(prompt, /preview-1/);
+  assert.match(prompt, /image_region/);
+});
+
 test("a model reply becomes a proposal the studio can execute", async () => {
   const result = await planCapsuleEditWithModel(
     { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },

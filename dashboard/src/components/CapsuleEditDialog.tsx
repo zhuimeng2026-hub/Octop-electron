@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type React from "react";
 import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Input,
   InputNumber,
   Modal,
@@ -96,6 +97,82 @@ export function buildVideoEdit(args: {
 }
 const keyFor = (app: string, workspace: string) =>
   `octop:capsule-edit:${app}:${workspace}`;
+
+/**
+ * The request id one render runs under.
+ *
+ * The studio reuses the material and the version when the same revision and
+ * the same confirmed candidates arrive under the same request id, so a retry
+ * after a failed render must not start a new one. The id is therefore derived
+ * from what is rendered rather than drawn at random.
+ */
+export function renderRequestId(
+  revision: string,
+  previewIds: string[],
+): string {
+  const key = `${revision}|${[...previewIds].sort().join(",")}`;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= key.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const hex = hash.toString(16).padStart(8, "0").repeat(4);
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32),
+  ].join("-");
+}
+
+/**
+ * The candidates that may not be rendered together.
+ *
+ * The two whole-video voice modes cannot live in one version: one re-records
+ * the narration, the other re-records it and re-burns the subtitles. Picking
+ * one drops the other for that shot.
+ */
+export function exclusiveSelection(
+  selected: string[],
+  candidates: Candidate[],
+  kind: string,
+  shotId: string,
+): string[] {
+  if (kind !== "voice" && kind !== "voice_captions") return selected;
+  const rival = kind === "voice" ? "voice_captions" : "voice";
+  const rivals = new Set(
+    candidates
+      .filter(
+        (candidate) => candidate.kind === rival && candidate.shotId === shotId,
+      )
+      .map((candidate) => candidate.id),
+  );
+  return selected.filter((id) => !rivals.has(id));
+}
+
+/**
+ * The lines whose new wording no longer fits their slot.
+ *
+ * The studio keeps the time slots, so a line that grew past its slot either
+ * gets cut off or shifts the rest of the timeline. The user is told which
+ * line, and how much too long it is, before anything is generated.
+ */
+export function durationWarnings(
+  lines: { id: string; start_ms: number; end_ms: number; text: string }[],
+  draft: Record<string, string>,
+  charsPerSecond = 5,
+): { id: string; neededMs: number; slotMs: number }[] {
+  const warnings: { id: string; neededMs: number; slotMs: number }[] = [];
+  for (const line of lines) {
+    const text = (draft[line.id] ?? line.text).trim();
+    if (!text) continue;
+    const slotMs = Math.max(0, line.end_ms - line.start_ms);
+    const neededMs = (text.length / charsPerSecond) * 1000;
+    if (neededMs > slotMs) warnings.push({ id: line.id, neededMs, slotMs });
+  }
+  return warnings;
+}
 const record = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" ? (v as Record<string, unknown>) : {};
 
@@ -131,6 +208,15 @@ export default function CapsuleEditDialog({
     {},
   );
   const [referencePath, setReferencePath] = useState("");
+  // A burned-in subtitle cannot be replaced in place: it has to be erased
+  // from the picture first, over the region it occupies.
+  const [burnedIn, setBurnedIn] = useState(false);
+  const [eraseRect, setEraseRect] = useState({
+    x: 0,
+    y: 0.8,
+    width: 1,
+    height: 0.2,
+  });
   // The editing page starts with the read-only Agent planner; the form-based
   // workspace only appears after a proposal is adopted.
   const [adoptedDraft, setAdoptedDraft] = useState<CapsuleEditDraft | null>(
@@ -173,8 +259,16 @@ export default function CapsuleEditDialog({
       const saved = JSON.parse(
         localStorage.getItem(keyFor(appId, workspaceDir)) || "{}",
       );
-      setCandidates(Array.isArray(saved.candidates) ? saved.candidates : []);
-      setSelected(Array.isArray(saved.selected) ? saved.selected : []);
+      // Candidates belong to a revision: the studio only accepts the ones
+      // that belong to the revision being rendered, so a stale set is dropped
+      // instead of restored and then refused.
+      const sameRevision = saved.revision === next.revision;
+      setCandidates(
+        sameRevision && Array.isArray(saved.candidates) ? saved.candidates : [],
+      );
+      setSelected(
+        sameRevision && Array.isArray(saved.selected) ? saved.selected : [],
+      );
     } catch {
       setCandidates([]);
       setSelected([]);
@@ -191,12 +285,16 @@ export default function CapsuleEditDialog({
     try {
       localStorage.setItem(
         keyFor(appId, workspaceDir),
-        JSON.stringify({ candidates, selected }),
+        JSON.stringify({
+          revision: project?.revision ?? "",
+          candidates,
+          selected,
+        }),
       );
     } catch {
       /* state remains available for this session */
     }
-  }, [appId, candidates, loaded, selected, workspaceDir]);
+  }, [appId, candidates, loaded, project?.revision, selected, workspaceDir]);
 
   const submit = async () => {
     if (!project || !shotId || busy) return;
@@ -229,6 +327,11 @@ export default function CapsuleEditDialog({
                 id: d.id,
                 text: dialogueDraft[d.id] ?? d.text,
               })),
+              // A burned-in subtitle is erased from the picture over the
+              // region it occupies; the studio refuses the edit without it.
+              ...(kind === "voice_captions" && burnedIn
+                ? { burned_in: true, erase_rect: eraseRect }
+                : {}),
             };
       const data = await invoke({
         action: "preview",
@@ -283,7 +386,10 @@ export default function CapsuleEditDialog({
       const data = await invoke({
         action: "render",
         revision: project.revision,
-        request_id: crypto.randomUUID(),
+        // The same revision and the same candidates run under the same
+        // request, so a retry after a failure reuses the version instead of
+        // generating it a second time.
+        request_id: renderRequestId(project.revision, selected),
         preview_ids: selected,
       });
       const assets = Array.isArray(data.assets) ? (data.assets as Asset[]) : [];
@@ -318,6 +424,12 @@ export default function CapsuleEditDialog({
         | null
     )?.voices ?? []
   ).filter((v) => v.language === language);
+  // The studio keeps the time slots, so a line that grew past its slot has
+  // to be told about before anything is generated.
+  const overTime = useMemo(
+    () => durationWarnings(project?.dialogue ?? [], dialogueDraft),
+    [dialogueDraft, project?.dialogue],
+  );
   const agentStage = !adoptedDraft && planAvailable;
   return (
     <Modal
@@ -442,7 +554,12 @@ export default function CapsuleEditDialog({
                       onChange={(v) =>
                         setSelected((xs) =>
                           v
-                            ? [...new Set([...xs, c.id])]
+                            ? exclusiveSelection(
+                                [...new Set([...xs, c.id])],
+                                candidates,
+                                c.kind,
+                                c.shotId,
+                              )
                             : xs.filter((id) => id !== c.id),
                         )
                       }
@@ -559,22 +676,90 @@ export default function CapsuleEditDialog({
                   </Space>
                 </>
               )}
-              {(kind === "voice" || kind === "voice_captions") &&
-                (project.dialogue || []).map((line) => (
-                  <label key={line.id} style={{ display: "block" }}>
-                    {line.start_ms}–{line.end_ms} ms
-                    <Input.TextArea
-                      value={dialogueDraft[line.id] ?? line.text}
-                      onChange={(e) =>
-                        setDialogueDraft((d) => ({
-                          ...d,
-                          [line.id]: e.target.value,
-                        }))
-                      }
-                      autoSize={{ minRows: 1, maxRows: 3 }}
+              {(kind === "voice" || kind === "voice_captions") && (
+                <>
+                  <Typography.Text type="secondary">
+                    {t("capsuleEdit.exclusiveHint")}
+                  </Typography.Text>
+                  {(project.dialogue || []).map((line) => (
+                    <label key={line.id} style={{ display: "block" }}>
+                      {line.start_ms}–{line.end_ms} ms
+                      <Input.TextArea
+                        value={dialogueDraft[line.id] ?? line.text}
+                        onChange={(e) =>
+                          setDialogueDraft((d) => ({
+                            ...d,
+                            [line.id]: e.target.value,
+                          }))
+                        }
+                        autoSize={{ minRows: 1, maxRows: 3 }}
+                      />
+                    </label>
+                  ))}
+                  {overTime.length > 0 && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      message={t("capsuleEdit.overTime", {
+                        count: overTime.length,
+                      })}
+                      description={overTime
+                        .map(
+                          (warning) =>
+                            `${warning.id}: ${t("capsuleEdit.overTimeLine", {
+                              needed: (warning.neededMs / 1000).toFixed(1),
+                              slot: (warning.slotMs / 1000).toFixed(1),
+                            })}`,
+                        )
+                        .join("；")}
                     />
-                  </label>
-                ))}
+                  )}
+                  {kind === "voice_captions" && (
+                    <>
+                      <Checkbox
+                        checked={burnedIn}
+                        onChange={(event) => setBurnedIn(event.target.checked)}
+                      >
+                        {t("capsuleEdit.burnedIn")}
+                      </Checkbox>
+                      {burnedIn && (
+                        <>
+                          <Typography.Text type="secondary">
+                            {t("capsuleEdit.eraseRectHint")}
+                          </Typography.Text>
+                          {previewImage?.playback_url && (
+                            <RegionCanvas
+                              imageUrl={previewImage.playback_url}
+                              rect={eraseRect}
+                              onChange={setEraseRect}
+                            />
+                          )}
+                          <Space wrap>
+                            {(["x", "y", "width", "height"] as const).map(
+                              (k) => (
+                                <label key={k}>
+                                  {t(`capsuleEdit.${k}`)}{" "}
+                                  <InputNumber
+                                    aria-label={t(`capsuleEdit.${k}`)}
+                                    min={0}
+                                    max={1}
+                                    step={0.01}
+                                    value={eraseRect[k]}
+                                    onChange={(v) =>
+                                      v !== null &&
+                                      setEraseRect((r) => ({ ...r, [k]: v }))
+                                    }
+                                  />
+                                </label>
+                              ),
+                            )}
+                          </Space>
+                        </>
+                      )}
+                    </>
+                  )}
+                </>
+              )}
               {kind === "image_region" && (
                 <Button
                   onClick={() =>

@@ -916,6 +916,7 @@ function registerExternalAppsIpc(): void {
             shots,
             voices: snapshot.voices,
             capabilities: snapshot.capabilities,
+            candidates: snapshot.candidates,
           })
         : null;
       const plan =
@@ -925,6 +926,7 @@ function registerExternalAppsIpc(): void {
           shots,
           voices: snapshot.voices,
           capabilities: snapshot.capabilities,
+          candidates: snapshot.candidates,
         });
       return {
         ok: plan.ok,

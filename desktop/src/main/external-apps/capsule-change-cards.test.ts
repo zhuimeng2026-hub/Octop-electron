@@ -169,6 +169,40 @@ test("a reply the studio could not execute yields no plan", async () => {
   assert.equal(plan, null);
 });
 
+test("a card says what it would cost", () => {
+  const picture = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", image_prompt_after: "橘猫在雨中的街道" }] },
+    shots,
+  );
+  assert.equal(picture[0]?.paid, true);
+  assert.equal(picture[0]?.provider, "seedream");
+
+  const motion = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", video_after: "让橘猫跑起来" }] },
+    shots,
+  );
+  assert.equal(motion[0]?.paid, true);
+  assert.equal(motion[0]?.provider, "seedance");
+
+  // A wording change with a free system voice spends nothing.
+  const wording = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", dialogue_after: "今天也照常营业。" }] },
+    shots,
+    snapshot.voices,
+  );
+  assert.equal(wording[0]?.paid, false);
+});
+
+test("the prompt tells the model what is already confirmed", () => {
+  const prompt = buildChangeCardsPrompt({
+    intent: "把第二个镜头的台词改口语一点",
+    shots,
+    candidates: [{ id: "preview-1", kind: "image_region", shot_id: "shot_001" }],
+  });
+  assert.match(prompt, /preview-1/);
+  assert.match(prompt, /image_region/);
+});
+
 test("a card can carry a motion change for the shot's own still", () => {
   const cards = normalizeChangeCards(
     { cards: [{ shot_id: "shot_001", video_after: "让橘猫从画面左侧跑向右侧" }] },
