@@ -409,6 +409,6 @@ WebView2：158.0.4370.61
 |---|---|
 | [sso-host-latency-2026-12-06.md](./sso-host-latency-2026-12-06.md) | 定位报告（阶段 1–6 的原始排查过程） |
 | [wechat_login.md](../../wechat_login.md) | 结论汇总与待办（本文完成后需回写状态） |
-| [wechat-webview2-sso-bridge.md](../wechat-webview2-sso-bridge.md) | 宿主实现与 OAuth 契约 |
+| [wechat-webview2-sso-bridge.md](../../wechat-webview2-sso-bridge.md) | 宿主实现与 OAuth 契约 |
 | [backlog.md](../../backlog.md) B-011 | 本轮的工程条目（状态需回写） |
 | [todo.md](../../todo.md) T-002 | 真人端到端复测的落点 |

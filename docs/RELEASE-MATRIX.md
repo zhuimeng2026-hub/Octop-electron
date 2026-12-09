@@ -92,46 +92,48 @@ slim 首启下载运行时，采用**分层 + 多分片 + 多节点**策略：
 | `deps-boto` | ~14 MB | ❌ | 可选 |
 | `deps-lark` | ~2.6 MB | ❌ | 可选 |
 
-> 路径：`runtime-shards/1.4.0/windows-amd64/`；manifest 内每 part 有 2 个 URL。
+> 清单附件：`manifest-runtime.json`（Release `dist-2026-12-09`）。
+> 完整契约见 [RUNTIME-SHARDS-CNB-HANDOFF.md](./design/portable-video-components/RUNTIME-SHARDS-CNB-HANDOFF.md)。
 
-### 2.3 URL 两档兜底（只认域名 dw.mengxa.com）
+### 2.3 分发通道：CNB 私有仓（单一 Release）
 
-客户端对多个 URL 逐个尝试，第一个返回 200 且 SHA256 校验通过即采用，失败自动切下一个：
+**2026-12-09 起，分片只从 CNB 私有仓的分发 Release 下载**：
 
 ```
-https://dw.mengxa.com/...   （主，HTTPS 域名）
-http://dw.mengxa.com/...    （兜底）
+https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest-runtime.json
 ```
 
-> 2026-11-20 起 manifest 不再写 IP 直连地址（原第三档 `http://175.178.192.87/...` 已删除），
-> 全部 URL 统一用 `dw.mengxa.com` 域名。前提是 DNS 里每个节点在 HTTP 上都真的出文件：
-> 1.14.182.208 原先 80 端口整站 301，客户端用 IP 直连时 Host 匹配不到站点、落到 default
-> server → 404；现已改为 80 端口直接提供 `/video-components/`、`/runtime-shards/` 文件。
+- 私有仓库 → **必须带 Bearer token**（客户端拿后端下发的 `component_download_token`）。
+- 客户端对多个 URL 逐个尝试，第一个返回 200 且 SHA256 校验通过即采用，失败自动切下一个。
+  容错能力由 `desktop/src/main/video/download.test.ts` 与 `network.test.ts` 的
+  「坏源自动切好源」用例保护。
+- ⚠️ `dw.mengxa.com` **已冻结**（不再作为客户端分发通道），
+  但**文件本身仍可访问**（实测 200）→ 它现在的角色是
+  **Remotion / runtime 产物的取货源**，重建产物时从那里拉。
 
-**容错能力**：任意一个 scheme 失效时，客户端自动从仍有效的源下载。该行为由
-`desktop/src/main/video/download.test.ts` 与 `network.test.ts` 中「坏源自动切好源」的用例保护。
+### 2.4 产物来源（dw.mengxa.com，取货源）
 
-### 2.4 节点现状（dw.mengxa.com）
+服务器 `/opt/dw.mengxa.com/` 上产物完整存在：
 
-| 节点 | HTTPS | HTTP | 分片文件 | 角色 |
-|---|---|---|---|---|
-| 175.178.192.87 | ❌ | ✅ | ✅ | HTTP 兜底源 |
-| 1.14.182.208 | ✅ | ✅ 2026-11-20 起直接出文件 | ✅ | HTTPS 主源 + HTTP 兜底 |
-| 175.178.33.107 | ✅ | 301→HTTPS | ✅ | HTTPS 主源 |
-| 8.134.147.195 | ❌ | ❌ 403 | ❌ | 不服务 dw —— 必须从 DNS A 记录移除 |
+```
+/opt/dw.mengxa.com/runtime-shards/1.4.0/windows-amd64/   # 7 个 tar.gz + manifest
+/opt/dw.mengxa.com/video-components/1.4.4/win-x64/        # core.zip + browser.zip + manifest
+```
 
-> DNS 轮询 4 个 IP，SSH 端口 13122。已给两台 HTTPS 节点加 `/runtime-shards/` location 放行；
-> `https://dw.mengxa.com/...manifest.json` 经 DNS 轮询返回 200，Range 续传返回 206。
+`https://dw.mengxa.com` 实测仍返回 **200** → 下载后逐个校验 SHA256 与清单一致，
+再改写 `urls` 发布进 CNB Release。**不必重新构建。**
 
-### 2.5 分发脚本
+### 2.5 发布脚本
 
-`scripts/release-video-components.sh` 支持两种产物：
+| 脚本 | 作用 |
+|---|---|
+| `scripts/publish-dist-release.py` | 改写三份清单的 `urls` → 上传 → 回读校验 |
+| `scripts/update-dist-settings.py` | 改远程后端三个 setting（默认预览，`--apply` 才写） |
+| `scripts/verify-dist-release.py` | 用只读分发令牌做端到端校验 |
 
-- 默认 `--kind component`：视频组件 `*.zip`
-- `--kind runtime`：运行时分片 `*.tar.gz`（本次新增，调 `pack_portable_shards.py`）
-
-两者共用多节点 scp + 逐台 sha256 校验 + HTTP 探活逻辑。
-**坑**：脚本无 `--out-dir` 参数（用 `OCTOP_VC_OUT_DIR` 环境变量）；
+历史脚本 `scripts/release-video-components.sh`（多节点 scp 到 `dw.mengxa.com`）
+已不用于客户端分发 —— 保留仅供取货源场景参考。
+**坑**：该脚本无 `--out-dir` 参数（用 `OCTOP_VC_OUT_DIR` 环境变量）；
 `--base-url` 不要带平台段（pack 会自动追加 `<plat>/`）。
 
 ---
@@ -140,10 +142,11 @@ http://dw.mengxa.com/...    （兜底）
 
 | 渠道 | 内容 | 约束 |
 |---|---|---|
+| **CNB 私有仓**（`mengxa.com/octop-electron-deploy`） | **视频组件 + Remotion 渲染器 + Python runtime 分片**（单一 Release `dist-2026-12-09`，13 个附件） | 客户端按需下载，必须带 Bearer token |
 | **GitHub Release** | 运行时 zip（246 MB）、桌面客户端绿色包（zip） | 无 100 MB 限制 |
-| **CNB**（cnb.cool） | 镜像 + quality-gate（仅 main:push/tag） | 推任意 tag 触发整条发行流水线 |
+| **CNB**（cnb.cool 源码仓） | 镜像 + quality-gate（仅 main:push/tag） | 推任意 tag 触发整条发行流水线 |
 | **Gitee**（`https://gitee.com/webheat/octop_client.git`） | **客户端构建产物直接发布到此仓库**（Release 附件） | 单附件 100 MB 上限；超 100 MB 的客户端产物与 Python 包**不**上 Gitee（只在 GitHub Release 外链） |
-| **dw.mengxa.com** | 运行时分片 + 视频组件（多节点 CDN） | 客户端按需下载 |
+| ~~dw.mengxa.com~~ | ~~运行时分片 + 视频组件（多节点 CDN）~~ | **已冻结**（2026-12-08），仅作取货源 |
 
 > **Gitee 发布仓口径**：客户端构建产物**直接发布到
 > `https://gitee.com/webheat/octop_client.git`**（`owner=webheat`，`repo=octop_client`），

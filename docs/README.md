@@ -103,6 +103,8 @@
 | [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md) | **rea-video → capsule-cinema 交接面**（拆解结果怎么传给重渲染：R1 复刻 / R2 胶囊草稿 / R3 分镜交接三条路线、文件契约、executor 三态、Octop 接线位置、已知坑位与缺口） |
 | [bug-windows-rename-eperm-render-fails.md](./bug-windows-rename-eperm-render-fails.md) | **缺陷**：Windows 上渲染记录被并发读取时 rename 报 EPERM，渲染被误判为 `failed`（产物其实已生成）；含根因实测、排除的两个错误假设、原子写重试修复与验收数据 |
 | [design/portable-video-components/PRD.md](./design/portable-video-components/PRD.md) | Octop 对 rea-video 与 Capsule Cinema 的受管组件集成、绿色版部署和开发期本地源码调试说明 |
+| [design/portable-video-components/PUBLISH-COMPONENTS.md](./design/portable-video-components/PUBLISH-COMPONENTS.md) | 受管组件发布到 CNB 私有仓的上传 + 下载链路（凭据、三步上传、token 下发、速度对比） |
+| [design/portable-video-components/RUNTIME-SHARDS-CNB-HANDOFF.md](./design/portable-video-components/RUNTIME-SHARDS-CNB-HANDOFF.md) | **Python runtime 分片的分发契约与当前状态**（6 个分片、tar.gz 解包、鉴权边界、产物取货源） |
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
@@ -142,6 +144,7 @@
 | 文档 | 说明 |
 |---|---|
 | [deployment-pitfalls.md](./deployment-pitfalls.md) | 部署踩坑清单（路径前缀、代理、agent-running、依赖索引源等） |
+| [distribution-single-release.md](./distribution-single-release.md) | **分发口径权威文档**（视频组件 / Remotion 渲染器 / Python runtime 分片 → **单一 CNB Release `dist-2026-12-09`**，三份清单按用途分名；含发布/更新/校验脚本与「必须同步改的三处」） |
 | [deployment-boundary.md](./deployment-boundary.md) | 前后端部署边界契约（**唯一权威**：后端环境永不构建前端，`src/octop/dashboard/` 是唯一交接物） |
 | [base-path-deployment.md](./base-path-deployment.md) | 子路径部署（`base_path` / `base_url`） |
 | [windows-deploy-script.md](./windows-deploy-script.md) | Windows 一键部署前端产物（PowerShell） |
@@ -203,7 +206,13 @@
 
 1. **单一权威来源**：同一结论只在一篇文档中维护；其它文档用相对链接指向它，不复述、不另造判定逻辑。若发现两篇文档结论冲突，先确认哪篇随代码更新，再合并另一篇。
    需求文档维护产品行为与状态；`backlog.md` 承载跨层工程执行规格（例如 B-001）；`eval/` 负责证据与需求映射；Issue/PR 负责协作跟踪。它们互相链接，不能各自维护第二份执行清单。
-2. **活文档标注**：随代码演进的文档在页首声明「状态：活文档」与「最新核实日期」；被取代的文档移入 [archive/](./archive/) 并标注取代它的文档。
+2. **活文档标注**：随代码演进的文档在页首声明「状态：活文档」与「最新核实日期」。
+   **任务完成即删，不留历史交接文档**：一次性的会话交接 / bot 派单 / 断点接手文档
+   （`handoff-*.md`、`session-handoff-*.md`），在其任务完成并合入 `develop` 后
+   **直接删除**，结论并入对应的活文档（需求 / 设计 / 规范）。
+   ⚠️ 不要把它们挪进 `archive/` —— 归档只保留**有独立参考价值**的历史设计
+   （如已退役的实现方案、被推翻的架构决策），而不是「谁做了什么」的流水账。
+   删除前必须确认：① 文档里的结论都已并入活文档；② 没有别的文档/代码引用它。
 3. **状态诚实**：设计态、未实现、draft、历史记录必须在页首显式声明（参考 `projects.md`、`telegram.md`、`archive/product-library-mvp.md` 的写法），避免读者误当作现行能力。
 4. **链接规范**：目录内一律使用相对 Markdown 链接（如 `./api.md`、`./adr/002-database-backends.md`），保证仓库可整体搬迁；新增/删除/移动文档后必须全局检查断链。
 5. **命名规范**：小写 kebab-case；专题前缀按子系统统一（`desktop-*`、`product-*`、`connectors-*`、`design/*`）；ADR 按序号放 `adr/`。

@@ -14,7 +14,6 @@
 > 每项都写清**落点文件、判定标准、验收命令**，供逐步实施。
 >
 > **关联文档**：
-> - [session-handoff-2026-12-03-video-toolchain.md](./session-handoff-2026-12-03-video-toolchain.md) —— 本轮排查的会话断点与未提交改动清单（接手先读）
 > - [PRD.md §3.2.2](./PRD.md#322-侧栏动作行与外部应用-mcp-入口2026-12-01-补入) —— 产品预期
 > - [rea-video-integration-parameters.md](./rea-video-integration-parameters.md) —— rea-video 全参数面（17 个操作）
 > - [rea-video-feature-tasks.md](./rea-video-feature-tasks.md) —— rea-video 分步缓存 F1–F8（本文档的姊妹任务书）
@@ -440,5 +439,5 @@ run_dir = capsule_root / "output" / f"rea_remake_{slug}_{stamp}"
 | 日期 | 变更 |
 |---|---|
 | 2026-12-03 | 建档：2026-12-03 排查「重新渲染视频」工作区报错时查清的两个工具交接面，按「Octop 侧 / capsule-cinema 侧 / rea-video 侧 / 待拍板」分四类列出待实施项，附落点、判定标准与实施顺序 |
-| 2026-12-03 | 关联会话断点文档：把本轮实机验证结论、已提交变更与「探针与侧栏导航」未提交改动的取舍/验收清单放到 [session-handoff-2026-12-03-video-toolchain.md](./session-handoff-2026-12-03-video-toolchain.md) |
+| 2026-12-03 | 关联会话断点文档：把本轮实机验证结论、已提交变更与「探针与侧栏导航」未提交改动的取舍/验收清单单独成档（该文档已归档删除，结论已并入本文） |
 | 2026-12-08 | 建 [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md)（交接面细节展开：三条路线、文件契约、executor 三态、11 条坑位、6 项缺口）；据此澄清 C3（复刻 vs 重渲染）、给 C2 找到现成函数 `export_capsule_analysis()`、给 A2 补前置条件（先 C2 再 A2） |

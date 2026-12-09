@@ -2,11 +2,34 @@
 title: 视频组件发布到 CNB 私有仓库（上传 + 下载链路）
 status: verified
 created: 2026-12-06
+updated: 2026-12-09
 ---
 
 # 视频组件发布到 CNB 私有仓库
 
 > 实测通过的完整链路。**不需要公开仓库**——私有仓库的附件用 Bearer token 就能下载。
+
+## 0. 当前口径：全部分发产品汇总到**一个** Release（2026-12-09 起）
+
+三类分发产品原本分散在三个 Release，各自的清单附件都叫 `manifest.json`。
+现已合并到**同一个 Release**，靠**不同的附件名**区分：
+
+| 产品 | 清单附件名 | schema | 附件内容 |
+|---|---|---|---|
+| 视频组件 | `manifest.json` | `octop-video-components/1` | rea-video / capsule-cinema ZIP |
+| Remotion 渲染器 | `manifest-remotion.json` | `octop-desktop-video-components/1` | core.zip / browser.zip |
+| Python runtime 分片 | `manifest-runtime.json` | `octop-desktop-runtime-parts/1` | runtime / deps-core / app / deps-* tar.gz |
+
+- **分发仓**：`mengxa.com/octop-electron-deploy`（私有，唯一）
+- **Release tag**：`dist-2026-12-09`（id `2130487216298311680`，13 个附件，约 979 MB）
+- ⚠️ **客户端按「后端下发的完整 URL」取清单** → 附件名可自由取，**客户端代码不用改**；
+  但后端三个 setting 与 `electron.vite.config.ts` 的构建期兜底 URL **必须同步改**。
+- **发布/更新/校验脚本**（仓库根 `scripts/`）：
+  - `publish-dist-release.py` —— 改写三份清单的 `urls` → 上传 → 回读校验
+  - `update-dist-settings.py` —— 改远程后端三个 setting（默认预览，`--apply` 才写）
+  - `verify-dist-release.py` —— 用**只读分发令牌**做端到端校验
+
+详见 [`docs/distribution-single-release.md`](../../distribution-single-release.md)。
 
 ## 1. 凭据
 
@@ -97,31 +120,47 @@ Authorization: Bearer <token>
 
 ## 5. 完整工作流（可复现）
 
+> ⚠️ **当前口径是「三类产品汇总到一个 Release」**，用 `scripts/publish-dist-release.py`。
+> 下面的 `utils/publish-video-components.ps1` 是**只发组件**的旧脚本，
+> 仍可用于「只更新组件、不动其它两类」，但**不要**用它发 `components-v2` 之类的旧 tag。
+
 ```powershell
-# 1. 导出组件 ZIP + 清单
+# 1. 导出组件 ZIP + 清单（组件变了才需要跑）
 cd D:\Octop-electron
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ExportVideoComponents
 
-# 2. 上传到 CNB 私有仓库的 Release
-#    清单文件必须叫 manifest.json（客户端按这个名字取）。
-#    发布脚本会自动把每个分片的下载地址写进清单（见 §5.1）。
+# 2. 发布到统一 Release（改写三份清单的 urls → 上传 → 回读校验）
+python scripts/publish-dist-release.py --publish
+
+# 2b. 只更新清单（ZIP 没变时不必重传）
+python scripts/publish-dist-release.py --prepare-only   # 只生成清单
+python scripts/publish-dist-release.py --publish-only    # 只上传
+
+# 3. 后端配三个 setting（见 §6.4）
+python scripts/update-dist-settings.py --apply
+
+# 4. 端到端校验
+python scripts/verify-dist-release.py
+
+# 5. 客户端开发期兜底（后端不可用时）
+#    OCTOP_DESKTOP_VIDEO_COMPONENTS_URL=https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest.json
+#    OCTOP_DESKTOP_VIDEO_COMPONENTS_TOKEN=<token>   （缺省回退到 ~/.cnb_token）
+```
+
+### 5.0 只发组件（不走统一 Release 时）
+
+```powershell
+# ⚠️ 清单文件必须叫 manifest.json（客户端按这个名字取）。
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-components.ps1 `
-    -Slug "mengxa.com/octop-electron-deploy" -Tag "components-v2" -Replace `
+    -Slug "mengxa.com/octop-electron-deploy" -Tag "<tag>" -Replace `
     -Files "desktop\src\release\video-components-dist\rea-video-<sha>.zip", `
            "desktop\src\release\video-components-dist\capsule-cinema-<sha>.zip", `
            "desktop\src\release\video-components-dist\manifest.json"
 
-# 2b. 只更新清单（ZIP 没变时不必重传 1.7 GB）
-#     -UpdateOnly 复用已存在的 Release，不删除重建
+# 只更新清单（ZIP 没变时不必重传）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-components.ps1 `
-    -Slug "mengxa.com/octop-electron-deploy" -Tag "components-v2" -UpdateOnly `
+    -Slug "mengxa.com/octop-electron-deploy" -Tag "<tag>" -UpdateOnly `
     -Files "desktop\src\release\video-components-dist\manifest.json"
-
-# 3. 后端配三个 setting（见 §6.4），运维动作
-
-# 4. 客户端开发期兜底（后端不可用时）
-#    OCTOP_DESKTOP_VIDEO_COMPONENTS_URL=https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/components-v2/manifest.json
-#    OCTOP_DESKTOP_VIDEO_COMPONENTS_TOKEN=<token>   （缺省回退到 ~/.cnb_token）
 ```
 
 ### 5.1 清单里的 `urls` 必须填（2026-12-08 修）
@@ -204,12 +243,14 @@ CNB 约快 **14 倍**，且**支持 Range**（实测 `Accept-Ranges: bytes`，
 
 | setting key | 值 |
 |---|---|
-| `component_download_manifest_url` | `https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/components-v2/manifest.json` |
-| `remotion_download_manifest_url` | `https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/video-components-1.4.4/manifest.json` |
+| `component_download_manifest_url` | `https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest.json` |
+| `remotion_download_manifest_url` | `https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest-remotion.json` |
+| `runtime_download_manifest_url` | `https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest-runtime.json` |
 | `component_download_token` | CNB 访问令牌的密码部分（冒号后那段） |
 
 > **分发仓库只有一个**：`mengxa.com/octop-electron-deploy`（私有）。
-> 组件包、Remotion 运行时、两份清单都在这个仓库里，用不同的 Release tag 区分。
+> 组件包、Remotion 运行时、三份清单都在这个仓库里，
+> **同一个 Release（`dist-2026-12-09`）、不同附件名**。
 >
 > ⚠️ **`dw.mengxa.com` 已冻结（2026-12-08）**，不再作为分发通道。
 > 那个站上放的是 Remotion 渲染器清单（schema `octop-desktop-video-components/1`，
@@ -218,16 +259,21 @@ CNB 约快 **14 倍**，且**支持 Range**（实测 `Accept-Ranges: bytes`，
 > 仓库是私有的，网页匿名访问返回 404——这是设计如此，客户端用专用 token 下载。
 > ⚠️ 不要用 `mengxa.com/rea-video`——那是组件**源码**仓库，不放分发产物，
 > 而且下载专用令牌对它没有权限。
+>
+> ⚠️ **但 `dw.mengxa.com` 上的文件本身仍可访问（实测 200）**，
+> 是 Remotion 与 runtime 产物的**取货源**——重建产物时从那里拉，
+> 再发布进 CNB Release。**不是**客户端的分发通道。
 
-**两套清单、四个附件（都已实测下载通过）**：
+**三份清单、十个产物附件（都已实测下载通过）**：
 
-| 清单 | schema | 附件（Release） |
+| 清单附件名 | schema | 产物附件 |
 |---|---|---|
-| `manifest.json`（`components-v2`） | `octop-video-components/1` | rea-video 153.4MB + capsule-cinema 437.5MB |
-| `manifest.json`（`video-components-1.4.4`） | `octop-desktop-video-components/1` | core 104.7MB + browser 120.1MB（`remotion-runtime-v1`） |
+| `manifest.json` | `octop-video-components/1` | rea-video 154.6MB + capsule-cinema 454.1MB |
+| `manifest-remotion.json` | `octop-desktop-video-components/1` | core 104.7MB + browser 120.1MB（`remotion-runtime-v1`） |
+| `manifest-runtime.json` | `octop-desktop-runtime-parts/1` | runtime 20.7MB + deps-core 87.3MB + app 21.6MB + deps-google/boto/lark |
 
-附件在两个独立 Release，清单作为**各自 Release 的附件**下发
-（`/-/releases/download/<tag>/manifest.json`）。两个 Release 用同一 token。
+三份清单都在**同一个 Release**（`dist-2026-12-09`）里，按附件名区分，
+用同一 token 下载。
 
 **下发链路**（无需前端改动业务逻辑）：
 
@@ -279,7 +325,7 @@ CNB 约快 **14 倍**，且**支持 Range**（实测 `Accept-Ranges: bytes`，
 清单地址形如：
 
 ```
-https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/components-v2/manifest.json
+https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest.json
 ```
 
 > ⚠️ 2026-12-07 修正：早先误把产物发到 `mengxa.com/rea-video`（组件源码仓库），
@@ -309,12 +355,15 @@ https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/compon
 
 ## 8. 清理
 
-旧的测试 Release（tag=`component-dist-test-20261206`）在 `mengxa.com/octop-electron-deploy` 上，
-正式版 `components-v2` 发布并验证通过后可以删掉：
+**2026-12-09 已清理完毕** —— 该仓现在只剩一个 Release：
 
-```
-DELETE https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/2129580652238512128
-```
+| 旧 tag | 状态 |
+|---|---|
+| `component-dist-test-20261206`（测试） | 已删除 |
+| `components-v2`（组件） | 已删除 |
+| `video-components-1.4.4`（Remotion） | 已删除 |
+| `runtime-shards-1.4.0`（runtime 分片） | 已删除 |
+| **`dist-2026-12-09`** | ✅ **当前唯一**（13 个附件，约 979 MB） |
 
-> 删之前先确认线上 setting 已指向 `components-v2`——删掉旧 Release 会让仍指向
-> `component-dist-test-20261206` 的客户端拉不到清单。
+> ⚠️ **删 Release 的顺序**：先确认线上 setting 已指向新 tag，再删旧的。
+> 反过来做 → 仍指向旧 tag 的客户端会拉不到清单。

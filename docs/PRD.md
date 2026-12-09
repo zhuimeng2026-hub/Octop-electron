@@ -547,7 +547,7 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 **S5/S6 的事实补充（防止把交付形态做偏）**：
 - **绿色版以应用目录交付**：正式包的设置、日志、缓存与新装渲染组件使用 `Octop.exe` 同级的 `data/`。Electron 壳改走 `electron-builder.config.ts` 的 `win.target: ["zip"]`——打包整个应用目录成压缩包（`nsis` 配置块与 `installer.nsh` 已于 2026-12-01 删除），解压双击 `Octop.exe` 即用。
 - **★「双击即跑」不等于「功能完整」**：绿色版的底线是**能显示界面、能正常登录**；渲染引擎（Remotion + Chromium + node_modules，约 550 MB）**默认剥离**，随包分发即违背 S6。用户未装渲染引擎时「视频环境」页显示「需要安装」，点「一键安装」即从 manifest URL 拉取——这是**正常状态**，不是缺陷，不得因此把渲染引擎塞回安装包。
-- **★ manifest URL 必须烘焙多节点**：`dw.mengxa.com` 的 DNS 轮询节点中有一个 HTTPS 握手失败、一个证书过期；只烘焙单个 HTTPS URL 时「一键安装」约 1/3 概率取不到 manifest。客户端的 `componentsDownloadClient` 会逐 IP 探测并避开坏节点，因此 URL 列表必须含可达节点。
+- **★ manifest URL 指向 CNB 私有仓**：分发已统一到 `mengxa.com/octop-electron-deploy` 的单一 Release（`dist-2026-12-09`），三类产品（视频组件 / Remotion 渲染器 / Python runtime 分片）用**不同附件名**的清单区分（`manifest.json` / `manifest-remotion.json` / `manifest-runtime.json`）。客户端**按后端下发的完整 URL** 取清单（`/api/providers/component-download`），构建期烘焙值只作后端不可用时的兜底。私有仓附件**必须带 Bearer token**；CNB 附件走 CDN 且支持 Range（206），并行分块下载可用。⚠️ 换 tag 必须同步改三处：后端 settings、`electron.vite.config.ts` 兜底值、三份清单里的 `urls`。详见 [分发产物汇总到单一 CNB Release](./distribution-single-release.md)。
 - **`VIDEO_COMPONENTS_URL` 必须是 manifest.json，不是安装包 exe**：该值交给 `bootstrap.LoadManifest` 解析 `parts[]` 逐块下载，填 `.exe` URL 会解析失败。旧格式链接见 [桌面 Windows 构建](./desktop-windows-build.md)，勿用。
 - **素材管理与数据落点**：服务端 UI 仍是**识别与交互入口**（S2/S3），但素材本体与分类结果的**权威存储在客户端本机**（§3.7）；thin 壳需具备本机数据目录读写能力，服务端不再承担素材托管职责。
 - **打包体积实测、节点清单与实机验证记录**：见 [桌面 Windows 构建](./desktop-windows-build.md) 与 [桌面引导安装器设计](./desktop-bootstrap-installer.md)，本文不复述。

@@ -1,6 +1,6 @@
 > 类型：会话交接 / 断点续接
 > 状态：活文档（2026-12-09 建档）
-> 最新核实：2026-12-09
+> 最新核实：2026-12-09 10:45
 > 取代关系：无（新文档）
 > 适用对象：下一次接手本仓库的 LLM 或开发者
 
@@ -10,13 +10,12 @@
 
 | 项 | 当前状态 |
 |---|---|
-| 工作树 | `D:\Octop-electron\.worktrees\video-relay-agent`，分支 `feat/video-relay-agent`（已 rebase 到 `develop@8b34433e`） |
-| 主检出 | `D:\Octop-electron`，分支 `develop`，**已快进到本次提交**（`1f089121`） |
-| 已提交 | `1f089121 feat(video): 让拆解与重渲染真正走中转站 LLM`（17 个文件），**已快进合并进 develop**；**尚未 push** |
-| 断点位置 | 三处缺口已实现、已提交、已合并进 develop，编译与定向用例全绿；真机 E2E 未跑完，接力清单见 §5 |
+| 主检出 | `D:\Octop-electron`，分支 `develop` = `2ac1a652`，**已 push 到 `github/develop`**（本地与远端一致） |
+| 已提交 | `1f089121 feat(video): 让拆解与重渲染真正走中转站 LLM`（17 个文件），**已合并进 develop 并 push** |
+| 断点位置 | 三处缺口已实现、已提交、已合并、已 push；编译与定向用例全绿；**真机 E2E 未跑完**，接力清单见 §5 |
 | 全量测试 | 用户明确指示：凌晨统一跑。本会话只保证「编译通过 + 定向用例通过」，没有跑全量 |
 | 未动的仓库 | `capsule-cinema/`、`rea-video/` 是父仓库忽略的**独立 Git 仓库**，本会话一行未改 |
-| 接力第一件事 | 先跑一遍 §4 的验证命令确认当前树还是绿的，再决定要不要 push |
+| 接力第一件事 | 跑 §5 的真机 E2E（stage B 交接 + stage C 规划器打真中转站），脚本在 `C:\Users\huawei\AppData\Local\Temp\octop-e2e\` |
 
 **一句话定位**：把「拆解 → 中转站 LLM → 影棚 → agent 驱动重渲染」这条链路上三处
 **「看着接上了、其实没走 LLM」**的地方补成真的走 LLM。
@@ -65,9 +64,10 @@ Octop 主界面（dashboard）
 | `NEW_API_BASE` / `NEW_API_TOKEN` | 影棚 | 影棚的**媒体**通道（仅 `provider_name === "newapi"` 时注入） |
 
 **中转站是怎么被用上的**：用户在「设置 → 模型」里加一个 `newapi` 预设的 provider
-（`base_url = https://aikey4k.mengxa.com:8443/v1`）并**设为激活模型**
-（流程见 `docs/handoff-studio-gateway-injection.md` §4）。此时三组变量全部指向中转站，
-两个应用用的是**同一份中转站凭据、同一批模型**。
+（`base_url = https://aikey4k.mengxa.com:8443/v1`）并**设为激活模型**。
+此时三组变量全部指向中转站，两个应用用的是**同一份中转站凭据、同一批模型**。
+（`newapi` 预设由后端 `src/octop/infra/agents/providers/presets.py` 的
+`_newapi_gateway_preset()` 直接提供，无需用户手填。）
 
 ### 2.2 缺口①：VLM 默认关着，拆解从不调中转站模型
 
@@ -198,9 +198,9 @@ stage B（影棚交接 + 重渲染）、stage C（规划器打真中转站）**�
 
 ## 5. 未完成 / 接力清单
 
-1. **提交与推送**：已提交为 `1f089121`，并已快进合并进 `develop`（`8b34433e` → `1f089121`）。
-   **尚未 push** —— 需要推送时用 `git push github develop`；注意 develop 上还带着
-   其他会话的提交，一起会被推上去，推之前先跟那些会话对一下。
+1. ~~**提交与推送**~~ → ✅ **已完成**：提交 `1f089121`，快进合并进 `develop`
+   （`8b34433e` → `1f089121`），并已 `git push github develop`
+   （本地 `develop` = `2ac1a652` = `github/develop`，已复核一致）。
    提交时只 add 了本次这 17 个文件（`git add -A` 会把 `capsule-cinema/`、`rea-video/`
    记成 gitlink(160000)）。
 2. **全量测试**：按用户指示留给凌晨那批。
@@ -264,11 +264,9 @@ $env:PATH = 'D:\dev\node-v24.18.0-win-x64;' + $env:PATH   # node v24.18.0
 ### 6.6 工作树并行会话约定
 
 本会话全程在 `D:\Octop-electron\.worktrees\video-relay-agent` 里干活，主检出
-`D:\Octop-electron` 上有别的会话在改东西（`managed-registry.ts`、`build-exe.ps1`、
-两个 handoff 文档、`issue_body*.md`、`utils/cleanup-stale-video-components.ps1` 等）。
-**别碰它们。**
+`D:\Octop-electron` 上有别的会话在改东西。**别碰它们。**
 
-合并时确认过：本次这 17 个文件与那些未提交改动**零交集**，所以 `develop` 是直接
+合并时确认过：本次那 17 个文件与那些未提交改动**零交集**，所以 `develop` 是直接
 快进过去的，没有覆盖任何人的在途修改。下一个接手的人如果也要往 develop 合，
 先跑一遍同样的交集检查：
 
@@ -277,3 +275,7 @@ $dirty = (git -C $main status --porcelain | ForEach-Object { $_.Substring(3) })
 $mine  = (git -C $wt show --name-only --format='' <branch>)
 $dirty | Where-Object { $mine -contains $_ }
 ```
+
+> ⚠️ **删 worktree 前必须先查有没有别的会话在用**：
+> `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '<worktree名>' }`
+> → 本机常有**并行 claude/CodeBuddy 会话**在同一 worktree 干活。

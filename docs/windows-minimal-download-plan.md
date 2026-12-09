@@ -35,7 +35,11 @@
 ### P1 · 按需渲染接线与发布验证
 
 1. 复用 [VideoEnvironmentManager](../desktop/src/main/video/environment.ts) 和 [组件下载实现](../desktop/src/main/video/download.ts)。环境状态和下载入口放在登录后的本机预览/渲染步骤。缺环境时显示「下载本机视频环境 / Download local video components」，同时保留 AI 分镜和已经保存的项目。用户明确触发后才请求 manifest 和分片，下载中可继续使用其他 AI 功能。
-2. 用 [组件打包脚本](../scripts/pack_video_components.py) 生成匹配 Windows x64 的 `core.zip`、`browser.zip` 和 manifest。发布到版本固定的 `dw.mengxa.com`/COS HTTPS 路径，核对大小、SHA256、镜像可取性、Range 和 HTTPS 重定向。内嵌配置 `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` 与产品版本一起记录。组件缓存继续走现有数据目录，绿色包升级或重新解压时验证素材与会话路径。
+2. 用 [组件打包脚本](../scripts/pack_video_components.py) 生成匹配 Windows x64 的 `core.zip`、`browser.zip` 和 manifest。发布到 **CNB 私有仓 `mengxa.com/octop-electron-deploy` 的统一 Release**（当前 tag `dist-2026-12-09`），核对大小、SHA256、可取性、Range 和鉴权。内嵌配置 `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` 与产品版本一起记录。组件缓存继续走现有数据目录，绿色包升级或重新解压时验证素材与会话路径。
+   > ⚠️ **2026-12-09 更新**：分发渠道已从 `dw.mengxa.com`/COS 改为 **CNB 私有仓单一 Release**（该站已冻结，仅保留作产物取货源）。
+   > 渲染组件清单附件名 = `manifest-remotion.json`，与视频组件的 `manifest.json` 分开。
+   > 私有仓附件**必须带 Bearer token**（客户端从后端 `/api/providers/component-download` 拿到）。
+   > 详见 [分发产物汇总到单一 CNB Release](./distribution-single-release.md)。
 3. 重点回归**首次安装即出片**。当前 `VideoJobManager.loadRuntimeManifest()` 在应用启动时调用，环境页则可以即时读取新的 `runtime.json`。验收同一进程安装完成后仍能使用本机出片和已承诺的多比例输出。如果工作管理器仍缓存旧能力，成功安装并验证后刷新其 manifest。现有组件解包会直接修改目标目录，遇到升级失败须验证原版本是否仍可用。如果不可用，先把组件提取至同卷临时目录，验证后再替换，保留已验证的旧版本用于恢复。
 
 ### P2 · 超预算时实施 Gitee 小下载器

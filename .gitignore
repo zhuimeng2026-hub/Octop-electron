@@ -211,3 +211,7 @@ edge-H.html
 /capsule-cinema/
 /capsule-cinema-cnb/
 /rea-video/
+
+# 分发产物暂存区：scripts/publish-dist-release.py 下载/改写清单的中间文件。
+# 只在本地用，不入库（产物本身走 CNB Release 附件分发）。
+/.dist-staging/
