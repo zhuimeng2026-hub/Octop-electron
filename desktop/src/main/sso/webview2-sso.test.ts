@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 
 import { desktopLog } from "../log/desktop-log";
 import { DESKTOP_SSO_KIND, SsoError } from "./sso-url";
-import { isHostUnavailable, parseWebView2Result, resolveWebView2Host, runWebView2Sso } from "./webview2-sso";
+import { hostUnavailableReason, isHostUnavailable, parseWebView2Result, resolveWebView2Host, runWebView2Sso } from "./webview2-sso";
 
 const backend = "https://example.test/videogen";
 const hostLocation = { platform: "win32", isPackaged: false, hostOverride: process.execPath } as const;
@@ -133,6 +133,39 @@ describe("WebView2 SSO host", () => {
       close(2, errorLine("start"));
       await assert.rejects(result, hasErrorCode("start", runtimeMissing));
     }
+  });
+
+  it("names the cause behind every host failure", async (t) => {
+    const temp = mkdtempSync(join(tmpdir(), "octop-sso-test-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    const launch = t.mock.fn(() => fakeHost().child);
+
+    // A checkout that never built the host must not read as a machine that
+    // cannot do quick login — the two causes need different fixes.
+    await assert.rejects(runWebView2Sso(backend, DESKTOP_SSO_KIND, {
+      ...hostLocation, hostOverride: join(temp, "missing.exe"), launch,
+    }), (err: unknown) => hostUnavailableReason(err) === "host-missing");
+    await assert.rejects(runWebView2Sso(backend, DESKTOP_SSO_KIND, {
+      ...hostLocation, platform: "darwin", launch,
+    }), (err: unknown) => hostUnavailableReason(err) === "unsupported-platform");
+    await assert.rejects(runWebView2Sso(backend, DESKTOP_SSO_KIND, {
+      ...hostLocation, launch: () => { throw new Error("spawn threw"); },
+    }), (err: unknown) => hostUnavailableReason(err) === "host-spawn-failed");
+
+    const { child } = fakeHost();
+    const result = runWebView2Sso(backend, DESKTOP_SSO_KIND, { ...hostLocation, launch: () => child });
+    child.emit("error", Object.assign(new Error("unavailable"), { code: "ENOENT" }));
+    await assert.rejects(result, (err: unknown) => hostUnavailableReason(err) === "host-spawn-failed");
+
+    const runtimeChild = fakeHost();
+    const runtimeResult = runWebView2Sso(backend, DESKTOP_SSO_KIND, { ...hostLocation, launch: () => runtimeChild.child });
+    runtimeChild.child.emit("spawn");
+    runtimeChild.child.stderr.write("WebView2 version unavailable\n");
+    runtimeChild.close(2, errorLine("start"));
+    await assert.rejects(runtimeResult, (err: unknown) => hostUnavailableReason(err) === "runtime-missing");
+
+    assert.equal(hostUnavailableReason(new SsoError("timeout")), null);
+    assert.equal(isHostUnavailable(new SsoError("start")), false);
   });
 
   it("terminates the supervisor tree on deadline and keeps timeout out of fallback", async (t) => {

@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import type {
   LocalRemakeDraft,
   LocalRemakeEditorState,
+  LocalRemakeOriginalShot,
 } from "../../shared/ipc-contract";
 import { needsCommandInterpreter } from "./spawn";
 import { listMediaToolCandidates, resolveMediaTool } from "./tool-paths";
@@ -72,6 +73,84 @@ export class LocalRemakeError extends Error {
 export const localRemakeOutput = (project: string) =>
   join(project, "release", "local-remake.mp4");
 const draftPath = (project: string) => join(project, "local-draft.json");
+
+/**
+ * A rendered version of the remake.
+ *
+ * Every "apply and render" produces its own file so an older take stays
+ * playable and a failed render never overwrites a finished one. The version
+ * number is the identity: it never moves backwards, and a retry reuses the
+ * number it was given instead of burning a new one.
+ */
+export interface LocalRemakeVersion {
+  /** 1-based version number. */
+  version: number;
+  /** Where the rendered file lives, relative to the project. */
+  relativePath: string;
+  /** Whether the render finished. A version can exist without its video. */
+  rendered: boolean;
+  /** Byte size of the rendered file, or 0 when it is missing. */
+  size: number;
+  /** Modification time of the rendered file, or 0 when it is missing. */
+  modifiedAt: number;
+}
+
+const VERSION_DIR = "release";
+const VERSION_PATTERN = /^v(\d+)$/;
+
+const versionDir = (project: string, version: number) =>
+  join(project, VERSION_DIR, `v${version}`);
+/** Where the render of one version lives. */
+export const localRemakeVersionOutput = (project: string, version: number) =>
+  join(versionDir(project, version), "local-remake.mp4");
+const versionOutput = localRemakeVersionOutput;
+const versionDraftPath = (project: string, version: number) =>
+  join(project, `local-draft.v${version}.json`);
+
+/**
+ * The version to render next.
+ *
+ * The highest version on disk wins, so a version whose render failed still
+ * counts: the retry targets the same number instead of skipping ahead.
+ */
+export async function nextLocalRemakeVersion(project: string): Promise<number> {
+  let highest = 0;
+  const releases = await fs.readdir(join(project, VERSION_DIR), { withFileTypes: true }).catch(() => []);
+  for (const entry of releases) {
+    if (!entry.isDirectory()) continue;
+    const match = VERSION_PATTERN.exec(entry.name);
+    if (match) highest = Math.max(highest, Number(match[1]));
+  }
+  const drafts = await fs.readdir(project).catch(() => []);
+  for (const name of drafts) {
+    const match = /^local-draft\.v(\d+)\.json$/.exec(name);
+    if (match) highest = Math.max(highest, Number(match[1]));
+  }
+  return highest + 1;
+}
+
+/** Every version of this remake, oldest first. */
+export async function listLocalRemakeVersions(project: string): Promise<LocalRemakeVersion[]> {
+  const releases = await fs.readdir(join(project, VERSION_DIR), { withFileTypes: true }).catch(() => []);
+  const versions: LocalRemakeVersion[] = [];
+  for (const entry of releases) {
+    if (!entry.isDirectory()) continue;
+    const match = VERSION_PATTERN.exec(entry.name);
+    if (!match) continue;
+    const version = Number(match[1]);
+    const file = versionOutput(project, version);
+    const stat = await fs.stat(file).catch(() => null);
+    versions.push({
+      version,
+      relativePath: `${VERSION_DIR}/v${version}/local-remake.mp4`,
+      rendered: Boolean(stat?.isFile() && stat.size > 0),
+      size: stat?.size ?? 0,
+      modifiedAt: stat?.mtimeMs ?? 0,
+    });
+  }
+  return versions.sort((a, b) => a.version - b.version);
+}
+
 const activeRenders = new Set<string>();
 
 export function localRemakeAsset(project: string, kind: Media, id = 0): string {
@@ -219,6 +298,7 @@ export async function readLocalRemake(
   source: string,
   input?: unknown,
   packageDir = "",
+  version?: number,
 ) {
   const sheet = JSON.parse(
     await fs.readFile(join(project, "inputs", "reference_sheet.json"), "utf8"),
@@ -246,7 +326,7 @@ export async function readLocalRemake(
     throw new LocalRemakeError("invalidDraft");
   }
   const saved = await fs
-    .readFile(draftPath(project), "utf8")
+    .readFile(version === undefined ? draftPath(project) : versionDraftPath(project, version), "utf8")
     .catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
       throw error;
@@ -324,11 +404,39 @@ export async function readLocalRemake(
     hasReferenceMusic: Boolean(music),
     videoIds: videoIds.filter(Boolean),
     voiceIds: voiceIds.filter(Boolean),
+    originalShots: originalShotTexts(sheet, shots),
+    versions: await listLocalRemakeVersions(project),
   };
   return { state, shots };
 }
 
-async function writeLocalDraft(project: string, draft: LocalRemakeDraft) {
+/**
+ * The wording the breakdown produced, per shot.
+ *
+ * The draft holds what the project says now; a change card has to show what
+ * it said before, and the reference sheet is the only place the original
+ * captions and dialogue survive once the draft is edited.
+ */
+function originalShotTexts(
+  sheet: ReferenceSheet,
+  shots: ReferenceShot[],
+): LocalRemakeOriginalShot[] {
+  return shots.map((shot) => ({
+    id: shot.shot,
+    caption: (sheet.captions ?? [])
+      .filter((caption) => caption.start >= shot.start && caption.start < shot.end)
+      .map((caption) => caption.text)
+      .join("\n")
+      .slice(0, 300),
+    dialogue: (sheet.transcript ?? [])
+      .filter((line) => line.start >= shot.start && line.start < shot.end)
+      .map((line) => line.text)
+      .join("\n")
+      .slice(0, 1000),
+  }));
+}
+
+async function writeLocalDraft(project: string, draft: LocalRemakeDraft, version?: number) {
   const target = draftPath(project);
   const temp = `${target}.${randomUUID()}.tmp`;
   try {
@@ -337,14 +445,26 @@ async function writeLocalDraft(project: string, draft: LocalRemakeDraft) {
   } finally {
     await fs.rm(temp, { force: true });
   }
+  // The version snapshot is what a change card compares against: without it
+  // the previous wording is gone the moment the draft is overwritten.
+  if (version === undefined) return;
+  const snapshot = versionDraftPath(project, version);
+  const snapshotTemp = `${snapshot}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(snapshotTemp, JSON.stringify(draft, null, 2), { flag: "wx" });
+    await fs.rename(snapshotTemp, snapshot);
+  } finally {
+    await fs.rm(snapshotTemp, { force: true });
+  }
 }
 
 export async function saveLocalRemake(
   project: string,
   draft: LocalRemakeDraft,
+  version?: number,
 ) {
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
-  await writeLocalDraft(project, draft);
+  await writeLocalDraft(project, draft, version);
 }
 
 function dimensions(draft: LocalRemakeDraft): [number, number] {
@@ -516,6 +636,7 @@ export async function renderLocalRemake(
   packageDir = "",
   applicationDirectory = "",
   strictGreen = false,
+  version?: number,
 ) {
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
   const { draft } = state;
@@ -546,8 +667,12 @@ export async function renderLocalRemake(
   activeRenders.add(project);
   let staging: string | undefined;
   try {
-    await writeLocalDraft(project, draft);
-    const output = localRemakeOutput(project);
+    await writeLocalDraft(project, draft, version);
+    // The versioned file is the result; the flat path is a copy that keeps
+    // the older "has a render" probe working.
+    const output = version === undefined
+      ? localRemakeOutput(project)
+      : versionOutput(project, version);
     await writableDirectory(dirname(output));
     const cwd = (staging = await fs.mkdtemp(join(project, ".local-render-")));
     const ff = (args: string[]) =>
@@ -731,6 +856,12 @@ export async function renderLocalRemake(
     const finished = join(cwd, "joined.mp4");
     if (!(await isFile(finished))) throw new Error("FFmpeg produced no video");
     await fs.rename(finished, output);
+    if (version !== undefined) {
+      // The flat path is a copy, not a hard link: the two files then have
+      // their own timestamps, so "is this the render I just did" stays
+      // answerable by fingerprint.
+      await fs.copyFile(output, localRemakeOutput(project));
+    }
     return output;
   } finally {
     activeRenders.delete(project);
