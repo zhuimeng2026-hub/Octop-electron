@@ -18,7 +18,7 @@
 | T-002 | 真实微信扫码→远程回调→桌面会话恢复→授权只读业务 API 复验 | 隔离测试账号 + 可扫码环境 | ⏳ 待安排 | [PRD.md §4.2](./PRD.md#42-桌面端开发模式developer-mode) |
 | T-003 | 生产环境部署来源切到 `main` 的 `v*` tag（口径按选项 B 收口） | 生产服务器 `ocdev.aixifs.com:13122` | ✅ 已完成 | [wip-branch-workflow.md §5.1](./wip-branch-workflow.md) |
 | T-004 | 清理 WIP 分支 `wip/product-library-batch-import`（三处 ref + 文档回写） | 生产服务器 + GitHub/CNB 仓库权限 | ✅ 已完成 | [wip-branch-workflow.md §5/§7](./wip-branch-workflow.md) |
-| T-005 | 修复 fork 的 Actions「Mirror to CNB」令牌过期，并复核镜像链路 | CNB 访问令牌 + fork 仓库设置权限 | 🚧 进行中（人处理令牌） | [cnb-openapi.md](./cnb-openapi.md) |
+| T-005 | 修复 fork 的 Actions「Mirror to CNB」令牌过期，并复核镜像链路 | CNB 访问令牌 + fork 仓库设置权限 | ✅ 已完成（2026-12-10 复核：令牌已更换，镜像连续成功，两侧 develop 一致） | [cnb-openapi.md](./cnb-openapi.md) |
 | T-006 | 前端产物重建：替换线上「手工改前缀」的产物 | 前端构建环境（Windows / Node） | ✅ 已完成 | [deployment-pitfalls.md §1.1](./deployment-pitfalls.md) |
 | T-007 | 后端 Docker 发布与桌面包 COS 分发（冻结，不阻塞 Windows 前端发包） | GitHub Actions + 发布渠道配置权限 | ⏳ 待安排（冻结） | [PRD.md §5](./PRD.md#5-交付形态产品视角)、[发布矩阵](./RELEASE-MATRIX.md) |
 
@@ -364,7 +364,7 @@ systemctl restart octop.service
 
 ## T-005 · 修复 fork 的 Actions「Mirror to CNB」令牌过期
 
-**状态**：🚧 进行中（令牌由人更换，2026-11-24 登记）
+**状态**：✅ 已完成（2026-11-24 登记；2026-12-10 复核：令牌已更换，镜像恢复）
 
 ### 现象
 
@@ -384,6 +384,16 @@ fork 的 Actions secret `CNB_TOKEN` 最后更新于 **2026-10-27**，已过期�
 - `feat/video-production-workbench` 与缺失的标签 `video-workbench-2026-11-24` 已补推到 CNB；
 - `wip/product-library-batch-import` 也推了一份到 fork；
 - 当前两侧一致：分支 8 = 8、标签 8 = 8（仅 CNB 自有的 `ci/reports` 按工作流规则排除）。
+
+### 复核结果（2026-12-10）
+
+1. fork 的 secret `CNB_TOKEN` 已更换：`Mirror to CNB` 连续四次 success（最近一次 run
+   [48381357000](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/48381357000)，
+   2026-12-10 19:03 UTC）。
+2. 两侧一致：GitHub 与 cnb.cool 的 `develop` 同为 `08fb25de`（`git ls-remote` 实测）。
+   refs 的差异只剩 CNB 自有的 `ci/reports`，以及镜像**不删目标端多余 ref** 的既有设计留下
+   的 `feat/video-agent-ui`（清理需人工确认）。
+3. 下一步（已无需人工换令牌）：把本次结论回写 [cnb-openapi.md](./cnb-openapi.md) 踩坑记录第 0 条。
 
 ### 待办
 
