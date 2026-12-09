@@ -167,6 +167,12 @@ export function buildPlanPrompt(input: CapsuleLlmPlanInput): string {
   const voices = (snapshot.voices ?? [])
     .map((voice) => `- ${voice.id} (${voice.language})`)
     .join("\n");
+  const candidates = (snapshot.candidates ?? [])
+    .map(
+      (candidate) =>
+        `- ${candidate.id} (${candidate.kind}${candidate.shot_id ? `, shot ${candidate.shot_id}` : ""})`,
+    )
+    .join("\n");
   const capabilities = Object.entries(snapshot.capabilities ?? {})
     .map(([kind, capability]) =>
       capability.enabled
@@ -188,6 +194,9 @@ export function buildPlanPrompt(input: CapsuleLlmPlanInput): string {
     "",
     "Capabilities of this workspace:",
     capabilities || "(not reported — assume every kind is available)",
+    "",
+    "Candidates already confirmed in this workspace:",
+    candidates || "(none)",
     selected,
     "",
     "Choose exactly one edit and describe it:",
@@ -197,6 +206,7 @@ export function buildPlanPrompt(input: CapsuleLlmPlanInput): string {
     'kind "voice_captions": re-record the narration and re-burn the subtitles. Needs the same fields as voice.',
     "",
     "Never propose a kind the workspace cannot run: if the request needs one that is switched off, propose what is available and say what is missing in the rationale.",
+    "A candidate that is already confirmed is done: do not propose it again, and do not propose an edit that contradicts it.",
     "",
     `The user's request: ${intent}`,
     "",

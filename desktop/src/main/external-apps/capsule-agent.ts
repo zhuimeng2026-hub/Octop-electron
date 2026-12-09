@@ -8,6 +8,14 @@ export interface CapsuleSnapshot {
   assets?: { id: string; kind: string; path: string }[];
   capabilities?: Record<string, { enabled: boolean; reason?: string }>;
   voices?: { id: string; language: string }[];
+  /**
+   * The candidates this workspace has already confirmed.
+   *
+   * The studio keeps them under the workspace's `edits/` directory and
+   * reports their summaries here, so the Agent knows what it may build on
+   * instead of proposing a second take of a shot that is already done.
+   */
+  candidates?: { id: string; kind: string; shot_id?: string; state?: string }[];
 }
 
 export type CapsuleEditProposal = {

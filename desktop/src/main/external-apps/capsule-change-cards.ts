@@ -17,7 +17,7 @@
  */
 
 import { extractJsonObject, type CapsuleLlmCredentials } from "./capsule-agent-llm";
-import { defaultVoice, detectLanguage } from "./capsule-agent";
+import { defaultVoice, detectLanguage, isFreeVoice } from "./capsule-agent";
 import type { CapsuleSnapshot } from "./capsule-agent";
 
 /** One shot, with the wording it carries. */
@@ -62,6 +62,14 @@ export interface CapsuleChangeCard {
   voiceId?: string;
   /** The language of the new wording. */
   language?: "en" | "zh";
+  /**
+   * Whether adopting this card may spend money.
+   *
+   * Adopting is the step that spends, so the user has to see it before.
+   */
+  paid?: boolean;
+  /** Which provider would be called. */
+  provider?: string;
 }
 
 /** The result of planning change cards. */
@@ -88,6 +96,8 @@ export interface CapsuleChangeCardsInput {
   voices?: { id: string; language: string }[];
   /** What the workspace can do, as the studio reports it. */
   capabilities?: Record<string, { enabled: boolean; reason?: string }>;
+  /** The candidates this workspace has already confirmed. */
+  candidates?: { id: string; kind: string; shot_id?: string; state?: string }[];
 }
 
 const MAX_CAPTION = 300;
@@ -150,11 +160,20 @@ export function buildChangeCardsPrompt(input: CapsuleChangeCardsInput): string {
   const voices = (input.voices ?? [])
     .map((voice) => `- ${voice.id} (${voice.language})`)
     .join("\n");
+  const candidates = (input.candidates ?? [])
+    .map(
+      (candidate) =>
+        `- ${candidate.id} (${candidate.kind}${candidate.shot_id ? `, shot ${candidate.shot_id}` : ""})`,
+    )
+    .join("\n");
   return [
     "You plan edits to a video workspace.",
     "",
     "Shots:",
     ...(lines.length ? lines : ["(none)"]),
+    "",
+    "Candidates already confirmed in this workspace:",
+    candidates || "(none)",
     "",
     "Capabilities of this workspace:",
     capabilities || "(not reported — assume every kind is available)",
@@ -176,6 +195,7 @@ export function buildChangeCardsPrompt(input: CapsuleChangeCardsInput): string {
     "- image_prompt_after describes the picture the shot should show.",
     "- video_after describes the motion the shot should have; it regenerates the clip from the shot's own still.",
     "- Never propose a change the workspace cannot run: if the request needs a capability that is switched off, propose what is available and say what is missing in the rationale.",
+    "- A candidate that is already confirmed is done: do not propose it again.",
     "- Never repeat the current wording; only the new wording belongs in the _after fields.",
   ].join("\n");
 }
@@ -240,6 +260,7 @@ export function normalizeChangeCards(
         }
         if (!card.rationale) card.rationale = rationale;
         Object.assign(card, cardVoice(card, voices));
+        Object.assign(card, cardCost(card));
       }
       continue;
     }
@@ -250,7 +271,7 @@ export function normalizeChangeCards(
       changes,
       rationale,
     };
-    cards.push({ ...card, ...cardVoice(card, voices) });
+    cards.push({ ...card, ...cardVoice(card, voices), ...cardCost(card) });
   }
   return cards;
 }
@@ -307,6 +328,28 @@ export function executableCards(
     return [{ ...card, changes }];
   });
   return { cards: kept, issues };
+}
+
+/**
+ * What a card would cost.
+ *
+ * A picture change calls the studio's image provider, a motion change its
+ * video provider, and a wording change is free while the voice is a free
+ * system voice. The user sees this before adopting, because adopting is the
+ * step that spends.
+ */
+function cardCost(card: CapsuleChangeCard): { paid: boolean; provider?: string } {
+  if (card.changes.some((change) => change.field === "image_prompt")) {
+    return { paid: true, provider: "seedream" };
+  }
+  if (card.changes.some((change) => change.field === "video")) {
+    return { paid: true, provider: "seedance" };
+  }
+  const voiceId = card.voiceId ?? "";
+  if (voiceId && !isFreeVoice(voiceId)) {
+    return { paid: true, provider: "system" };
+  }
+  return { paid: false };
 }
 
 /**

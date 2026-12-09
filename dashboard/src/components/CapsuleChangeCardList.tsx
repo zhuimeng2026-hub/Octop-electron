@@ -102,6 +102,11 @@ function ShotCard({
   return (
     <Card size="small" title={card.shotLabel || card.shotId}>
       <Space direction="vertical" size={10} style={{ width: "100%" }}>
+        {card.paid && (
+          <Tag color="red">
+            {t("capsuleAgent.paid", { provider: card.provider ?? "provider" })}
+          </Tag>
+        )}
         {card.rationale && (
           <Typography.Text type="secondary">{card.rationale}</Typography.Text>
         )}
