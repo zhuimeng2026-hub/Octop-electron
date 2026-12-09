@@ -234,7 +234,7 @@ cmp -s c.py d.py && echo "✅ capsule 内容 == 55bf4b8"
 
 ### 7.2 拆解模块的 OCR / ASR 与「联网下载安装」功能
 
-**结论：OCR ✅ ASR ✅ 都已预装可用；联网一键安装功能也在发布包里。**
+**结论：OCR ✅ ASR ✅ 都已预装在组件里；联网一键安装功能也在发布包里。**
 
 随包 runtime 实测（`staging/components/rea-video/f3665d0…/python/python.exe`）：
 
@@ -259,6 +259,52 @@ asr: OK via sherpa_onnx
 - ⚠️ **旧组件没有该工具** → MCP SDK 抛 `Unknown tool` → `isStaleComponentError()`
   （`/unknown\s+tool/i` + `/install_extras/`）→ 归类 `stale-component` → 提示升级组件，
   而不是给一条没用的 pip 命令。
+
+### 7.3 ⚠️ 绿色包（`ZHIYINGJIANG` / `v1.6.1`）里**没有** OCR/ASR，也没有组件
+
+用户容易误解「纯绿色包自带 OCR/ASR」。实测（2026-12-09 下载
+`ZHIYINGJIANG` 的 `v1.6.1` zip 逐项检查）：
+
+| 检查项 | 结果 |
+|---|---|
+| 包内顶层结构 | `Octop.exe` + `resources/` + `locales/` + `ffmpeg.dll` … **无 `data/` 目录** |
+| `resources/portable/` 内容 | **只有** `packages/octop/dashboard/`（前端静态资源） |
+| 组件（`components/`、`site-packages`、`python.exe`） | ❌ **完全没有** |
+| OCR / ASR 模块（`rapidocr` / `sherpa_onnx` / `onnxruntime`） | ❌ **完全没有** |
+
+**原因**：`publish-green-release.ps1` 调的是 `build-exe.ps1 -Target both`，
+**不带 `-WithVideoComponents`** → 组件不进包（组件树 1.7 GB，
+`build-exe.ps1` 注释明确写「正式版应走按需下载」）。
+`electron-builder.config.ts:92` 判的是
+`existsSync(release/video-components/data)` —— 目录不存在就不塞。
+
+### 7.4 ⚠️ 而且线上那个 v1.6.1 绿色包是**旧版**（12-08 打的）
+
+| 项 | 线上 v1.6.1 绿色包里的值 | 当前应有值 |
+|---|---|---|
+| 构建时刻 | **2026-12-08 10:17**（`created_at 02:17:05Z`） | — |
+| 构建基线 | `github/main @ 31b30879` | — |
+| 组件版本锁 | `ffbd2788`（2 处） | `f3665d0` / `55bf4b8` |
+| 兜底 URL（组件） | `.../components-v2/manifest.json` → **404 已删** | `.../dist-2026-12-09/manifest.json` |
+| 兜底 URL（Remotion） | `.../video-components-1.4.4/manifest.json` → **404 已删** | `.../dist-2026-12-09/manifest-remotion.json` |
+| 兜底 URL（runtime） | `.../runtime-shards-1.4.0/manifest.json` → **404 已删** | `.../dist-2026-12-09/manifest-runtime.json` |
+
+→ **它既不带组件，三个兜底 URL 又全部指向已删除的 Release**。
+兜底失效不致命：壳在安装前会调后端 `/api/providers/component-download`
+拿实时坐标（后端那份已指向 `dist-2026-12-09`），所以只要能连上后端就能装。
+但**没有后端时**这个包彻底装不上组件 → 需要重出壳。
+
+### 7.5 所以「OCR/ASR 从哪来」的完整答案
+
+| 场景 | OCR/ASR 来源 |
+|---|---|
+| 用**组件包**（当前分发链路） | ✅ **随组件预装** —— 组件 zip 内的 `python/Lib/site-packages` 已含 `rapidocr` / `sherpa_onnx` / `onnxruntime`，开箱即用，**不需要任何安装** |
+| 组件缺失或装的是旧版 | 拆解弹窗里点「一键安装」→ 走 MCP `install_extras` → **联网** `pip install -e .[ocr,asr]`（组件自带 `ensurepip` 先自举 pip） |
+| 旧组件**没有** `install_extras` 工具 | MCP SDK 抛 `Unknown tool` → 前端归类 `stale-component` → 提示**升级组件**（而不是给一条没用的 pip 命令） |
+| 绿色包本身 | ❌ **不含** OCR/ASR，也不含组件 —— 它只是壳 + 前端 |
+
+**结论**：正常路径是「装组件 → OCR/ASR 已经在里面了」。
+「一键安装」是**兜底**（组件在但依赖没装上 / 旧组件场景），不是常规必走步骤。
 
 ## 8. 下次发布要改什么
 
