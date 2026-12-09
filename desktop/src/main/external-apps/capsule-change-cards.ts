@@ -17,6 +17,7 @@
  */
 
 import { extractJsonObject, type CapsuleLlmCredentials } from "./capsule-agent-llm";
+import { defaultVoice, detectLanguage } from "./capsule-agent";
 import type { CapsuleSnapshot } from "./capsule-agent";
 
 /** One shot, with the wording it carries. */
@@ -51,6 +52,16 @@ export interface CapsuleChangeCard {
   changes: CapsuleChangeField[];
   /** Why the agent proposes this change. */
   rationale: string;
+  /**
+   * The voice that would speak the new wording.
+   *
+   * The studio refuses an edit that names no voice, so the card carries the
+   * one the edit would run with. Empty when the workspace has no voice for
+   * the wording's language: the user then picks one in the edit form.
+   */
+  voiceId?: string;
+  /** The language of the new wording. */
+  language?: "en" | "zh";
 }
 
 /** The result of planning change cards. */
@@ -71,6 +82,8 @@ export interface CapsuleChangeCardsInput {
   intent: string;
   /** The shots of the workspace, with the wording they carry. */
   shots: CapsuleChangeShot[];
+  /** The voices the workspace can speak with. */
+  voices?: { id: string; language: string }[];
 }
 
 const MAX_CAPTION = 300;
@@ -154,6 +167,7 @@ export function buildChangeCardsPrompt(input: CapsuleChangeCardsInput): string {
 export function normalizeChangeCards(
   raw: unknown,
   shots: CapsuleChangeShot[],
+  voices?: { id: string; language: string }[],
 ): CapsuleChangeCard[] {
   const parsed = raw as { cards?: unknown };
   const list = Array.isArray(parsed?.cards) ? parsed.cards : [];
@@ -171,6 +185,12 @@ export function normalizeChangeCards(
     if (captionAfter) changes.push({ field: "caption", before: shot.caption, after: captionAfter });
     const dialogueAfter = clampText(record.dialogue_after, MAX_DIALOGUE);
     if (dialogueAfter) changes.push({ field: "dialogue", before: shot.dialogue, after: dialogueAfter });
+    // The studio re-records the line and re-burns the subtitle from one
+    // proofread text, so there is only one wording to write. The card may not
+    // promise a subtitle the edit cannot write: the subtitle is the line.
+    const dialogueChange = changes.find((change) => change.field === "dialogue");
+    const captionChange = changes.find((change) => change.field === "caption");
+    if (dialogueChange && captionChange) captionChange.after = dialogueChange.after;
     const promptAfter = clampText(record.image_prompt_after, MAX_IMAGE_PROMPT);
     if (promptAfter) {
       // The studio keeps the frame, not the prompt that produced it, so there
@@ -189,13 +209,42 @@ export function normalizeChangeCards(
           if (!card.changes.some((item) => item.field === change.field)) card.changes.push(change);
         }
         if (!card.rationale) card.rationale = rationale;
+        Object.assign(card, cardVoice(card, voices));
       }
       continue;
     }
     index.set(shotId, cards.length);
-    cards.push({ shotId, shotLabel: shot.label || shotId, changes, rationale });
+    const card: CapsuleChangeCard = {
+      shotId,
+      shotLabel: shot.label || shotId,
+      changes,
+      rationale,
+    };
+    cards.push({ ...card, ...cardVoice(card, voices) });
   }
   return cards;
+}
+
+/**
+ * The voice and the language a card would run with.
+ *
+ * The studio re-records the line and re-burns the subtitle from one proofread
+ * text, so a card that changes the wording writes one text, and that text is
+ * what the voice has to speak: a Chinese line needs a Chinese voice. An edit
+ * without a voice cannot be previewed at all, so the card carries the voice
+ * rather than leaving the user to guess.
+ */
+function cardVoice(
+  card: CapsuleChangeCard,
+  voices: { id: string; language: string }[] | undefined,
+): { voiceId?: string; language?: "en" | "zh" } {
+  const dialogue = card.changes.find((change) => change.field === "dialogue");
+  const caption = card.changes.find((change) => change.field === "caption");
+  const wording = dialogue?.after ?? caption?.after ?? "";
+  if (!wording.trim()) return {};
+  const language = detectLanguage(wording);
+  const voiceId = defaultVoice(voices, language);
+  return { language, ...(voiceId ? { voiceId } : {}) };
 }
 
 /**
@@ -242,7 +291,7 @@ export async function planChangeCardsWithModel(
   }
   const parsed = extractJsonObject(content);
   if (!parsed) return null;
-  const cards = normalizeChangeCards(parsed, input.shots);
+  const cards = normalizeChangeCards(parsed, input.shots, input.voices);
   if (!cards.length) return null;
   return { ok: true, cards, issues: [], source: "model" };
 }

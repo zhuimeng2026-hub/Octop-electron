@@ -180,11 +180,31 @@ export function estimateCost(
   return { ...proposal, paid: !isFreeVoice(voiceId), provider: isFreeVoice(voiceId) ? undefined : "system" };
 }
 
-function defaultVoice(snapshot: CapsuleSnapshot, language: "en" | "zh"): string {
-  const preferred = (snapshot.voices ?? []).find(
+/**
+ * The language a line of wording is written in.
+ *
+ * The studio records what it is given, so a Chinese line has to be read by a
+ * Chinese voice and an English line by an English one.
+ */
+export function detectLanguage(text: string): "en" | "zh" {
+  return /[一-龥]/.test(text) ? "zh" : "en";
+}
+
+/**
+ * The voice that speaks a line.
+ *
+ * A free system voice is preferred; when the workspace has none, any voice of
+ * that language is better than none, because an edit without a voice cannot
+ * be previewed at all.
+ */
+export function defaultVoice(
+  voices: { id: string; language: string }[] | undefined,
+  language: "en" | "zh",
+): string {
+  const preferred = (voices ?? []).find(
     (voice) => voice.language === language && isFreeVoice(voice.id),
   );
-  return preferred?.id ?? (snapshot.voices ?? []).find((voice) => voice.language === language)?.id ?? "";
+  return preferred?.id ?? (voices ?? []).find((voice) => voice.language === language)?.id ?? "";
 }
 
 function promptFromIntent(intent: string, fallback: string): string {
@@ -248,8 +268,8 @@ export function planCapsuleEdit(input: CapsuleAgentInput): CapsuleAgentPlanResul
 
   let proposal: CapsuleEditProposal;
   if (kind === "voice" || kind === "voice_captions") {
-    const language: "en" | "zh" = /[一-龥]/.test(trimmed) ? "zh" : "en";
-    const voiceId = defaultVoice(snapshot, language);
+    const language = detectLanguage(trimmed);
+    const voiceId = defaultVoice(snapshot.voices, language);
     const dialogue: Record<string, string> = originalDialogue
       ? { [shot.id]: originalDialogue }
       : { [shot.id]: "" };

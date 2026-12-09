@@ -32,15 +32,20 @@ const FIELD_LABELS: Record<CapsuleChangeFieldName, string> = {
 export default function CapsuleChangeCardList({
   cards,
   source,
-  busy,
+  disabled,
   onAdopt,
 }: {
   /** The planned cards, one per shot. */
   cards: CapsuleChangeCard[];
   /** Which planner produced them. */
   source?: "model" | "rules";
-  /** True while an adoption is in flight. */
-  busy?: boolean;
+  /**
+   * The studio is busy and cannot take another edit.
+   *
+   * An edit may spend money, so adoption is refused while the studio runs:
+   * two edits in flight at once would hide which one is being paid for.
+   */
+  disabled?: boolean;
   /**
    * Adopt one card.
    *
@@ -69,7 +74,12 @@ export default function CapsuleChangeCardList({
         <Tag>{t(`${key}.shotCount`, { count: cards.length })}</Tag>
       </Space>
       {cards.map((card) => (
-        <ShotCard key={card.shotId} card={card} busy={busy} onAdopt={onAdopt} />
+        <ShotCard
+          key={card.shotId}
+          card={card}
+          disabled={disabled}
+          onAdopt={onAdopt}
+        />
       ))}
     </Space>
   );
@@ -78,11 +88,11 @@ export default function CapsuleChangeCardList({
 /** One shot's card. */
 function ShotCard({
   card,
-  busy,
+  disabled,
   onAdopt,
 }: {
   card: CapsuleChangeCard;
-  busy?: boolean;
+  disabled?: boolean;
   onAdopt: (draft: CapsuleEditDraft) => void;
 }) {
   const { t } = useTranslation();
@@ -94,15 +104,14 @@ function ShotCard({
         {card.rationale && (
           <Typography.Text type="secondary">{card.rationale}</Typography.Text>
         )}
-        {card.changes.map((change) => (
+        {displayChanges(card).map((change) => (
           <ChangeRow key={change.field} change={change} />
         ))}
         {drafts.map((draft) => (
           <Button
             key={`${draft.kind}:${draft.shot_id}`}
             type="primary"
-            disabled={busy}
-            loading={busy}
+            disabled={disabled}
             onClick={() => onAdopt(draft)}
           >
             {draft.kind === "image_region"
@@ -154,6 +163,33 @@ function ChangeRow({ change }: { change: CapsuleChangeField }) {
 }
 
 /**
+ * The changes a card will actually write.
+ *
+ * The studio re-records the line and re-burns the subtitle from one proofread
+ * text, so a card that changes the wording writes one text. The subtitle row
+ * therefore shows that text: the card may not promise a wording the edit
+ * cannot write.
+ */
+function displayChanges(card: CapsuleChangeCard): CapsuleChangeField[] {
+  const dialogue = card.changes.find((change) => change.field === "dialogue");
+  if (!dialogue) return card.changes;
+  return card.changes.map((change) =>
+    change.field === "caption" ? { ...change, after: dialogue.after } : change,
+  );
+}
+
+/**
+ * The language a line of wording is written in.
+ *
+ * The studio records what it is given, so the voice has to speak the line's
+ * language. A card from an older desktop carries no language; the wording
+ * still says which one it is.
+ */
+function detectLanguage(text: string): "en" | "zh" {
+  return /[一-龥]/.test(text) ? "zh" : "en";
+}
+
+/**
  * The edit forms the card pre-fills.
  *
  * The studio runs one edit kind at a time, so a card that asks for both new
@@ -172,15 +208,22 @@ export function draftsFromCard(card: CapsuleChangeCard): CapsuleEditDraft[] {
     (change) => change.field === "image_prompt",
   );
   const wording = dialogue?.after ?? caption?.after;
-  if (wording !== undefined) {
+  // A card that carries no wording — the local rules only locate the shot —
+  // has nothing to write. Adopting it would empty the line.
+  if (wording !== undefined && wording.trim()) {
     drafts.push({
       kind: "voice_captions",
       shot_id: card.shotId,
-      language: "zh",
+      // The studio refuses an edit that names no voice, and it records what
+      // it is given: a Chinese line needs a Chinese voice. The card carries
+      // the voice the edit would run with; the language is the fallback for
+      // a card from an older desktop.
+      voice_id: card.voiceId,
+      language: card.language ?? detectLanguage(wording),
       dialogue: { [card.shotId]: wording },
     });
   }
-  if (picture) {
+  if (picture && picture.after.trim()) {
     drafts.push({
       kind: "image_region",
       shot_id: card.shotId,

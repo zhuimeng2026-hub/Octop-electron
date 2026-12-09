@@ -619,6 +619,10 @@ export interface CapsuleChangeCard {
   changes: CapsuleChangeField[];
   /** Why the agent proposes this change. */
   rationale: string;
+  /** The voice that would speak the new wording. */
+  voiceId?: string;
+  /** The language of the new wording. */
+  language?: "en" | "zh";
 }
 
 /** The result of planning change cards. */
