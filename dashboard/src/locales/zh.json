@@ -9397,6 +9397,19 @@
       "voice_captions": "替换配音和字幕"
     }
   },
+  "capsuleProfile": {
+    "title": "影棚 Agent 能力",
+    "reload": "刷新",
+    "plannerReady": "规划模型已就绪",
+    "plannerMissing": "规划模型未配置",
+    "ffmpegReady": "FFmpeg 就绪",
+    "ffmpegMissing": "缺少 FFmpeg",
+    "recipes": "{{count}} 个配方",
+    "providers": "可用能力",
+    "unlockable": "还需配置",
+    "recipeList": "配方目录",
+    "requires": "需要输入"
+  },
   "capsuleAgent": {
     "title": "Agent 编辑助手",
     "context": "片段上下文",
@@ -9413,7 +9426,9 @@
     "noShots": "工作区暂无可编辑镜头",
     "sourceFrame": "镜头原始画面",
     "dialogue": "对白",
-    "caption": "字幕"
+    "caption": "字幕",
+    "sourceModel": "Agent 模型规划",
+    "sourceRules": "规则匹配"
   },
   "videoReRender": {
     "title": "重新渲染视频",
@@ -9649,7 +9664,8 @@
       "noAsr": "跳过语音转写（装了 asr 组件时省 20–40 秒）",
       "ocrLang": "OCR 语言",
       "vlm": "启用多模态模型判断（更准但更慢）",
-      "vlmHint": "需要 rea-video 侧配置好 VLM（GEMINI_API_KEY 或 REA_VLM_*），否则任务会失败。"
+      "vlmHint": "需要 rea-video 侧配置好 VLM（GEMINI_API_KEY 或 REA_VLM_*），否则任务会失败。",
+      "vlmModel": "将由 {{model}} 逐镜判断（更准但更慢）。"
     },
     "env": {
       "title": "本机环境",

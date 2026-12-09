@@ -62,6 +62,8 @@ import { ComponentInstaller, readCnbToken } from "./external-apps/component-inst
 import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
 import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
 import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
+import { planCapsuleEditWithModel, type CapsuleLlmCredentials } from "./external-apps/capsule-agent-llm";
+import { readCapsuleStudioProfile } from "./external-apps/capsule-profile";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
 import {
   CAPSULE_CINEMA_COMPONENT_MANIFEST,
@@ -868,12 +870,52 @@ function registerExternalAppsIpc(): void {
       const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
       const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
       if (envelope.ok === false || data.ok === false) return fail(typeof envelope.status === "string" ? envelope.status : "failed", ...(Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message]));
-      const plan = planCapsuleEdit({ intent, selectedShotId, snapshot: data as unknown as CapsuleSnapshot });
-      return { ok: plan.ok, status: plan.status, data: plan.data ?? {}, issues: plan.issues };
+      const snapshot = data as unknown as CapsuleSnapshot;
+      // The agent plan is written by the model the user configured, so the
+      // natural-language intent ("fix the character in the third shot") is
+      // read by a model rather than guessed by a keyword table. The rules stay
+      // as the fallback: a machine without an active model, or a gateway that
+      // answers with something unusable, still gets a plan.
+      const credentials = await resolveAgentCredentials(
+        typeof input.token === "string" ? input.token : "",
+      );
+      const modelPlan = credentials
+        ? await planCapsuleEditWithModel(credentials, { intent, selectedShotId, snapshot })
+        : null;
+      const plan = modelPlan ?? planCapsuleEdit({ intent, selectedShotId, snapshot });
+      const source = modelPlan ? "model" : "rules";
+      return {
+        ok: plan.ok,
+        status: plan.status,
+        data: { ...(plan.data ?? {}), source },
+        issues: plan.issues,
+      };
     } catch (error) {
       desktopLog().warn(`[capsule-agent] plan failed: ${error instanceof Error ? error.message : String(error)}`);
       return fail("failed", "Capsule Cinema planning failed");
     }
+  });
+  // What the studio can do on this machine. The tools behind it are
+  // read-only and free, so the re-render screen can show the agent's real
+  // capabilities before anything is spent.
+  ipcMain.handle(IPC_CHANNELS.capsuleStudioProfile, async (_event, appId: unknown) => {
+    const id = typeof appId === "string" ? appId : "";
+    const entry = resolveExternalApp(id);
+    if (!entry || !entry.enabled || !isCapsuleApp(entry)) {
+      return {
+        ok: false,
+        planningModelConfigured: false,
+        ffmpegOk: false,
+        recipeCount: 0,
+        recipes: [],
+        capabilities: [],
+        error: "Capsule Cinema is not available",
+      };
+    }
+    return readCapsuleStudioProfile(
+      (target, options) => externalApps.invoke(target, options),
+      id,
+    );
   });
   ipcMain.handle(IPC_CHANNELS.rerenderWorkspaceCheck, async (_event, args: unknown) => {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
@@ -1425,6 +1467,24 @@ async function capsuleOutputRoot(appId: string): Promise<string | null> {
   const entry = resolveExternalApp(appId);
   if (!entry || !entry.enabled || !isCapsuleApp(entry)) return null;
   return fs.realpath(join(entry.path, "output")).catch(() => null);
+}
+
+/**
+ * The credentials the agent planner writes its plan with.
+ *
+ * They are the active model's, which is exactly what the shell injects into
+ * the studio as `CREW_*` and into rea-video as `REA_VLM_*`. Using the same
+ * source is what makes the plan come from the same relay the studio would
+ * have used, so the plan and the studio's own reasoning agree.
+ *
+ * Returns null when the caller has no token or the server has no active
+ * model. The caller then falls back to the rule-based planner.
+ */
+async function resolveAgentCredentials(token: string): Promise<CapsuleLlmCredentials | null> {
+  if (!token || !backendBase) return null;
+  const info = await fetchRuntimeModelInfo(backendBase, token);
+  if (!info) return null;
+  return { baseUrl: info.base_url, apiKey: info.api_key, model: info.model };
 }
 
 /**

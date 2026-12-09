@@ -8,6 +8,7 @@ import {
   type CapsuleEditAction,
   type CapsuleEditResult,
   type CapsuleAgentPlanResult,
+  type CapsuleStudioProfile,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
@@ -265,8 +266,12 @@ const bridge = {
     capsuleEdit(appId: string, workspaceDir: string, request: CapsuleEditAction): Promise<CapsuleEditResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleEdit, { appId, workspaceDir, request });
     },
-    capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string): Promise<CapsuleAgentPlanResult> {
-      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId });
+    capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string, token?: string): Promise<CapsuleAgentPlanResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId, token });
+    },
+    /** What the studio can do on this machine; read-only and free. */
+    capsuleStudioProfile(appId: string): Promise<CapsuleStudioProfile> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleStudioProfile, appId);
     },
     list(): Promise<ExternalAppEntry[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsList);

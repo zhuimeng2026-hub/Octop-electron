@@ -224,7 +224,18 @@ export default function VideoBreakdownModal({
     noAsr: false,
   });
   const [ocrLang, setOcrLang] = useState("");
+  /**
+   * Whether the breakdown asks rea-video to judge the shots with a model.
+   *
+   * The default follows the machine: when a vision-capable model is
+   * configured, the breakdown uses it. A per-shot call is what tells the
+   * user whether a shot was filmed, generated, or composited, so leaving it
+   * off by default meant the breakdown silently answered the question
+   * without the model that answers it properly.
+   */
   const [useVlm, setUseVlm] = useState(false);
+  /** True once the user has chosen for themselves, overriding the default. */
+  const [vlmChosen, setVlmChosen] = useState(false);
   const [history, setHistory] = useState<ReaVideoJobListEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -477,6 +488,16 @@ export default function VideoBreakdownModal({
     resolveEntryWithShadow,
     applyEntryResolution,
   ]);
+
+  // The breakdown asks the model to judge the shots when one is
+  // configured. The capability report says whether that is the case, and it
+  // arrives after the first render, so the default is applied then — unless
+  // the user already chose for themselves.
+  useEffect(() => {
+    if (vlmChosen) return;
+    if (!capabilities) return;
+    setUseVlm(capabilities.vlm);
+  }, [capabilities, vlmChosen]);
 
   // A single timeout schedules a single request; slow calls never overlap.
   // Closing the modal does not stop the background job watcher.
@@ -1168,7 +1189,10 @@ export default function VideoBreakdownModal({
                         </Space>
                         <Checkbox
                           checked={useVlm}
-                          onChange={(event) => setUseVlm(event.target.checked)}
+                          onChange={(event) => {
+                            setVlmChosen(true);
+                            setUseVlm(event.target.checked);
+                          }}
                         >
                           {t("videoBreakdown.advanced.vlm")}
                         </Checkbox>
@@ -1177,7 +1201,11 @@ export default function VideoBreakdownModal({
                             type="warning"
                             style={{ fontSize: 12 }}
                           >
-                            {t("videoBreakdown.advanced.vlmHint")}
+                            {capabilities?.vlmModel
+                              ? t("videoBreakdown.advanced.vlmModel", {
+                                  model: capabilities.vlmModel,
+                                })
+                              : t("videoBreakdown.advanced.vlmHint")}
                           </Typography.Text>
                         )}
                       </Space>

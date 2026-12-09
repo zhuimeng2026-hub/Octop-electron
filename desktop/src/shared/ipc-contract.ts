@@ -587,6 +587,66 @@ export interface CapsuleAgentPlanResult {
   issues: string[];
 }
 
+/**
+ * Which planner wrote a proposal.
+ *
+ * "model" is the relay-backed planner; "rules" is the local matcher. The
+ * user is told which one ran, because a rule-based plan is a guess and a
+ * model plan is a reading of what they asked for.
+ */
+export type CapsulePlanSource = "model" | "rules";
+
+/** One recipe the studio can run. */
+export interface CapsuleRecipe {
+  /** The recipe's directory name, as the studio knows it. */
+  name: string;
+  /** The human-readable name. */
+  displayName?: string;
+  /** One line describing what the recipe makes. */
+  summary?: string;
+  /** The category the recipe belongs to. */
+  category?: string;
+  /** When the recipe is the right choice. */
+  whenToUse?: string;
+  /** When the recipe is the wrong choice. */
+  whenNotToUse?: string;
+  /** The inputs the recipe requires. */
+  requiredInputs?: string[];
+}
+
+/** One provider capability the studio can unlock. */
+export interface CapsuleProviderCapability {
+  /** The kind of media the capability produces. */
+  category: string;
+  /** The providers that already work. */
+  ready: string[];
+  /** The providers that could work with more configuration. */
+  unlock: string[];
+}
+
+/**
+ * The studio's own report about itself.
+ *
+ * The re-render screen shows this so the agent's capabilities are visible
+ * before something fails. Every tool behind it is read-only and free.
+ */
+export interface CapsuleStudioProfile {
+  /** Whether the studio answered at all. */
+  ok: boolean;
+  /** True when the studio's planner has a model to call. */
+  planningModelConfigured: boolean;
+  /** Whether the machine can render at all. */
+  ffmpegOk: boolean;
+  /** How many recipes the studio ships. */
+  recipeCount: number;
+  /** The recipes, ready to render. */
+  recipes: CapsuleRecipe[];
+  /** The provider capabilities, ready and unlockable. */
+  capabilities: CapsuleProviderCapability[];
+  /** Why the report is missing, when it is. */
+  error?: string;
+}
+
 export interface ExternalAppEntry extends ExternalAppConfig {
   validation: ExternalAppValidation;
 }
@@ -670,6 +730,8 @@ export const IPC_CHANNELS = {
   capsuleEdit: "octop:capsule-edit:request",
   /** Read-only natural-language intent planner; never invokes a paid tool. */
   capsuleAgentPlan: "octop:capsule-agent:plan",
+  /** What the studio can do on this machine; read-only and free. */
+  capsuleStudioProfile: "octop:capsule-studio:profile",
   rerenderResultResolve: "octop:rerender-result:resolve",
   rerenderWorkspaceCheck: "octop:rerender-result:check-workspace",
   rerenderResultOpen: "octop:rerender-result:open",

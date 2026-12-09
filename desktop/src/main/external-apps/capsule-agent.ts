@@ -36,6 +36,14 @@ export type CapsuleAgentPlanResult = {
     revision: string;
     proposal?: CapsuleEditProposal;
     candidates?: { shot_id: string; label: string; start_ms: number; end_ms: number }[];
+    /**
+     * Which planner produced this plan.
+     *
+     * "model" is the relay-backed planner; "rules" is the local matcher.
+     * The user is told which one ran, because a rule-based plan is a guess
+     * and a model plan is a reading of what they asked for.
+     */
+    source?: "model" | "rules";
   };
   issues: string[];
 };

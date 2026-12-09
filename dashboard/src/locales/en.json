@@ -9397,6 +9397,19 @@
       "voice_captions": "Replace voice and captions"
     }
   },
+  "capsuleProfile": {
+    "title": "Studio agent capabilities",
+    "reload": "Refresh",
+    "plannerReady": "Planning model ready",
+    "plannerMissing": "No planning model",
+    "ffmpegReady": "FFmpeg ready",
+    "ffmpegMissing": "FFmpeg missing",
+    "recipes": "{{count}} recipes",
+    "providers": "Available capabilities",
+    "unlockable": "Needs configuration",
+    "recipeList": "Recipe catalog",
+    "requires": "Requires"
+  },
   "capsuleAgent": {
     "title": "Agent edit assistant",
     "context": "Shot context",
@@ -9413,7 +9426,9 @@
     "noShots": "No editable shot in this workspace yet",
     "sourceFrame": "Source shot frame",
     "dialogue": "Dialogue",
-    "caption": "Caption"
+    "caption": "Caption",
+    "sourceModel": "Planned by the model",
+    "sourceRules": "Rule match"
   },
   "videoReRender": {
     "title": "Re-render video",
@@ -9649,7 +9664,8 @@
       "noAsr": "Skip speech transcription (saves 20–40 s when the asr extra is installed)",
       "ocrLang": "OCR language",
       "vlm": "Use a multimodal model for the per-shot call (more accurate, slower)",
-      "vlmHint": "Requires a VLM configured on the rea-video side (GEMINI_API_KEY or REA_VLM_*), otherwise the job fails."
+      "vlmHint": "Requires a VLM configured on the rea-video side (GEMINI_API_KEY or REA_VLM_*), otherwise the job fails.",
+      "vlmModel": "Each shot will be judged by {{model}} (more accurate, slower)."
     },
     "env": {
       "title": "This machine",

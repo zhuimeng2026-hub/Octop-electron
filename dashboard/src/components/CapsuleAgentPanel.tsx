@@ -15,6 +15,7 @@ import {
   getDesktopBridge,
   type CapsuleAgentPlanResult,
 } from "../utils/desktopBridge";
+import { getAuthToken } from "../api/request";
 import type { CapsuleEditDraft } from "./CapsuleEditDialog";
 
 type Props = {
@@ -126,6 +127,7 @@ export default function CapsuleAgentPanel({
           workspaceDir,
           intent.trim(),
           shotId || undefined,
+          getAuthToken() || undefined,
         );
         setPlan(answer);
       } catch (err) {
@@ -278,6 +280,15 @@ export default function CapsuleAgentPanel({
               <Space wrap>
                 <Tag color="blue">{proposal.kind}</Tag>
                 {proposal.shot_label && <Tag>{proposal.shot_label}</Tag>}
+                {plan?.data?.source === "model" ? (
+                  <Tag color="purple">
+                    {t("capsuleAgent.sourceModel", "Agent 模型规划")}
+                  </Tag>
+                ) : (
+                  <Tag color="default">
+                    {t("capsuleAgent.sourceRules", "规则匹配")}
+                  </Tag>
+                )}
                 {proposal.scope === "workspace" ? (
                   <Tag color="gold">
                     {t("capsuleAgent.workspaceScope", "整体级")}
