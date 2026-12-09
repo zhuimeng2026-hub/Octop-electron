@@ -121,6 +121,17 @@ describe("video dialogs", () => {
     expect(screen.getAllByText("自动配置")).toHaveLength(2);
   });
 
+  it("the breakdown dialog fills the window instead of a centred card", () => {
+    render(<VideoBreakdownModal open onClose={() => {}} />);
+    const dialog = document.querySelector(".ant-modal");
+    expect(dialog).toBeTruthy();
+    // The report is long — the dialog takes the whole width and carries the
+    // fullscreen class that turns the body into the scrolling region.
+    expect((dialog as HTMLElement).style.width).toBe("100vw");
+    const root = document.querySelector(".ant-modal-root");
+    expect(root?.className).toContain("fullscreen");
+  });
+
   it("the re-render dialog offers the one-click preset when the tool is missing", async () => {
     render(<VideoReRenderModal open onClose={() => {}} />);
     await waitFor(() => {

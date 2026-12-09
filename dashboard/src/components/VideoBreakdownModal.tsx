@@ -51,6 +51,7 @@ import {
   getOutputDirectory,
   validateOutputDirectory,
 } from "../api/outputDirectory";
+import styles from "./VideoBreakdownModal.module.less";
 import ExternalAppPresets from "./ExternalAppPresets";
 import ManagedComponentInstall from "./ManagedComponentInstall";
 import LocalRemakeEditor from "./LocalRemakeEditor";
@@ -850,6 +851,8 @@ export default function VideoBreakdownModal({
       open={open}
       onCancel={onClose}
       maskClosable
+      width="100vw"
+      rootClassName={styles.fullscreen}
       title={t("videoBreakdown.title")}
       footer={finished ? null : undefined}
       okText={t("videoBreakdown.start")}
