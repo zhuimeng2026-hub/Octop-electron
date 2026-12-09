@@ -625,7 +625,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
         },
         @{
             id = "capsule-cinema"
-            version = "ffbd2788ca629b2525d5fec4f4ce6278be22e226"
+            version = "55bf4b848c174513d68aacae948955639526d8d4"
             source = $CapsuleCinemaSource
             entry = "scripts\mcp_server.py"
             pythonVersion = "3.12"
@@ -838,7 +838,7 @@ for m in [$moduleList]:
         __import__(m)
     except Exception as exc:
         failed.append(f"{m}: {type(exc).__name__}")
-for mods in $groupsLiteral:
+for mods in ${groupsLiteral}:
     ok = False
     for mod in mods:
         try:
