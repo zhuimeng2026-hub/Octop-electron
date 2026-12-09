@@ -9550,9 +9550,16 @@
       "lastVideo": "最近一次成片",
       "versionedVideo": "成片 · 版本 v{{version}}",
       "openVideo": "打开成片",
+      "fullScreenPreview": "满屏预览",
+      "renderAgain": "再渲染一版",
+      "versionRow": "版本 v{{version}} · {{state}} · {{size}} KB",
+      "versionRendered": "已出片",
+      "versionMissing": "未出片",
       "chat": {
         "placeholder": "用一句话说明要改什么，例如「把第一个镜头的字幕改成登机箱 25 寸」",
         "send": "生成改动",
+        "openStudioAgent": "用影棚的 Agent 编辑这个项目",
+        "openStudioAgentHint": "影棚的 Agent 能改画面与镜头运动，本编辑器只改字幕与配音文案。",
         "scope": "本轮只改字幕与配音文案",
         "scopeHint": "字幕会烧录进画面，改完即可在成片里看到；配音文案只记录在项目里，声音仍由所选音轨决定。"
       },
