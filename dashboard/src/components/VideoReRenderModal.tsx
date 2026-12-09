@@ -663,7 +663,13 @@ export default function VideoReRenderModal({
   };
 
   if (open && editorTarget) {
-    return <LocalRemakeEditor request={requestLocalRemake} onClose={onClose} />;
+    return (
+      <LocalRemakeEditor
+        request={requestLocalRemake}
+        onClose={onClose}
+        studioWorkspaceDir={workspace}
+      />
+    );
   }
   if (open && capsuleEditOpen && entry && workspace) {
     return (

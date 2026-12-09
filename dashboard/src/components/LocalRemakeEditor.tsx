@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
   Button,
@@ -20,6 +20,11 @@ import type {
   LocalRemakeEditPlan,
 } from "../utils/desktopBridge";
 import VideoEditChatPanel from "./VideoEditChatPanel";
+import CapsuleEditDialog from "./CapsuleEditDialog";
+import {
+  loadCapsuleCinemaEntry,
+  type CapsuleCinemaEntry,
+} from "../api/capsuleCinema";
 
 const key = "videoBreakdown.localRemake";
 type Shot = LocalRemakeDraft["shots"][number];
@@ -27,11 +32,21 @@ type Shot = LocalRemakeDraft["shots"][number];
 export default function LocalRemakeEditor({
   onClose,
   request,
+  studioWorkspaceDir,
 }: {
   onClose: () => void;
   request: (
     action: LocalRemakeEditorAction,
   ) => Promise<LocalRemakeEditorResult>;
+  /**
+   * The project the studio can edit, when there is one.
+   *
+   * This editor changes wording only. The studio's own agent edits pictures
+   * and motion too, so the page offers a way into it — the studio reads a
+   * remake project (its reference sheet comes first), and the project lives
+   * under the studio's output tree, so the studio can edit this very one.
+   */
+  studioWorkspaceDir?: string;
 }) {
   const { t } = useTranslation();
   const [state, setState] = useState<LocalRemakeEditorState | null>(null);
@@ -45,6 +60,35 @@ export default function LocalRemakeEditor({
   const [appliedVersion, setAppliedVersion] = useState<number | undefined>(
     undefined,
   );
+  const [studioEntry, setStudioEntry] = useState<CapsuleCinemaEntry | null>(
+    null,
+  );
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [studioError, setStudioError] = useState("");
+
+  /**
+   * Open the studio's agent page for this project.
+   *
+   * The studio may not be configured on this machine; that is reported, not
+   * swallowed, because the button is the only way into the full capability.
+   */
+  const openStudioAgent = useCallback(async () => {
+    if (!studioWorkspaceDir) return;
+    setStudioError("");
+    try {
+      const entry = studioEntry ?? (await loadCapsuleCinemaEntry());
+      if (!entry) {
+        setStudioError(t("videoReRender.appMissing"));
+        return;
+      }
+      setStudioEntry(entry);
+      setStudioOpen(true);
+    } catch (err) {
+      setStudioError(
+        err instanceof Error ? err.message : t("videoReRender.appMissing"),
+      );
+    }
+  }, [studioEntry, studioWorkspaceDir, t]);
 
   useEffect(() => {
     let active = true;
@@ -267,6 +311,13 @@ export default function LocalRemakeEditor({
         {notice && (
           <Alert type="success" showIcon message={t(`${key}.${notice}`)} />
         )}
+        {studioOpen && studioEntry && studioWorkspaceDir && (
+          <CapsuleEditDialog
+            appId={studioEntry.id}
+            workspaceDir={studioWorkspaceDir}
+            onClose={() => setStudioOpen(false)}
+          />
+        )}
         {busy === "load" && <Spin />}
         {busy === "render" && (
           <Alert type="info" showIcon message={t(`${key}.rendering`)} />
@@ -280,12 +331,30 @@ export default function LocalRemakeEditor({
             onApply={() => void applyPlan()}
           />
         )}
+        {studioWorkspaceDir && (
+          <Space direction="vertical" size={4} style={{ width: "100%" }}>
+            <Button
+              onClick={() => void openStudioAgent()}
+              disabled={Boolean(busy)}
+            >
+              {t(`${key}.openStudioAgent`)}
+            </Button>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t(`${key}.openStudioAgentHint`)}
+            </Typography.Text>
+            {studioError && (
+              <Alert type="warning" showIcon message={studioError} />
+            )}
+          </Space>
+        )}
         {state?.preview && (
           <Space direction="vertical" style={{ width: "100%" }}>
             <Typography.Text strong>
               {state.preview.version === undefined
                 ? t(`${key}.lastVideo`)
-                : t(`${key}.versionedVideo`, { version: state.preview.version })}
+                : t(`${key}.versionedVideo`, {
+                    version: state.preview.version,
+                  })}
             </Typography.Text>
             <video
               controls

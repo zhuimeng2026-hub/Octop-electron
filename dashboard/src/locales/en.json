@@ -9553,6 +9553,8 @@
       "chat": {
         "placeholder": "Say what to change in one sentence, e.g. \"change the first shot's caption to 25-inch carry-on\"",
         "send": "Propose changes",
+        "openStudioAgent": "Edit this project with Capsule Studio's agent",
+        "openStudioAgentHint": "The studio's agent also changes pictures and shot motion; this editor changes wording only.",
         "scope": "This round changes subtitles and dialogue wording only",
         "scopeHint": "Subtitles are burned into the picture and show up in the render. The dialogue wording is recorded in the project; the voice still comes from the chosen audio track."
       },

@@ -51,6 +51,37 @@ function open(request: ReturnType<typeof vi.fn>) {
 
 afterEach(cleanup);
 
+describe("LocalRemakeEditor studio bridge", () => {
+  it("offers the studio's agent page for the same project", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: state(),
+    } satisfies LocalRemakeEditorResult);
+    render(
+      <LocalRemakeEditor
+        onClose={vi.fn()}
+        request={request}
+        studioWorkspaceDir="D:\\studio\\output\\remake-abc"
+      />,
+    );
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    expect(screen.getByText(`${key}.openStudioAgent`)).toBeTruthy();
+    expect(screen.getByText(`${key}.openStudioAgentHint`)).toBeTruthy();
+  });
+
+  it("keeps the wording-only editor clean when there is no studio project", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: state(),
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    expect(screen.queryByText(`${key}.openStudioAgent`)).toBeNull();
+  });
+});
+
 describe("LocalRemakeEditor audio controls", () => {
   it("shows dialogue and background as separate adjustable groups", async () => {
     const request = vi.fn().mockResolvedValue({

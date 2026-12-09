@@ -1138,6 +1138,7 @@ export default function VideoBreakdownModal({
                     key={saved.job.id}
                     request={requestLocalRemake}
                     onClose={() => setEditingRemake(false)}
+                    studioWorkspaceDir={currentRemake?.directory ?? ""}
                   />
                 )}
                 {summary && !job?.outDir && (
