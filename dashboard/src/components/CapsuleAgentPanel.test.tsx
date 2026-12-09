@@ -4,7 +4,11 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import CapsuleAgentPanel, { proposalToDraft } from "./CapsuleAgentPanel";
 import type { CapsuleAgentPlanResult } from "../utils/desktopBridge";
 
-const mocks = vi.hoisted(() => ({ plan: vi.fn(), read: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  plan: vi.fn(),
+  read: vi.fn(),
+  cards: vi.fn(),
+}));
 const WORKSPACE = "D:\\studio\\output\\run_01";
 
 const shots = [
@@ -16,6 +20,7 @@ function installBridge() {
   (window as unknown as Record<string, unknown>).octopDesktop = {
     externalApps: {
       capsuleAgentPlan: mocks.plan,
+      capsuleAgentChangeCards: mocks.cards,
       capsuleEdit: mocks.read,
     },
   };
@@ -161,5 +166,58 @@ describe("CapsuleAgentPanel", () => {
     expect(
       mocks.plan.mock.calls.slice(1).every((call) => call[3] === "scene_01"),
     ).toBe(true);
+  });
+
+  it("plans change cards without touching the proposal path", async () => {
+    mocks.cards.mockResolvedValue({
+      ok: true,
+      status: "ready",
+      cards: [
+        {
+          shotId: "scene_02",
+          shotLabel: "橘猫",
+          changes: [
+            { field: "dialogue", before: "你好", after: "今天也照常营业。" },
+          ],
+          rationale: "台词太生硬。",
+        },
+      ],
+      issues: [],
+      source: "model",
+    });
+    const adopted = vi.fn();
+    render(
+      <CapsuleAgentPanel
+        appId="studio"
+        workspaceDir={WORKSPACE}
+        onAdopt={adopted}
+      />,
+    );
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "把第二个镜头的台词改口语一点" },
+    });
+    fireEvent.click(screen.getByText("生成改动卡（只读）"));
+    await waitFor(() =>
+      expect(screen.getByText("今天也照常营业。")).toBeTruthy(),
+    );
+    // The card path is its own channel: the single-shot proposal is not
+    // planned behind the user's back.
+    expect(mocks.cards).toHaveBeenCalledTimes(1);
+    expect(mocks.plan).not.toHaveBeenCalled();
+    // Adopting one card fills the edit form; nothing is executed yet.
+    fireEvent.click(screen.getByText("capsuleAgent.changeCard.adoptWording"));
+    expect(adopted).toHaveBeenCalledTimes(1);
+    expect(adopted.mock.calls[0][0]).toEqual({
+      kind: "voice_captions",
+      shot_id: "scene_02",
+      language: "zh",
+      dialogue: { scene_02: "今天也照常营业。" },
+    });
+    // Planning the cards never asks the studio to generate anything.
+    expect(mocks.read).not.toHaveBeenCalledWith(
+      "studio",
+      WORKSPACE,
+      expect.objectContaining({ action: "preview" }),
+    );
   });
 });
