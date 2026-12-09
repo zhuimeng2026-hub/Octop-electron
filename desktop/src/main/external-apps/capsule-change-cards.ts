@@ -33,7 +33,7 @@ export interface CapsuleChangeShot {
 }
 
 /** The field of a shot a change touches. */
-export type CapsuleChangeFieldName = "caption" | "dialogue" | "image_prompt";
+export type CapsuleChangeFieldName = "caption" | "dialogue" | "image_prompt" | "video";
 
 /** One field's before / after pair. */
 export interface CapsuleChangeField {
@@ -68,6 +68,8 @@ export interface CapsuleChangeCard {
 export interface CapsuleChangeCardsResult {
   /** Whether the plan can be adopted as it stands. */
   ok: boolean;
+  /** Why the plan cannot be adopted, when it cannot. */
+  status?: "ready" | "no_shot" | "capability_missing";
   /** The planned cards, one per shot. */
   cards: CapsuleChangeCard[];
   /** Why the plan is not usable, when it is not. */
@@ -84,11 +86,14 @@ export interface CapsuleChangeCardsInput {
   shots: CapsuleChangeShot[];
   /** The voices the workspace can speak with. */
   voices?: { id: string; language: string }[];
+  /** What the workspace can do, as the studio reports it. */
+  capabilities?: Record<string, { enabled: boolean; reason?: string }>;
 }
 
 const MAX_CAPTION = 300;
 const MAX_DIALOGUE = 1000;
 const MAX_IMAGE_PROMPT = 1000;
+const MAX_VIDEO = 1000;
 const MAX_RATIONALE = 200;
 const PLAN_TIMEOUT_MS = 120_000;
 
@@ -96,6 +101,7 @@ const LIMITS: Record<CapsuleChangeFieldName, number> = {
   caption: MAX_CAPTION,
   dialogue: MAX_DIALOGUE,
   image_prompt: MAX_IMAGE_PROMPT,
+  video: MAX_VIDEO,
 };
 
 const clampText = (value: unknown, limit: number): string =>
@@ -134,17 +140,33 @@ export function buildChangeCardsPrompt(input: CapsuleChangeCardsInput): string {
     (shot) =>
       `- ${shot.id}: ${shot.label || "(no label)"}${shot.caption ? ` | caption: ${shot.caption}` : ""}${shot.dialogue ? ` | dialogue: ${shot.dialogue}` : ""}`,
   );
+  const capabilities = Object.entries(input.capabilities ?? {})
+    .map(([kind, capability]) =>
+      capability.enabled
+        ? `- ${kind}: available`
+        : `- ${kind}: unavailable (${capability.reason || "not reported"})`,
+    )
+    .join("\n");
+  const voices = (input.voices ?? [])
+    .map((voice) => `- ${voice.id} (${voice.language})`)
+    .join("\n");
   return [
     "You plan edits to a video workspace.",
     "",
     "Shots:",
     ...(lines.length ? lines : ["(none)"]),
     "",
+    "Capabilities of this workspace:",
+    capabilities || "(not reported — assume every kind is available)",
+    "",
+    "Installed voices:",
+    voices || "(none)",
+    "",
     "The user's request:",
     input.intent,
     "",
     "Answer with one JSON object and nothing else:",
-    '{"cards":[{"shot_id":"shot_001","caption_after":"...","dialogue_after":"...","image_prompt_after":"...","rationale":"..."}]}',
+    '{"cards":[{"shot_id":"shot_001","caption_after":"...","dialogue_after":"...","image_prompt_after":"...","video_after":"...","rationale":"..."}]}',
     "",
     "Rules:",
     "- Return one card per shot the request touches; the request may touch several shots at once.",
@@ -152,6 +174,8 @@ export function buildChangeCardsPrompt(input: CapsuleChangeCardsInput): string {
     "- Leave a field empty when the request does not change that field.",
     "- caption_after is the new subtitle text, dialogue_after the new spoken text.",
     "- image_prompt_after describes the picture the shot should show.",
+    "- video_after describes the motion the shot should have; it regenerates the clip from the shot's own still.",
+    "- Never propose a change the workspace cannot run: if the request needs a capability that is switched off, propose what is available and say what is missing in the rationale.",
     "- Never repeat the current wording; only the new wording belongs in the _after fields.",
   ].join("\n");
 }
@@ -197,6 +221,12 @@ export function normalizeChangeCards(
       // is no earlier wording to compare the picture against.
       changes.push({ field: "image_prompt", before: "", after: promptAfter });
     }
+    const videoAfter = clampText(record.video_after, MAX_VIDEO);
+    if (videoAfter) {
+      // The clip is regenerated from the shot's own still, so there is no
+      // earlier wording to compare the motion against either.
+      changes.push({ field: "video", before: "", after: videoAfter });
+    }
     if (!changes.length) continue;
     const rationale = clampText(record.rationale, MAX_RATIONALE);
     const existing = index.get(shotId);
@@ -223,6 +253,60 @@ export function normalizeChangeCards(
     cards.push({ ...card, ...cardVoice(card, voices) });
   }
   return cards;
+}
+
+/**
+ * The changes the studio cannot run.
+ *
+ * A card may propose more than this workspace can execute: one with the
+ * picture capability switched off cannot repaint a shot, and one without a
+ * voice for the wording's language cannot re-record a line. Those changes are
+ * dropped and named, so the user is told what is missing instead of pressing
+ * a button that fails inside the studio.
+ */
+export function executableCards(
+  cards: CapsuleChangeCard[],
+  capabilities: Record<string, { enabled: boolean; reason?: string }> | undefined,
+  voices: { id: string; language: string }[] | undefined,
+): { cards: CapsuleChangeCard[]; issues: string[] } {
+  const issues: string[] = [];
+  const note = (message: string) => {
+    if (!issues.includes(message)) issues.push(message);
+  };
+  const kept = cards.flatMap((card) => {
+    const changes: CapsuleChangeField[] = [];
+    for (const change of card.changes) {
+      const needed =
+        change.field === "image_prompt"
+          ? "image_region"
+          : change.field === "video"
+          ? "video"
+          : "voice_captions";
+      const capability = capabilities?.[needed];
+      if (capability && !capability.enabled) {
+        note(
+          `这个工作区做不了「${needed}」：${capability.reason || "该能力当前不可用"}`,
+        );
+        continue;
+      }
+      if (needed === "voice_captions") {
+        const wording = change.after.trim();
+        if (wording) {
+          const language = detectLanguage(wording);
+          if (!(voices ?? []).some((voice) => voice.language === language)) {
+            note(
+              `这个工作区没有能读${language === "zh" ? "中文" : "英文"}的音色，配音改动无法执行`,
+            );
+            continue;
+          }
+        }
+      }
+      changes.push(change);
+    }
+    if (!changes.length) return [];
+    return [{ ...card, changes }];
+  });
+  return { cards: kept, issues };
 }
 
 /**
@@ -293,7 +377,25 @@ export async function planChangeCardsWithModel(
   if (!parsed) return null;
   const cards = normalizeChangeCards(parsed, input.shots, input.voices);
   if (!cards.length) return null;
-  return { ok: true, cards, issues: [], source: "model" };
+  const executable = executableCards(cards, input.capabilities, input.voices);
+  if (!executable.cards.length) {
+    // Nothing here can run. The rules cannot do better, so the caller gets
+    // the reason instead of an empty plan.
+    return {
+      ok: false,
+      status: "capability_missing",
+      cards: [],
+      issues: executable.issues,
+      source: "model",
+    };
+  }
+  return {
+    ok: true,
+    status: "ready",
+    cards: executable.cards,
+    issues: executable.issues,
+    source: "model",
+  };
 }
 
 const CHINESE_DIGITS: Record<string, number> = {
@@ -378,6 +480,7 @@ export function planChangeCardsWithRules(input: CapsuleChangeCardsInput): Capsul
   if (!targets.length) {
     return {
       ok: false,
+      status: "no_shot",
       cards: [],
       issues: ["没能从这句话里看出要改哪几个镜头。"],
       source: "rules",
@@ -397,10 +500,15 @@ export function planChangeCardsWithRules(input: CapsuleChangeCardsInput): Capsul
       rationale: "本地规则只定位到镜头，没有改写文案。",
     };
   });
+  const executable = executableCards(cards, input.capabilities, input.voices);
   return {
     ok: true,
-    cards,
-    issues: ["本地规则无法改写文案，请让模型补写后再采纳。"],
+    status: "ready",
+    cards: executable.cards,
+    issues: [
+      "本地规则无法改写文案，请让模型补写后再采纳。",
+      ...executable.issues,
+    ],
     source: "rules",
   };
 }

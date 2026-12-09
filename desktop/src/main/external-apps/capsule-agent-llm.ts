@@ -19,6 +19,7 @@
  */
 
 import {
+  editCapability,
   estimateCost,
   matchShot,
   type CapsuleAgentPlanResult,
@@ -166,6 +167,13 @@ export function buildPlanPrompt(input: CapsuleLlmPlanInput): string {
   const voices = (snapshot.voices ?? [])
     .map((voice) => `- ${voice.id} (${voice.language})`)
     .join("\n");
+  const capabilities = Object.entries(snapshot.capabilities ?? {})
+    .map(([kind, capability]) =>
+      capability.enabled
+        ? `- ${kind}: available`
+        : `- ${kind}: unavailable (${capability.reason || "not reported"})`,
+    )
+    .join("\n");
   const selected = selectedShotId
     ? `\nThe user has already chosen the shot ${selectedShotId}. Target that shot.`
     : "";
@@ -177,6 +185,9 @@ export function buildPlanPrompt(input: CapsuleLlmPlanInput): string {
     "",
     "Installed voices:",
     voices || "(none)",
+    "",
+    "Capabilities of this workspace:",
+    capabilities || "(not reported — assume every kind is available)",
     selected,
     "",
     "Choose exactly one edit and describe it:",
@@ -184,6 +195,8 @@ export function buildPlanPrompt(input: CapsuleLlmPlanInput): string {
     'kind "video": regenerate a shot video. Needs shot_id, prompt and mode ("image" or "text").',
     'kind "voice": re-record the narration. Needs voice_id, language ("zh" or "en") and dialogue {shot_id: new text}.',
     'kind "voice_captions": re-record the narration and re-burn the subtitles. Needs the same fields as voice.',
+    "",
+    "Never propose a kind the workspace cannot run: if the request needs one that is switched off, propose what is available and say what is missing in the rationale.",
     "",
     `The user's request: ${intent}`,
     "",
@@ -243,7 +256,12 @@ function normalizeRect(value: unknown): { x: number; y: number; width: number; h
 export function normalizeModelPlan(
   raw: unknown,
   snapshot: CapsuleSnapshot,
-): { proposal?: CapsuleEditProposal; ambiguous?: boolean } {
+): {
+  proposal?: CapsuleEditProposal;
+  ambiguous?: boolean;
+  /** The workspace cannot run the kind the model asked for. */
+  capabilityMissing?: { kind: string; reason: string };
+} {
   const plan = asRecord(raw);
   const kind = asText(plan.kind);
   if (!kind || !(EDIT_KINDS as readonly string[]).includes(kind)) return {};
@@ -265,6 +283,18 @@ export function normalizeModelPlan(
   const shots = snapshot.shots ?? [];
   const shotId = asText(plan.shot_id);
   const shot = shots.find((entry) => entry.id === shotId);
+  // The studio reports what this workspace can do. A kind that is switched
+  // off cannot be executed, so the plan names the missing capability instead
+  // of proposing an edit that fails inside the studio.
+  const capability = editCapability(snapshot, editKind);
+  if (!capability.enabled) {
+    return {
+      capabilityMissing: {
+        kind: editKind,
+        reason: capability.reason || "该能力当前不可用",
+      },
+    };
+  }
   const rationale = asText(plan.rationale);
   const prompt = asText(plan.prompt);
 
@@ -383,6 +413,18 @@ export async function planCapsuleEditWithModel(
         source: "model" as const,
       },
       issues: [],
+    };
+  }
+  if (normalized.capabilityMissing) {
+    // The workspace cannot run what the model asked for. Saying so beats a
+    // plan the studio would refuse.
+    return {
+      ok: false,
+      status: "capability_missing",
+      data: { revision: input.snapshot.revision ?? "" },
+      issues: [
+        `这个工作区做不了「${normalized.capabilityMissing.kind}」：${normalized.capabilityMissing.reason}`,
+      ],
     };
   }
   if (normalized.ambiguous) {

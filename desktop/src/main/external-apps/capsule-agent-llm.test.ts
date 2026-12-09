@@ -58,6 +58,39 @@ test("the prompt carries the shots, the voices and the request", () => {
   assert.doesNotMatch(prompt, /assets/);
 });
 
+test("the prompt carries what the workspace can do", () => {
+  const prompt = buildPlanPrompt({
+    intent: "修一下第三个镜头的角色",
+    snapshot: {
+      ...snapshot,
+      capabilities: {
+        image_region: { enabled: false, reason: "没有配置改图供应商" },
+        video: { enabled: true },
+      },
+    },
+  });
+  assert.match(prompt, /image_region: unavailable/);
+  assert.match(prompt, /没有配置改图供应商/);
+  assert.match(prompt, /video: available/);
+  // The model is told not to plan what the workspace cannot run.
+  assert.match(prompt, /Never propose a kind the workspace cannot run/);
+});
+
+test("a kind the workspace cannot run is named instead of planned", () => {
+  const normalized = normalizeModelPlan(
+    { kind: "image_region", shot_id: "shot_003", prompt: "修一下手" },
+    {
+      ...snapshot,
+      capabilities: {
+        image_region: { enabled: false, reason: "没有配置改图供应商" },
+      },
+    },
+  );
+  assert.equal(normalized.proposal, undefined);
+  assert.equal(normalized.capabilityMissing?.kind, "image_region");
+  assert.match(normalized.capabilityMissing?.reason ?? "", /没有配置改图供应商/);
+});
+
 test("a model reply becomes a proposal the studio can execute", async () => {
   const result = await planCapsuleEditWithModel(
     { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },

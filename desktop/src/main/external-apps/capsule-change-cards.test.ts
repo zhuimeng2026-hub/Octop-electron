@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   buildChangeCardsPrompt,
   changeShotsFromSnapshot,
+  executableCards,
   matchChangeShots,
   normalizeChangeCards,
   planChangeCardsWithModel,
@@ -166,6 +167,59 @@ test("a reply the studio could not execute yields no plan", async () => {
     { fetchImpl: async () => reply("I am not sure what you mean.") as never },
   );
   assert.equal(plan, null);
+});
+
+test("a card can carry a motion change for the shot's own still", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", video_after: "让橘猫从画面左侧跑向右侧" }] },
+    shots,
+  );
+
+  const card = cards[0];
+  assert.ok(card);
+  assert.deepEqual(card.changes, [
+    { field: "video", before: "", after: "让橘猫从画面左侧跑向右侧" },
+  ]);
+});
+
+test("a change the workspace cannot run is dropped and named", () => {
+  const cards = normalizeChangeCards(
+    {
+      cards: [
+        {
+          shot_id: "shot_001",
+          caption_after: "今天也照常营业",
+          dialogue_after: "今天也照常营业。",
+          image_prompt_after: "橘猫在雨中的街道",
+        },
+      ],
+    },
+    shots,
+  );
+  assert.equal(cards.length, 1);
+
+  // The workspace cannot repaint a shot, so that change is dropped and the
+  // user is told which capability is missing.
+  const executable = executableCards(cards, { image_region: { enabled: false, reason: "没有配置改图供应商" } }, snapshot.voices);
+  assert.deepEqual(executable.cards[0]?.changes.map((change) => change.field), [
+    "caption",
+    "dialogue",
+  ]);
+  assert.equal(executable.issues.length, 1);
+  assert.match(executable.issues[0] ?? "", /image_region/);
+  assert.match(executable.issues[0] ?? "", /没有配置改图供应商/);
+});
+
+test("a wording change without a voice for its language is dropped and named", () => {
+  const cards = normalizeChangeCards(
+    { cards: [{ shot_id: "shot_001", dialogue_after: "今天也照常营业。" }] },
+    shots,
+  );
+
+  const executable = executableCards(cards, undefined, []);
+  assert.equal(executable.cards.length, 0);
+  assert.equal(executable.issues.length, 1);
+  assert.match(executable.issues[0] ?? "", /音色/);
 });
 
 test("a card carries the voice and the language of the wording it writes", () => {

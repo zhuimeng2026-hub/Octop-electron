@@ -9440,10 +9440,12 @@
       "caption": "字幕",
       "dialogue": "对白文案",
       "imagePrompt": "新增画面描述",
+      "video": "新增画面运动",
       "empty": "（空）",
       "noChange": "没能提出可用的改动",
       "adoptWording": "采纳文案改动",
-      "adoptPicture": "采纳画面改动"
+      "adoptPicture": "采纳画面改动",
+      "adoptVideo": "采纳画面运动改动"
     }
   },
   "videoReRender": {

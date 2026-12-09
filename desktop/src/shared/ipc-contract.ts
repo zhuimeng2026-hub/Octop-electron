@@ -594,7 +594,7 @@ export interface CapsuleAgentPlanResult {
  * place: the caption is burned into the picture, the dialogue is the wording
  * of the voice track.
  */
-export type CapsuleChangeFieldName = "caption" | "dialogue" | "image_prompt";
+export type CapsuleChangeFieldName = "caption" | "dialogue" | "image_prompt" | "video";
 
 /** One field's before / after pair. */
 export interface CapsuleChangeField {

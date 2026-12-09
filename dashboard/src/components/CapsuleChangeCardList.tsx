@@ -15,6 +15,7 @@ const FIELD_LABELS: Record<CapsuleChangeFieldName, string> = {
   caption: "caption",
   dialogue: "dialogue",
   image_prompt: "imagePrompt",
+  video: "video",
 };
 
 /**
@@ -116,6 +117,8 @@ function ShotCard({
           >
             {draft.kind === "image_region"
               ? t(`${key}.adoptPicture`)
+              : draft.kind === "video"
+              ? t(`${key}.adoptVideo`)
               : t(`${key}.adoptWording`)}
           </Button>
         ))}
@@ -134,7 +137,7 @@ function ChangeRow({ change }: { change: CapsuleChangeField }) {
   const { t } = useTranslation();
   const label = t(`${key}.${FIELD_LABELS[change.field]}`);
 
-  if (change.field === "image_prompt") {
+  if (change.field === "image_prompt" || change.field === "video") {
     return (
       <div>
         <Typography.Text strong>{label}</Typography.Text>
@@ -207,6 +210,7 @@ export function draftsFromCard(card: CapsuleChangeCard): CapsuleEditDraft[] {
   const picture = card.changes.find(
     (change) => change.field === "image_prompt",
   );
+  const clip = card.changes.find((change) => change.field === "video");
   const wording = dialogue?.after ?? caption?.after;
   // A card that carries no wording — the local rules only locate the shot —
   // has nothing to write. Adopting it would empty the line.
@@ -229,6 +233,16 @@ export function draftsFromCard(card: CapsuleChangeCard): CapsuleEditDraft[] {
       shot_id: card.shotId,
       prompt: picture.after,
       rect: { x: 0, y: 0, width: 1, height: 1 },
+    });
+  }
+  if (clip && clip.after.trim()) {
+    drafts.push({
+      kind: "video",
+      shot_id: card.shotId,
+      // The clip is regenerated from the shot's own still, so the picture
+      // stays and only the motion changes.
+      mode: "image",
+      prompt: clip.after,
     });
   }
   return drafts;
