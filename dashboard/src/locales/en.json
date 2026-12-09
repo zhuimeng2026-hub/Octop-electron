@@ -9423,6 +9423,7 @@
     "placeholder": "e.g. Fix the distortion in the third shot",
     "plan": "Plan edit (read-only)",
     "planCards": "Plan change cards (read-only)",
+    "intentHint": "Proposal: pick a shot above, then say what to change there. Cards: name the shots ('shot 3', 'every subtitle') to cover several at once.",
     "disambiguation": "Shot candidates",
     "pickShot": "Which shot did you mean?",
     "proposal": "Edit proposal",

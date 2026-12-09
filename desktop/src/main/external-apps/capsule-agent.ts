@@ -156,6 +156,17 @@ export function matchShot(
 export const isFreeVoice = (voiceId: string): boolean => voiceId.startsWith("windows/");
 
 /**
+ * Whether a request means *every* shot rather than one of them.
+ *
+ * "每个字幕都加上…"、"所有镜头"、"整条视频的文案" name the whole project.
+ * A matcher that only understands ordinals and quoted wording would answer
+ * "I cannot tell which shots you mean" — when it can: all of them.
+ */
+export function namesEveryShot(intent: string): boolean {
+  return /每个|每一|所有|全部|整条|整片|全片/.test(intent);
+}
+
+/**
  * Whether the workspace can run an edit kind.
  *
  * The studio reports one entry per kind. A workspace that reports nothing is

@@ -4,6 +4,7 @@ import type {
   LocalRemakeDraft,
 } from "../../shared/ipc-contract";
 import { extractJsonObject } from "./capsule-agent-llm";
+import { namesEveryShot } from "./capsule-agent";
 
 /**
  * Planning the wording changes a change card shows.
@@ -183,7 +184,9 @@ export function planRemakeEditsWithRules(input: RemakeEditPlanInput): LocalRemak
     return {
       ok: false,
       changes: [],
-      issues: ["没能从这句话里看出要改哪几个镜头。"],
+      issues: [
+        "没能从这句话里看出要改哪几个镜头。说「第 N 个镜头」「每个字幕」，或直接引用镜头里的原句。",
+      ],
       source: "rules",
     };
   }
@@ -208,6 +211,8 @@ export function matchShots(
   intent: string,
   shots: RemakeEditSummaryShot[],
 ): RemakeEditSummaryShot[] {
+  // "每个字幕都加上…" means every shot, not one of them.
+  if (namesEveryShot(intent)) return shots.slice();
   const ordinals: Array<[RegExp, number]> = [
     [/第\s*([一二三四五六七八九十两\d]+)\s*(?:个|条|段)?\s*(?:镜头|分镜|片段)/, 0],
     [/(?:shot|scene)\s*#?\s*(\d+)/i, 0],

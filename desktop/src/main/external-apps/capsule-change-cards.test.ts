@@ -256,6 +256,17 @@ test("a wording change without a voice for its language is dropped and named", (
   assert.match(executable.issues[0] ?? "", /音色/);
 });
 
+test("a request about every shot covers every shot", () => {
+  const plan = planChangeCardsWithRules({
+    intent: "把每个字幕都加上「新系统测试式样」",
+    shots,
+  });
+
+  assert.equal(plan.ok, true);
+  assert.equal(plan.cards.length, shots.length);
+  assert.equal(plan.cards[0]?.changes[0]?.field, "caption");
+});
+
 test("a card carries the voice and the language of the wording it writes", () => {
   const cards = normalizeChangeCards(
     { cards: [{ shot_id: "shot_001", dialogue_after: "今天也照常营业。" }] },
