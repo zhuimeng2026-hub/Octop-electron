@@ -362,6 +362,42 @@ MCP 层与 CLI 层用**同一套 envelope**（`ok` / `status` / `data` / `issues
 - 字幕改后**烧录进画面**，成片立即可见；配音文案只记录进草稿与版本，声音仍由所选音轨决定（本机渲染管线不读台词文本）。
 - 模型不可达时回落到本地规则：按序数（「第一个镜头」）或被引用的原文定位镜头。
 
+#### 4.6.3 胶囊影棚的改动卡（多镜头多字段）
+
+影棚编辑面板（`CapsuleAgentPanel.tsx`）另有一条**改动卡**链路：用户用自然语言描述修改，桌面端规划出**逐镜头、逐字段的改动前后对照**，用户逐张确认后交给影棚执行。
+
+它与 4.6.2 的复刻改动卡**不是同一条链**，也不要互相复用代码：
+
+| | 复刻项目（4.6.2） | 胶囊影棚（本节） |
+|---|---|---|
+| 改什么 | 字幕 / 配音文案两个纯文本字段 | 结构化 edit kind：`image_region` / `video` / `voice` / `voice_captions` |
+| 一张卡的形状 | 固定两个文案字段 | `changes: {field, before, after}[]`，字段可为字幕 / 对白 / 画面提示词 |
+| 执行动作 | 写回本地草稿 + 本机 ffmpeg 渲染 | 走影棚 MCP `preview_edit`，**可能付费** |
+| 面板 | `LocalRemakeEditor.tsx` | `CapsuleAgentPanel.tsx` |
+
+链路与不变量：
+
+- **通道独立**：影棚走 `octop:capsule-agent:change-cards`（`capsuleAgentChangeCards`），与单 edit 提案的 `octop:capsule-agent:plan`（`capsuleAgentPlan`）**各走各的**。后者回答「该跑哪一次编辑」，前者回答「每个镜头现在是什么、改完是什么」。
+- **共用校验链**：两个通道的工作区读取与全部校验（entry 存在/启用/是影棚/`validation.ok`、`kind=mcp`、工作区在 `output` 内、`read_editable_project` 可用）走同一个 `readCapsuleProjectSnapshot()`，**不复制两份**——改动卡不可能被规划到一个单 edit 路径会拒绝的工作区上。
+- **数据边界**：发给模型的请求体**只由分镜摘要构造**——镜头 id、标签、字幕文本、对白文本。不含 `snapshot.assets[].path`、不含任何本机路径或缩略图；边界由请求体结构保证，不依赖提示词自律。
+- **「修改前」取自 snapshot**：字幕取 `snapshot.captions`、对白取 `snapshot.dialogue`，按镜头 id 对齐。**模型给的 before 字段一律丢弃**——模型记错旧文案也不会让卡片说谎。
+- **画面提示词没有「修改前」**：影棚保存的是画面本身，不是生成它的提示词，所以这一栏**按「新增画面描述」呈现，不画删除线**（画一条空白删除线会让用户以为数据丢了）。字幕与对白仍是真实的删除线前后对照。
+- **模型优先、规则兜底**：模型不可达时回落到本地规则；规则**改不了文案**，此时卡片如实标注「没有改写文案」，不假装改写成功。
+- **逐张采纳，不批量执行**：影棚的 `preview_edit` / `repair_scene` 可能调用付费视频供应商，因此每张卡单独确认后才可能产生付费调用，**不提供「一键批量执行」入口**。一张卡若同时要求改文案和改画面，影棚一次只跑一种 kind，因此拆成两个采纳动作。
+
+实现落点：
+
+| 文件 | 角色 |
+|---|---|
+| `desktop/src/main/external-apps/capsule-change-cards.ts` | 改动卡规划器（prompt 构造、归一化、model / rules 两条路） |
+| `desktop/src/main/index.ts` | `capsuleAgentChangeCards` handler + 共用的 `readCapsuleProjectSnapshot()` |
+| `desktop/src/shared/ipc-contract.ts` | 通道与 `CapsuleChangeField` / `CapsuleChangeCard` / `CapsuleChangeCardsResult` 类型 |
+| `desktop/src/preload/index.ts` | 暴露 `capsuleAgentChangeCards(appId, workspaceDir, intent, token?)` |
+| `dashboard/src/components/CapsuleChangeCardList.tsx` | 改动卡渲染与逐张采纳 |
+| `dashboard/src/components/CapsuleAgentPanel.tsx` | 「生成改动卡（只读）」入口 |
+
+实施规格与分阶段验收见 [design/video-production-workbench/capsule-multi-change-card-ticket.md](./design/video-production-workbench/capsule-multi-change-card-ticket.md)。
+
 
 ## 5. 打包：最容易踩的坑（务必读）
 
