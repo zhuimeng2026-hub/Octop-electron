@@ -364,3 +364,119 @@ test("the model request carries the model, the token and the prompt", async () =
   assert.equal(plan?.source, "model");
   assert.equal(plan?.cards.length, 1);
 });
+
+test("a request that picks shots by a word finds the shots carrying it", () => {
+  const withAngel: CapsuleChangeShot[] = [
+    { id: "shot_001", label: "Scene 1", caption: "看看小天使", dialogue: "看那是什么" },
+    { id: "shot_002", label: "Scene 2", caption: "夜幕下的街道", dialogue: "风吹过" },
+    { id: "shot_003", label: "Scene 3", caption: "天使掠过湖面", dialogue: "真美" },
+  ];
+  assert.deepEqual(
+    matchChangeShots(
+      "带天使的镜像统一加上「看看小天使」这样的字幕内容",
+      withAngel,
+    ).map((shot) => shot.id),
+    ["shot_001", "shot_003"],
+  );
+});
+
+test("a word no shot carries is named in the issue", () => {
+  const plan = planChangeCardsWithRules({
+    intent: "带天使的镜头统一加上「看看小天使」这样的字幕内容",
+    shots,
+  });
+  assert.equal(plan.ok, false);
+  assert.equal(plan.cards.length, 0);
+  assert.match(plan.issues[0] ?? "", /天使/);
+});
+
+test("a request that asks for a uniform wording covers every shot", () => {
+  const plan = planChangeCardsWithRules({
+    intent: "统一把字幕改成「新系统测试式样」",
+    shots,
+  });
+  assert.equal(plan.ok, true);
+  assert.equal(plan.cards.length, shots.length);
+});
+
+test("the model path says why it could not plan", async () => {
+  const offline: { value: string | null } = { value: null };
+  const unreachable = await planChangeCardsWithModel(
+    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    { intent: "把第三个镜头的角色修一下", shots },
+    {
+      fetchImpl: async () => {
+        throw new Error("network down");
+      },
+      onFailure: (reason) => {
+        offline.value = reason;
+      },
+    },
+  );
+  assert.equal(unreachable, null);
+  assert.equal(offline.value, "unreachable");
+
+  const errored: { value: string | null } = { value: null };
+  const rejected = await planChangeCardsWithModel(
+    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    { intent: "把第三个镜头的角色修一下", shots },
+    {
+      fetchImpl: async () => new Response("boom", { status: 500 }) as never,
+      onFailure: (reason) => {
+        errored.value = reason;
+      },
+    },
+  );
+  assert.equal(rejected, null);
+  assert.equal(errored.value, "bad_response");
+
+  const garbled: { value: string | null } = { value: null };
+  const unreadable = await planChangeCardsWithModel(
+    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    { intent: "把第三个镜头的角色修一下", shots },
+    {
+      fetchImpl: async () => reply("I am not sure what you mean.") as never,
+      onFailure: (reason) => {
+        garbled.value = reason;
+      },
+    },
+  );
+  assert.equal(unreadable, null);
+  assert.equal(garbled.value, "unreadable_answer");
+});
+
+test("a model that cannot pick the shots says why", async () => {
+  const plan = await planChangeCardsWithModel(
+    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    { intent: "带天使的镜头统一加上字幕", shots },
+    {
+      fetchImpl: async () =>
+        reply(
+          JSON.stringify({
+            cards: [],
+            note: "字幕与对白里没有「天使」，认不出哪些镜头带天使。",
+          }),
+        ) as never,
+    },
+  );
+  assert.ok(plan);
+  assert.equal(plan.ok, false);
+  assert.equal(plan.source, "model");
+  assert.match(plan.issues[0] ?? "", /天使/);
+});
+
+test("what the studio says a shot shows reaches the prompt and the matcher", () => {
+  const described = changeShotsFromSnapshot({
+    ...snapshot,
+    shots: snapshot.shots.map((shot) =>
+      shot.id === "shot_002" ? { ...shot, image_prompt: "一只白天使飞过集市上方" } : shot,
+    ),
+  });
+
+  const prompt = buildChangeCardsPrompt({ intent: "带天使的镜头", shots: described });
+  assert.match(prompt, /白天使飞过集市上方/);
+  assert.deepEqual(
+    matchChangeShots("带天使的镜头", described).map((shot) => shot.id),
+    ["shot_002"],
+  );
+});

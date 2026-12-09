@@ -35,6 +35,14 @@ export interface CapsuleChangeShot {
   caption: string;
   /** The dialogue text the shot carries now. */
   dialogue: string;
+  /**
+   * What the shot shows, when the studio says so.
+   *
+   * A request that picks shots by what is in the picture can only be judged
+   * when something says what is in the picture. The studio's current shape
+   * carries no such description, so this is usually empty.
+   */
+  visual?: string;
 }
 
 /** The field of a shot a change touches. */
@@ -119,6 +127,33 @@ const LIMITS: Record<CapsuleChangeFieldName, number> = {
   video: MAX_VIDEO,
 };
 
+/**
+ * Why the model could not plan the cards.
+ *
+ * A machine with no active model and a model that answered with something
+ * unusable are different problems, and the user has to hear which one it is.
+ */
+export type CapsuleChangeCardsModelFailure =
+  | "no_credentials"
+  | "unreachable"
+  | "bad_response"
+  | "unreadable_answer"
+  | "no_cards";
+
+/** What the user reads about a failure of the model path. */
+const MODEL_FAILURE_TEXT: Record<CapsuleChangeCardsModelFailure, string> = {
+  no_credentials: "本机没有可用的模型（未配置或未激活模型供应商）",
+  unreachable: "模型服务连不上",
+  bad_response: "模型服务返回了错误",
+  unreadable_answer: "模型没有返回可用的 JSON",
+  no_cards: "模型没能定位到要改的镜头",
+};
+
+/** The sentence the user reads about a failure of the model path. */
+export function describeModelFailure(reason: CapsuleChangeCardsModelFailure): string {
+  return MODEL_FAILURE_TEXT[reason];
+}
+
 const clampText = (value: unknown, limit: number): string =>
   typeof value === "string" ? value.trim().slice(0, limit) : "";
 
@@ -140,6 +175,9 @@ export function changeShotsFromSnapshot(snapshot: CapsuleSnapshot): CapsuleChang
     label: shot.label ?? "",
     caption: join(snapshot.captions ?? [], shot.id),
     dialogue: join(snapshot.dialogue ?? [], shot.id),
+    // What the studio says the shot shows, when it says anything: a request
+    // that picks shots by what is in the picture can only be judged from it.
+    visual: shot.image_prompt?.trim() || undefined,
   }));
 }
 
@@ -153,7 +191,7 @@ export function changeShotsFromSnapshot(snapshot: CapsuleSnapshot): CapsuleChang
 export function buildChangeCardsPrompt(input: CapsuleChangeCardsInput): string {
   const lines = input.shots.map(
     (shot) =>
-      `- ${shot.id}: ${shot.label || "(no label)"}${shot.caption ? ` | caption: ${shot.caption}` : ""}${shot.dialogue ? ` | dialogue: ${shot.dialogue}` : ""}`,
+      `- ${shot.id}: ${shot.label || "(no label)"}${shot.caption ? ` | caption: ${shot.caption}` : ""}${shot.dialogue ? ` | dialogue: ${shot.dialogue}` : ""}${shot.visual ? ` | shows: ${shot.visual}` : ""}`,
   );
   const capabilities = Object.entries(input.capabilities ?? {})
     .map(([kind, capability]) =>
@@ -190,7 +228,7 @@ export function buildChangeCardsPrompt(input: CapsuleChangeCardsInput): string {
     input.intent,
     "",
     "Answer with one JSON object and nothing else:",
-    '{"cards":[{"shot_id":"shot_001","caption_after":"...","dialogue_after":"...","image_prompt_after":"...","video_after":"...","rationale":"..."}]}',
+    '{"cards":[{"shot_id":"shot_001","caption_after":"...","dialogue_after":"...","image_prompt_after":"...","video_after":"...","rationale":"..."}],"note":"one sentence, only when you cannot plan"}',
     "",
     "Rules:",
     "- Return one card per shot the request touches; the request may touch several shots at once.",
@@ -202,6 +240,8 @@ export function buildChangeCardsPrompt(input: CapsuleChangeCardsInput): string {
     "- Never propose a change the workspace cannot run: if the request needs a capability that is switched off, propose what is available and say what is missing in the rationale.",
     "- A candidate that is already confirmed is done: do not propose it again.",
     "- Never repeat the current wording; only the new wording belongs in the _after fields.",
+    "- You can judge a shot only by what its line carries: the label, the subtitle, the dialogue and the 'shows' note when there is one.",
+    "- If the request picks shots by what is in the picture and no line says what is in the picture, do not guess: answer with no cards and put the reason in note.",
   ].join("\n");
 }
 
@@ -379,6 +419,12 @@ function cardVoice(
   return { language, ...(voiceId ? { voiceId } : {}) };
 }
 
+/** What the model said when it could not plan the cards. */
+function readNote(raw: unknown): string {
+  const record = raw as { note?: unknown };
+  return clampText(record?.note, MAX_RATIONALE);
+}
+
 /**
  * Ask the model to plan the change cards.
  *
@@ -388,9 +434,18 @@ function cardVoice(
 export async function planChangeCardsWithModel(
   credentials: CapsuleLlmCredentials,
   input: CapsuleChangeCardsInput,
-  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+    /** Told why the model could not plan, so the caller can say so. */
+    onFailure?: (reason: CapsuleChangeCardsModelFailure) => void;
+  } = {},
 ): Promise<CapsuleChangeCardsResult | null> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const fail = (reason: CapsuleChangeCardsModelFailure): null => {
+    options.onFailure?.(reason);
+    return null;
+  };
   const endpoint = `${credentials.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   let content: string;
   try {
@@ -411,20 +466,34 @@ export async function planChangeCardsWithModel(
       }),
       signal: AbortSignal.timeout(options.timeoutMs ?? PLAN_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
+    if (!response.ok) return fail("bad_response");
     const body = (await response.json()) as {
       choices?: Array<{ message?: { content?: unknown } }>;
     };
     const raw = body.choices?.[0]?.message?.content;
     content = typeof raw === "string" ? raw : "";
-    if (!content.trim()) return null;
+    if (!content.trim()) return fail("unreadable_answer");
   } catch {
-    return null;
+    return fail("unreachable");
   }
   const parsed = extractJsonObject(content);
-  if (!parsed) return null;
+  if (!parsed) return fail("unreadable_answer");
   const cards = normalizeChangeCards(parsed, input.shots, input.voices);
-  if (!cards.length) return null;
+  if (!cards.length) {
+    // The model looked and could not pick the shots. Its own words say more
+    // than the rules' fallback message, so they are what the user reads.
+    const note = readNote(parsed);
+    if (note) {
+      return {
+        ok: false,
+        status: "no_shot",
+        cards: [],
+        issues: [note],
+        source: "model",
+      };
+    }
+    return fail("no_cards");
+  }
   const executable = executableCards(cards, input.capabilities, input.voices);
   if (!executable.cards.length) {
     // Nothing here can run. The rules cannot do better, so the caller gets
@@ -473,8 +542,59 @@ export function matchChangeShots(
   intent: string,
   shots: CapsuleChangeShot[],
 ): CapsuleChangeShot[] {
-  // "每个字幕都加上…" means every shot, not one of them.
-  if (namesEveryShot(intent)) return shots.slice();
+  return resolveShots(intent, shots, shotSelection(intent)).shots;
+}
+
+/**
+ * The shots the request is about, and why there are none when there are none.
+ *
+ * The order matters: a position beats a word, and a word beats "all of them".
+ * "带天使的镜头统一加上…" names the angel shots, not every shot.
+ */
+function resolveShots(
+  intent: string,
+  shots: CapsuleChangeShot[],
+  selection: ShotSelection | null,
+): { shots: CapsuleChangeShot[]; reason?: string } {
+  const byPosition = matchByPosition(intent, shots);
+  if (byPosition.length) return { shots: byPosition };
+
+  // "带天使的镜头" names the shots by a word: the ones whose wording carries
+  // that word are the ones meant.
+  if (selection) {
+    const byWord = shots.filter((shot) => shotText(shot).includes(selection.word));
+    if (byWord.length) return { shots: byWord };
+    return {
+      shots: [],
+      reason:
+        `镜头的字幕与对白里没有出现「${selection.word}」，认不出哪些镜头符合。说「第 N 个镜头」指认，或先在这些镜头上写好字幕。`,
+    };
+  }
+
+  // "每个字幕都加上…" and "统一改成…" mean every shot.
+  if (namesEveryShot(intent) || namesEveryShotUniformly(intent)) {
+    return { shots: shots.slice() };
+  }
+
+  const byQuote = shots.filter(
+    (shot) =>
+      (shot.caption.trim() && intent.includes(shot.caption.trim())) ||
+      (shot.dialogue.trim() && intent.includes(shot.dialogue.trim())),
+  );
+  if (byQuote.length) return { shots: byQuote };
+
+  return {
+    shots: [],
+    reason:
+      "没能从这句话里看出要改哪几个镜头。说「第 N 个镜头」「每个字幕」，或直接引用镜头里的原句。",
+  };
+}
+
+/** The shots the request names by position. */
+function matchByPosition(
+  intent: string,
+  shots: CapsuleChangeShot[],
+): CapsuleChangeShot[] {
   const matched = new Map<string, CapsuleChangeShot>();
   // Two patterns, because "第一个和第三个镜头" names two shots and only the
   // last one carries the shot word: "第 N 个" alone still names a position.
@@ -493,17 +613,55 @@ export function matchChangeShots(
       if (shot) matched.set(shot.id, shot);
     }
   }
-  if (!matched.size) {
-    for (const shot of shots) {
-      if (
-        (shot.caption.trim() && intent.includes(shot.caption.trim())) ||
-        (shot.dialogue.trim() && intent.includes(shot.dialogue.trim()))
-      ) {
-        matched.set(shot.id, shot);
-      }
-    }
-  }
   return shots.filter((shot) => matched.has(shot.id));
+}
+
+/** The word a request uses to pick shots, and the phrase that carried it. */
+interface ShotSelection {
+  /** The word the shots are picked by. */
+  word: string;
+  /** The phrase that named it, so the rest of the request can be read without it. */
+  phrase: string;
+}
+
+/**
+ * The word a request uses to pick shots by what they carry.
+ *
+ * "带天使的镜头" names the shots by a word rather than by a position: the
+ * ones whose wording carries that word are the ones meant. The word is short
+ * on purpose — a whole clause is not a word.
+ */
+function shotSelection(intent: string): ShotSelection | null {
+  const patterns = [
+    /带\s*[“"「『]?([^”"」』\s，,。！？!?]{1,12})[”"」』]?\s*的\s*(?:镜头|分镜|片段|镜像|画面|图|视频)/,
+    /(?:含有|包含|出现|带有)\s*[“"「『]?([^”"」』\s，,。！？!?]{1,12})[”"」』]?\s*的\s*(?:镜头|分镜|片段|镜像|画面|图|视频)/,
+    /([^“"”「」『』\s，,。！？!?]{1,12})\s*的\s*(?:镜头|分镜|片段|镜像|画面|视频)/,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(intent);
+    const word = match?.[1]?.trim();
+    // A quantifier names no shot: "这个镜头" is not a word a shot carries.
+    if (!match || !word || /^(这|那|哪|该|某|每|其)/.test(word)) continue;
+    return { word, phrase: match[0] };
+  }
+  return null;
+}
+
+/** Everything a request may be matched against, in one string. */
+function shotText(shot: CapsuleChangeShot): string {
+  return [shot.label, shot.caption, shot.dialogue, shot.visual ?? ""]
+    .filter((part) => part.trim())
+    .join(" ");
+}
+
+/**
+ * Whether the request means every shot in a way the shared helper does not
+ * cover.
+ *
+ * "统一改成…" names every shot as surely as "每个字幕" does.
+ */
+function namesEveryShotUniformly(intent: string): boolean {
+  return /统一|全都|都/.test(intent);
 }
 
 /** The fields the request talks about. */
@@ -526,19 +684,26 @@ function requestedFields(intent: string): CapsuleChangeFieldName[] {
  * wording was rewritten.
  */
 export function planChangeCardsWithRules(input: CapsuleChangeCardsInput): CapsuleChangeCardsResult {
-  const targets = matchChangeShots(input.intent, input.shots);
+  const selection = shotSelection(input.intent);
+  const resolved = resolveShots(input.intent, input.shots, selection);
+  const targets = resolved.shots;
   if (!targets.length) {
     return {
       ok: false,
       status: "no_shot",
       cards: [],
       issues: [
-        "没能从这句话里看出要改哪几个镜头。说「第 N 个镜头」「每个字幕」，或直接引用镜头里的原句。",
+        resolved.reason ??
+          "没能从这句话里看出要改哪几个镜头。说「第 N 个镜头」「每个字幕」，或直接引用镜头里的原句。",
       ],
       source: "rules",
     };
   }
-  const wanted = requestedFields(input.intent);
+  // The phrase that picked the shots is not a request to change them: "带天使
+  // 的镜头" asks for the subtitle, not for a new picture.
+  const wanted = requestedFields(
+    selection ? input.intent.replace(selection.phrase, "") : input.intent,
+  );
   const cards: CapsuleChangeCard[] = targets.map((shot) => {
     const fields = wanted.length ? wanted : (["caption", "dialogue"] as CapsuleChangeFieldName[]);
     return {

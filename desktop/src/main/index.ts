@@ -64,7 +64,13 @@ import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, localRemak
 import { planRemakeEditsWithModel, planRemakeEditsWithRules, summaryFromDraft } from "./external-apps/remake-edit-planner";
 import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
 import { planCapsuleEditWithModel, type CapsuleLlmCredentials } from "./external-apps/capsule-agent-llm";
-import { changeShotsFromSnapshot, planChangeCardsWithModel, planChangeCardsWithRules } from "./external-apps/capsule-change-cards";
+import {
+  changeShotsFromSnapshot,
+  describeModelFailure,
+  planChangeCardsWithModel,
+  planChangeCardsWithRules,
+  type CapsuleChangeCardsModelFailure,
+} from "./external-apps/capsule-change-cards";
 import { readCapsuleStudioProfile } from "./external-apps/capsule-profile";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
 import {
@@ -874,11 +880,24 @@ function registerExternalAppsIpc(): void {
         : null;
       const plan = modelPlan ?? planCapsuleEdit({ intent, selectedShotId, snapshot });
       const source = modelPlan ? "model" : "rules";
+      if (!modelPlan) {
+        desktopLog().warn(
+          `[capsule-agent] plan fell back to the local rules: ${credentials ? "no usable plan" : "no active model"}`,
+        );
+      }
+      const issues = [...plan.issues];
+      if (!modelPlan) {
+        issues.unshift(
+          credentials
+            ? "模型没能给出可用提案，已回落到本地规则。"
+            : "本机没有可用的模型（未配置或未激活模型供应商），已回落到本地规则。",
+        );
+      }
       return {
         ok: plan.ok,
         status: plan.status,
         data: { ...(plan.data ?? {}), source },
-        issues: plan.issues,
+        issues,
       };
     } catch (error) {
       desktopLog().warn(`[capsule-agent] plan failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -910,14 +929,28 @@ function registerExternalAppsIpc(): void {
       const credentials = await resolveAgentCredentials(
         typeof input.token === "string" ? input.token : "",
       );
+      // Why the model could not plan, when it could not. A machine with no
+      // active model and a model that answered with something unusable are
+      // different problems, and the user has to hear which one it is.
+      const modelFailure: { value: CapsuleChangeCardsModelFailure | null } = {
+        value: credentials ? null : "no_credentials",
+      };
       const modelPlan = credentials
-        ? await planChangeCardsWithModel(credentials, {
-            intent,
-            shots,
-            voices: snapshot.voices,
-            capabilities: snapshot.capabilities,
-            candidates: snapshot.candidates,
-          })
+        ? await planChangeCardsWithModel(
+            credentials,
+            {
+              intent,
+              shots,
+              voices: snapshot.voices,
+              capabilities: snapshot.capabilities,
+              candidates: snapshot.candidates,
+            },
+            {
+              onFailure: (reason) => {
+                modelFailure.value = reason;
+              },
+            },
+          )
         : null;
       const plan =
         modelPlan ??
@@ -928,11 +961,22 @@ function registerExternalAppsIpc(): void {
           capabilities: snapshot.capabilities,
           candidates: snapshot.candidates,
         });
+      if (modelFailure.value) {
+        desktopLog().warn(
+          `[capsule-agent] change cards fell back to the local rules: ${modelFailure.value}`,
+        );
+      }
+      const issues = [...plan.issues];
+      if (!modelPlan && modelFailure.value) {
+        issues.unshift(
+          `模型规划不可用（${describeModelFailure(modelFailure.value)}），已回落到本地规则。`,
+        );
+      }
       return {
         ok: plan.ok,
         status: plan.status ?? (plan.ok ? "ready" : "needs_disambiguation"),
         cards: plan.cards,
-        issues: plan.issues,
+        issues,
         source: plan.source,
       };
     } catch (error) {

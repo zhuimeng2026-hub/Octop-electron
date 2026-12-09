@@ -2,7 +2,20 @@
 export interface CapsuleSnapshot {
   revision: string;
   duration_ms?: number;
-  shots: { id: string; start_ms: number; end_ms: number; label?: string }[];
+  shots: {
+    id: string;
+    start_ms: number;
+    end_ms: number;
+    label?: string;
+    /**
+     * What the shot shows, when the studio describes it.
+     *
+     * The studio's current shape does not carry it; a newer one may. The
+     * change-card planner reads it when it is there, so a request that picks
+     * shots by what is in the picture can be judged.
+     */
+    image_prompt?: string;
+  }[];
   dialogue?: { id: string; start_ms: number; end_ms: number; text: string }[];
   captions?: { id: string; start_ms: number; end_ms: number; text: string }[];
   assets?: { id: string; kind: string; path: string }[];
