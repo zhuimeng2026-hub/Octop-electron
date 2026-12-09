@@ -480,3 +480,31 @@ test("what the studio says a shot shows reaches the prompt and the matcher", () 
     ["shot_002"],
   );
 });
+
+test("a request that points at one shot is not a request about every shot", () => {
+  assert.deepEqual(
+    matchChangeShots("这个镜头看着都不错，把字幕改一下", shots).map((shot) => shot.id),
+    [],
+  );
+  const plan = planChangeCardsWithRules({
+    intent: "这个镜头看着都不错，把字幕改一下",
+    shots,
+  });
+  assert.equal(plan.ok, false);
+  assert.equal(plan.cards.length, 0);
+});
+
+test("a path in the studio's description never reaches the prompt", () => {
+  const withPath = changeShotsFromSnapshot({
+    ...snapshot,
+    shots: snapshot.shots.map((shot) =>
+      shot.id === "shot_002"
+        ? { ...shot, image_prompt: "D:\\capsule\\output\\shots\\shot_002.png" }
+        : shot,
+    ),
+  });
+
+  const prompt = buildChangeCardsPrompt({ intent: "带天使的镜头", shots: withPath });
+  assert.doesNotMatch(prompt, /[A-Za-z]:\\|\/home\/|\/Users\//);
+  assert.doesNotMatch(prompt, /shot_002\.png/);
+});

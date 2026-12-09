@@ -177,7 +177,7 @@ export function changeShotsFromSnapshot(snapshot: CapsuleSnapshot): CapsuleChang
     dialogue: join(snapshot.dialogue ?? [], shot.id),
     // What the studio says the shot shows, when it says anything: a request
     // that picks shots by what is in the picture can only be judged from it.
-    visual: shot.image_prompt?.trim() || undefined,
+    visual: visualDescription(shot.image_prompt),
   }));
 }
 
@@ -647,6 +647,21 @@ function shotSelection(intent: string): ShotSelection | null {
   return null;
 }
 
+/**
+ * What the studio says the shot shows, when that is a description.
+ *
+ * A path is not a description, and no path of this machine leaves it: the
+ * request body carries wording only.
+ */
+function visualDescription(text: string | undefined): string | undefined {
+  const value = text?.trim();
+  if (!value) return undefined;
+  if (/[A-Za-z]:[\\/]/.test(value) || /^[\\/]/.test(value) || value.includes("\\")) {
+    return undefined;
+  }
+  return value;
+}
+
 /** Everything a request may be matched against, in one string. */
 function shotText(shot: CapsuleChangeShot): string {
   return [shot.label, shot.caption, shot.dialogue, shot.visual ?? ""]
@@ -661,6 +676,9 @@ function shotText(shot: CapsuleChangeShot): string {
  * "统一改成…" names every shot as surely as "每个字幕" does.
  */
 function namesEveryShotUniformly(intent: string): boolean {
+  // "这个镜头" points at one shot: a request that names a single shot is not
+  // a request about every shot, however it is worded.
+  if (/[这那此该]\s*(?:个|条|段)?\s*(?:镜头|分镜|片段)/.test(intent)) return false;
   return /统一|全都|都/.test(intent);
 }
 
