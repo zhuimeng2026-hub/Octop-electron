@@ -1,0 +1,222 @@
+# 影棚编辑页的 Agent 全能力（可执行任务集）
+#
+# 格式与字段说明见 ../README.md §3。语义来源：capsule-editing.md 的
+# 「Agent 全能力（下一轮迭代）」一节。
+#
+# 判据：本文件的任务 id 与阶段一一对应；阶段状态在需求文档里。
+
+domain: CAP
+requirement_doc: docs/design/video-production-workbench/capsule-editing.md
+
+tasks:
+  - id: CAP-001
+    title: 改动卡落地前过滤掉这个工作区做不了的改动，并写明缺什么
+    requirement: docs/design/video-production-workbench/capsule-editing.md#agent-全能力下一轮迭代
+    layer: L4
+    severity: must
+    owner: desktop/src/main/external-apps/capsule-change-cards.ts
+    type: automated
+    judge:
+      kind: test
+      cwd: desktop/src
+      command: node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/capsule-change-cards.test.ts
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 A：能力被关掉时改动被丢弃并写明原因；没有该语种音色时配音改动同样被丢弃。
+
+  - id: CAP-002
+    title: 规划提示词带上影棚报告的能力与音色，并要求不提做不了的编辑
+    requirement: docs/design/video-production-workbench/capsule-editing.md#agent-全能力下一轮迭代
+    layer: L4
+    severity: must
+    owner: desktop/src/main/external-apps/capsule-agent-llm.ts
+    type: automated
+    judge:
+      kind: test
+      cwd: desktop/src
+      command: node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/capsule-agent-llm.test.ts
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 A：能力表、音色与已确认候选都进提示词。
+
+  - id: CAP-003
+    title: 模型提了被关掉的能力时，规划器回缺项而不是一条注定失败的编辑
+    requirement: docs/design/video-production-workbench/capsule-editing.md#agent-全能力下一轮迭代
+    layer: L4
+    severity: must
+    owner: desktop/src/main/external-apps/capsule-agent-llm.ts
+    type: automated
+    judge:
+      kind: test
+      cwd: desktop/src
+      command: node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/capsule-agent-llm.test.ts
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 A：status 为 capability_missing，issues 写明缺哪一项。
+
+  - id: CAP-004
+    title: 改动卡带音色与语种，采纳后是影棚能接受的配音编辑
+    requirement: docs/design/video-production-workbench/capsule-editing.md#agent-全能力下一轮迭代
+    layer: L4
+    severity: must
+    owner: desktop/src/main/external-apps/capsule-change-cards.ts
+    type: automated
+    judge:
+      kind: test
+      cwd: desktop/src
+      command: node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/capsule-change-cards.test.ts
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 A：影棚的 voice_captions 编辑要求音色，缺音色的编辑会被拒绝。
+
+  - id: CAP-005
+    title: 改动卡能提镜头运动，采纳后是一条从该镜头静帧出发的 video 编辑
+    requirement: docs/design/video-production-workbench/capsule-editing.md#编辑页
+    layer: L4
+    severity: must
+    owner: dashboard/src/components/CapsuleChangeCardList.tsx
+    type: automated
+    judge:
+      kind: test
+      cwd: dashboard
+      command: npx vitest run src/components/CapsuleChangeCardList.test.tsx
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 B：第四种编辑（video）从改动卡链路可达。
+
+  - id: CAP-006
+    title: 渲染失败后重试同一版本，不重新生成
+    requirement: docs/design/video-production-workbench/capsule-editing.md#编辑页
+    layer: L4
+    severity: must
+    owner: dashboard/src/components/CapsuleEditDialog.tsx
+    type: automated
+    judge:
+      kind: test
+      cwd: dashboard
+      command: npx vitest run src/components/CapsuleEditDialog.test.tsx
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 C：请求 id 由修订与已确认候选推导，重试复用同一版本。
+
+  - id: CAP-007
+    title: 已确认候选按修订恢复，跨修订的旧候选不被恢复
+    requirement: docs/design/video-production-workbench/capsule-editing.md#编辑页
+    layer: L4
+    severity: must
+    owner: dashboard/src/components/CapsuleEditDialog.tsx
+    type: automated
+    judge:
+      kind: test
+      cwd: dashboard
+      command: npx vitest run src/components/CapsuleEditDialog.test.tsx
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 C：影棚只接受属于当前修订的候选。
+
+  - id: CAP-008
+    title: 整片换语音与整片换语音加字幕在同一版本里互斥
+    requirement: docs/design/video-production-workbench/capsule-editing.md#编辑页
+    layer: L4
+    severity: must
+    owner: dashboard/src/components/CapsuleEditDialog.tsx
+    type: automated
+    judge:
+      kind: test
+      cwd: dashboard
+      command: npx vitest run src/components/CapsuleEditDialog.test.tsx
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 D：两种整片配音模式不能进同一个版本。
+
+  - id: CAP-009
+    title: 逐句校对超出镜头时长时给出提示
+    requirement: docs/design/video-production-workbench/capsule-editing.md#编辑页
+    layer: L4
+    severity: must
+    owner: dashboard/src/components/CapsuleEditDialog.tsx
+    type: automated
+    judge:
+      kind: test
+      cwd: dashboard
+      command: npx vitest run src/components/CapsuleEditDialog.test.tsx
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 D：影棚保留时间轴，超时段的台词要么被截断要么挪动后面的时间点。
+
+  - id: CAP-010
+    title: 卡片在采纳前显示这一步会调用哪个付费供应商
+    requirement: docs/design/video-production-workbench/capsule-editing.md#agent-全能力下一轮迭代
+    layer: L4
+    severity: must
+    owner: desktop/src/main/external-apps/capsule-change-cards.ts
+    type: automated
+    judge:
+      kind: test
+      cwd: desktop/src
+      command: node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test main/external-apps/capsule-change-cards.test.ts
+      expect: exit_code == 0
+    evidence: []
+    regression: smoke
+    blocking: true
+    notes: 覆盖阶段 E：改图走 seedream、镜头运动走 seedance、免费系统音色不花钱。
+
+  - id: CAP-011
+    title: 真机：已确认的改图候选作为同镜头图生视频的第一帧
+    requirement: docs/design/video-production-workbench/capsule-editing.md#编辑页
+    layer: L3
+    severity: must
+    owner: dashboard/src/components/CapsuleEditDialog.tsx
+    type: manual
+    judge:
+      kind: steps
+      steps:
+        - 在胶囊影棚工作区里对一个镜头做一次局部改图并确认候选
+        - 在同一镜头上选择「局部生成视频」，确认请求带上了该候选作为第一帧
+        - 播放成片，核对画面承接的是改图后的帧而不是原帧
+      evidence_required: [screenshot, log]
+    evidence: []
+    regression: full
+    blocking: false
+    status: planned
+    live: true
+    notes: 需要真实影棚与真实素材（按 backlog B-004 的 live 配额口径），夜间不跑。
+
+  - id: CAP-012
+    title: 真机：换语言配音成片，核对字幕、非人声轨与总时长
+    requirement: docs/design/video-production-workbench/capsule-editing.md#编辑页
+    layer: L3
+    severity: must
+    owner: dashboard/src/components/CapsuleEditDialog.tsx
+    type: manual
+    judge:
+      kind: steps
+      steps:
+        - 选一段带对白的工作区，逐句校对文案后选择另一种语言与音色
+        - 生成预览并确认候选，应用并渲染
+        - 播放成片，逐句对照台词与字幕，核对原字幕、非人声轨与总时长
+      evidence_required: [screenshot, log]
+    evidence: []
+    regression: full
+    blocking: false
+    status: planned
+    live: true
+    notes: 需要真实提供商产物（按 backlog B-004 的 live 配额口径），夜间不跑。
