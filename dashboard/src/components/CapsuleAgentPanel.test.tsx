@@ -60,6 +60,24 @@ const ambiguous: CapsuleAgentPlanResult = {
   issues: ["没听清是哪个镜头，请点选。"],
 };
 
+describe("CapsuleAgentPanel intent guidance", () => {
+  it("tells the user how to write the intent for both paths", async () => {
+    installBridge();
+    render(
+      <CapsuleAgentPanel
+        appId="studio"
+        workspaceDir={WORKSPACE}
+        onAdopt={vi.fn()}
+      />,
+    );
+
+    // The panel has two paths with different requirements, so it says which
+    // is which instead of leaving the user to guess from an error.
+    expect(screen.getByText(/提案：先点选上面的镜头/)).toBeTruthy();
+    expect(screen.getByText(/改动卡：说/)).toBeTruthy();
+  });
+});
+
 describe("CapsuleAgentPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();

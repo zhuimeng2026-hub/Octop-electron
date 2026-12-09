@@ -268,6 +268,12 @@ export default function CapsuleAgentPanel({
           autoSize={{ minRows: 2, maxRows: 4 }}
           disabled={disabled || busy}
         />
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {t(
+            "capsuleAgent.intentHint",
+            "提案：先点选上面的镜头，再说这个镜头要改成什么；改动卡：说「第 N 个镜头」或「每个字幕」，可一次覆盖多个镜头。",
+          )}
+        </Typography.Text>
         <Button
           type="primary"
           onClick={() => void runPlan(selectedShotId)}

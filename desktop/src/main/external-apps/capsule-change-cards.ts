@@ -17,7 +17,12 @@
  */
 
 import { extractJsonObject, type CapsuleLlmCredentials } from "./capsule-agent-llm";
-import { defaultVoice, detectLanguage, isFreeVoice } from "./capsule-agent";
+import {
+  defaultVoice,
+  detectLanguage,
+  isFreeVoice,
+  namesEveryShot,
+} from "./capsule-agent";
 import type { CapsuleSnapshot } from "./capsule-agent";
 
 /** One shot, with the wording it carries. */
@@ -468,6 +473,8 @@ export function matchChangeShots(
   intent: string,
   shots: CapsuleChangeShot[],
 ): CapsuleChangeShot[] {
+  // "每个字幕都加上…" means every shot, not one of them.
+  if (namesEveryShot(intent)) return shots.slice();
   const matched = new Map<string, CapsuleChangeShot>();
   // Two patterns, because "第一个和第三个镜头" names two shots and only the
   // last one carries the shot word: "第 N 个" alone still names a position.
@@ -525,7 +532,9 @@ export function planChangeCardsWithRules(input: CapsuleChangeCardsInput): Capsul
       ok: false,
       status: "no_shot",
       cards: [],
-      issues: ["没能从这句话里看出要改哪几个镜头。"],
+      issues: [
+        "没能从这句话里看出要改哪几个镜头。说「第 N 个镜头」「每个字幕」，或直接引用镜头里的原句。",
+      ],
       source: "rules",
     };
   }
