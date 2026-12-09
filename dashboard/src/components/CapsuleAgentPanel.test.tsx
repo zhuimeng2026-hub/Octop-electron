@@ -125,6 +125,9 @@ describe("CapsuleAgentPanel", () => {
       WORKSPACE,
       "这段配音太机械",
       "scene_01",
+      // The planner reaches the relay with the signed-in token; there is no
+      // session in this test, so the slot stays empty.
+      undefined,
     );
     fireEvent.click(screen.getByText("采纳并填写编辑表单"));
     expect(adopted).toHaveBeenCalledTimes(1);
