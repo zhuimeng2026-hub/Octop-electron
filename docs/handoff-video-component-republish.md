@@ -1,9 +1,9 @@
 # 断点接手文档：视频组件重打包 + 重发布（components-v2）
 
 > **本文件是给「接手者」的**：如果上一个会话中断了，直接从这里读起，不要重新分析。
-> 最后更新：2026-12-09 09:10（**打包 ✅ 发布 ✅ 远程后台 ✅ 全部完成并已校验**）
+> 最后更新：2026-12-09 09:42（**打包 ✅ 发布 ✅ 远程后台 ✅ 提交推送 ✅ 全部完成**）
 > 相关脚本：`utils/republish-video-components-admin.ps1`
-> ⚠️ **本文件里的 sha256 哈希值已过期**（并行会话 08:29 重打过一次）→ 见 §4.5
+> 📌 哈希基准已同步到 **09:40 的线上现值**；若又被重打包，哈希会再变 → 核对方法见 §4.5
 
 ---
 
@@ -12,7 +12,10 @@
 组件版本锁从 `83011c0d` 变到 `f3665d0`（capsule 同时从 `ffbd2788` 升到 `55bf4b8`），
 CNB `components-v2` Release 里的 ZIP 还是旧包 → **已重打包 + 已覆盖发布 + 已端到端校验**。
 远程后台 `https://ocbot.aixifs.com/videogen` 的四个下载 setting **本来就配好了**（09:05 实测）。
-**剩下唯一待办：把 4 个改动提交并推 `develop`（等用户拍板）。**
+**代码已提交 `8b34433e` 并推 `github/develop`（09:36）。本任务已全部完成。**
+
+仅剩两件不影响功能的事：① Release 里旧附件残留（多占约 630MB，见 §7 R1）；
+② 本次只更新了本文档的哈希值、未重新提交（见 §4.4 末尾）。
 
 ---
 
@@ -152,8 +155,9 @@ Get-ChildItem 'D:\Octop-electron\utils' -Filter *.ps1 | ForEach-Object {
 ```
 
 **产物校验（已逐项核对，全部通过）**：
-- ✅ 新 `release-manifest.json`：`rea-video` → `f3665d0…`（sha256 `8dcf2cdf…`，162077974 B）、
-  `capsule-cinema` → `55bf4b8…`（sha256 `efe0036a…`，471880252 B），`urls` 为空（等发布环节填）
+- ✅ 新 `release-manifest.json`：`rea-video` → `f3665d0…`（sha256 `8812a8df…`，162115870 B）、
+  `capsule-cinema` → `55bf4b8…`（sha256 `caff48e3…`，476147337 B），`urls` 为空（等发布环节填）
+  ⚠️ 这两个哈希是 **08:29 重跑后**的当前值（见 §4.5），不是我 08:15 那批的值
 - ✅ ZIP 顶层目录名 = 版本锁（`f3665d0…/`、`55bf4b84…/`）
 - ✅ **内容与声称的 SHA 逐字节一致**（CRLF 归一化后 `cmp`）：
   - rea-video 的 `video-component-deps.json` == `git show f3665d0:…` ✅
@@ -174,9 +178,10 @@ Get-ChildItem 'D:\Octop-electron\utils' -Filter *.ps1 | ForEach-Object {
 
 **端到端校验（全部通过）**：
 - ✅ **线上 manifest**（`GET .../download/components-v2/manifest.json` 带 Bearer）读出：
-  `rea-video` → `f3665d0…`（162077974 B）；`capsule-cinema` → `55bf4b8…`（471880252 B）；
+  `rea-video` → `f3665d0…`（sha256 `8812a8df…`，162115870 B）；
+  `capsule-cinema` → `55bf4b8…`（sha256 `caff48e3…`，476147337 B）；
   **两个 component 的 `urls` 都非空**，且 URL 里的附件名与实际附件名一致
-  ⚠️ **sha256 值已被 08:29 的重跑改掉**，见 §4.5
+  ⚠️ 这两个哈希是 **08:29 重跑后**的当前值（见 §4.5），不是我 08:15 那批的值
 - ✅ **Range 下载可用**：两个 ZIP 都返回 `HTTP 206` + `Accept-Ranges: bytes`
   → 客户端的并行分块下载机制能完整复用
 - ✅ **CNB 记录的 hash_value == 本地文件 SHA256**（5 个附件逐个比对，全部 MATCH）
@@ -188,18 +193,23 @@ Get-ChildItem 'D:\Octop-electron\utils' -Filter *.ps1 | ForEach-Object {
   - 用 JWT 调 `/videogen/api/providers/component-download` **返回正常**，
     返回的 `manifest_url` + `token` 能直接下载新包（`HTTP 206`）
 
-### 4.4 待做 ⬜
+### 4.4 待办 ⬜
 
-- [ ] **提交 §3 的改动并推 `develop`**（**用户尚未确认是否要提交**）：
+- [x] **提交 §3 的改动并推 `develop`** → ✅ **已提交 `8b34433e`**（09:36，用户确认「只 add 这 4 个文件再推 develop」）
       ```
-      desktop/src/main/external-apps/managed-registry.ts   # capsule 锁 → 55bf4b8
-      utils/build-exe.ps1                                  # capsule 锁 → 55bf4b8 + ${groupsLiteral}: 修复
-      utils/republish-video-components-admin.ps1           # 新增
-      docs/handoff-video-component-republish.md            # 本文件
+      desktop/src/main/external-apps/managed-registry.ts   |   4 +-   # capsule 锁 → 55bf4b8
+      utils/build-exe.ps1                                  |   4 +-   # capsule 锁 → 55bf4b8 + ${groupsLiteral}: 修复
+      utils/republish-video-components-admin.ps1           | 130 +    # 新增
+      docs/handoff-video-component-republish.md            | 364 +    # 新增
       ```
-      ⚠️ 提交时**只 add 这 4 个文件**，别 `git add .`（父仓有未跟踪的
-      `issue_body.md`/`issue_body2.md`/`pr29.json`/`merge_pr29.json`/`swagger.json`，
-      以及嵌套仓 `rea-video/`、`capsule-cinema/` 会被记成 gitlink）。
+      - 推送：`git push github develop` → `90372536..8b34433e`；CNB 镜像 `origin/develop` 已同步到同一 SHA
+      - ✅ 提交内**无 gitlink(160000)、无嵌套仓条目**（`git show --raw` 核对）
+      - ✅ pre-commit 全过：`ruff check` / `ruff format --diff` / `mypy`（771 files）通过，
+        smoke 测试按 `SKIP_TESTS=1` 跳过
+      - ⚠️ 当时**未 add** 的 4 个未跟踪文件（属别人/别的事，勿动）：
+        `docs/handoff-green-prebuilt-video-components.md`、`issue_body.md`、`issue_body2.md`、
+        `utils/cleanup-stale-video-components.ps1`（后者是并行会话新建的）
+      - 📌 **本次只同步了本文档的哈希值，未重新提交**（文档更新见 §6 的提交说明）
 - [ ] 旧附件是否清理（见 §7 R1）——**不影响功能**。
 - [x] ~~后端 setting 配齐~~ → **✅ 远程后台早就配好了**（见 §7 R3）
 - [ ] 绿色包/portable exe 已随本次构建重出（`1.6.1`），如需分发可取
@@ -210,17 +220,20 @@ Get-ChildItem 'D:\Octop-electron\utils' -Filter *.ps1 | ForEach-Object {
 `logs/republish-components-20261209-082908.log` → **另一个并行会话用了本文件 §5.1 那个脚本**，
 在 08:29 重跑了 `build-exe.ps1 -ExportVideoComponents` + 发布。
 
-**版本号不变、字节不同**（ZIP 打包非确定性：时间戳/条目顺序差异）：
+**版本号不变、字节不同**（ZIP 打包非确定性：时间戳/条目顺序差异）。
+下表第二列是 **09:40 现取线上 manifest 得到的当前基准**，也是本文件正文引用的值：
 
-| 文件 | 我 08:15 发布的那批 | 08:29 重跑后的当前值 |
+| 文件 | 我 08:15 发布的那批（已作废） | **当前基准（08:29 重跑后，09:40 复核）** |
 |---|---|---|
-| `rea-video-f3665d0….zip` | `8dcf2cdf…` | **`8812a8df…`** |
-| `capsule-cinema-55bf4b8….zip` | `efe0036a…` | **`caff48e3…`** |
-| `manifest.json` | `4f0dd6b7…` | **`c3881b0c…`** |
+| `rea-video-f3665d0….zip` | `8dcf2cdf…` | **`8812a8df2760a4e01d274618b221a8825a712b193e5c39dee7682ed10a3f40ed`** |
+| `capsule-cinema-55bf4b8….zip` | `efe0036a…` | **`caff48e32263c8851015063c304fe20419d77cec2fe6a4b9e114888d8e8be311`** |
+| `manifest.json` | `4f0dd6b7…` | **`c3881b0cef3bafd7af35bb6967d5c738074d5c8e86a35a2d5a4df0b5361066ab`** |
 
-→ **本文件正文里记录的所有 sha256 哈希值都已过期**（版本号、URL、文件名仍然有效）。
+对应体积：`rea-video` 162115870 B（154.6 MB）、`capsule-cinema` 476147337 B（454.1 MB）。
 
-**核对哈希的正确做法**（不要用文档里的旧值去比）：
+⚠️ **再被重打包一次，这三个哈希又会变**（版本号、URL、文件名不变）。
+所以**核对时不要拿表里的值当硬基准**——现取线上 manifest 再比：
+
 ```bash
 # 现取线上 manifest，再和本地文件、CNB 记录的 hash_value 三方比对
 python - <<'PY'
@@ -240,7 +253,7 @@ for c in m['components']:
 PY
 ```
 
-**当前状态（09:05 实测）三者全等**：线上 manifest 的 sha256/size == 本地文件 == CNB `hash_value`；
+**当前状态（09:40 实测）三者全等**：线上 manifest 的 sha256/size == 本地文件 == CNB `hash_value`；
 版本号仍是 `f3665d0` / `55bf4b8`；解包内容与 `git show <sha>` 逐字节一致。
 → **功能上没问题**，只是别再拿旧哈希当基准。
 
