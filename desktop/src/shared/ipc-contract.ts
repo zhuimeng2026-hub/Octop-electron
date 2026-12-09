@@ -789,7 +789,70 @@ export type LocalRemakeEditorAction =
   | { action: "load" | "open" }
   | { action: "save" | "render"; draft: LocalRemakeDraft }
   | { action: "pick"; kind: "video" | "voice"; shotId: number }
-  | { action: "pick"; kind: "music" };
+  | { action: "pick"; kind: "music" }
+  /**
+   * Plan an edit from a natural-language request.
+   *
+   * The plan is read-only: it proposes wording changes and never touches the
+   * draft, so the user can keep adjusting before anything is applied.
+   */
+  | { action: "plan"; intent: string; token?: string }
+  /**
+   * Apply planned changes and render them as a new version.
+   *
+   * The changes are applied to the draft the caller sends, so the card the
+   * user confirmed is the thing that gets rendered.
+   */
+  | { action: "applyAndRender"; draft: LocalRemakeDraft; version?: number };
+
+export interface LocalRemakeOriginalShot {
+  id: number;
+  /** The subtitle the breakdown produced for this shot. */
+  caption: string;
+  /** The dialogue the breakdown produced for this shot. */
+  dialogue: string;
+}
+
+/** A rendered take of the remake. Versions never move backwards. */
+export interface LocalRemakeVersion {
+  version: number;
+  relativePath: string;
+  rendered: boolean;
+  size: number;
+  modifiedAt: number;
+}
+
+/**
+ * One shot's proposed change.
+ *
+ * `before` is what the project says now, `after` is what the agent proposes.
+ * Only the wording moves: the picture and the audio tracks stay as they are.
+ */
+export interface LocalRemakeEditChange {
+  shotId: number;
+  /** The subtitle before the change. */
+  captionBefore: string;
+  /** The subtitle after the change. */
+  captionAfter: string;
+  /** The dialogue wording before the change. */
+  dialogueBefore: string;
+  /** The dialogue wording after the change. */
+  dialogueAfter: string;
+  /** Why the agent made this change, in one line. */
+  rationale: string;
+}
+
+/** The result of planning an edit from a natural-language request. */
+export interface LocalRemakeEditPlan {
+  /** Whether the plan can be applied as it stands. */
+  ok: boolean;
+  /** The planned changes, per shot. */
+  changes: LocalRemakeEditChange[];
+  /** Why the plan is not usable, when it is not. */
+  issues: string[];
+  /** Whether the plan came from the model or from the local fallback rules. */
+  source: "model" | "rules";
+}
 
 export interface LocalRemakeEditorState {
   draft: LocalRemakeDraft;
@@ -799,11 +862,20 @@ export interface LocalRemakeEditorState {
   hasMusic: boolean;
   hasReferenceDialogue: boolean;
   hasReferenceMusic: boolean;
-  preview?: { playbackUrl: string; filename: string };
+  /** The wording the breakdown produced, for change cards to compare against. */
+  originalShots?: LocalRemakeOriginalShot[];
+  /** The renders this project has produced so far. */
+  versions?: LocalRemakeVersion[];
+  preview?: {
+    playbackUrl: string;
+    filename: string;
+    /** The version this preview belongs to, when the render was versioned. */
+    version?: number;
+  };
 }
 
 export type LocalRemakeEditorResult =
-  | { status: "ready"; state: LocalRemakeEditorState; picked?: true }
+  | { status: "ready"; state: LocalRemakeEditorState; picked?: true; plan?: LocalRemakeEditPlan }
   | {
       status: "missingProject" | "invalidDraft" | "missingMedia" | "missingRuntime" | "busy" | "failed";
       /**

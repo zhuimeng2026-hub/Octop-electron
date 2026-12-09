@@ -17,7 +17,9 @@ import type {
   LocalRemakeEditorAction,
   LocalRemakeEditorResult,
   LocalRemakeEditorState,
+  LocalRemakeEditPlan,
 } from "../utils/desktopBridge";
+import VideoEditChatPanel from "./VideoEditChatPanel";
 
 const key = "videoBreakdown.localRemake";
 type Shot = LocalRemakeDraft["shots"][number];
@@ -39,6 +41,10 @@ export default function LocalRemakeEditor({
   const [error, setError] = useState("");
   const [errorDetail, setErrorDetail] = useState("");
   const [notice, setNotice] = useState("");
+  const [plan, setPlan] = useState<LocalRemakeEditPlan | null>(null);
+  const [appliedVersion, setAppliedVersion] = useState<number | undefined>(
+    undefined,
+  );
 
   useEffect(() => {
     let active = true;
@@ -123,6 +129,26 @@ export default function LocalRemakeEditor({
       ]
     : [];
 
+  /**
+   * Put the planned wording into the draft and render it as a new version.
+   *
+   * The changes are applied to the draft the user confirmed, so what gets
+   * rendered is exactly what the card showed.
+   */
+  const applyPlan = async () => {
+    if (!draft || !plan) return;
+    const shots = draft.shots.map((shot) => {
+      const change = plan.changes.find((item) => item.shotId === shot.id);
+      if (!change) return shot;
+      return {
+        ...shot,
+        caption: change.captionAfter,
+        dialogue: change.dialogueAfter,
+      };
+    });
+    await submit({ action: "applyAndRender", draft: { ...draft, shots } });
+  };
+
   const submit = async (action: LocalRemakeEditorAction) => {
     if (busy) return;
     setBusy(action.action);
@@ -137,6 +163,17 @@ export default function LocalRemakeEditor({
         // "FFmpeg 不可用" into something the user can act on.
         setErrorDetail(result.detail ?? "");
         return;
+      }
+      if (action.action === "plan") {
+        // A plan changes nothing on its own; it only offers the wording to
+        // confirm.
+        setPlan(result.plan ?? null);
+        setAppliedVersion(undefined);
+        return;
+      }
+      if (action.action === "applyAndRender") {
+        setPlan(null);
+        setAppliedVersion(result.state.preview?.version);
       }
       if (action.action === "pick" || action.action === "open") {
         setState((current) => {
@@ -234,9 +271,22 @@ export default function LocalRemakeEditor({
         {busy === "render" && (
           <Alert type="info" showIcon message={t(`${key}.rendering`)} />
         )}
+        {draft && (
+          <VideoEditChatPanel
+            busy={Boolean(busy)}
+            plan={plan}
+            appliedVersion={appliedVersion}
+            onPlan={(intent) => void submit({ action: "plan", intent })}
+            onApply={() => void applyPlan()}
+          />
+        )}
         {state?.preview && (
           <Space direction="vertical" style={{ width: "100%" }}>
-            <Typography.Text strong>{t(`${key}.lastVideo`)}</Typography.Text>
+            <Typography.Text strong>
+              {state.preview.version === undefined
+                ? t(`${key}.lastVideo`)
+                : t(`${key}.versionedVideo`, { version: state.preview.version })}
+            </Typography.Text>
             <video
               controls
               preload="metadata"

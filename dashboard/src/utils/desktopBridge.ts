@@ -834,11 +834,55 @@ export interface LocalRemakeDraft {
   }>;
 }
 
+export interface LocalRemakeOriginalShot {
+  id: number;
+  /** The subtitle the breakdown produced for this shot. */
+  caption: string;
+  /** The dialogue the breakdown produced for this shot. */
+  dialogue: string;
+}
+
+/** A rendered take of the remake. Versions never move backwards. */
+export interface LocalRemakeVersion {
+  version: number;
+  relativePath: string;
+  rendered: boolean;
+  size: number;
+  modifiedAt: number;
+}
+
+/**
+ * One shot's proposed change.
+ *
+ * `before` is what the project says now, `after` is what the agent proposes.
+ * Only the wording moves: the picture and the audio tracks stay as they are.
+ */
+export interface LocalRemakeEditChange {
+  shotId: number;
+  captionBefore: string;
+  captionAfter: string;
+  dialogueBefore: string;
+  dialogueAfter: string;
+  rationale: string;
+}
+
+/** The result of planning an edit from a natural-language request. */
+export interface LocalRemakeEditPlan {
+  ok: boolean;
+  changes: LocalRemakeEditChange[];
+  issues: string[];
+  source: "model" | "rules";
+}
+
 export type LocalRemakeEditorAction =
   | { action: "load" | "open" }
   | { action: "save" | "render"; draft: LocalRemakeDraft }
   | { action: "pick"; kind: "video" | "voice"; shotId: number }
-  | { action: "pick"; kind: "music" };
+  | { action: "pick"; kind: "music" }
+  /** Plan an edit from a natural-language request. Read-only. */
+  | { action: "plan"; intent: string; token?: string }
+  /** Apply planned changes and render them as a new version. */
+  | { action: "applyAndRender"; draft: LocalRemakeDraft; version?: number };
 
 export interface LocalRemakeEditorState {
   draft: LocalRemakeDraft;
@@ -848,11 +892,20 @@ export interface LocalRemakeEditorState {
   hasMusic: boolean;
   hasReferenceDialogue: boolean;
   hasReferenceMusic: boolean;
-  preview?: { playbackUrl: string; filename: string };
+  /** The wording the breakdown produced, for change cards to compare against. */
+  originalShots?: LocalRemakeOriginalShot[];
+  /** The renders this project has produced so far. */
+  versions?: LocalRemakeVersion[];
+  preview?: {
+    playbackUrl: string;
+    filename: string;
+    /** The version this preview belongs to, when the render was versioned. */
+    version?: number;
+  };
 }
 
 export type LocalRemakeEditorResult =
-  | { status: "ready"; state: LocalRemakeEditorState; picked?: true }
+  | { status: "ready"; state: LocalRemakeEditorState; picked?: true; plan?: LocalRemakeEditPlan }
   | {
       status:
         | "missingProject"

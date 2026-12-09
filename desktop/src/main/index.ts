@@ -60,7 +60,8 @@ import {
 import { ExternalAppManager } from "./external-apps/manager";
 import { ComponentInstaller, readCnbToken } from "./external-apps/component-installer";
 import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
-import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
+import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, localRemakeVersionOutput, nextLocalRemakeVersion, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
+import { planRemakeEditsWithModel, planRemakeEditsWithRules, summaryFromDraft } from "./external-apps/remake-edit-planner";
 import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
 import { planCapsuleEditWithModel, type CapsuleLlmCredentials } from "./external-apps/capsule-agent-llm";
 import { readCapsuleStudioProfile } from "./external-apps/capsule-profile";
@@ -159,7 +160,7 @@ import { createEarlyWindow } from "./windows/early-window";
 import { hasRendererCrashed, isQuitRequestedByUser } from "./windows/crash-watch";
 import { runDesktopSso } from "./sso/desktop-sso";
 import { DESKTOP_SSO_KIND, SsoError } from "./sso/sso-url";
-import { isHostUnavailable, preloadWebView2Sso, runWebView2Sso } from "./sso/webview2-sso";
+import { hostUnavailableReason, isHostUnavailable, preloadWebView2Sso, runWebView2Sso, type HostUnavailableReason } from "./sso/webview2-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
@@ -1157,7 +1158,7 @@ function registerExternalAppsIpc(): void {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const request = input.request && typeof input.request === "object" ? input.request as Record<string, unknown> : {};
     const { action } = request;
-    if (action !== "load" && action !== "open" && action !== "pick" && action !== "save" && action !== "render") return { status: "invalidDraft" };
+    if (action !== "load" && action !== "open" && action !== "pick" && action !== "save" && action !== "render" && action !== "plan" && action !== "applyAndRender") return { status: "invalidDraft" };
     try {
       const capsuleAppId = typeof input.capsuleAppId === "string" ? input.capsuleAppId : undefined;
       const [source, runner] = await Promise.all([confirmReaVideoOutput(input, false).catch(() => null), resolveCapsuleRemakeRunner(capsuleAppId)]);
@@ -1165,7 +1166,7 @@ function registerExternalAppsIpc(): void {
       const project = await capsuleRemakeProject(runner, source.outDir, source.jobId, "open");
       if (!project) return { status: "missingProject" };
 
-      const changingDraft = action === "save" || action === "render";
+      const changingDraft = action === "save" || action === "render" || action === "applyAndRender";
       if (changingDraft && (!request.draft || typeof request.draft !== "object")) return { status: "invalidDraft" };
       let { state, shots } = await readLocalRemake(project, source.video, changingDraft ? request.draft : undefined, source.outDir);
       let picked: true | undefined;
@@ -1186,8 +1187,30 @@ function registerExternalAppsIpc(): void {
           ({ state } = await readLocalRemake(project, source.video, undefined, source.outDir));
         }
       }
+      // Planning reads the wording and proposes changes without touching the
+      // draft, so the user can keep adjusting before anything is applied.
+      if (action === "plan") {
+        const intent = typeof request.intent === "string" ? request.intent.trim() : "";
+        if (!intent) return { status: "invalidDraft" };
+        const summary = summaryFromDraft(state.draft);
+        const credentials = await resolveAgentCredentials(
+          typeof request.token === "string" ? request.token : "",
+        );
+        const plan = credentials
+          ? await planRemakeEditsWithModel(credentials, { intent, shots: summary })
+          : null;
+        const resolved = plan ?? planRemakeEditsWithRules({ intent, shots: summary });
+        return { status: "ready", state, picked, plan: resolved };
+      }
+      // The version a render lands in. A retry reuses the number it was
+      // given, so a failed take does not burn a version.
+      const version = action === "applyAndRender"
+        ? (typeof request.version === "number" && Number.isSafeInteger(request.version) && request.version > 0
+          ? request.version
+          : await nextLocalRemakeVersion(project))
+        : undefined;
       if (action === "save") await saveLocalRemake(project, state.draft);
-      if (action === "render") {
+      if (action === "render" || action === "applyAndRender") {
         await renderLocalRemake(
           project,
           source.video,
@@ -1196,14 +1219,25 @@ function registerExternalAppsIpc(): void {
           source.outDir,
           strictGreen?.root ?? dirname(process.execPath),
           strictWindowsGreen,
+          version,
         );
       }
       const outputRoot = await fs.realpath(join(runner.root, "output"));
-      const result = await resolveRerenderResult(outputRoot, project, localRemakeOutput(project));
+      // A versioned render resolves its own file; without one the flat path
+      // is the latest take.
+      const result = await resolveRerenderResult(
+        outputRoot,
+        project,
+        version === undefined ? localRemakeOutput(project) : localRemakeVersionOutput(project, version),
+      );
       if (result) {
         if (action === "open" && await shell.openPath(result.path)) return { status: "failed" };
-        state.preview = { playbackUrl: issueRerenderPlayback(result), filename: result.filename };
-      } else if (action === "open" || action === "render") {
+        state.preview = {
+          playbackUrl: issueRerenderPlayback(result),
+          filename: result.filename,
+          ...(version === undefined ? {} : { version }),
+        };
+      } else if (action === "open" || action === "render" || action === "applyAndRender") {
         return { status: "failed" };
       }
       return { status: "ready", state, picked };
@@ -1485,6 +1519,39 @@ async function resolveAgentCredentials(token: string): Promise<CapsuleLlmCredent
   const info = await fetchRuntimeModelInfo(backendBase, token);
   if (!info) return null;
   return { baseUrl: info.base_url, apiKey: info.api_key, model: info.model };
+}
+
+/**
+ * The fallback notice for a host that could not be used.
+ *
+ * The wording decides what the user does next, so each cause names the fix
+ * instead of calling the machine incapable. A checkout that never built the
+ * host is the common case and the easiest one to misread: the old single
+ * message sent people to check their WeChat installation for a build problem.
+ */
+function hostUnavailableMessage(reason: HostUnavailableReason): { zh: string; en: string } {
+  switch (reason) {
+    case "host-missing":
+      return {
+        zh: "微信快速登录组件未构建，已切换到扫码登录。请在 desktop/sso-host 目录执行 go build -o build/octop-sso-host.exe . 后重试。",
+        en: "The WeChat quick-login host is not built, so QR login is used instead. Run \"go build -o build/octop-sso-host.exe .\" in desktop/sso-host and retry.",
+      };
+    case "runtime-missing":
+      return {
+        zh: "本机缺少 WebView2 运行时，已切换到扫码登录。安装 WebView2 Runtime 后即可使用快速登录。",
+        en: "The WebView2 runtime is missing, so QR login is used instead. Install the WebView2 Runtime to enable quick login.",
+      };
+    case "host-spawn-failed":
+      return {
+        zh: "微信快速登录组件无法启动，已切换到扫码登录。",
+        en: "The WeChat quick-login host could not start, so QR login is used instead.",
+      };
+    case "unsupported-platform":
+      return {
+        zh: "当前系统不支持微信快速登录，已切换到扫码登录。",
+        en: "WeChat quick login is not supported on this system, so QR login is used instead.",
+      };
+  }
 }
 
 /**
@@ -1896,12 +1963,15 @@ function registerIpcHandlers(): void {
     } catch (err) {
       if (request.signal.aborted) throw new SsoError("cancelled");
       if (benchmarkMode === "bridge" || !isHostUnavailable(err)) throw err;
-      desktopLog().warn("[sso] WebView2 host unavailable; switching to QR login");
+      const reason = hostUnavailableReason(err) ?? "host-missing";
+      desktopLog().warn(`[sso] WebView2 host unavailable (${reason}); switching to QR login`);
+      // The cause decides what the user can act on. A checkout that never
+      // built the host is a build problem, not a machine problem, and saying
+      // otherwise sends the user hunting for their WeChat installation.
+      const message = hostUnavailableMessage(reason);
       const options = {
         type: "info" as const,
-        message: app.getLocale().toLowerCase().startsWith("zh")
-          ? "本机不可用微信快速登录，已切换到扫码登录"
-          : "WeChat quick login is unavailable on this device. Switching to QR code login.",
+        message: app.getLocale().toLowerCase().startsWith("zh") ? message.zh : message.en,
         signal: request.signal,
       };
       const parent = BrowserWindow.fromWebContents(sender);
