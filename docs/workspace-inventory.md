@@ -62,6 +62,7 @@ cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同
 | 已删除 | 内容 | 并入方式 |
 |---|---|---|
 | 工作树 `octop-video-fix` / `octop-video-fix2` / `octop-video-fix3` / `octop-video-fix4` / `verify-develop` | 见 §2 | — |
+| 工作树 `octop-video-fix5` | 影棚 Agent 入口 + 满屏预览与改/渲染/预览闭环 | PR #64 |
 | 本地分支 `fix/capsule-change-card-adopt` | 改动卡采纳与影棚契约对齐 | PR #57 |
 | 本地分支 `fix/capsule-edit-video-mode` | Agent 提案与影棚能力对齐 | PR #58 |
 | 本地分支 `fix/capsule-breakdown-remake-handoff` | 拆解交接改递可执行的复刻项目 | PR #59 |
