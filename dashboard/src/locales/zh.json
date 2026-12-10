@@ -9749,7 +9749,14 @@
       "removeLegacyEntry": "移除旧的 rea-video 条目",
       "legacyRemoved": "旧条目已移除，已改用受管组件。",
       "vlmMissing": "未配置多模态模型，实拍/AI/3D 的区分只靠像素统计，可信度有限。",
-      "reload": "重新检测"
+      "reload": "重新检测",
+      "manualShadowTitle": "当前用的是手动安装的 rea-video，受管组件被遮蔽",
+      "manualShadowHint": "壳优先使用你自己的条目（{path}），旁边的受管组件是版本 {installed}，而版本锁要求 {expected}。移除旧条目即可切到受管组件，或重新下载组件以更新它。",
+      "staleVersionTitle": "受管组件不是版本锁要求的版本",
+      "staleVersionHint": "已安装 {installed}，版本锁要求 {expected}。旧版可能根本没有本页调用的工具，所以装 OCR / 语音识别前请先升级。",
+      "staleComponentVersion": "升级后的组件仍报没有安装工具。已安装 {installed}，版本锁要求 {expected}。说明版本锁落后于组件仓库，请反馈。",
+      "upgradeFailed": "组件升级失败，因此 OCR / 语音识别的安装没能执行。",
+      "versionUnknown": "未知"
     },
     "errorDetail": "详情：{{message}}",
     "cancel": "取消",

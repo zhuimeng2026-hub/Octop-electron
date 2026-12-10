@@ -335,6 +335,14 @@ export interface ExternalAppsBridge {
   ): Promise<ManagedComponentInstallState>;
   /** The installation state of the managed components, for progress. */
   managedInstallStatus?(): Promise<ManagedComponentInstallState[]>;
+  /**
+   * Close the cached MCP server of an entry.
+   *
+   * A session is reused between calls, so a component replaced on disk keeps
+   * answering from the code its process loaded. Closing it is what makes the
+   * next probe read the new component. Absent on an older shell.
+   */
+  closeSession?(id: string): Promise<boolean>;
 }
 
 /** One edit action the studio understands. */
@@ -559,6 +567,14 @@ export interface ManagedComponentInfo {
   /** Id of the user-configured entry this component is bound to, if any. */
   entryId: string | null;
   missingPaths: string[];
+  /**
+   * The version the shell requires (the manifest's version lock).
+   *
+   * `version` is what is installed; the two differ when the distribution
+   * never delivered the locked build, which is exactly the state where the
+   * component is too old to know the tool the page calls.
+   */
+  expectedVersion?: string;
 }
 
 /**

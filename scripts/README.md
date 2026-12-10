@@ -106,6 +106,22 @@ Windows 上有一批专属坑（脚本必须带 UTF-8 BOM、rsync 要配 MSYS ss
 
 ---
 
+## 视频组件版本锁自检
+
+同一个组件 commit 号在仓库里写了 4 处（壳的清单、`build-exe.ps1`、
+`fix-green-capsule-cinema.ps1`、分发清单）。任何一处落后，装到用户机器上
+的就是旧组件 —— 表现为「弹窗里点一键安装永远提示组件版本过旧」。
+
+```bash
+python3 scripts/check-video-component-locks.py          # 人读，不一致非零退出
+python3 scripts/check-video-component-locks.py --json   # 工具读
+```
+
+只比源码内的声明，不联网；线上分发的真实内容由
+`scripts/verify-dist-release.py` 校验。改版本锁时先跑它。
+
+---
+
 ## 平台说明
 
 - **macOS / Linux**：`install.sh` 支持自动安装 uv、创建 venv；Playwright Chromium 仅在 `--extras browser` 时下载（系统已有 Chrome 则跳过）。

@@ -17,11 +17,15 @@ import {
   listReaVideoJobs,
   listReaVideoPack,
   loadReaVideoEntry,
+  resolveReaVideoSource,
   probeReaVideo,
   startReaVideoBreakdown,
   unwrapReaVideoResult,
 } from "./reaVideo";
-import type { ExternalAppEntry } from "../utils/desktopBridge";
+import type {
+  ExternalAppEntry,
+  ManagedComponentInfo,
+} from "../utils/desktopBridge";
 
 /** A bridge that stands in for the Electron preload surface. */
 function fakeBridge(externalApps: unknown) {
@@ -798,10 +802,11 @@ describe("rea-video install_extras", () => {
     });
   });
 
-  it("classifies the MCP SDK 'Unknown tool' text as a stale component", async () => {
+  it("classifies the MCP SDK 'Unknown tool' text and upgrades the component", async () => {
     // The MCP SDK raises ToolError before the tool runs, so there is no
     // structured envelope — the shell reports it as a top-level failure
-    // message, which unwrapReaVideoResult copies into `error`.
+    // message, which unwrapReaVideoResult copies into `error`. A shell that
+    // cannot install components at all leaves the old verdict standing.
     window.octopDesktop = fakeBridge({
       invoke: vi.fn().mockResolvedValue({
         ok: false,
@@ -811,8 +816,9 @@ describe("rea-video install_extras", () => {
     });
     await expect(installReaVideoExtras(ENTRY, "asr")).resolves.toEqual({
       ok: false,
-      kind: "stale-component",
-      error: "Unknown tool: install_extras",
+      kind: "upgrade-failed",
+      error:
+        "the desktop shell cannot install managed components; upgrade rea-video manually",
     });
   });
 
@@ -960,5 +966,220 @@ describe("isStudioStoryboardPath", () => {
       false,
     );
     expect(isStudioStoryboardPath("")).toBe(false);
+  });
+});
+
+describe("resolveReaVideoSource", () => {
+  const managed = (overrides: Partial<ManagedComponentInfo> = {}) =>
+    ({
+      id: "rea-video",
+      version: "f3665d0",
+      state: "ready",
+      message: "",
+      entryId: "managed-rea-video",
+      missingPaths: [],
+      expectedVersion: "f3665d0",
+      ...overrides,
+    }) as ManagedComponentInfo;
+
+  it("prefers the managed component when no manual entry exists", () => {
+    const resolution = resolveReaVideoSource({
+      entries: [],
+      managed: [managed()],
+    });
+    expect(resolution.verdict).toBe("managed");
+    expect(resolution.entry?.id).toBe("managed-rea-video");
+    expect(resolution.needsUpgrade).toBe(false);
+  });
+
+  it("reports a manual entry that shadows a ready managed component", () => {
+    // The deadlock: the manual copy wins, so the managed component never
+    // serves — and the upgrade entry point has to stay reachable for it.
+    const resolution = resolveReaVideoSource({
+      entries: [mcpEntry()],
+      managed: [managed()],
+    });
+    expect(resolution.verdict).toBe("manual-shadow");
+    expect(resolution.entry?.id).toBe("app-1");
+    expect(resolution.manual?.id).toBe("app-1");
+    expect(resolution.expectedVersion).toBe("f3665d0");
+  });
+
+  it("skips a manual entry whose directory is gone", () => {
+    // Same semantics as the shell's isUsableEntry: a broken entry cannot
+    // hide a working component.
+    const resolution = resolveReaVideoSource({
+      entries: [
+        mcpEntry({
+          validation: {
+            id: "app-1",
+            ok: false,
+            code: "NOT_FOUND",
+            message: "",
+          },
+        }),
+      ],
+      managed: [managed()],
+    });
+    expect(resolution.verdict).toBe("managed");
+    expect(resolution.manual).toBeNull();
+    expect(resolution.entry?.id).toBe("managed-rea-video");
+  });
+
+  it("isolates a broken manual entry that is the only rea-video", () => {
+    const resolution = resolveReaVideoSource({
+      entries: [
+        mcpEntry({
+          validation: {
+            id: "app-1",
+            ok: false,
+            code: "NOT_FOUND",
+            message: "",
+          },
+        }),
+      ],
+      managed: [managed({ state: "missing" })],
+    });
+    expect(resolution.verdict).toBe("missing");
+    expect(resolution.entry).toBeNull();
+    expect(resolution.needsUpgrade).toBe(true);
+  });
+
+  it("calls a managed component at another version stale, and names both versions", () => {
+    const resolution = resolveReaVideoSource({
+      entries: [],
+      managed: [managed({ version: "7a623e9" })],
+    });
+    expect(resolution.verdict).toBe("stale");
+    expect(resolution.needsUpgrade).toBe(true);
+    expect(resolution.managedVersion).toBe("7a623e9");
+    expect(resolution.expectedVersion).toBe("f3665d0");
+  });
+
+  it("does not call an unnameable version stale", () => {
+    // A developer checkout reports no version; that proves nothing.
+    const resolution = resolveReaVideoSource({
+      entries: [],
+      managed: [managed({ version: "", expectedVersion: "" })],
+    });
+    expect(resolution.verdict).toBe("managed");
+  });
+});
+
+describe("installReaVideoExtras recovery", () => {
+  afterEach(() => {
+    delete window.octopDesktop;
+    vi.restoreAllMocks();
+  });
+
+  it("upgrades the component and retries when the tool does not exist", async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        code: "MCP_ERROR",
+        message: "Unknown tool: install_extras",
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        op: "install_extras",
+        data: { extras: "ocr,asr" },
+      });
+    const installManaged = vi.fn().mockResolvedValue({
+      id: "rea-video",
+      state: "ready",
+      progress: 1,
+      partId: null,
+      errorCode: null,
+      message: "",
+    });
+    const closeSession = vi.fn().mockResolvedValue(true);
+    window.octopDesktop = fakeBridge({
+      invoke,
+      installManaged,
+      closeSession,
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "f3665d0",
+          state: "ready",
+          message: "",
+          entryId: "managed-rea-video",
+          missingPaths: [],
+          expectedVersion: "f3665d0",
+        },
+      ]),
+      list: vi.fn().mockResolvedValue([]),
+    });
+
+    await expect(installReaVideoExtras(ENTRY, "ocr,asr")).resolves.toEqual({
+      ok: true,
+    });
+    expect(installManaged).toHaveBeenCalledWith("rea-video", expect.anything());
+    // The retry must hit the managed entry, not the old one: that is what the
+    // upgraded component was registered as.
+    expect(invoke.mock.calls[1][0]).toBe("managed-rea-video");
+  });
+
+  it("reports the real versions when the upgraded component still lacks the tool", async () => {
+    const invoke = vi.fn().mockResolvedValue({
+      ok: false,
+      code: "MCP_ERROR",
+      message: "Unknown tool: install_extras",
+    });
+    window.octopDesktop = fakeBridge({
+      invoke,
+      installManaged: vi.fn().mockResolvedValue({
+        id: "rea-video",
+        state: "ready",
+        progress: 1,
+        partId: null,
+        errorCode: null,
+        message: "",
+      }),
+      closeSession: vi.fn().mockResolvedValue(true),
+      managed: vi.fn().mockResolvedValue([
+        {
+          id: "rea-video",
+          version: "f3665d0",
+          state: "ready",
+          message: "",
+          entryId: "managed-rea-video",
+          missingPaths: [],
+          expectedVersion: "f3665d0",
+        },
+      ]),
+      list: vi.fn().mockResolvedValue([]),
+    });
+
+    const result = await installReaVideoExtras(ENTRY, "ocr");
+    expect(result.ok).toBe(false);
+    expect(result.kind).toBe("stale-component");
+    expect(result.componentVersion).toBe("f3665d0");
+  });
+
+  it("reports a failed upgrade instead of a stale component", async () => {
+    window.octopDesktop = fakeBridge({
+      invoke: vi.fn().mockResolvedValue({
+        ok: false,
+        code: "MCP_ERROR",
+        message: "Unknown tool: install_extras",
+      }),
+      installManaged: vi.fn().mockResolvedValue({
+        id: "rea-video",
+        state: "failed",
+        progress: null,
+        partId: null,
+        errorCode: "DOWNLOAD_FAILED",
+        message: "组件清单不可用",
+      }),
+      closeSession: vi.fn(),
+      managed: vi.fn().mockResolvedValue([]),
+      list: vi.fn().mockResolvedValue([]),
+    });
+
+    const result = await installReaVideoExtras(ENTRY, "asr");
+    expect(result.kind).toBe("upgrade-failed");
+    expect(result.error).toContain("组件清单不可用");
   });
 });

@@ -8,6 +8,7 @@ import type {
   ExternalAppTool,
   ExternalAppValidation,
   ManagedComponentInfo,
+  ManagedComponentInstallState,
 } from "../utils/desktopBridge";
 
 /**
@@ -106,4 +107,37 @@ export async function listExternalAppTools(
   const api = bridge();
   if (!api) return [];
   return api.tools(id);
+}
+
+/**
+ * Close the cached MCP server of one entry.
+ *
+ * A live session keeps the code its process loaded at handshake time, so a
+ * component replaced on disk keeps answering from the old build until the
+ * session is dropped. The renderer calls this after an install, before it
+ * probes again. A shell from before this channel reports nothing to do.
+ */
+export async function closeExternalAppSession(id: string): Promise<boolean> {
+  const api = bridge();
+  if (!api?.closeSession) return false;
+  try {
+    return await api.closeSession(id);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Install a managed component and wait for it to land.
+ *
+ * `ManagedComponentInstall` drives the same channel with progress; callers
+ * that need the install to finish before their next step (an upgrade, then a
+ * retry) ask here instead. Returns null when the shell cannot install.
+ */
+export async function installManagedComponent(
+  id: string,
+): Promise<ManagedComponentInstallState | null> {
+  const api = bridge();
+  if (!api?.installManaged) return null;
+  return api.installManaged(id, getAuthToken());
 }

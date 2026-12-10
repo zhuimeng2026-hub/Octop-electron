@@ -9749,7 +9749,14 @@
       "removeLegacyEntry": "Remove the old rea-video entry",
       "legacyRemoved": "Old entry removed. The managed component is now in use.",
       "vlmMissing": "No multimodal model is configured, so live-action / AI / 3D is judged from pixel statistics only and stays uncertain.",
-      "reload": "Check again"
+      "reload": "Check again",
+      "manualShadowTitle": "A hand-installed rea-video is being used instead of the managed component",
+      "manualShadowHint": "The shell runs your own entry ({path}) first; the managed component next to it is version {installed}, and the required version is {expected}. Remove the old entry to switch to the managed component, or re-download the component to update it.",
+      "staleVersionTitle": "The managed component is not the required version",
+      "staleVersionHint": "Installed: {installed}. Required: {expected}. An older build may not know the tool this page calls, so upgrade before installing OCR / speech recognition.",
+      "staleComponentVersion": "Even the upgraded component reports no install tool. Installed: {installed}. Required: {expected}. The version lock is behind the component repository — report this.",
+      "upgradeFailed": "The component upgrade failed, so the OCR / speech recognition install could not run.",
+      "versionUnknown": "unknown"
     },
     "errorDetail": "Details: {{message}}",
     "cancel": "Cancel",

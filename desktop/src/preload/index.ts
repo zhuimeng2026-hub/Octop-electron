@@ -325,6 +325,16 @@ const bridge = {
     managedInstallStatus(): Promise<ManagedComponentInstallState[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManagedInstallStatus);
     },
+    /**
+     * Close the cached MCP server of an entry.
+     *
+     * Called after a component was installed over a running one: the live
+     * session keeps the old code in memory, so a probe would still report
+     * the old answer.
+     */
+    closeSession(id: string): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsCloseSession, id);
+    },
     reaVideo: {
       start(input: Record<string, unknown>): Promise<unknown> {
         return ipcRenderer.invoke(IPC_CHANNELS.reaVideoStart, input);

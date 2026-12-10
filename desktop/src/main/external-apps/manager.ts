@@ -169,6 +169,32 @@ export class ExternalAppManager {
     return next.map((item) => ({ ...item, validation: validateEntry(item, { strictGreenRoot: this.strictGreenRoot }) }));
   }
 
+  /**
+   * Close the live MCP session an entry owns, if any.
+   *
+   * Reusing a cached session is what keeps background work alive between
+   * calls, and it is also what makes an upgrade look like it did nothing:
+   * the server process loaded its code at handshake time, so a component
+   * replaced on disk keeps answering from the build it started with. The
+   * caller drops the session after an install and before the next probe.
+   *
+   * Returns whether a session was actually closed — no session is not an
+   * error, it only means the next call starts fresh anyway.
+   */
+  closeSession(id: string): boolean {
+    const session = this.sessions.get(id);
+    const live = Boolean(session) || this.httpClients.delete(id);
+    if (!session) return live;
+    this.sessions.delete(id);
+    try {
+      session.close();
+    } catch {
+      // The process may already have exited.
+    }
+    this.logger.info(`[external-apps] closed mcp session entry=${id}`);
+    return true;
+  }
+
   /** Remove one entry and return the fresh list. */
   remove(id: string): ExternalAppEntry[] {
     this.logger.info(`[external-apps] removed entry=${id}`);
@@ -221,6 +247,7 @@ export class ExternalAppManager {
       message: item.message,
       entryId: item.entry?.id ?? null,
       missingPaths: item.missingPaths,
+      expectedVersion: item.paths?.manifest.version ?? "",
     }));
   }
 

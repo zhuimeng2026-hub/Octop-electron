@@ -1048,6 +1048,18 @@ function registerExternalAppsIpc(): void {
     },
   );
 
+  // Drop the cached MCP server of one entry. Only a fresh process picks up
+  // code that was installed while it was running.
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsCloseSession,
+    (_event, id: unknown): boolean => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      return externalApps.closeSession(id);
+    },
+  );
+
   ipcMain.handle(
     IPC_CHANNELS.externalAppsValidate,
     (_event, path: unknown) => {

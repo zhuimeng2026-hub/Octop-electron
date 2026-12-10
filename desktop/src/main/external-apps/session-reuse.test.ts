@@ -177,3 +177,26 @@ test("dispose closes the session so no server process outlives the shell", async
     await removeDir(dir);
   }
 });
+
+test("closing one entry's session makes the next call start the server again", async () => {
+  const { manager, dir, counter } = await makeManager();
+  try {
+    await manager.invoke("ext_mcp", { tool: "ping", payload: {} });
+    assert.equal(await startCount(counter), 1);
+
+    // An upgrade replaces the code on disk, but the cached server keeps
+    // answering from the build its process loaded. Dropping the session is
+    // what makes the next call read the new component.
+    assert.equal(manager.closeSession("ext_mcp"), true);
+    const after = await manager.invoke("ext_mcp", { tool: "ping", payload: {} });
+    assert.equal(after.ok, true);
+    assert.equal(await startCount(counter), 2);
+
+    // Closing an entry that has no session is a no-op, not an error.
+    manager.closeSession("ext_mcp");
+    assert.equal(manager.closeSession("ext_unknown"), false);
+  } finally {
+    manager.dispose();
+    await removeDir(dir);
+  }
+});
