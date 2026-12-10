@@ -177,3 +177,37 @@ test("dispose closes the session so no server process outlives the shell", async
     await removeDir(dir);
   }
 });
+
+test("closeSession restarts the server so the next call reads the new code", async () => {
+  // After a component upgrade the cached session still runs the *old* server
+  // process — and therefore the old package. The shell then reported the old
+  // capabilities forever, which is exactly what made "upgrade, then check
+  // again" look like it did nothing.
+  const { manager, dir, counter } = await makeManager();
+  try {
+    const first = await manager.invoke("ext_mcp", { tool: "ping", payload: {} });
+    assert.equal(first.ok, true);
+    assert.equal(await startCount(counter), 1);
+
+    assert.equal(manager.closeSession("ext_mcp"), true);
+
+    const after = await manager.invoke("ext_mcp", { tool: "ping", payload: {} });
+    assert.equal(after.ok, true);
+    // A second start proves the old process is gone rather than reused.
+    assert.equal(await startCount(counter), 2);
+  } finally {
+    manager.dispose();
+    await removeDir(dir);
+  }
+});
+
+test("closeSession on an entry without a live session is a no-op", async () => {
+  const { manager, dir } = await makeManager();
+  try {
+    assert.equal(manager.closeSession("ext_mcp"), false);
+    assert.equal(manager.closeSession("no-such-entry"), false);
+  } finally {
+    manager.dispose();
+    await removeDir(dir);
+  }
+});

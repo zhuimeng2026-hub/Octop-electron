@@ -1119,6 +1119,24 @@ function registerExternalAppsIpc(): void {
     },
   );
 
+  // A cached MCP session keeps its server process — and therefore the code it
+  // started with — alive between calls. After a component was upgraded that
+  // process still answers from the old package, so the caller asks for the
+  // session to be dropped and the next call to start the new code.
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsCloseSession,
+    async (_event, id: unknown) => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      const closed = externalApps.closeSession(id);
+      desktopLog().info(
+        `[external-apps] close-session id=${id} closed=${closed}`,
+      );
+      return closed;
+    },
+  );
+
   ipcMain.handle(
     IPC_CHANNELS.externalAppsTools,
     async (_event, id: unknown) => {

@@ -308,6 +308,16 @@ export interface ExternalAppsBridge {
     id: string,
     options?: ExternalAppInvokeOptions,
   ): Promise<ExternalAppInvokeResult>;
+  /**
+   * Close the live MCP session of one entry.
+   *
+   * Sessions are reused between calls, so a server process started before a
+   * component upgrade keeps serving the old code. Closing it makes the next
+   * call start the freshly installed version. Optional: a shell from before
+   * this channel existed keeps its session, and the caller then reports a
+   * stale capability probe instead of crashing.
+   */
+  closeSession?(id: string): Promise<boolean>;
   /** Tools exposed by an MCP-backed entry. */
   tools(id: string): Promise<ExternalAppTool[]>;
   /** Connection diagnostics: handshake + tool capability probe. */

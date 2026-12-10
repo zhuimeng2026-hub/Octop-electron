@@ -20,15 +20,18 @@ import {
   cancelReaVideoJob,
   getReaVideoCapabilities,
   getReaVideoJob,
-  installReaVideoExtras,
+  installReaVideoExtrasWithUpgrade,
   isShellErrorCode,
   listReaVideoJobs,
-  loadReaVideoEntry,
+  loadReaVideoEntryState,
   probeReaVideo,
+  REA_VIDEO_EXPECTED_VERSION,
   startReaVideoBreakdown,
+  upgradeReaVideoComponent,
   type ReaVideoCapabilities,
   type ReaVideoEntry,
-  type ReaVideoInstallOutcome,
+  type ReaVideoEntryState,
+  type ReaVideoExtrasInstallOutcome,
   type ReaVideoJob,
   type ReaVideoJobListEntry,
   type ReaVideoStage,
@@ -37,15 +40,10 @@ import { message } from "../utils/antdMessage";
 import {
   getDesktopBridge,
   type CapsuleSceneInfo,
-  type ExternalAppEntry,
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
 import { handoffBreakdown, pickBreakdownHandoff } from "../api/capHandoff";
-import {
-  listExternalApps,
-  listManagedComponents,
-  removeExternalApp,
-} from "../api/externalApps";
+import { removeExternalApp } from "../api/externalApps";
 import {
   breakdownOutputDir,
   getOutputDirectory,
@@ -204,12 +202,19 @@ export default function VideoBreakdownModal({
   const [rechecking, setRechecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installOutcome, setInstallOutcome] =
-    useState<ReaVideoInstallOutcome | null>(null);
-  /** A user-configured rea-video entry that shadows the managed component. */
-  const [legacyEntry, setLegacyEntry] = useState<ExternalAppEntry | null>(null);
-  /** True when a managed rea-video is ready behind that manual entry. */
-  const [managedReady, setManagedReady] = useState(false);
+    useState<ReaVideoExtrasInstallOutcome | null>(null);
+  /**
+   * Which copy of rea-video serves the calls, and what to offer about it.
+   *
+   * This is the state the entry points hang off, instead of the previous
+   * "did the last install fail with a stale-component error". That flag only
+   * became true *after* a failed install, so a user whose manual entry won
+   * never triggered an install and never saw an upgrade button at all.
+   */
+  const [entryState, setEntryState] = useState<ReaVideoEntryState | null>(null);
   const [removingLegacy, setRemovingLegacy] = useState(false);
+  /** True while the managed component is being re-downloaded. */
+  const [upgradingComponent, setUpgradingComponent] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [handoffRunning, setHandoffRunning] = useState(false);
   const [handoffError, setHandoffError] = useState("");
@@ -269,49 +274,21 @@ export default function VideoBreakdownModal({
     },
     [jobKey],
   );
-  // loadReaVideoEntry prefers a configured entry over the managed one, so a
-  // stale manual clone can silently serve an old component. This loader also
-  // resolves whether such a healthy entry is shadowing a ready managed one,
-  // which is what the warning and the remove button act on (A5 / C1).
-  const resolveEntryWithShadow = useCallback(async () => {
-    const [found, configured, managed] = await Promise.all([
-      loadReaVideoEntry(),
-      listExternalApps(),
-      listManagedComponents(),
-    ]);
-    const ready = managed.some(
-      (item) => item.id.includes("rea-video") && item.state === "ready",
-    );
-    // Only a *healthy* manual entry shadows the managed component (the
-    // shell's resolveExternalAppEntry prefers it whenever it validates).
-    // A broken one is already skipped in favour of the managed one.
-    const manual = configured.find(
-      (item) =>
-        item.kind === "mcp" &&
-        item.validation?.ok !== false &&
-        (item.path.toLowerCase().includes("rea-video") ||
-          item.name.toLowerCase().includes("rea-video") ||
-          item.name.toLowerCase().includes("视频拆解")),
-    );
-    return {
-      found,
-      ready,
-      legacy: ready && manual && found?.id === manual.id ? manual : null,
-    };
+  // A manual rea-video entry wins over the managed component whenever it
+  // validates (the shell's resolveExternalAppEntry says so), so it can
+  // silently serve an old copy — and the dialog could not even offer a way
+  // out of it. The resolution below answers three questions at once: which
+  // copy serves the calls, which copy the shell has ready behind it, and
+  // which buttons therefore make sense (A1 / A2 / A3 / A4).
+  const applyEntryResolution = useCallback((resolution: ReaVideoEntryState) => {
+    setEntry(resolution.entry);
+    setEntryState(resolution);
   }, []);
-  const applyEntryResolution = useCallback(
-    (resolution: Awaited<ReturnType<typeof resolveEntryWithShadow>>) => {
-      setEntry(resolution.found);
-      setManagedReady(resolution.ready);
-      setLegacyEntry(resolution.legacy);
-    },
-    [],
-  );
   const reloadEntry = useCallback(async () => {
-    const resolution = await resolveEntryWithShadow();
+    const resolution = await loadReaVideoEntryState();
     applyEntryResolution(resolution);
-    return resolution.found;
-  }, [applyEntryResolution, resolveEntryWithShadow]);
+    return resolution.entry;
+  }, [applyEntryResolution]);
   const recheckCapabilities = useCallback(
     async (target: ReaVideoEntry | null = entry) => {
       if (!target) return;
@@ -327,6 +304,16 @@ export default function VideoBreakdownModal({
     },
     [entry],
   );
+  /**
+   * Install the missing extras on the copy that is actually serving.
+   *
+   * When that copy predates `install_extras`, the helper upgrades the managed
+   * component and retries once, so the button does what it says instead of
+   * answering "upgrade and retry" forever (B1). After an upgrade the entry
+   * itself changed — id and revision both — so the entry is re-resolved before
+   * the capability probe; probing the old entry object would read the
+   * session that was just closed against the component that was just replaced.
+   */
   const installExtras = useCallback(async () => {
     if (!entry || installing) return;
     const missing = [
@@ -337,13 +324,21 @@ export default function VideoBreakdownModal({
     setInstalling(true);
     setInstallOutcome(null);
     try {
-      const result = await installReaVideoExtras(entry, missing.join(","));
+      const result = await installReaVideoExtrasWithUpgrade(
+        entry,
+        missing.join(","),
+      );
+      const fresh = result.upgraded ? await reloadEntry() : entry;
       if (!result.ok) {
         setInstallOutcome(result);
+        // The probe still runs: a failed install on an upgraded component
+        // should report what the *new* component can do, not what the old
+        // one did.
+        await recheckCapabilities(fresh);
         return;
       }
       message.success(t("videoBreakdown.env.installDone"));
-      await recheckCapabilities();
+      await recheckCapabilities(fresh);
     } finally {
       setInstalling(false);
     }
@@ -353,15 +348,51 @@ export default function VideoBreakdownModal({
     entry,
     installing,
     recheckCapabilities,
+    reloadEntry,
     t,
   ]);
 
-  /** Remove the manual entry so the managed component can serve the calls. */
+  /**
+   * Re-download the managed component, on its own.
+   *
+   * Same two steps as the auto-recovery inside {@link installExtras}: fetch the
+   * revision the build expects, then drop the live session so the next probe
+   * reads the new code rather than the process still running the old one (B3).
+   */
+  const upgradeComponent = useCallback(async () => {
+    if (upgradingComponent) return;
+    setUpgradingComponent(true);
+    try {
+      const state = await upgradeReaVideoComponent();
+      if (state.state !== "ready") {
+        message.error(state.message || t("videoBreakdown.env.upgradeFailed"));
+        return;
+      }
+      message.success(t("videoBreakdown.env.upgradeDone"));
+      setInstallOutcome(null);
+      const found = await reloadEntry();
+      // The whole point of the upgrade: the next probe must read the new
+      // component. Without the session reset it would answer from the old one.
+      await recheckCapabilities(found);
+    } finally {
+      setUpgradingComponent(false);
+    }
+  }, [recheckCapabilities, reloadEntry, t, upgradingComponent]);
+
+  /**
+   * Remove the manual entry so the managed component can serve the calls.
+   *
+   * Offered whenever a manual entry exists, not only when the managed
+   * component is already ready: a user whose component is missing or out of
+   * date was otherwise stuck with the manual copy that shadows it and had no
+   * button to get rid of it (A4).
+   */
+  const manualEntry = entryState?.manual ?? null;
   const removeLegacy = useCallback(async () => {
-    if (!legacyEntry || removingLegacy) return;
+    if (!manualEntry || removingLegacy) return;
     setRemovingLegacy(true);
     try {
-      await removeExternalApp(legacyEntry.id);
+      await removeExternalApp(manualEntry.id);
       message.success(t("videoBreakdown.env.legacyRemoved"));
       const found = await reloadEntry();
       setInstallOutcome(null);
@@ -370,7 +401,7 @@ export default function VideoBreakdownModal({
     } finally {
       setRemovingLegacy(false);
     }
-  }, [legacyEntry, recheckCapabilities, reloadEntry, removingLegacy, t]);
+  }, [manualEntry, recheckCapabilities, reloadEntry, removingLegacy, t]);
 
   /**
    * Load the breakdowns the tool still remembers.
@@ -457,11 +488,11 @@ export default function VideoBreakdownModal({
       if (cancelled) return;
       setOutputRoot(settings.outputRoot);
     });
-    void resolveEntryWithShadow()
+    void loadReaVideoEntryState()
       .then((resolution) => {
         if (cancelled) return;
         applyEntryResolution(resolution);
-        const found = resolution.found;
+        const found = resolution.entry;
         setResolving(false);
         if (!found) return;
         // The history is loaded next to the entry, not on demand: an old
@@ -486,15 +517,7 @@ export default function VideoBreakdownModal({
     return () => {
       cancelled = true;
     };
-  }, [
-    open,
-    jobKey,
-    videoKey,
-    persist,
-    loadHistory,
-    resolveEntryWithShadow,
-    applyEntryResolution,
-  ]);
+  }, [open, jobKey, videoKey, persist, loadHistory, applyEntryResolution]);
 
   // The breakdown asks the model to judge the shots when one is
   // configured. The capability report says whether that is the case, and it
@@ -1363,22 +1386,42 @@ export default function VideoBreakdownModal({
             onClose={() => setError("")}
           />
         )}
-        {entry && shellAvailable && managedReady && legacyEntry && (
+        {entry && shellAvailable && manualEntry && (
           <Alert
             type="warning"
             showIcon
             style={{ fontSize: 12 }}
-            message={t("videoBreakdown.env.staleComponentHint")}
+            message={
+              entryState?.shadowed
+                ? t("videoBreakdown.env.shadowedHint")
+                : t("videoBreakdown.env.manualInUseHint")
+            }
             description={
-              <Space size={8} wrap>
-                <Popconfirm
-                  title={t("videoBreakdown.env.removeLegacyEntry")}
-                  onConfirm={() => void removeLegacy()}
-                >
-                  <Button size="small" loading={removingLegacy}>
-                    {t("videoBreakdown.env.removeLegacyEntry")}
-                  </Button>
-                </Popconfirm>
+              <Space direction="vertical" size={6} style={{ width: "100%" }}>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {t("videoBreakdown.env.inUseManual", {
+                    path: manualEntry.path || manualEntry.name,
+                  })}
+                </Typography.Text>
+                <Space size={8} wrap>
+                  <Popconfirm
+                    title={t("videoBreakdown.env.removeLegacyEntry")}
+                    onConfirm={() => void removeLegacy()}
+                  >
+                    <Button size="small" loading={removingLegacy}>
+                      {t("videoBreakdown.env.removeLegacyEntry")}
+                    </Button>
+                  </Popconfirm>
+                  {entryState?.managed?.state === "ready" && (
+                    <Button
+                      size="small"
+                      onClick={() => void reloadEntry()}
+                      loading={resolving}
+                    >
+                      {t("videoBreakdown.env.switchToManaged")}
+                    </Button>
+                  )}
+                </Space>
               </Space>
             }
           />
@@ -1430,6 +1473,36 @@ export default function VideoBreakdownModal({
             >
               {t("videoBreakdown.env.reload")}
             </Button>
+            {/*
+              Which copy is running, next to what it can do. Without this line
+              "installed but still ❌" has no explanation: the user cannot tell
+              a manual checkout from the shell-managed component, and both look
+              the same in the capability row.
+            */}
+            {entry.source === "manual" ? (
+              <div style={{ marginTop: 2 }}>
+                {t("videoBreakdown.env.inUseManual", {
+                  path: entry.path || entry.name,
+                })}
+              </div>
+            ) : (
+              <div style={{ marginTop: 2 }}>
+                {entry.version
+                  ? t("videoBreakdown.env.inUseManagedVersion", {
+                      version: entry.version.slice(0, 7),
+                    })
+                  : t("videoBreakdown.env.inUseManaged")}
+                {entryState?.managed &&
+                  !entryState.managed.versionMatchesLock && (
+                    <>
+                      {" "}
+                      {t("videoBreakdown.env.lockMismatch", {
+                        expected: REA_VIDEO_EXPECTED_VERSION.slice(0, 7),
+                      })}
+                    </>
+                  )}
+              </div>
+            )}
           </div>
         )}
         {entry && capabilities && (!capabilities.ocr || !capabilities.asr) && (
@@ -1449,14 +1522,56 @@ export default function VideoBreakdownModal({
               </div>
             )}
             <div style={{ marginTop: 4 }}>
-              <Button
-                size="small"
-                loading={installing}
-                disabled={installing || rechecking}
-                onClick={() => void installExtras()}
-              >
-                {t("videoBreakdown.env.installNow")}
-              </Button>
+              <Space size={8} wrap>
+                <Button
+                  size="small"
+                  loading={installing}
+                  disabled={installing || rechecking || upgradingComponent}
+                  onClick={() => void installExtras()}
+                >
+                  {t("videoBreakdown.env.installNow")}
+                </Button>
+                {/*
+                  The upgrade entry point is always here, not only after a
+                  failed install. A manual entry that shadows the component, or
+                  a component behind the version lock, both need it — and in
+                  neither case does `installOutcome` ever become set, which is
+                  what the old condition keyed off.
+                */}
+                <Button
+                  size="small"
+                  loading={upgradingComponent}
+                  disabled={
+                    installing ||
+                    rechecking ||
+                    upgradingComponent ||
+                    !shellAvailable
+                  }
+                  onClick={() => void upgradeComponent()}
+                >
+                  {entryState?.upgradeAvailable
+                    ? t("videoBreakdown.env.upgradeComponent")
+                    : t("videoBreakdown.env.redownloadComponent")}
+                </Button>
+                {manualEntry && (
+                  <Popconfirm
+                    title={t("videoBreakdown.env.removeLegacyEntry")}
+                    onConfirm={() => void removeLegacy()}
+                  >
+                    <Button size="small" loading={removingLegacy}>
+                      {t("videoBreakdown.env.removeLegacyEntry")}
+                    </Button>
+                  </Popconfirm>
+                )}
+              </Space>
+              {entryState?.upgradeAvailable &&
+                entryState.managed?.state === "ready" && (
+                  <div style={{ marginTop: 4 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {t("videoBreakdown.env.upgradeHint")}
+                    </Typography.Text>
+                  </div>
+                )}
             </div>
             {installOutcome?.kind === "stale-component" && (
               <div style={{ marginTop: 4 }}>
@@ -1464,27 +1579,21 @@ export default function VideoBreakdownModal({
                   {t("videoBreakdown.env.staleComponent")}
                 </Typography.Text>
                 <div>
+                  {/*
+                    Name the revision that answered. "The component is
+                    outdated" without a number is unfalsifiable: the user
+                    cannot tell a local install that never took from a version
+                    lock that lags behind the component repository.
+                  */}
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {t("videoBreakdown.env.staleComponentHint")}
+                    {installOutcome.version
+                      ? t("videoBreakdown.env.staleComponentVersion", {
+                          version: installOutcome.version.slice(0, 7),
+                          expected: REA_VIDEO_EXPECTED_VERSION.slice(0, 7),
+                        })
+                      : t("videoBreakdown.env.staleComponentHint")}
                   </Typography.Text>
                 </div>
-                <Space size={8} wrap style={{ marginTop: 4 }}>
-                  <ManagedComponentInstall
-                    componentId="rea-video"
-                    title={t("videoBreakdown.env.upgradeComponent")}
-                    onInstalled={reloadEntry}
-                  />
-                  {legacyEntry && (
-                    <Popconfirm
-                      title={t("videoBreakdown.env.removeLegacyEntry")}
-                      onConfirm={() => void removeLegacy()}
-                    >
-                      <Button size="small" loading={removingLegacy}>
-                        {t("videoBreakdown.env.removeLegacyEntry")}
-                      </Button>
-                    </Popconfirm>
-                  )}
-                </Space>
               </div>
             )}
             {installOutcome?.kind === "failed" && (

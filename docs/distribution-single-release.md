@@ -151,6 +151,7 @@ https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2
 | `scripts/publish-dist-release.py` | 改写三份清单的 urls → 上传 → 回读校验 |
 | `scripts/update-dist-settings.py` | 改远程后端三个 setting（默认预览，`--apply` 才写） |
 | `scripts/verify-dist-release.py` | 用**只读分发令牌**做端到端校验 |
+| `scripts/verify-managed-components.py` | 本机自检：已装组件的版本目录 vs 版本锁（含升级残留目录） |
 
 ### 5.1 发布
 
@@ -305,6 +306,37 @@ asr: OK via sherpa_onnx
 
 **结论**：正常路径是「装组件 → OCR/ASR 已经在里面了」。
 「一键安装」是**兜底**（组件在但依赖没装上 / 旧组件场景），不是常规必走步骤。
+
+### 7.6 版本目录的保留策略（升级会留旧目录）
+
+受管组件按版本号平铺在同一个父目录下（`desktop/src/main/external-apps/managed-components.ts`
+的 `components/<id>/<version>`），所以**升级不会覆盖旧目录，而是并排多出一个**：
+
+```
+<appData>/components/rea-video/
+  f3665d0bbcc401adfed9c1f4e5b24cc3923a416e   ← 版本锁要的那一份
+  7a623e92cae35b21879423d14092c95eba006317   ← 升级前的残留，仍在盘上
+```
+
+**保留，不自动删**。理由：
+
+- 回滚只需要把版本锁改回旧 SHA，文件还在就能立刻生效；自动删掉就回不去了。
+- 删目录时组件的 venv / `python/` 可能正被一个残留进程占用（Windows 上直接
+  `EBUSY`），在安装流程里顺手删会把「升级成功」变成「升级失败」。
+- 旧目录不会被误用：MCP 会话用的路径来自当前版本锁解析出来的 `entry`
+  （`managed-registry.ts`），不是「目录里最新的那个」。
+
+**要清理时手工删**，先确认没有进程在用。`scripts/verify-managed-components.py`
+会把残留目录列出来，是发现它们的最短路径：
+
+```bash
+python3 scripts/verify-managed-components.py            # 本机默认 appData
+python3 scripts/verify-managed-components.py --root <dir> --json
+```
+
+判据是**版本号比对**（`已装 == 版本锁`），不是「某个工具在不在」：旧版缺了某个工具
+只能说明这一份旧，推不出锁里那一版也缺 —— `install_extras` 正是这个例子
+（引入它的 `83011c0` 是版本锁 `f3665d0` 的祖先）。
 
 ## 8. 下次发布要改什么
 

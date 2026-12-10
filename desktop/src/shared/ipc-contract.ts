@@ -789,6 +789,14 @@ export const IPC_CHANNELS = {
   externalAppsDelete: "octop:external-apps:delete",
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
+  /**
+   * Close the live MCP session of one entry.
+   *
+   * A session is reused between calls, so after the component behind the
+   * entry was replaced the running server process still holds the old code.
+   * Closing it makes the next call start the newly installed version.
+   */
+  externalAppsCloseSession: "octop:external-apps:close-session",
   externalAppsTools: "octop:external-apps:tools",
   /** Connection diagnostics: handshake + tool capability probe (E7). */
   externalAppsDiagnose: "octop:external-apps:diagnose",
