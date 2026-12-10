@@ -341,6 +341,8 @@ starts a new conversation on the channel and ignores the history pin.
 | `POST`   | `/admin/providers` | admin | same body as user POST; row has `user_id = NULL` |
 | `PATCH`  | `/admin/providers/{id}` | admin | as user PATCH but works on shared rows |
 | `DELETE` | `/admin/providers/{id}` | admin | `204` |
+| `GET`    | `/providers/runtime-model` | runtime_model | Coordinates of the active provider: `{provider_name, model, base_url, api_key, input_modalities, vision_models}`. The one route that hands out a stored key — the desktop shell reads it to start a local tool that calls the model itself. Gated by its own `runtime_model` permission (default-on for signed-in users), not the admin `providers` one. |
+| `GET`    | `/providers/component-download` | user | Catalog URLs and the deploy token the desktop shell needs to install the video components. |
 
 ## Models
 

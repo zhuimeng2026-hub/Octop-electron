@@ -101,6 +101,7 @@
 | [rea-video-integration-parameters.md](./rea-video-integration-parameters.md) | **rea-video 调用参数完整手册**（17 个 MCP 操作全参数面、`decompose` 完整参数与影响范围、Octop 已接/未接清单、已知坑位速查） |
 | [rea-video-feature-tasks.md](./rea-video-feature-tasks.md) | **rea-video 功能实施规格**（F1–F8：分步缓存 + 进度适配 + Octop 侧调用补齐；含实测基线、验收用例、里程碑、工作量估计；交 CNB 侧实施） |
 | [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md) | **rea-video → capsule-cinema 交接面**（拆解结果怎么传给重渲染：R1 复刻 / R2 胶囊草稿 / R3 分镜交接三条路线、文件契约、executor 三态、Octop 接线位置、已知坑位与缺口） |
+| [runtime-model-403-desktop-vlm-backend-fix.md](./runtime-model-403-desktop-vlm-backend-fix.md) | **缺陷修复**：桌面端"多模态模型未检测到"——`/providers/runtime-model` 被 admin 级 `providers` 门控导致 403；已改用专用权限键 `runtime_model` 并补存量迁移（方案 C，已实现，待部署复测） |
 | [capsule-hailuo2.3-gateway-path.md](./capsule-hailuo2.3-gateway-path.md) | **影棚生视频通路**：影棚源码的实际位置（`D:/Octop-electron/capsule-cinema`，独立仓）、影棚自建网关适配层直连中转站（与 Octop 侧 harness 无关）、HL2.3 的能力边界与计费、批量分镜生成能否用它；并更正 2026-12-04 评审里的 G-7 / G-9 / G-10 |
 | [bug-windows-rename-eperm-render-fails.md](./bug-windows-rename-eperm-render-fails.md) | **缺陷**：Windows 上渲染记录被并发读取时 rename 报 EPERM，渲染被误判为 `failed`（产物其实已生成）；含根因实测、排除的两个错误假设、原子写重试修复与验收数据 |
 | [design/portable-video-components/PRD.md](./design/portable-video-components/PRD.md) | Octop 对 rea-video 与 Capsule Cinema 的受管组件集成、绿色版部署和开发期本地源码调试说明 |

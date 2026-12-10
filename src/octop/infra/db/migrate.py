@@ -2759,6 +2759,8 @@ _PERSONALIZATION_TAB_PERMISSIONS = (
 _PERSONALIZATION_TAB_PERMISSIONS_FLAG = "granted_personalization_tab_permissions"
 _BRIDGE_PERMISSIONS = ("bridge",)
 _BRIDGE_PERMISSIONS_FLAG = "granted_bridge_permission"
+_RUNTIME_MODEL_PERMISSIONS = ("runtime_model",)
+_RUNTIME_MODEL_PERMISSIONS_FLAG = "granted_runtime_model_permission"
 
 
 def _parse_perm_list(raw: Any) -> list[str] | None:
@@ -2860,6 +2862,21 @@ def _grant_personalization_tab_permissions(db: DatabasePool) -> None:
 def _grant_bridge_permission(db: DatabasePool) -> None:
     """Grant cloud-collab once; /bridge used to be ungated for every signed-in user."""
     _grant_permission_keys_once(db, _BRIDGE_PERMISSIONS, _BRIDGE_PERMISSIONS_FLAG)
+
+
+def _grant_runtime_model_permission(db: DatabasePool) -> None:
+    """Grant the desktop-tool credential key once.
+
+    ``/providers/runtime-model`` used to be gated by the admin ``providers``
+    permission. It now asks for its own ``runtime_model`` key, which the
+    seeded ``user`` role carries, but stored grants are never rewritten — so
+    existing accounts and role templates need it handed to them explicitly.
+    """
+    _grant_permission_keys_once(
+        db,
+        _RUNTIME_MODEL_PERMISSIONS,
+        _RUNTIME_MODEL_PERMISSIONS_FLAG,
+    )
 
 
 _PAGE_TAB_EXPANSIONS_FLAG = "expanded_page_tab_permissions_v1"
@@ -3017,5 +3034,6 @@ def run_migrations(db: DatabasePool) -> None:
     _grant_default_nav_permissions(db)
     _grant_personalization_tab_permissions(db)
     _grant_bridge_permission(db)
+    _grant_runtime_model_permission(db)
     _expand_page_tab_permissions(db)
     _repair_connector_text_credentials(db)
