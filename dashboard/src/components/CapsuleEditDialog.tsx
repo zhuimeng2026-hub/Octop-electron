@@ -21,6 +21,10 @@ import {
   type CapsuleEditRequest,
 } from "../utils/desktopBridge";
 import CapsuleAgentPanel from "./CapsuleAgentPanel";
+import CapsulePreviewStage, {
+  type CapsulePreviewMedia,
+  type CapsulePreviewState,
+} from "./CapsulePreviewStage";
 
 /** Structured fields a CapsuleAgentPanel hands over for pre-filling. */
 export type CapsuleEditDraft = {
@@ -198,6 +202,11 @@ export default function CapsuleEditDialog({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [result, setResult] = useState<Asset | null>(null);
+  // The main preview: which of the four things is on screen, and whether it
+  // is open full screen.
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewState, setPreviewState] =
+    useState<CapsulePreviewState>("keyframe");
   const [loaded, setLoaded] = useState(false);
   const [language, setLanguage] = useState<"en" | "zh">("en");
   const [voiceId, setVoiceId] = useState("");
@@ -415,6 +424,55 @@ export default function CapsuleEditDialog({
   const previewImage = selectedShot?.image_asset
     ? project?.assets?.find((a) => a.id === selectedShot.image_asset)
     : undefined;
+  // The four things the main preview can show: the source material, the
+  // selected shot's keyframe, the generated candidates and the rendered cut.
+  // They are told apart on purpose — a candidate must never look like the
+  // original.
+  const previewSource = useMemo<CapsulePreviewMedia | undefined>(() => {
+    const clip = project?.assets?.find(
+      (asset) => asset.kind === "video" && asset.playback_url,
+    );
+    return clip?.playback_url
+      ? {
+          kind: "video",
+          url: clip.playback_url,
+          label: t("capsuleEdit.previewSource", "原片"),
+        }
+      : undefined;
+  }, [project, t]);
+  const previewKeyframe = useMemo<CapsulePreviewMedia | undefined>(() => {
+    if (!previewImage?.playback_url) return undefined;
+    return {
+      kind: "image",
+      url: previewImage.playback_url,
+      label: t("capsuleEdit.previewKeyframe", "关键帧"),
+    };
+  }, [previewImage, t]);
+  const previewCandidates = useMemo<CapsulePreviewMedia[]>(
+    () =>
+      candidates
+        .filter((candidate) => candidate.shotId === shotId)
+        .flatMap((candidate) =>
+          (candidate.assets ?? [])
+            .filter((asset) => asset.playback_url)
+            .map((asset) => ({
+              kind: (asset.kind === "video" ? "video" : "image") as
+                | "video"
+                | "image",
+              url: asset.playback_url as string,
+              label: candidate.kind,
+            })),
+        ),
+    [candidates, shotId],
+  );
+  const previewResult = useMemo<CapsulePreviewMedia | undefined>(() => {
+    if (!result?.playback_url) return undefined;
+    return {
+      kind: "video",
+      url: result.playback_url,
+      label: t("capsuleEdit.previewResult", "成片"),
+    };
+  }, [result, t]);
   const voices = (
     (
       project as
@@ -432,374 +490,412 @@ export default function CapsuleEditDialog({
   );
   const agentStage = !adoptedDraft && planAvailable;
   return (
-    <Modal
-      open
-      width={agentStage ? 720 : 1040}
-      title={
-        agentStage
-          ? t("capsuleAgent.title", "Agent 编辑助手")
-          : t("capsuleEdit.title")
-      }
-      onCancel={busy ? undefined : onClose}
-      footer={
-        <Space wrap>
-          <Button onClick={onClose} disabled={busy}>
-            {t("common.close")}
-          </Button>
-          {!agentStage && (
-            <Button
-              type="link"
-              onClick={() => setAdoptedDraft(null)}
-              disabled={busy}
-            >
-              {t("capsuleAgent.replan", "重新用 Agent 描述")}
+    <>
+      <Modal
+        open
+        width={agentStage ? 720 : 1040}
+        title={
+          agentStage
+            ? t("capsuleAgent.title", "Agent 编辑助手")
+            : t("capsuleEdit.title")
+        }
+        onCancel={busy ? undefined : onClose}
+        footer={
+          <Space wrap>
+            <Button onClick={onClose} disabled={busy}>
+              {t("common.close")}
             </Button>
-          )}
-          <Button
-            type="primary"
-            onClick={() => void render()}
-            loading={busy && Boolean(selected.length)}
-            disabled={!selected.length || busy}
-          >
-            {t("capsuleEdit.applyRender", { count: selected.length })}
-          </Button>
-        </Space>
-      }
-    >
-      {error && <Alert type="error" showIcon message={error} />}
-      {notice && (
-        <Alert type="success" showIcon message={t(`capsuleEdit.${notice}`)} />
-      )}
-      {agentStage ? (
-        <CapsuleAgentPanel
-          appId={appId}
-          workspaceDir={workspaceDir}
-          disabled={busy}
-          onAdopt={(draft) => {
-            applyDraft(draft, project?.shots);
-            setAdoptedDraft(draft);
-          }}
-        />
-      ) : !project ? (
-        <Spin />
-      ) : (
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns:
-              "minmax(180px, .8fr) minmax(260px, 1.3fr) minmax(260px, 1fr)",
-            gap: 14,
-            marginTop: 12,
-          }}
-        >
-          <Card
-            size="small"
-            title={t("capsuleEdit.shots")}
-            styles={{ body: { maxHeight: "58vh", overflow: "auto" } }}
-          >
-            <Space direction="vertical" style={{ width: "100%" }}>
-              {project.shots.map((s) => (
-                <Button
-                  key={s.id}
-                  block
-                  type={s.id === shotId ? "primary" : "default"}
-                  onClick={() => setShotId(s.id)}
-                >
-                  {s.label || s.id} · {(s.start_ms / 1000).toFixed(1)}–
-                  {(s.end_ms / 1000).toFixed(1)}s
-                </Button>
-              ))}
-            </Space>
-          </Card>
-          <Card
-            size="small"
-            title={t("capsuleEdit.sourceCandidate")}
-            styles={{ body: { maxHeight: "58vh", overflow: "auto" } }}
-          >
-            {previewImage?.playback_url && (
-              <img
-                alt={t("capsuleEdit.sourceFrame")}
-                src={previewImage.playback_url}
-                style={{
-                  width: "100%",
-                  maxHeight: 220,
-                  objectFit: "contain",
-                  background: "#111",
-                }}
-              />
+            {!agentStage && (
+              <Button
+                type="link"
+                onClick={() => setAdoptedDraft(null)}
+                disabled={busy}
+              >
+                {t("capsuleAgent.replan", "重新用 Agent 描述")}
+              </Button>
             )}
-            <Space
-              direction="vertical"
-              style={{ width: "100%", marginTop: 10 }}
+            <Button
+              type="primary"
+              onClick={() => void render()}
+              loading={busy && Boolean(selected.length)}
+              disabled={!selected.length || busy}
             >
-              {candidates
-                .filter((c) => c.shotId === shotId)
-                .map((c) => (
-                  <Card
-                    key={c.id}
-                    size="small"
-                    title={
-                      <Space>
-                        {c.kind}
-                        <Tag
-                          color={c.state === "ready" ? "green" : "processing"}
-                        >
-                          {c.state}
-                        </Tag>
-                      </Space>
-                    }
-                  >
-                    <CheckboxLabel
-                      checked={selected.includes(c.id)}
-                      onChange={(v) =>
-                        setSelected((xs) =>
-                          v
-                            ? exclusiveSelection(
-                                [...new Set([...xs, c.id])],
-                                candidates,
-                                c.kind,
-                                c.shotId,
-                              )
-                            : xs.filter((id) => id !== c.id),
-                        )
-                      }
-                    >
-                      {t("capsuleEdit.selectCandidate")}
-                    </CheckboxLabel>
-                    {c.assets?.map(
-                      (a) =>
-                        a.playback_url &&
-                        (a.kind === "video" ? (
-                          <video
-                            key={a.id}
-                            controls
-                            src={a.playback_url}
-                            style={{ width: "100%" }}
-                          />
-                        ) : (
-                          <img
-                            key={a.id}
-                            alt=""
-                            src={a.playback_url}
-                            style={{ width: "100%" }}
-                          />
-                        )),
-                    )}
-                  </Card>
-                ))}
-            </Space>
-          </Card>
-          <Card
-            size="small"
-            title={t("capsuleEdit.edit")}
-            styles={{ body: { maxHeight: "58vh", overflow: "auto" } }}
+              {t("capsuleEdit.applyRender", { count: selected.length })}
+            </Button>
+          </Space>
+        }
+      >
+        {error && <Alert type="error" showIcon message={error} />}
+        {notice && (
+          <Alert type="success" showIcon message={t(`capsuleEdit.${notice}`)} />
+        )}
+        {agentStage ? (
+          <CapsuleAgentPanel
+            appId={appId}
+            workspaceDir={workspaceDir}
+            disabled={busy}
+            onAdopt={(draft) => {
+              applyDraft(draft, project?.shots);
+              setAdoptedDraft(draft);
+            }}
+          />
+        ) : !project ? (
+          <Spin />
+        ) : (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns:
+                "minmax(180px, .8fr) minmax(260px, 1.3fr) minmax(260px, 1fr)",
+              gap: 14,
+              marginTop: 12,
+            }}
           >
-            <Space direction="vertical" style={{ width: "100%" }}>
-              <Select
-                value={kind}
-                onChange={setKind}
-                options={[
-                  "image_region",
-                  "video",
-                  "voice",
-                  "voice_captions",
-                ].map((v) => ({ value: v, label: t(`capsuleEdit.kind.${v}`) }))}
-              />
-              {(kind === "voice" || kind === "voice_captions") && (
-                <Space wrap>
-                  <Select
-                    value={language}
-                    onChange={(v) => {
-                      setLanguage(v);
-                      setVoiceId("");
-                    }}
-                    options={[
-                      { value: "en", label: "English" },
-                      { value: "zh", label: "中文" },
-                    ]}
-                  />
-                  <Select
-                    value={voiceId || undefined}
-                    onChange={setVoiceId}
-                    placeholder={t("capsuleEdit.voiceRequired")}
-                    options={voices.map((v) => ({
-                      value: v.id,
-                      label: v.label,
-                    }))}
-                  />
-                </Space>
-              )}
-              {kind === "video" && (
-                <Select
-                  value={mode}
-                  onChange={setMode}
-                  options={[
-                    { value: "text", label: t("capsuleEdit.videoModeText") },
-                    { value: "image", label: t("capsuleEdit.videoModeImage") },
-                  ]}
+            <Card
+              size="small"
+              title={t("capsuleEdit.shots")}
+              styles={{ body: { maxHeight: "58vh", overflow: "auto" } }}
+            >
+              <Space direction="vertical" style={{ width: "100%" }}>
+                {project.shots.map((s) => (
+                  <Button
+                    key={s.id}
+                    block
+                    type={s.id === shotId ? "primary" : "default"}
+                    onClick={() => setShotId(s.id)}
+                  >
+                    {s.label || s.id} · {(s.start_ms / 1000).toFixed(1)}–
+                    {(s.end_ms / 1000).toFixed(1)}s
+                  </Button>
+                ))}
+              </Space>
+            </Card>
+            <Card
+              size="small"
+              title={t("capsuleEdit.sourceCandidate")}
+              styles={{ body: { maxHeight: "58vh", overflow: "auto" } }}
+            >
+              {previewImage?.playback_url && (
+                <img
+                  alt={t("capsuleEdit.sourceFrame")}
+                  src={previewImage.playback_url}
+                  style={{
+                    width: "100%",
+                    maxHeight: 220,
+                    objectFit: "contain",
+                    background: "#111",
+                  }}
                 />
               )}
-              <Input.TextArea
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder={t("capsuleEdit.prompt")}
-                autoSize={{ minRows: 3, maxRows: 6 }}
-              />
-              {kind === "image_region" && (
-                <>
-                  <Typography.Text type="secondary">
-                    {t("capsuleEdit.rectHint")}
-                  </Typography.Text>
-                  {previewImage?.playback_url && (
-                    <RegionCanvas
-                      imageUrl={previewImage.playback_url}
-                      rect={rect}
-                      onChange={setRect}
-                    />
-                  )}
+              <Space wrap style={{ marginTop: 8 }}>
+                <Button
+                  onClick={() => {
+                    setPreviewState(
+                      previewKeyframe
+                        ? "keyframe"
+                        : previewSource
+                        ? "source"
+                        : previewCandidates.length
+                        ? "candidate"
+                        : "result",
+                    );
+                    setPreviewOpen(true);
+                  }}
+                >
+                  {t("capsuleEdit.fullScreenPreview", "满屏预览")}
+                </Button>
+              </Space>
+              <Space
+                direction="vertical"
+                style={{ width: "100%", marginTop: 10 }}
+              >
+                {candidates
+                  .filter((c) => c.shotId === shotId)
+                  .map((c) => (
+                    <Card
+                      key={c.id}
+                      size="small"
+                      title={
+                        <Space>
+                          {c.kind}
+                          <Tag
+                            color={c.state === "ready" ? "green" : "processing"}
+                          >
+                            {c.state}
+                          </Tag>
+                        </Space>
+                      }
+                    >
+                      <CheckboxLabel
+                        checked={selected.includes(c.id)}
+                        onChange={(v) =>
+                          setSelected((xs) =>
+                            v
+                              ? exclusiveSelection(
+                                  [...new Set([...xs, c.id])],
+                                  candidates,
+                                  c.kind,
+                                  c.shotId,
+                                )
+                              : xs.filter((id) => id !== c.id),
+                          )
+                        }
+                      >
+                        {t("capsuleEdit.selectCandidate")}
+                      </CheckboxLabel>
+                      {c.assets?.map(
+                        (a) =>
+                          a.playback_url &&
+                          (a.kind === "video" ? (
+                            <video
+                              key={a.id}
+                              controls
+                              src={a.playback_url}
+                              style={{ width: "100%" }}
+                            />
+                          ) : (
+                            <img
+                              key={a.id}
+                              alt=""
+                              src={a.playback_url}
+                              style={{ width: "100%" }}
+                            />
+                          )),
+                      )}
+                    </Card>
+                  ))}
+              </Space>
+            </Card>
+            <Card
+              size="small"
+              title={t("capsuleEdit.edit")}
+              styles={{ body: { maxHeight: "58vh", overflow: "auto" } }}
+            >
+              <Space direction="vertical" style={{ width: "100%" }}>
+                <Select
+                  value={kind}
+                  onChange={setKind}
+                  options={[
+                    "image_region",
+                    "video",
+                    "voice",
+                    "voice_captions",
+                  ].map((v) => ({
+                    value: v,
+                    label: t(`capsuleEdit.kind.${v}`),
+                  }))}
+                />
+                {(kind === "voice" || kind === "voice_captions") && (
                   <Space wrap>
-                    {(["x", "y", "width", "height"] as const).map((k) => (
-                      <label key={k}>
-                        {t(`capsuleEdit.${k}`)}{" "}
-                        <InputNumber
-                          aria-label={t(`capsuleEdit.${k}`)}
-                          min={0}
-                          max={1}
-                          step={0.01}
-                          value={rect[k]}
-                          onChange={(v) =>
-                            v !== null && setRect((r) => ({ ...r, [k]: v }))
+                    <Select
+                      value={language}
+                      onChange={(v) => {
+                        setLanguage(v);
+                        setVoiceId("");
+                      }}
+                      options={[
+                        { value: "en", label: "English" },
+                        { value: "zh", label: "中文" },
+                      ]}
+                    />
+                    <Select
+                      value={voiceId || undefined}
+                      onChange={setVoiceId}
+                      placeholder={t("capsuleEdit.voiceRequired")}
+                      options={voices.map((v) => ({
+                        value: v.id,
+                        label: v.label,
+                      }))}
+                    />
+                  </Space>
+                )}
+                {kind === "video" && (
+                  <Select
+                    value={mode}
+                    onChange={setMode}
+                    options={[
+                      { value: "text", label: t("capsuleEdit.videoModeText") },
+                      {
+                        value: "image",
+                        label: t("capsuleEdit.videoModeImage"),
+                      },
+                    ]}
+                  />
+                )}
+                <Input.TextArea
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  placeholder={t("capsuleEdit.prompt")}
+                  autoSize={{ minRows: 3, maxRows: 6 }}
+                />
+                {kind === "image_region" && (
+                  <>
+                    <Typography.Text type="secondary">
+                      {t("capsuleEdit.rectHint")}
+                    </Typography.Text>
+                    {previewImage?.playback_url && (
+                      <RegionCanvas
+                        imageUrl={previewImage.playback_url}
+                        rect={rect}
+                        onChange={setRect}
+                      />
+                    )}
+                    <Space wrap>
+                      {(["x", "y", "width", "height"] as const).map((k) => (
+                        <label key={k}>
+                          {t(`capsuleEdit.${k}`)}{" "}
+                          <InputNumber
+                            aria-label={t(`capsuleEdit.${k}`)}
+                            min={0}
+                            max={1}
+                            step={0.01}
+                            value={rect[k]}
+                            onChange={(v) =>
+                              v !== null && setRect((r) => ({ ...r, [k]: v }))
+                            }
+                          />
+                        </label>
+                      ))}
+                    </Space>
+                  </>
+                )}
+                {(kind === "voice" || kind === "voice_captions") && (
+                  <>
+                    <Typography.Text type="secondary">
+                      {t("capsuleEdit.exclusiveHint")}
+                    </Typography.Text>
+                    {(project.dialogue || []).map((line) => (
+                      <label key={line.id} style={{ display: "block" }}>
+                        {line.start_ms}–{line.end_ms} ms
+                        <Input.TextArea
+                          value={dialogueDraft[line.id] ?? line.text}
+                          onChange={(e) =>
+                            setDialogueDraft((d) => ({
+                              ...d,
+                              [line.id]: e.target.value,
+                            }))
                           }
+                          autoSize={{ minRows: 1, maxRows: 3 }}
                         />
                       </label>
                     ))}
-                  </Space>
-                </>
-              )}
-              {(kind === "voice" || kind === "voice_captions") && (
-                <>
-                  <Typography.Text type="secondary">
-                    {t("capsuleEdit.exclusiveHint")}
-                  </Typography.Text>
-                  {(project.dialogue || []).map((line) => (
-                    <label key={line.id} style={{ display: "block" }}>
-                      {line.start_ms}–{line.end_ms} ms
-                      <Input.TextArea
-                        value={dialogueDraft[line.id] ?? line.text}
-                        onChange={(e) =>
-                          setDialogueDraft((d) => ({
-                            ...d,
-                            [line.id]: e.target.value,
-                          }))
-                        }
-                        autoSize={{ minRows: 1, maxRows: 3 }}
+                    {overTime.length > 0 && (
+                      <Alert
+                        type="warning"
+                        showIcon
+                        message={t("capsuleEdit.overTime", {
+                          count: overTime.length,
+                        })}
+                        description={overTime
+                          .map(
+                            (warning) =>
+                              `${warning.id}: ${t("capsuleEdit.overTimeLine", {
+                                needed: (warning.neededMs / 1000).toFixed(1),
+                                slot: (warning.slotMs / 1000).toFixed(1),
+                              })}`,
+                          )
+                          .join("；")}
                       />
-                    </label>
-                  ))}
-                  {overTime.length > 0 && (
-                    <Alert
-                      type="warning"
-                      showIcon
-                      message={t("capsuleEdit.overTime", {
-                        count: overTime.length,
-                      })}
-                      description={overTime
-                        .map(
-                          (warning) =>
-                            `${warning.id}: ${t("capsuleEdit.overTimeLine", {
-                              needed: (warning.neededMs / 1000).toFixed(1),
-                              slot: (warning.slotMs / 1000).toFixed(1),
-                            })}`,
-                        )
-                        .join("；")}
-                    />
-                  )}
-                  {kind === "voice_captions" && (
-                    <>
-                      <Checkbox
-                        checked={burnedIn}
-                        onChange={(event) => setBurnedIn(event.target.checked)}
-                      >
-                        {t("capsuleEdit.burnedIn")}
-                      </Checkbox>
-                      {burnedIn && (
-                        <>
-                          <Typography.Text type="secondary">
-                            {t("capsuleEdit.eraseRectHint")}
-                          </Typography.Text>
-                          {previewImage?.playback_url && (
-                            <RegionCanvas
-                              imageUrl={previewImage.playback_url}
-                              rect={eraseRect}
-                              onChange={setEraseRect}
-                            />
-                          )}
-                          <Space wrap>
-                            {(["x", "y", "width", "height"] as const).map(
-                              (k) => (
-                                <label key={k}>
-                                  {t(`capsuleEdit.${k}`)}{" "}
-                                  <InputNumber
-                                    aria-label={t(`capsuleEdit.${k}`)}
-                                    min={0}
-                                    max={1}
-                                    step={0.01}
-                                    value={eraseRect[k]}
-                                    onChange={(v) =>
-                                      v !== null &&
-                                      setEraseRect((r) => ({ ...r, [k]: v }))
-                                    }
-                                  />
-                                </label>
-                              ),
+                    )}
+                    {kind === "voice_captions" && (
+                      <>
+                        <Checkbox
+                          checked={burnedIn}
+                          onChange={(event) =>
+                            setBurnedIn(event.target.checked)
+                          }
+                        >
+                          {t("capsuleEdit.burnedIn")}
+                        </Checkbox>
+                        {burnedIn && (
+                          <>
+                            <Typography.Text type="secondary">
+                              {t("capsuleEdit.eraseRectHint")}
+                            </Typography.Text>
+                            {previewImage?.playback_url && (
+                              <RegionCanvas
+                                imageUrl={previewImage.playback_url}
+                                rect={eraseRect}
+                                onChange={setEraseRect}
+                              />
                             )}
-                          </Space>
-                        </>
-                      )}
-                    </>
-                  )}
-                </>
-              )}
-              {kind === "image_region" && (
+                            <Space wrap>
+                              {(["x", "y", "width", "height"] as const).map(
+                                (k) => (
+                                  <label key={k}>
+                                    {t(`capsuleEdit.${k}`)}{" "}
+                                    <InputNumber
+                                      aria-label={t(`capsuleEdit.${k}`)}
+                                      min={0}
+                                      max={1}
+                                      step={0.01}
+                                      value={eraseRect[k]}
+                                      onChange={(v) =>
+                                        v !== null &&
+                                        setEraseRect((r) => ({ ...r, [k]: v }))
+                                      }
+                                    />
+                                  </label>
+                                ),
+                              )}
+                            </Space>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+                {kind === "image_region" && (
+                  <Button
+                    onClick={() =>
+                      void invoke({ action: "pickReference" })
+                        .then((d) =>
+                          setReferencePath(
+                            typeof d.path === "string" ? d.path : "",
+                          ),
+                        )
+                        .catch((e) => setError(String(e)))
+                    }
+                  >
+                    {referencePath || t("capsuleEdit.pickReference")}
+                  </Button>
+                )}
                 <Button
-                  onClick={() =>
-                    void invoke({ action: "pickReference" })
-                      .then((d) =>
-                        setReferencePath(
-                          typeof d.path === "string" ? d.path : "",
-                        ),
-                      )
-                      .catch((e) => setError(String(e)))
-                  }
+                  type="primary"
+                  onClick={() => void submit()}
+                  loading={busy && !selected.length}
+                  disabled={busy}
                 >
-                  {referencePath || t("capsuleEdit.pickReference")}
+                  {t("capsuleEdit.generatePreview")}
                 </Button>
-              )}
-              <Button
-                type="primary"
-                onClick={() => void submit()}
-                loading={busy && !selected.length}
-                disabled={busy}
-              >
-                {t("capsuleEdit.generatePreview")}
-              </Button>
-            </Space>
-          </Card>
-        </div>
-      )}
-      {result?.playback_url && (
-        <video
-          controls
-          src={result.playback_url}
-          style={{
-            width: "100%",
-            maxHeight: "35vh",
-            marginTop: 14,
-            background: "#111",
-          }}
-        />
-      )}
-    </Modal>
+              </Space>
+            </Card>
+          </div>
+        )}
+        {result?.playback_url && (
+          <video
+            controls
+            src={result.playback_url}
+            style={{
+              width: "100%",
+              maxHeight: "35vh",
+              marginTop: 14,
+              background: "#111",
+            }}
+          />
+        )}
+      </Modal>
+      <CapsulePreviewStage
+        open={previewOpen}
+        state={previewState}
+        onStateChange={setPreviewState}
+        onClose={() => setPreviewOpen(false)}
+        source={previewSource}
+        keyframe={previewKeyframe}
+        candidates={previewCandidates}
+        result={previewResult}
+      />
+    </>
   );
 }
 
