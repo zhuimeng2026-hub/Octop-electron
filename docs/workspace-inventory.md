@@ -21,7 +21,7 @@
 
 | 路径 | 分支 | HEAD | 已并入 develop | 状态 | 处置 |
 |---|---|---|---|---|---|
-| `D:/Octop-electron` | `develop` | 8e2ef723 | — | **有未提交改动**（他人：cnb 发布 / issue bot 线） | 保留：改动不是本会话的；本地落后远端 4 个提交（远端 `5aac9257`），因存在他人未提交改动无法 fast-forward |
+| `D:/Octop-electron` | `develop` | 8e2ef723 | — | **有未提交改动**（他人：cnb 发布 / issue bot 线） | 保留：改动不是本会话的；本地落后远端（记录时 6 个提交），因存在他人未提交改动无法 fast-forward；实时差距用 `git rev-list --count develop..github/develop` 查 |
 | `.worktrees/capsule-cards` | `fix/capsule-change-card-selection` | 8e2ef723 | 是 | 干净 | 保留：另一个 Claude 会话的工作目录 |
 | `.worktrees/octop-video` | `feat/capsule-change-cards` | 0399031f | 是（PR #56） | 干净 | 保留：另一个 Claude 会话的工作目录，会话仍在 |
 
@@ -34,7 +34,7 @@
 
 | 分支 | HEAD | 上游 | 已并入 develop | 处置 |
 |---|---|---|---|---|
-| `develop` | 8e2ef723 | `github/develop`（远端 `5aac9257`） | — | 保留（主线）；本地落后 4 个提交，待主工作树的他人改动落地后再同步 |
+| `develop` | 8e2ef723 | `github/develop`（记录时远端 `c9d62fa3`） | — | 保留（主线）；本地落后若干提交，待主工作树的他人改动落地后再同步 |
 | `feat/capsule-change-cards` | 0399031f | `github/feat/capsule-change-cards`（**gone**） | 是（PR #56） | 保留到那个会话关闭；之后可删 |
 | `fix/capsule-change-card-selection` | 8e2ef723 | `github/fix/capsule-change-card-selection`（**gone**） | 是 | 保留到那个会话关闭；之后可删 |
 | `feat/video-agent-ui` | df04e034 | `github/feat/video-agent-ui`（**gone**） | 是（PR #55） | 可删（长期分支，需先确认无人再推） |
@@ -43,7 +43,7 @@
 
 | 分支 | HEAD | 说明 |
 |---|---|---|
-| `develop` | 5aac9257 | 集成分支（PR #67 已合入） |
+| `develop` | c9d62fa3 | 集成分支（PR #67 / #68 已合入） |
 | `main` | 90372536 | 发布分支（只接 `v*` tag） |
 | `feature/mcp-extension-registry` | f2f3fc3d | 已并入，但按长期分支保留 |
 | `feature/wechat-webview2-sso-host` | e0d95f16 | 已并入，内容另有 `keep/...` tag 锚定；按长期分支保留 |
