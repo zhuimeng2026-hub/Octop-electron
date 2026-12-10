@@ -26,6 +26,7 @@ import {
   loadReaVideoEntryState,
   probeReaVideo,
   REA_VIDEO_EXPECTED_VERSION,
+  refreshReaVideoCapabilities,
   startReaVideoBreakdown,
   upgradeReaVideoComponent,
   type ReaVideoCapabilities,
@@ -289,12 +290,18 @@ export default function VideoBreakdownModal({
     applyEntryResolution(resolution);
     return resolution.entry;
   }, [applyEntryResolution]);
+  /**
+   * Refresh the MCP session as well as the probe. The shell injects the
+   * server's vision model into rea-video only when it starts the session, so
+   * asking a cached session again after configuring new-api would keep
+   * reporting "no multimodal model" forever.
+   */
   const recheckCapabilities = useCallback(
     async (target: ReaVideoEntry | null = entry) => {
       if (!target) return;
       setRechecking(true);
       try {
-        setCapabilities(await getReaVideoCapabilities(target));
+        setCapabilities(await refreshReaVideoCapabilities(target));
         setCapabilitiesChecked(true);
       } catch {
         // keep the last report and let the status line show it is stale
@@ -1715,9 +1722,16 @@ export default function VideoBreakdownModal({
           </div>
         )}
         {entry && capabilities && !capabilities.vlm && (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t("videoBreakdown.env.vlmMissing")}
-          </Typography.Text>
+          <div style={{ fontSize: 12 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {t("videoBreakdown.env.vlmMissing")}
+            </Typography.Text>
+            <div>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                {t("videoBreakdown.env.vlmRefreshHint")}
+              </Typography.Text>
+            </div>
+          </div>
         )}
         <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
           <ScanLine

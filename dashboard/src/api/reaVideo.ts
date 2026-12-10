@@ -1422,13 +1422,15 @@ export async function upgradeReaVideoComponent(): Promise<ManagedComponentInstal
  *
  * Both ids are asked for: the registration (`managed-rea-video`) and the bare
  * component id, because which one the shell keyed the session under depends on
- * the entry that was used. Closing an unknown id is a no-op.
+ * the entry that was used. A manually configured entry has its own id, so it
+ * is included when the caller names one. Closing an unknown id is a no-op.
  */
-export async function closeReaVideoSessions(): Promise<void> {
-  await Promise.all([
-    closeExternalAppSession("managed-rea-video"),
-    closeExternalAppSession("rea-video"),
-  ]);
+export async function closeReaVideoSessions(
+  entry?: ReaVideoEntry,
+): Promise<void> {
+  const ids = new Set(["managed-rea-video", "rea-video"]);
+  if (entry?.id) ids.add(entry.id);
+  await Promise.all([...ids].map((id) => closeExternalAppSession(id)));
 }
 
 /**
@@ -1538,6 +1540,22 @@ export async function getReaVideoCapabilities(
     vlmError: asString(data.vlm_error),
     python: asString(data.python),
   };
+}
+
+/**
+ * Probe capabilities with a fresh MCP process.
+ *
+ * The shell reads the server's active model only when it starts a session and
+ * injects it as `REA_VLM_*`. A session opened before the user configured
+ * new-api keeps that missing environment, so a plain `capabilities` call on a
+ * cached session reports the old answer no matter how many times "check again"
+ * is pressed. Dropping the session first makes the probe re-read the model.
+ */
+export async function refreshReaVideoCapabilities(
+  entry: ReaVideoEntry,
+): Promise<ReaVideoCapabilities | null> {
+  await closeReaVideoSessions(entry);
+  return getReaVideoCapabilities(entry);
 }
 
 /**
