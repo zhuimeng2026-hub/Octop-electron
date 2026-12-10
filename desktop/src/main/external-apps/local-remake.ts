@@ -742,23 +742,34 @@ async function resolveRenderToolsChecked(
   );
 }
 
-async function hasAudio(probe: string, path: string): Promise<boolean> {
-  const { stdout } = await run(
-    probe,
-    [
-      "-v",
-      "error",
-      "-select_streams",
-      "a:0",
-      "-show_entries",
-      "stream=index",
-      "-of",
-      "csv=p=0",
-      path,
-    ],
-    { timeout: 20_000 },
-  );
-  return Boolean(stdout.trim());
+/**
+ * Whether the file carries an audio track.
+ *
+ * A file that is not media at all — a product photo, for one — makes the
+ * probe fail rather than answer. That is not an audio track; it is simply
+ * no audio, so the caller can go on without it.
+ */
+export async function hasAudio(probe: string, path: string): Promise<boolean> {
+  try {
+    const { stdout } = await run(
+      probe,
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "csv=p=0",
+        path,
+      ],
+      { timeout: 20_000 },
+    );
+    return Boolean(stdout.trim());
+  } catch {
+    return false;
+  }
 }
 
 export async function renderLocalRemake(
