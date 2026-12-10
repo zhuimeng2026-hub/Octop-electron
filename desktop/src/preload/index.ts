@@ -22,6 +22,7 @@ import {
   type ManagedComponentInfo,
   type ManagedComponentInstallState,
   type ReaVideoExtrasInstallResult,
+  type ReaVideoHistoryCleanupResult,
   type ExternalAppValidation,
   type IssuedSession,
   type LocalRemakeEditorAction,
