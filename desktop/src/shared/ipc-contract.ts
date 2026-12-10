@@ -451,6 +451,16 @@ export interface ManagedComponentInfo {
   message: string;
   entryId: string | null;
   missingPaths: string[];
+  /**
+   * The version the shell requires (the manifest's version lock).
+   *
+   * `version` is what is actually on disk, and the two disagree whenever the
+   * distributed component was never upgraded — the case behind "the install
+   * button does nothing": the component on disk is old enough that it never
+   * had the tool the page calls. The page needs both to say which one it is
+   * running and to offer an upgrade.
+   */
+  expectedVersion?: string;
 }
 
 /**
@@ -789,14 +799,6 @@ export const IPC_CHANNELS = {
   externalAppsDelete: "octop:external-apps:delete",
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
-  /**
-   * Close the live MCP session of one entry.
-   *
-   * A session is reused between calls, so after the component behind the
-   * entry was replaced the running server process still holds the old code.
-   * Closing it makes the next call start the newly installed version.
-   */
-  externalAppsCloseSession: "octop:external-apps:close-session",
   externalAppsTools: "octop:external-apps:tools",
   /** Connection diagnostics: handshake + tool capability probe (E7). */
   externalAppsDiagnose: "octop:external-apps:diagnose",
@@ -836,6 +838,15 @@ export const IPC_CHANNELS = {
   externalAppsManagedInstall: "octop:external-apps:managed-install",
   /** The installation state of the managed video components. */
   externalAppsManagedInstallStatus: "octop:external-apps:managed-install-status",
+  /**
+   * Close the live MCP session of one entry.
+   *
+   * A component upgrade replaces the code on disk, but a cached stdio server
+   * keeps running the old code in memory — every later call, including
+   * `capabilities`, keeps answering from the old build. Closing the session
+   * makes the next call start the new code.
+   */
+  externalAppsCloseSession: "octop:external-apps:close-session",
   reaVideoStart: "octop:rea-video:start",
   reaVideoStatus: "octop:rea-video:status",
   reaVideoCancel: "octop:rea-video:cancel",

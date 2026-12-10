@@ -9761,7 +9761,10 @@
       "upgradeHint": "The installed component is not the revision this build expects. Re-downloading it, then checking again, is what makes text and speech recognition reachable.",
       "upgradeDone": "Component re-downloaded. The running session was restarted, so the next check reads the new version.",
       "upgradeFailed": "The component could not be re-downloaded.",
-      "staleComponentVersion": "The copy that answered is {{version}}, while this build expects {{expected}}."
+      "staleVersionTitle": "The managed component is not the revision this build expects",
+      "staleVersionHint": "Installed: {{installed}}. Expected: {{expected}}. An older build may not know the tool this page calls, so upgrade before installing OCR / speech recognition.",
+      "staleComponentVersion": "The copy that answered is {{installed}}, while this build expects {{expected}}.",
+      "versionUnknown": "unknown"
     },
     "errorDetail": "Details: {{message}}",
     "cancel": "Cancel",

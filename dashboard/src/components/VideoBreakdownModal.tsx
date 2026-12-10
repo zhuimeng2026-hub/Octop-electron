@@ -331,14 +331,18 @@ export default function VideoBreakdownModal({
       const fresh = result.upgraded ? await reloadEntry() : entry;
       if (!result.ok) {
         setInstallOutcome(result);
-        // The probe still runs: a failed install on an upgraded component
-        // should report what the *new* component can do, not what the old
-        // one did.
-        await recheckCapabilities(fresh);
+        // A failed install can still have moved the component: the upgrade
+        // that runs first may have landed. Resolve again so the panel stops
+        // describing a component that is no longer on disk, then probe the
+        // copy that is there now — a failed install on an upgraded component
+        // should report what the *new* component can do.
+        const resolved = fresh ?? (await reloadEntry());
+        if (resolved) await recheckCapabilities(resolved);
         return;
       }
       message.success(t("videoBreakdown.env.installDone"));
-      await recheckCapabilities(fresh);
+      const next = fresh ?? (await reloadEntry());
+      if (next) await recheckCapabilities(next);
     } finally {
       setInstalling(false);
     }
@@ -489,10 +493,10 @@ export default function VideoBreakdownModal({
       setOutputRoot(settings.outputRoot);
     });
     void loadReaVideoEntryState()
-      .then((resolution) => {
+      .then((resolved) => {
         if (cancelled) return;
-        applyEntryResolution(resolution);
-        const found = resolution.entry;
+        applyEntryResolution(resolved);
+        const found = resolved.entry;
         setResolving(false);
         if (!found) return;
         // The history is loaded next to the entry, not on demand: an old
@@ -1426,6 +1430,47 @@ export default function VideoBreakdownModal({
             }
           />
         )}
+        {/*
+          The managed component is installed but not at the locked revision, or
+          there is none at all: its tool set is whatever that build has, which
+          is why an install can report "the component is too old". Show the two
+          revisions rather than only the verdict, and keep the upgrade here so
+          the way out does not depend on a failed install.
+        */}
+        {entry &&
+          shellAvailable &&
+          !manualEntry &&
+          entryState?.upgradeAvailable && (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ fontSize: 12 }}
+              message={t("videoBreakdown.env.staleVersionTitle")}
+              description={
+                <Space direction="vertical" size={6} style={{ width: "100%" }}>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t("videoBreakdown.env.staleVersionHint", {
+                      installed:
+                        entryState.managedVersion ||
+                        t("videoBreakdown.env.versionUnknown"),
+                      expected:
+                        entryState.expectedVersion ||
+                        t("videoBreakdown.env.versionUnknown"),
+                    })}
+                  </Typography.Text>
+                  <Space size={8} wrap>
+                    <Button
+                      size="small"
+                      loading={upgradingComponent}
+                      onClick={() => void upgradeComponent()}
+                    >
+                      {t("videoBreakdown.env.upgradeComponent")}
+                    </Button>
+                  </Space>
+                </Space>
+              }
+            />
+          )}
         {entry && shellAvailable && (
           <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
             <Typography.Text
@@ -1497,7 +1542,10 @@ export default function VideoBreakdownModal({
                     <>
                       {" "}
                       {t("videoBreakdown.env.lockMismatch", {
-                        expected: REA_VIDEO_EXPECTED_VERSION.slice(0, 7),
+                        expected: (
+                          entryState?.expectedVersion ||
+                          REA_VIDEO_EXPECTED_VERSION
+                        ).slice(0, 7),
                       })}
                     </>
                   )}
@@ -1573,10 +1621,13 @@ export default function VideoBreakdownModal({
                   </div>
                 )}
             </div>
-            {installOutcome?.kind === "stale-component" && (
+            {(installOutcome?.kind === "stale-component" ||
+              installOutcome?.kind === "upgrade-failed") && (
               <div style={{ marginTop: 4 }}>
                 <Typography.Text type="danger" style={{ fontSize: 12 }}>
-                  {t("videoBreakdown.env.staleComponent")}
+                  {installOutcome.kind === "stale-component"
+                    ? t("videoBreakdown.env.staleComponent")
+                    : t("videoBreakdown.env.upgradeFailed")}
                 </Typography.Text>
                 <div>
                   {/*
@@ -1586,14 +1637,39 @@ export default function VideoBreakdownModal({
                     lock that lags behind the component repository.
                   */}
                   <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {installOutcome.version
+                    {installOutcome.kind === "stale-component"
                       ? t("videoBreakdown.env.staleComponentVersion", {
-                          version: installOutcome.version.slice(0, 7),
-                          expected: REA_VIDEO_EXPECTED_VERSION.slice(0, 7),
+                          installed:
+                            installOutcome.componentVersion ||
+                            entryState?.managedVersion ||
+                            t("videoBreakdown.env.versionUnknown"),
+                          expected:
+                            entryState?.expectedVersion ||
+                            t("videoBreakdown.env.versionUnknown"),
                         })
-                      : t("videoBreakdown.env.staleComponentHint")}
+                      : installOutcome.error ||
+                        t("videoBreakdown.env.staleComponentHint")}
                   </Typography.Text>
                 </div>
+                <Space size={8} wrap style={{ marginTop: 4 }}>
+                  <Button
+                    size="small"
+                    loading={upgradingComponent}
+                    onClick={() => void upgradeComponent()}
+                  >
+                    {t("videoBreakdown.env.upgradeComponent")}
+                  </Button>
+                  {manualEntry && (
+                    <Popconfirm
+                      title={t("videoBreakdown.env.removeLegacyEntry")}
+                      onConfirm={() => void removeLegacy()}
+                    >
+                      <Button size="small" loading={removingLegacy}>
+                        {t("videoBreakdown.env.removeLegacyEntry")}
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </Space>
               </div>
             )}
             {installOutcome?.kind === "failed" && (

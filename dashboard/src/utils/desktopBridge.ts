@@ -569,6 +569,14 @@ export interface ManagedComponentInfo {
   /** Id of the user-configured entry this component is bound to, if any. */
   entryId: string | null;
   missingPaths: string[];
+  /**
+   * The version the shell requires (the manifest's version lock).
+   *
+   * `version` is what is installed; the two differ when the distribution
+   * never delivered the locked build, which is exactly the state where the
+   * component is too old to know the tool the page calls.
+   */
+  expectedVersion?: string;
 }
 
 /**

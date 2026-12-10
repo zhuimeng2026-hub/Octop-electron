@@ -246,6 +246,7 @@ export class ExternalAppManager {
       message: item.message,
       entryId: item.entry?.id ?? null,
       missingPaths: item.missingPaths,
+      expectedVersion: item.paths?.manifest.version ?? "",
     }));
   }
 
