@@ -1011,6 +1011,13 @@ export type LocalRemakeEditorAction =
    * The image is one of the product photos the project was built around.
    */
   | { action: "applyProduct"; shotId: number; image: string }
+  /**
+   * Put the product photo in every shot the breakdown says shows a product.
+   *
+   * The image is one of the product photos the project was built around, and
+   * the shots are the ones the project names.
+   */
+  | { action: "applyProductAll"; image: string }
   /** Plan an edit from a natural-language request. Read-only. */
   | { action: "plan"; intent: string; token?: string }
   /** Apply planned changes and render them as a new version. */
@@ -1026,7 +1033,13 @@ export interface LocalRemakeProductState {
   sellingPoints: string[];
   /** Absolute paths of the product photos on this machine. */
   images: string[];
+  /** The shots that already use a product photo. */
   shots: number[];
+  /**
+   * The shots the breakdown says show a product, so a product photo could
+   * replace what the reference video showed there.
+   */
+  suggestedShots: number[];
 }
 
 export interface LocalRemakeEditorState {

@@ -1005,7 +1005,13 @@ export interface LocalRemakeProductState {
   sellingPoints: string[];
   /** Absolute paths of the product photos on this machine. */
   images: string[];
+  /** The shots that already use a product photo. */
   shots: number[];
+  /**
+   * The shots the breakdown says show a product, so a product photo could
+   * replace what the reference video showed there.
+   */
+  suggestedShots: number[];
 }
 
 export interface LocalRemakeEditorState {

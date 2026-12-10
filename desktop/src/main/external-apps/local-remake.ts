@@ -55,6 +55,13 @@ type ReferenceProduct = {
   name?: string;
   selling_points?: string[];
   images?: string[];
+  /**
+   * The shots the reference video shows a product in.
+   *
+   * The breakdown named them, either by reading the material text or by
+   * looking at the picture. These are the shots a product photo could
+   * replace; they say nothing about what the editor has already done.
+   */
   shots?: number[];
 };
 type ReferenceSheet = {
@@ -219,6 +226,31 @@ export async function applyLocalRemakeProduct(
   const draft = await readLocalDraft(project);
   const shots = draft.shots.map((shot) =>
     shot.id === shotId ? { ...shot, video: "local" as const } : shot,
+  );
+  await writeLocalDraft(project, { ...draft, shots });
+}
+
+/**
+ * Put the product photo in every named shot at once.
+ *
+ * The breakdown names the shots where the reference video showed a product.
+ * Replacing all of them in one go saves the user a click per shot, and the
+ * picture of a shot is a file of its own, so the shots do not depend on each
+ * other.
+ */
+export async function applyLocalRemakeProductToAll(
+  project: string,
+  shotIds: number[],
+  image: string,
+) {
+  if (!shotIds.length) return;
+  for (const shotId of shotIds) {
+    await importLocalRemakeAsset(project, "video", shotId, image);
+  }
+  const wanted = new Set(shotIds);
+  const draft = await readLocalDraft(project);
+  const shots = draft.shots.map((shot) =>
+    wanted.has(shot.id) ? { ...shot, video: "local" as const } : shot,
   );
   await writeLocalDraft(project, { ...draft, shots });
 }
@@ -447,11 +479,20 @@ export async function readLocalRemake(
 }
 
 /**
- * The product this remake is built around, with the shots that already use it.
+ * The product this remake is built around, with the shots that show one and
+ * the shots that already use it.
  *
- * A shot counts as using the product when the picture file in the project is
- * one of the product photos. The picture is copied into the project when the
- * user applies it, so the copy is what identifies the shot.
+ * Two different questions, kept apart on purpose:
+ *
+ * - `suggestedShots` is what the breakdown said: the shots where the
+ *   reference video shows a product, so a product photo could go there.
+ * - `shots` is what the editor already did: a shot counts as using the
+ *   product when the picture file in the project is one of the product
+ *   photos. The picture is copied into the project when the user applies it,
+ *   so the copy is what identifies the shot.
+ *
+ * Mixing them up would make the editor label a shot as already replaced
+ * because the breakdown mentioned a product in it.
  */
 async function readProduct(
   sheet: ReferenceSheet,
@@ -478,6 +519,10 @@ async function readProduct(
       }
     }
   }
+  const known = new Set((sheet.shots ?? []).map((shot) => shot.shot));
+  const suggestedShots = (product.shots ?? []).filter((number) =>
+    known.has(number),
+  );
   return {
     name,
     sellingPoints: (product.selling_points ?? []).filter(
@@ -485,6 +530,7 @@ async function readProduct(
     ),
     images,
     shots: productShots,
+    suggestedShots,
   };
 }
 

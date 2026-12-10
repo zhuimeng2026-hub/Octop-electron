@@ -275,3 +275,76 @@ describe("LocalRemakeEditor audio controls", () => {
     );
   });
 });
+
+describe("LocalRemakeEditor product picture", () => {
+  it("puts the product photo into every shot the breakdown named", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        product: {
+          name: "a bag",
+          sellingPoints: [],
+          images: ["D:/bag.jpg"],
+          shots: [],
+          suggestedShots: [2],
+        },
+      },
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+
+    // The button names how many shots it will touch.
+    const button = await screen.findByText(`${key}.applyProductAll`);
+    expect(button).toBeTruthy();
+
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "applyProductAll",
+          image: "D:/bag.jpg",
+        }),
+      ),
+    );
+  });
+
+  it("offers no bulk button when the breakdown named no shot", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        product: {
+          name: "a bag",
+          sellingPoints: [],
+          images: ["D:/bag.jpg"],
+          shots: [],
+          suggestedShots: [],
+        },
+      },
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+
+    await screen.findByText(`${key}.shotList`);
+    expect(screen.queryByText(`${key}.applyProductAll`)).toBeNull();
+  });
+
+  it("does not offer a shot the editor already handled", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        product: {
+          name: "a bag",
+          sellingPoints: [],
+          images: ["D:/bag.jpg"],
+          shots: [1],
+          suggestedShots: [1],
+        },
+      },
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+
+    await screen.findByText(`${key}.shotList`);
+    expect(screen.queryByText(`${key}.applyProductAll`)).toBeNull();
+  });
+});

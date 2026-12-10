@@ -60,7 +60,7 @@ import {
 import { ExternalAppManager } from "./external-apps/manager";
 import { ComponentInstaller, readCnbToken } from "./external-apps/component-installer";
 import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
-import { applyLocalRemakeProduct, importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, localRemakeVersionOutput, nextLocalRemakeVersion, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
+import { applyLocalRemakeProduct, applyLocalRemakeProductToAll, importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, localRemakeVersionOutput, nextLocalRemakeVersion, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
 import { planRemakeEditsWithModel, planRemakeEditsWithRules, summaryFromDraft } from "./external-apps/remake-edit-planner";
 import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
 import { planCapsuleEditWithModel, type CapsuleLlmCredentials } from "./external-apps/capsule-agent-llm";
@@ -1289,7 +1289,7 @@ function registerExternalAppsIpc(): void {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const request = input.request && typeof input.request === "object" ? input.request as Record<string, unknown> : {};
     const { action } = request;
-    if (action !== "load" && action !== "open" && action !== "pick" && action !== "save" && action !== "render" && action !== "plan" && action !== "applyAndRender" && action !== "applyProduct") return { status: "invalidDraft" };
+    if (action !== "load" && action !== "open" && action !== "pick" && action !== "save" && action !== "render" && action !== "plan" && action !== "applyAndRender" && action !== "applyProduct" && action !== "applyProductAll") return { status: "invalidDraft" };
     try {
       const capsuleAppId = typeof input.capsuleAppId === "string" ? input.capsuleAppId : undefined;
       const [source, runner] = await Promise.all([confirmReaVideoOutput(input, false).catch(() => null), resolveCapsuleRemakeRunner(capsuleAppId)]);
@@ -1328,6 +1328,20 @@ function registerExternalAppsIpc(): void {
         if (!product || !product.images.includes(image)) return { status: "invalidDraft" };
         if (!shots.some((shot) => shot.shot === shotId)) return { status: "invalidDraft" };
         await applyLocalRemakeProduct(project, shotId, image);
+        ({ state } = await readLocalRemake(project, source.video, undefined, source.outDir));
+      }
+      // The same photo goes into every shot the breakdown says shows a
+      // product. The shots come from the project itself, so a caller cannot
+      // aim this at shots the product was not meant for.
+      if (action === "applyProductAll") {
+        const image = typeof request.image === "string" ? request.image : "";
+        const product = state.product;
+        if (!product || !product.images.includes(image)) return { status: "invalidDraft" };
+        const suggested = product.suggestedShots ?? [];
+        const known = new Set(shots.map((shot) => shot.shot));
+        const targets = suggested.filter((shotId) => known.has(shotId));
+        if (!targets.length) return { status: "invalidDraft" };
+        await applyLocalRemakeProductToAll(project, targets, image);
         ({ state } = await readLocalRemake(project, source.video, undefined, source.outDir));
       }
       // Planning reads the wording and proposes changes without touching the
