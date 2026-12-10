@@ -17,32 +17,40 @@
 - 「干净」指 `git status --porcelain` 为空。
 - 一个工作树被删除前，它的分支才能删；分支被某个会话占用时，工作树不能删。
 
-## 2. 工作树（2026-12-10）
+## 2. 工作树（2026-12-10 更新至 `5aac9257`）
 
 | 路径 | 分支 | HEAD | 已并入 develop | 状态 | 处置 |
 |---|---|---|---|---|---|
-| `D:/Octop-electron` | `develop` | 80963d5c | — | **有未提交改动**（他人） | 保留：改动不是本会话的 |
+| `D:/Octop-electron` | `develop` | 8e2ef723 | — | **有未提交改动**（他人：cnb 发布 / issue bot 线） | 保留：改动不是本会话的；本地落后远端 4 个提交（远端 `5aac9257`），因存在他人未提交改动无法 fast-forward |
+| `.worktrees/capsule-cards` | `fix/capsule-change-card-selection` | 8e2ef723 | 是 | 干净 | 保留：另一个 Claude 会话的工作目录 |
 | `.worktrees/octop-video` | `feat/capsule-change-cards` | 0399031f | 是（PR #56） | 干净 | 保留：另一个 Claude 会话的工作目录，会话仍在 |
-| `.worktrees/octop-docs` | `docs/workspace-inventory` | 本文件 | 否 | 干净 | 本文件合并后即可删 |
+
+`.worktrees/` 下另有几个 **git 已不认的遗留空壳目录**（`octop-video-fix2` / `octop-video-fix3` /
+`octop-video-fix5` / `verify-develop` / `video-relay-agent`）：里面只剩依赖副本（`.venv`、
+`node_modules`），没有源码也没有 `.git`。删除它们要绕开 junction（历史踩坑：
+`git worktree remove --force` 跟随 junction 清空了目标目录 6 万余文件），因此这里**只登记不自动删**。
 
 ## 3. 本地分支（2026-12-10）
 
 | 分支 | HEAD | 上游 | 已并入 develop | 处置 |
 |---|---|---|---|---|
-| `develop` | 80963d5c | `github/develop` | — | 保留（主线） |
+| `develop` | 8e2ef723 | `github/develop`（远端 `5aac9257`） | — | 保留（主线）；本地落后 4 个提交，待主工作树的他人改动落地后再同步 |
 | `feat/capsule-change-cards` | 0399031f | `github/feat/capsule-change-cards`（**gone**） | 是（PR #56） | 保留到那个会话关闭；之后可删 |
-| `feat/video-agent-ui` | df04e034 | `github/feat/video-agent-ui` | 是（PR #55） | 可删（长期分支，需先确认无人再推） |
+| `fix/capsule-change-card-selection` | 8e2ef723 | `github/fix/capsule-change-card-selection`（**gone**） | 是 | 保留到那个会话关闭；之后可删 |
+| `feat/video-agent-ui` | df04e034 | `github/feat/video-agent-ui`（**gone**） | 是（PR #55） | 可删（长期分支，需先确认无人再推） |
 
 ## 4. 远端分支（GitHub，2026-12-10）
 
 | 分支 | HEAD | 说明 |
 |---|---|---|
-| `develop` | 80963d5c | 集成分支 |
+| `develop` | 5aac9257 | 集成分支（PR #67 已合入） |
 | `main` | 90372536 | 发布分支（只接 `v*` tag） |
 | `feature/mcp-extension-registry` | f2f3fc3d | 已并入，但按长期分支保留 |
 | `feature/wechat-webview2-sso-host` | e0d95f16 | 已并入，内容另有 `keep/...` tag 锚定；按长期分支保留 |
 
 cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同步），本地不直接推 `origin`。
+GitHub 侧合并后的功能分支会被自动删除（`git ls-remote --heads github` 只剩上面 4 条），
+本地残留的 remote-tracking ref 用 `git remote prune github` 清掉。
 
 ## 5. 清理判据
 
@@ -68,6 +76,7 @@ cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同
 | 本地分支 `fix/capsule-breakdown-remake-handoff` | 拆解交接改递可执行的复刻项目 | PR #59 |
 | 本地分支 `feat/capsule-agent-capability-align` | Agent 全能力阶段 A–F | PR #60 / #61 |
 | 远端同名分支（GitHub） | 同上 | GitHub 合并后自动删除，已核对无残留 |
+| 工作树 `hl23-docs` + 本地分支 `docs/capsule-hailuo2.3-gateway-path` | 影棚生视频通路核实文档（HL2.3 经中转站） | PR #67；合并后即删（已删），远端分支由 GitHub 合并时自动删除（`ls-remote` 核对无残留） |
 
 **未清理、需要人确认的两处**：
 
