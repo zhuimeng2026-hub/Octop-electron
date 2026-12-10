@@ -12,7 +12,7 @@
 | # | 问题 | 结论 | 依据 |
 |---|---|---|---|
 | 1 | 影棚源码在哪？ | `D:/Octop-electron/capsule-cinema`，**独立 git 仓**（origin = GitHub `zhuimeng2026-hub/capsule-cinema`，另有 `cnb` 远端），`main` @ `55bf4b8`，工作树干净 | §5.1 |
-| 2 | 这份源码是不是桌面端运行时用的那份？ | **是**。桌面端受管组件清单把 capsule-cinema 钉在 `55bf4b848c174513d68aacae948955639526d8d4`，与本机 checkout 的 HEAD **完全一致** | `desktop/src/main/external-apps/managed-registry.ts:58-62` |
+| 2 | 桌面端用的是不是这份代码？ | **受管清单钉的就是这个 commit**：`CAPSULE_CINEMA_COMPONENT_MANIFEST.version = 55bf4b848c174513d68aacae948955639526d8d4`，与本机 checkout 的 HEAD 一致；桌面端按需安装时拉的就是它。**但本机 `%APPDATA%/octop-desktop/components` 尚不存在**——影棚组件当前未安装，此刻没有正在跑的影棚实例 | `managed-registry.ts:58-62` |
 | 3 | 影棚是不是自己直连中转站？ | **是**。影棚仓自带网关适配包 `lib/local_channels/`（合法 Python 包），自建 `BaseTool` 子类直接打 `/v1/videos`；Octop 侧只负责**注入凭证**，不参与发请求 | §3、§5.3 |
 
 ---
@@ -32,6 +32,9 @@ D:/Octop-electron/                       ← Octop-electron 主仓（develop）
 
 - 桌面端通过**受管组件**机制使用影棚：`managed-registry.ts:58-62` 的 `CAPSULE_CINEMA_COMPONENT_MANIFEST`
   把版本钉成 `55bf4b84…`，即上面这份 checkout 的 HEAD。改影棚代码 = 改这个仓 → 提交 → 重新安装组件。
+- **区分「清单钉的版本」与「本机已安装的实例」**：桌面端按需把组件装到 `<appData>/components/<id>/<version>`；
+  本轮核查 `%APPDATA%/octop-desktop/components` **不存在** → 影棚组件当前未安装。开发期直接用这份 checkout
+  （口径见 `docs/design/portable-video-components/PRD.md`）。
 - 影棚自己也有 `docs/` 目录（`minimax-video-setup.md` / `h3-max-gateway-handoff.md` / `gateway-video-setup.md`），
   那是**影棚侧**的文档；本仓 `docs/` 是 Octop 侧文档。两边不要混。
 
@@ -115,7 +118,7 @@ git -C D:/Octop-electron/capsule-cinema worktree list
 # D:/Octop-electron/.workbuddy/wt-capsule 9bc9395 [feat/gateway-engine-default]
 ~~~
 
-### 5.2 确认这就是运行时那份
+### 5.2 确认受管清单钉的就是这个 commit
 
 ~~~
 desktop/src/main/external-apps/managed-registry.ts:58-62
@@ -127,8 +130,12 @@ desktop/src/main/external-apps/managed-registry.ts:58-62
   }
 ~~~
 
-版本号 == 本机 checkout 的 `git rev-parse HEAD` → **同一份代码**。
+版本号 == 本机 checkout 的 `git rev-parse HEAD` → **清单要的版本就是这份代码**。
 （另见本仓 `.gitignore:211` 的 `/capsule-cinema/`：影棚 checkout 不进 Octop 的 git 历史，两仓需各自提交。）
+
+**「清单钉的版本」≠「本机正在运行的实例」**：桌面端按需把组件装到 `<appData>/components/<id>/<version>`，
+本轮核查 `%APPDATA%/octop-desktop/components` **不存在** → 影棚组件当前未安装，桌面上没有正在跑的影棚实例。
+所以「运行时用的就是这份」只能理解成：**下次安装/升级时拉到的就是这份代码**。
 
 ### 5.3 确认影棚自建适配层 + 离线自检全过
 
@@ -194,6 +201,14 @@ lib/custom_tools/video_generation/video_generation_tool.py:106      return getat
 批量工具 → `resolve_video_tool(engine)` → 读 `tool_registry.yaml`（含三个 `NewApi*` 工具）→
 `getattr(import_module("local_channels.minimax_gateway_video"), "NewApiMinimaxHailuo23VideoGeneratorTool")()`。
 即：**引擎一旦被选成 `gateway-minimax-hailuo-2.3`，批量分镜生成就会真的走中转站。**
+
+引擎合法性校验同样认 overlay：`lib/src/video_generation_config.py:157-172` 的 `supported_video_engines()`
+把 `registered_video_engines()`（含 `local_overlay`）并进白名单，`validate_video_engine()` 因此接受
+`gateway-minimax-hailuo-2.3`；默认引擎仍是 `CONFIG.DEFAULT_VIDEO_ENGINE = "seedance2.0"`（同文件 :33）。
+
+批量每镜只带一张关键帧：网关适配器只发 `model/prompt/seconds/size/metadata`，首帧走
+`metadata.first_frame_image`（离线自检已验证），多余 kwarg 直接报错（`gateway route ignores: …`）——
+与引擎目录里 `max_reference_images: 0` 的声明一致。
 
 引擎选择入口：`scripts/run_video.py --video_engine`（透传到 `flow.py:409/594` 的 `manual_video_engine`），
 或 `select_video_engine(forced_engine=…)`（`tasks.py:1841-1863`，显式指定时跳过 LLM 选引擎）。
@@ -277,9 +292,10 @@ lib/src/editable_media.py:119-125
 
 ## 8. 给后续 LLM 的复核清单
 
-- [ ] 影棚仓位置与运行时一致性：
+- [ ] 影棚仓位置与清单一致性：
       `git -C D:/Octop-electron/capsule-cinema rev-parse HEAD` 应等于
-      `desktop/src/main/external-apps/managed-registry.ts` 里 `CAPSULE_CINEMA_COMPONENT_MANIFEST.version`。
+      `desktop/src/main/external-apps/managed-registry.ts` 里 `CAPSULE_CINEMA_COMPONENT_MANIFEST.version`；
+      要确认「本机此刻跑的是哪份」，看 `%APPDATA%/octop-desktop/components/capsule-cinema/<version>` 是否存在。
 - [ ] 影棚侧适配层可加载（离线，不花钱）：
       `python capsule-cinema/scripts/check_gateway_video_tools.py` → 17 项全过、exit 0。
 - [ ] 凭证注入条件：`studioGatewayEnv` 只在 `provider_name === "newapi"` 时注入 `NEW_API_*`。
