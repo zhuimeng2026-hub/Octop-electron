@@ -75,21 +75,8 @@ GitHub 侧合并后的功能分支会被自动删除（`git ls-remote --heads gi
 
 ### 6.1 删除工作树前必须先摘 junction
 
-`git worktree remove --force` 会**跟随**目录里的 junction 删除**目标**目录的内容——历史事故：
-它清空了主工作树 `desktop/src/node_modules` 的 6 万余文件。工作树里的
-`dashboard/node_modules`、`desktop/src/node_modules`、`.venv` 常常被做成指向主工作树或共享目录的
-junction（省磁盘），删除前必须先摘链。
-
-安全顺序（2026-12-10 实测走通）：
-
-1. 盘点 junction：`Get-ChildItem <worktree> -Recurse -Depth 4 -Attributes ReparsePoint`
-2. 摘链（只去掉 reparse point，不动目标内容；之后该路径变成普通空目录）：
-   `fsutil reparsepoint delete <path>`
-3. 校验目标仍完整：对比主工作树 `dashboard/node_modules` / `desktop/src/node_modules` / `.venv` 的条目数，
-   摘链前后必须一致（本轮 769 / 295 / 8 前后不变）。
-4. 删工作树：`git worktree remove --force <worktree>` → `git worktree prune`
-5. 删分支：`git branch -D <branch>`（先确认 `git cherry develop <branch>` 为空、且没有会话占用）。
-6. 删目录级残留：用 `mavis-trash <path>` 移到回收站（可恢复）；**不要**用 `Remove-Item -Recurse`（本机安全策略禁止）。
+删工作树前必须先摘掉里面的 junction，否则会连坐删掉共享依赖的**目标**目录（历史事故：清空主工作树
+`desktop/src/node_modules` 6 万余文件）。**完整安全顺序见 §7**，那里是唯一一份规程，不要重复写。
 | 工作树 `hl23-docs` + 本地分支 `docs/capsule-hailuo2.3-gateway-path` | 影棚生视频通路核实文档（HL2.3 经中转站） | PR #67；合并后即删（已删），远端分支由 GitHub 合并时自动删除（`ls-remote` 核对无残留） |
 
 **未清理、需要人确认的两处**：
@@ -109,8 +96,17 @@ junction（省磁盘），删除前必须先摘链。
 
 - 代价：共享依赖需要重装（`npm ci`）；被删的若是他人的依赖目录，就是别人的损失。
 - 规矩：**每个工作树各自 `npm ci`**，不要用 junction 共享依赖目录；确实要共享时，先把 junction
-  本身摘掉（`cmd /c rmdir <junction>` 只删链接不删目标），再删工作树。
-- 删除前先量一次目标目录的文件数，删完再量一次，确认没有连坐。
+  本身摘掉，再删工作树。
+- **安全顺序（2026-12-10 实测走通）**：
+  1. 盘点 junction：`Get-ChildItem <worktree> -Recurse -Depth 4 -Attributes ReparsePoint`
+  2. 摘链（只去掉 reparse point，不动目标内容；之后该路径变成普通空目录）：
+     `fsutil reparsepoint delete <path>`
+  3. 量一次目标目录的条目数，摘链前后必须一致（实测主工作树 `dashboard/node_modules` 769 /
+     `desktop/src/node_modules` 295 / `.venv` 8，摘链前后不变）
+  4. 删工作树：`git worktree remove --force <worktree>` → `git worktree prune`
+  5. 删分支：`git branch -D <branch>`（先确认 `git cherry develop <branch>` 为空、且没有会话占用）
+  6. 删目录级残留：用 `mavis-trash <path>` 移到回收站（可恢复）。**不要**用 `Remove-Item -Recurse`
+     （本机安全策略禁止），也不要退回 `cmd /c rmdir`（本机要求用 PowerShell 语法）
 
 ---
 
