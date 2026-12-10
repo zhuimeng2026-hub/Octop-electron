@@ -9749,6 +9749,7 @@
       "removeLegacyEntry": "Remove the old rea-video entry",
       "legacyRemoved": "Old entry removed. The managed component is now in use.",
       "vlmMissing": "No multimodal model is configured, so live-action / AI / 3D is judged from pixel statistics only and stays uncertain.",
+      "vlmRefreshHint": "The multimodal model comes from the vision model in Settings → Models. After configuring it, click Check again to restart the breakdown session and pick up the new setting.",
       "reload": "Check again",
       "shadowedHint": "A hand-installed rea-video is in use, so the shell-managed component is shadowed. Remove the old entry to switch to it.",
       "manualInUseHint": "A hand-installed rea-video is in use. It carries no version of its own, so it may be older than the component.",

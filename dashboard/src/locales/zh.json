@@ -9749,6 +9749,7 @@
       "removeLegacyEntry": "移除旧的 rea-video 条目",
       "legacyRemoved": "旧条目已移除，已改用受管组件。",
       "vlmMissing": "未配置多模态模型，实拍/AI/3D 的区分只靠像素统计，可信度有限。",
+      "vlmRefreshHint": "多模态模型取自「设置 → 模型」中的视觉模型。刚配置完请点「重新检测」，会重启拆解会话读取新配置。",
       "reload": "重新检测",
       "shadowedHint": "当前使用的是手工安装的 rea-video，受管组件被遮蔽。移除旧条目即可切换到受管组件。",
       "manualInUseHint": "当前使用的是手工安装的 rea-video，它不携带版本号，可能比受管组件旧。",

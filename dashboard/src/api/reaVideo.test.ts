@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { buildExtraArgs } from "../components/VideoBreakdownModal";
 import {
   cancelReaVideoJob,
+  closeReaVideoSessions,
   deriveReaVideoStage,
   findReaVideoEntry,
   findReaVideoManagedComponent,
@@ -21,6 +22,7 @@ import {
   listReaVideoPack,
   loadReaVideoEntry,
   probeReaVideo,
+  refreshReaVideoCapabilities,
   startReaVideoBreakdown,
   unwrapReaVideoResult,
 } from "./reaVideo";
@@ -758,6 +760,65 @@ describe("rea-video capabilities", () => {
     const caps = await getReaVideoCapabilities(ENTRY);
     expect(caps).toMatchObject({ ocr: true, asr: false, vlm: false });
     expect(caps?.vlmError).toBe("GEMINI_API_KEY not set");
+  });
+
+  it("restarts the session before a recheck so a newly configured VLM is seen", async () => {
+    const closeSession = vi.fn().mockResolvedValue(true);
+    const invoke = vi.fn().mockResolvedValue({
+      ok: true,
+      code: "",
+      message: "ok",
+      stdout: "",
+      data: {
+        ok: true,
+        op: "capabilities",
+        data: {
+          ffmpeg: true,
+          ffprobe: true,
+          media_tools: true,
+          ocr: true,
+          asr: true,
+          vlm: true,
+          vlm_model: "MiniMax-M3.1-Flash-Preview",
+          python: "3.12.14",
+        },
+      },
+    });
+    window.octopDesktop = fakeBridge({ closeSession, invoke });
+
+    const caps = await refreshReaVideoCapabilities({
+      id: "manual-rea-video",
+      name: "rea-video",
+      path: "D:\\rea-video",
+    });
+
+    // The shell resolves REA_VLM_* only when it starts a session. A cached
+    // session from before new-api was configured would otherwise keep
+    // answering "no VLM" no matter how often the button is pressed.
+    expect(closeSession).toHaveBeenCalledWith("managed-rea-video");
+    expect(closeSession).toHaveBeenCalledWith("rea-video");
+    expect(closeSession).toHaveBeenCalledWith("manual-rea-video");
+    expect(invoke).toHaveBeenCalledWith(
+      "manual-rea-video",
+      expect.objectContaining({ tool: "capabilities", payload: {} }),
+    );
+    expect(caps).toMatchObject({
+      vlm: true,
+      vlmModel: "MiniMax-M3.1-Flash-Preview",
+    });
+  });
+
+  it("keeps the manual entry's session in the close set", async () => {
+    const closeSession = vi.fn().mockResolvedValue(false);
+    window.octopDesktop = fakeBridge({ closeSession });
+
+    await closeReaVideoSessions({
+      id: "my-video-check",
+      name: "视频拆解",
+      path: "D:\\tools\\checkout",
+    });
+
+    expect(closeSession).toHaveBeenCalledWith("my-video-check");
   });
 
   it("returns null when the tool cannot be reached", async () => {
