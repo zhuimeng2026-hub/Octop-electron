@@ -167,6 +167,11 @@ export function studioGatewayEnv(info: RuntimeModelConfigInfo): RuntimeModelEnv 
       ...env,
       NEW_API_BASE: info.base_url,
       NEW_API_TOKEN: info.api_key,
+      // Managed components ship no .env, so the H3 gateway channel switches
+      // must travel with the injected credentials. Leaving the allow-list
+      // empty would make every H3 request fail before submission.
+      NEW_API_H3_ALLOWED_MODELS: "MiniMax-H3,MiniMax-H3-Max",
+      NEW_API_H3_VIDEO_MODEL: "MiniMax-H3-Max",
     };
   }
   return env;
