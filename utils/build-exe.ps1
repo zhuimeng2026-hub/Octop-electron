@@ -626,7 +626,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
         },
         @{
             id = "capsule-cinema"
-            version = "55bf4b848c174513d68aacae948955639526d8d4"
+            version = "71bef734eb4c4bed93d9a1036e56f46979cbba80"
             source = $CapsuleCinemaSource
             entry = "scripts\mcp_server.py"
             pythonVersion = "3.12"

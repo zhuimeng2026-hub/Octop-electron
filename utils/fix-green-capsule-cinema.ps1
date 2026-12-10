@@ -107,7 +107,7 @@ $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 # 的是旧组件，而壳的版本锁已经是新组件，于是「一键安装」调的 install_extras
 # 工具在旧组件里根本不存在。改版本时同步改这里，并跑
 # `python3 scripts/check-video-component-locks.py` 自检，不要手改一处。
-$CapsuleVersion = "55bf4b848c174513d68aacae948955639526d8d4"
+$CapsuleVersion = "71bef734eb4c4bed93d9a1036e56f46979cbba80"
 $ReaVideoVersion = "f7257dc07ec2cbf7d280cb46392b95eca9e604b3"
 
 function Info([string]$m) { Write-Host "[fix-capsule] " -ForegroundColor Cyan -NoNewline; Write-Host $m }
