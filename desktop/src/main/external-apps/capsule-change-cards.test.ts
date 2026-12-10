@@ -481,6 +481,14 @@ test("what the studio says a shot shows reaches the prompt and the matcher", () 
   );
 });
 
+test("a request that says every shot does not ask for a picture", () => {
+  const every = planChangeCardsWithRules({
+    intent: "每个镜头的字幕都加上「新系统测试式样」",
+    shots,
+  });
+  assert.deepEqual(every.cards[0]?.changes.map((change) => change.field), ["caption"]);
+});
+
 test("the shot a request names is not a picture change it asked for", () => {
   // "第 1 个镜头" says which shot to change; the request asks for a subtitle.
   const captionOnly = planChangeCardsWithRules({
