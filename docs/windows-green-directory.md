@@ -9,6 +9,14 @@
 - 新下载的渲染组件放在 `data/video-runtime/`，旧版本已在 EXE 同级的合法 `video-runtime/` 可以复用。必须使用组件内的 Node、Remotion、Chromium。缺失时给出下载或修复提示。基础包解压即开，渲染仍由用户主动按需下载。远程 HTTPS 登录、AI 和资源分发属于联网功能，微信快捷确认继续依赖已登录的本机微信。
 - Windows 绿色包的应用内更新入口必须避免运行 EXE/MSI 安装器和写系统临时目录。在目录式 ZIP 更新实现前，本轮使用明确的手动 ZIP 更新说明，并保留原 `data/`。显式导出到用户选择的文件路径属于用户操作。
 - **外部工具与字体必须取自应用目录**（PRD §4.1 S8）。ffmpeg / ffprobe 与中文字体只允许从**应用目录内**取到：运行时分片装到 `data/tools/`，离线内网包可随包放 `tools/`。壳在应用目录里先找它们，找不到才退回系统 `PATH`（仅开发机兜底）。系统 `PATH` 上的 ffmpeg 可能只是一个裁剪版 shim（例如工具链自带的那版没有 `pad` / `drawtext` 滤镜），把它的能力不足报成「本机没有 FFmpeg」会让用户误判。**默认不随包分发**这两个工具——完整版 ffmpeg + ffprobe 约 320MB，会撑破绿色包体积预算，违背 S6；正式包走「登录后按需下载」，需要离线内网包时用 `build-exe.ps1 -WithMediaTools`。缺工具时界面报出**具体缺哪个、在哪找过**。
+- **受管视频组件（rea-video / capsule-cinema）也必须装在应用目录内**。落点是
+  `<Octop 应用数据目录>/components/<id>/<version>/`（分发清单里每个分片的 `target`），该组件自带的 Python 运行时
+  在同一版本目录下的 `python/`。应用数据目录的解析规则：绿色版 = `Octop.exe` 同级的 `data/`
+  （`resolveAppDataDir()`：应用目录可写就用 `<exeDir>/data`，否则才回退 `<userData>/data`；正式包要求可写，
+  不可写时明确提示并退出）。组件路径由 `resolveManagedComponentPaths()` 用 `resolveWithin` 守卫解析，
+  **拒绝任何落到该根之外的目标或联接**。因此绿色版全程不写系统目录、不写 `%APPDATA%`；
+  只有开发版才允许用本机源码 checkout 代替下载件（`OCTOP_DEV_REA_VIDEO_DIR` / `OCTOP_DEV_CAPSULE_CINEMA_DIR`
+  及其 `*_PYTHON`，打包版忽略这些变量，见 [portable-video-components/PRD.md §11](./design/portable-video-components/PRD.md)）。
 
 ## Windows 依赖安装与运行写入审计（2026-12-03）
 
@@ -54,6 +62,7 @@ Windows 最低验收要用全新可写目录和干净用户配置。用其他工
 | --- | --- |
 | 首次启动 | 解压到普通用户可写的含空格或中文目录，从不同工作目录运行。界面可打开，执行一次远程 HTTPS 登录。日志从启动阶段写到 `data/logs/desktop/desktop.log`，登录前无需下载渲染组件。 |
 | 运行时下载与修复 | 无外置 Node 或浏览器时，按需下载到 `data/video-runtime/` 并输出 MP4。移开随组件交付的浏览器，环境检查应报告缺件，即便系统装有浏览器。 |
+| 受管视频组件 | 从界面安装 rea-video / capsule-cinema 后核对：组件落在 `data/components/<id>/<version>/`，自带 `python/` 运行时在同一版本目录内；用写入跟踪确认全程没有写 `%APPDATA%`、`Program Files` 或其它系统目录；把整个应用目录搬到新位置后组件仍可用。 |
 | 环境隔离 | 给 `OCTOP_HOME`、`OCTOP_LOG_DIR`、`OCTOP_DESKTOP_DATA_DIR`、`OCTOP_DESKTOP_VIDEO_RUNTIME` 和 `REMOTION_BROWSER_EXECUTABLE` 设置指向目录外的值。正式包仍使用包内路径，有效的开发态覆盖另行验证。 |
 | 无写权限 | 当普通用户无法写入应用目录时，清晰提示并退出。使用文件与进程跟踪核对 Octop 管理的日志、缓存、临时文件与组件均未写入外部用户目录。 |
 | 搬移和更新 | 退出后把整目录移动到新位置，复测设置、素材、日志和组件。更新时把新 ZIP 解压到新目录，从旧目录复制 `data/`，旧版同级运行时可以随目录复制。换机登录允许重新授权。 |

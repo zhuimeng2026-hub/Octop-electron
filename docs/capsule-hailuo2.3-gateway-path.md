@@ -12,7 +12,7 @@
 | # | 问题 | 结论 | 依据 |
 |---|---|---|---|
 | 1 | 影棚源码在哪？ | `D:/Octop-electron/capsule-cinema`，**独立 git 仓**（origin = GitHub `zhuimeng2026-hub/capsule-cinema`，另有 `cnb` 远端），`main` @ `55bf4b8`，工作树干净 | §5.1 |
-| 2 | 桌面端用的是不是这份代码？ | **受管清单钉的就是这个 commit**：`CAPSULE_CINEMA_COMPONENT_MANIFEST.version = 55bf4b848c174513d68aacae948955639526d8d4`，与本机 checkout 的 HEAD 一致；桌面端按需安装时拉的就是它。**但本机 `%APPDATA%/octop-desktop/components` 尚不存在**——影棚组件当前未安装，此刻没有正在跑的影棚实例 | `managed-registry.ts:58-62` |
+| 2 | 桌面端用的是不是这份代码？ | **是**：受管清单把 capsule-cinema 钉在 `55bf4b848c174513d68aacae948955639526d8d4`（= 本机 checkout 的 HEAD，也 = 已构建好的分发包版本），而那个分发包里**已经带着 HL2.3 的网关适配层**。安装落点在**应用目录内**：`<应用数据目录>/components/<id>/<version>/`（绿色版 = `Octop.exe` 同级 `data/`），**不写系统目录、不写 `%APPDATA%`** | `managed-registry.ts:58-62`；[windows-green-directory.md](./windows-green-directory.md) |
 | 3 | 影棚是不是自己直连中转站？ | **是**。影棚仓自带网关适配包 `lib/local_channels/`（合法 Python 包），自建 `BaseTool` 子类直接打 `/v1/videos`；Octop 侧只负责**注入凭证**，不参与发请求 | §3、§5.3 |
 
 ---
@@ -32,9 +32,13 @@ D:/Octop-electron/                       ← Octop-electron 主仓（develop）
 
 - 桌面端通过**受管组件**机制使用影棚：`managed-registry.ts:58-62` 的 `CAPSULE_CINEMA_COMPONENT_MANIFEST`
   把版本钉成 `55bf4b84…`，即上面这份 checkout 的 HEAD。改影棚代码 = 改这个仓 → 提交 → 重新安装组件。
-- **区分「清单钉的版本」与「本机已安装的实例」**：桌面端按需把组件装到 `<appData>/components/<id>/<version>`；
-  本轮核查 `%APPDATA%/octop-desktop/components` **不存在** → 影棚组件当前未安装。开发期直接用这份 checkout
-  （口径见 `docs/design/portable-video-components/PRD.md`）。
+- **安装落点在应用目录内，不是系统目录**：`<Octop 应用数据目录>/components/<id>/<version>/`；绿色版的应用数据目录 =
+  `Octop.exe` 同级的 `data/`（`resolveAppDataDir()`：应用目录可写就用 `<exeDir>/data`，否则才回退 `<userData>/data`），
+  组件路径由 `resolveManagedComponentPaths()` 的 `resolveWithin` 守卫限定在该根内。口径见
+  [windows-green-directory.md](./windows-green-directory.md)。
+- **开发期与打包期是两条路**：开发版可用 `OCTOP_DEV_CAPSULE_CINEMA_DIR` / `OCTOP_DEV_CAPSULE_CINEMA_PYTHON`
+  直接指向本机源码 checkout（打包版忽略这两个变量）；打包版走分发清单下载到上面的 `components/` 目录
+  （口径见 [design/portable-video-components/PRD.md §11](./design/portable-video-components/PRD.md)）。
 - 影棚自己也有 `docs/` 目录（`minimax-video-setup.md` / `h3-max-gateway-handoff.md` / `gateway-video-setup.md`），
   那是**影棚侧**的文档；本仓 `docs/` 是 Octop 侧文档。两边不要混。
 
@@ -133,9 +137,21 @@ desktop/src/main/external-apps/managed-registry.ts:58-62
 版本号 == 本机 checkout 的 `git rev-parse HEAD` → **清单要的版本就是这份代码**。
 （另见本仓 `.gitignore:211` 的 `/capsule-cinema/`：影棚 checkout 不进 Octop 的 git 历史，两仓需各自提交。）
 
-**「清单钉的版本」≠「本机正在运行的实例」**：桌面端按需把组件装到 `<appData>/components/<id>/<version>`，
-本轮核查 `%APPDATA%/octop-desktop/components` **不存在** → 影棚组件当前未安装，桌面上没有正在跑的影棚实例。
-所以「运行时用的就是这份」只能理解成：**下次安装/升级时拉到的就是这份代码**。
+**安装位置在应用目录内（纯绿色）**：受管组件落点是 `<应用数据目录>/components/<id>/<version>/`；绿色版的应用数据
+目录 = `Octop.exe` 同级的 `data/`（`resolveAppDataDir()`，`desktop/src/main/storage/app-data-dir.ts:169`；
+严格绿色模式还会把 Electron 的 `userData` / `sessionData` / `temp` / `logs` 一并指向该目录，`index.ts:326-341`）。
+**不写系统目录、不写 `%APPDATA%`**；路径由 `resolveManagedComponentPaths()` 的 `resolveWithin` 守卫限定在该根内。
+
+本机实测（2026-12-10）：
+
+| 位置 | 内容 |
+|---|---|
+| `desktop/src/release/Octop-desktop-windows-amd64-1.6.0/data/` | 绿色发布目录：有 `video-runtime/`、`logs/`、`temp/` 等，**没有 `components/`** → 受管 MCP 组件尚未装进这个目录 |
+| `%APPDATA%/octop-desktop/` | 旧版用户目录：有 `video-runtime/`、`external-apps.json`，**也没有 `components/`** → 它同样不是组件安装位置（绿色布局下数据在 exe 同级 `data/`） |
+| `desktop/src/release/video-components-dist/` | **分发包已构建**：`capsule-cinema-55bf4b84….zip`（476MB，sha256 `caff48e3…`，发布地址 `api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/components-v2/…`），清单 `target = components/capsule-cinema/55bf4b84…` |
+| `…/video-components-dist/staging/components/capsule-cinema/55bf4b84…/` | 解包后的组件树：`lib/local_channels/` 四个文件齐全、`tool_registry.yaml` 三个 `NewApi*` 条目、`video_engines.yaml:221` 的 `gateway-minimax-hailuo-2.3`、`scripts/check_gateway_video_tools.py` 都在 |
+
+→ **发布出去的分发包已经带上 HL2.3 的网关适配层**；缺的只是「装进绿色目录」这一步（组件按需下载/安装）。
 
 ### 5.3 确认影棚自建适配层 + 离线自检全过
 
@@ -294,8 +310,9 @@ lib/src/editable_media.py:119-125
 
 - [ ] 影棚仓位置与清单一致性：
       `git -C D:/Octop-electron/capsule-cinema rev-parse HEAD` 应等于
-      `desktop/src/main/external-apps/managed-registry.ts` 里 `CAPSULE_CINEMA_COMPONENT_MANIFEST.version`；
-      要确认「本机此刻跑的是哪份」，看 `%APPDATA%/octop-desktop/components/capsule-cinema/<version>` 是否存在。
+      `desktop/src/main/external-apps/managed-registry.ts` 里 `CAPSULE_CINEMA_COMPONENT_MANIFEST.version`。
+- [ ] 组件是否已装到绿色目录：看 `<Octop.exe 同级>/data/components/capsule-cinema/<version>/`
+      （**不是** `%APPDATA%`）；口径见 [windows-green-directory.md](./windows-green-directory.md)。
 - [ ] 影棚侧适配层可加载（离线，不花钱）：
       `python capsule-cinema/scripts/check_gateway_video_tools.py` → 17 项全过、exit 0。
 - [ ] 凭证注入条件：`studioGatewayEnv` 只在 `provider_name === "newapi"` 时注入 `NEW_API_*`。
