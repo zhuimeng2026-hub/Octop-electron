@@ -244,16 +244,64 @@ state.product.shots = [2,3]
 
 ---
 
-## 8. 已推送
+## 8. 已推送 + 组件已重打
+
+### 代码
 
 | 仓库 | 远端 | 位置 |
 |---|---|---|
 | capsule-cinema | `origin` (GitHub) | `develop` = `71bef73` |
 | capsule-cinema | `cnb` | `main` = `71bef73` |
-| Octop-electron | `github` | `develop` = `525d2176` |
-| Octop-electron | `origin` (cnb) | `develop` = `525d2176` |
+| Octop-electron | `github` | `develop` = `52ed7eab` |
+| Octop-electron | `origin` (cnb) | `develop` = `52ed7eab` |
 
 > 组件分发走 GitHub（`managed-registry.ts` 的 `repository: zhuimeng2026-hub/capsule-cinema`），所以影棚仓的 `origin/develop` 是关键位置；cnb 侧同步一份 `main` 保持一致。
->
-> ⚠️ **组件版本钉仍落后**：`managed-registry.ts:60` 钉的是 `55bf4b8`，用户端要拿到本轮的新能力（识别器 + 批量替换）**须更新版本钉并重打组件包**，否则装到用户机器上的仍是旧版影棚。
+
+### 组件包（用户端按需下载的就是它）
+
+| 项 | 值 |
+|---|---|
+| 分发仓库 | `mengxa.com/octop-electron-deploy` |
+| Release | `dist-2026-12-09`（复用，14 个附件） |
+| 组件包 | `capsule-cinema-71bef734eb4c4bed93d9a1036e56f46979cbba80.zip`，450.1 MB |
+| SHA256 | `97a0af6a7f803e46c951aed93cd66390d7426dbf1f870f36d38e018d9e1ad140` |
+| 随包 Python | 3.12.16（base python + 组件 venv 的 site-packages） |
+| 版本钉 | `managed-registry.ts:60` / `build-exe.ps1:629` / `fix-green-capsule-cinema.ps1:110` 三处同步到 `71bef73` |
+| 自检 | `python scripts/check-video-component-locks.py` → **PASS** |
+| 旧包 | `capsule-cinema-55bf4b8...zip` 已从 Release 删除（客户端不再引用，留着容易拿错） |
+
+**验证**：解开下载的包，用**包内**的 Python 跑 `from src import product_shots` → 成功，模型 `MiniMax-M3.1-Flash-Preview`；`scripts/remake_reference.py start --help` 里 `--product` 与 `--no-detect` 都在。
+
+### 重打组件包怎么做的（2026-12-11 实测）
+
+**版本号硬编码三处，必须一起改**：`managed-registry.ts`（注册器按它解析 `components/<id>/<版本>/`）、`build-exe.ps1`（装配时写清单）、`fix-green-capsule-cinema.ps1`（绿色版安装路径）。对不上 → 注册器报 `missing`，组件装不上。改完跑 `check-video-component-locks.py` 自检。
+
+**`build-exe.ps1 -ExportVideoComponents` 会中途失败**，原因与商品图无关：远端提交 `519be27b` 给 rea-video 加了「OCR/ASR 随包预装」，要求 `utils/video-extras-wheels`（本地保留的离线 wheel 目录，不在仓库里、也不在远端 Release 上）。缺它整条构建在装 rea-video 运行时时就中止，**capsule-cinema 连代码都没机会装完**。
+
+所以新增 `utils/stage-capsule-runtime.ps1`，只做 capsule-cinema 这一半：
+
+1. base python 取组件 `.venv/pyvenv.cfg` 的 `home`（版本必然匹配）；
+2. 合入组件 `.venv/Lib/site-packages`；
+3. 自检：清单入口存在、8 个依赖模块可 import、**新加的商品镜头识别器能从随包运行时 import 出来**。
+
+然后 `zip-video-components.ps1 -Only capsule-cinema` 打包。
+
+**踩坑**：
+
+- **PowerShell 脚本必须存成 UTF-8 BOM**。无 BOM 时 PowerShell 5.1 按 ANSI 读，中文变乱码，报错是 `ReadAllText: 空路径名是非法的` —— 指向完全无关的地方（既有脚本 `zip-video-components.ps1` 等都是 BOM）。
+- **`Remove-Item -Recurse` 清不动随包运行时**：`onnxruntime` 深层路径撞 Windows 长路径限制。用 `robocopy <空目录> <目标> /MIR` 清空。
+- **子进程 stderr 在 PowerShell 5.1 的 Stop 模式下会变成终止错误**：依赖里的 `SyntaxWarning` 就能触发。要就地 `$ErrorActionPreference = "Continue"` 再恢复（既有脚本也这么做）。
+- **`zip-video-components.ps1` 按目录名排序取最后一个**（`$versionDirs[-1]`）。staging 里若留了旧版本目录，可能选错。本次靠 `-StageRoot` 指向只含目标组件的干净目录解决。
+- **`publish-video-components.ps1` 的 `-Files` 是数组**，`-File` 方式传不进去，要用 `-Command "& { ... }"` 包一层。
+- **删除附件要用 API 直删**：`DELETE /-/releases/<releaseId>/assets/<assetId>`（`cleanup-stale-video-components.ps1` 要管理员权限，脚本式清理在非管理员环境跑不了）。
+
+---
+
+## 9. 还没做的
+
+- **绿色版（`build-green.ps1`）没重打**：本轮只重打了「按需下载」的组件包。用户如果用绿色版，还要跑一次 `utils/fix-green-capsule-cinema.ps1` 把组件装进 `<应用目录>\data\components\`。
+- **桌面端安装包没重打**：版本钉已改，但用户手上的 Octop.exe 还是旧的壳（它带着旧版本钉去下载）。要让「一键安装」自动拉到新组件，需要重打桌面端安装包。
+- R3 capsule 生成路线商品图仍进不了成片；R1 只能整镜替换。
+- `selling_points` 仍未被字幕/配音文案消费。
+
 
