@@ -236,5 +236,24 @@ state.product.shots = [2,3]
 | Octop-electron | `f9f7ed7e` | 商品图作为本地复刻的逐镜画面 |
 | Octop-electron | `01f066fc` | 识别出的镜头可一键批量替换 |
 | Octop-electron | `b1779606` | 修：镜头用商品图时不再让整个渲染失败 |
+| Octop-electron | `525d2176` | 修：补齐 `rea-video-entries.ts` 与 preload 缺失的类型导入 |
 
-> 相关：`capsule-cinema` 的 `e382a12` / `71bef73` 与本仓的 `5289ed18` / `f9f7ed7e` / `01f066fc` / `b1779606` 是一条链，**建议一起推送**，否则任一侧缺失都会让链路断在半路。
+> `525d2176` 是补齐 `5289ed18` 的遗漏：商品选择器用到了 `rea-video-entries.ts` 的 helper，但那个文件当时还是未跟踪状态，**分支因此编译不过**（`Cannot find module './external-apps/rea-video-entries'`）。一并补上 `preload/index.ts` 漏掉的 `ReaVideoHistoryCleanupResult` 类型导入。
+>
+> 相关：`capsule-cinema` 的 `e382a12` / `71bef73` 与本仓的 `5289ed18` / `f9f7ed7e` / `01f066fc` / `b1779606` / `525d2176` 是一条链，**建议一起推送**，否则任一侧缺失都会让链路断在半路。
+
+---
+
+## 8. 已推送
+
+| 仓库 | 远端 | 位置 |
+|---|---|---|
+| capsule-cinema | `origin` (GitHub) | `develop` = `71bef73` |
+| capsule-cinema | `cnb` | `main` = `71bef73` |
+| Octop-electron | `github` | `develop` = `525d2176` |
+| Octop-electron | `origin` (cnb) | `develop` = `525d2176` |
+
+> 组件分发走 GitHub（`managed-registry.ts` 的 `repository: zhuimeng2026-hub/capsule-cinema`），所以影棚仓的 `origin/develop` 是关键位置；cnb 侧同步一份 `main` 保持一致。
+>
+> ⚠️ **组件版本钉仍落后**：`managed-registry.ts:60` 钉的是 `55bf4b8`，用户端要拿到本轮的新能力（识别器 + 批量替换）**须更新版本钉并重打组件包**，否则装到用户机器上的仍是旧版影棚。
+
