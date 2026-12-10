@@ -1,15 +1,19 @@
 ---
 类型: 后台修复移交
 主题: 桌面端"多模态模型未检测到" —— runtime-model 接口权限 403
-状态: 待生产后台处理
+状态: 已实现·已验证（方案 C 已落地，待部署复测）
 created: 2026-12-10
-代码基线: develop @ 5f75d9e1（本地 worktree fix/multimodal-remote-newapi）
+最新核实: 2026-12-10
+代码基线: develop @ f3763810（本地 worktree fix/runtime-model-permission）
 涉及项目: [Octop-electron backend]
 涉及接口: [GET /api/providers/runtime-model]
 tags: [权限, VLM, 多模态, 桌面壳, new-api, 403]
 ---
 
 # 桌面端"多模态模型未检测到" —— 后台修复移交
+
+> **状态：已实现。** 采用**方案 C**（新增专用权限键 `runtime_model` + 补存量数据迁移），
+> 已在 `develop` 落地；生效需重启后端并完成 §7 的生产复测。
 
 ## 0. 一句话结论
 
@@ -18,7 +22,7 @@ tags: [权限, VLM, 多模态, 桌面壳, new-api, 403]
 > 普通登录用户（`role=user`）没有 → 接口 **403 FORBIDDEN** → 凭证不注入 →
 > rea-video 检测不到视觉模型 → 界面显示"未检测到多模态模型"。
 >
-> **模型配置本身是对的，不需要切换模型。** 后台要改的是这个接口的权限，不是模型。
+> **模型配置本身是对的，不需要切换模型。** 要改的是这个接口的权限，不是模型。
 
 ---
 
@@ -63,7 +67,7 @@ dashboard  src/api/externalApps.ts:86  invokeExternalApp()
               └─ capabilities 检测 vlm=false → UI ❌
 ```
 
-后端对应断点：
+后端对应断点（**修复前的行号**）：
 
 | 文件:行 | 内容 |
 |---|---|
@@ -77,61 +81,14 @@ dashboard  src/api/externalApps.ts:86  invokeExternalApp()
 
 ---
 
-## 4. 后台修改方案
+## 4. 已落地的方案（C）
 
-### 方案 A —— 临时验证（零代码，不推荐长期）
+采用**方案 C**：新增专用权限键 `runtime_model`，而不是把接口整体降级为"登录即可"。
+理由：`runtime_model` 只授予"读取当前激活模型的坐标"这一件事，
+不触碰 provider 的增删改、不触碰激活模型切换、不触碰密钥展示面；
+管理员仍可在用户/角色管理里单独收回它——这正是方案 B 做不到的。
 
-在生产后台给用户管理里给该账号/角色勾选 `providers`（界面显示为"设置 → 模型 / 云端"）权限。
-点"重新检测"应立即变 ✅，可用于**确认根因**。
-
-- 缺点：`providers` 是 admin 类权限，勾选后该账号能改/删所有 provider、切激活模型、看密钥，
-  权限面远大于"启动本地工具"。生产环境不建议长期这样授权。
-
-### 方案 B —— 推荐：把该接口降级为"登录即可"（最小改动）
-
-**理由**：这个接口的设计定位就是"给桌面壳读取凭证去启动本地工具"，不是模型管理接口。
-同 router 下的 `list_providers`（`:406-412`）和 `get_active_model`（`:383-390`）都只需 `current_user`。
-它下发密钥是产品既有设计（接口 docstring 明确写 "the shell reads it and injects it into the
-tool's environment"），密钥只到 Electron 主进程、不进浏览器 DOM。因此login 用户可读是合理的，
-用 admin 级 `providers` 门控是**权限错配**。
-
-**改动**（`src/octop/api/routers/providers.py`）：
-
-```diff
- @router.get(
-     "/runtime-model",
-     summary="Read the model coordinates for a local tool",
-     description=(
-         "Return the base URL, API key and model id of the currently active "
-         "provider. This is the one route that hands out a stored key: the "
-         "desktop shell needs it to start a local tool (a video studio) that "
--        "calls the model itself. The key never reaches the browser — the "
--        "shell reads it and injects it into the tool's environment."
-+        "calls the model itself. The key never reaches the browser — the "
-+        "shell reads it and injects it into the tool's environment. Any "
-+        "signed-in user may read it: this is a desktop-tool credential "
-+        "route, not a provider-management route."
-     ),
-     response_model=RuntimeModelConfig,
- )
- async def get_runtime_model_config(
--    _: Any = Depends(require_permission("providers")),
-+    _: Any = Depends(current_user),
-     server: Any = Depends(get_server),
- ) -> RuntimeModelConfig:
-```
-
-- `current_user` 已在文件顶部 import（`providers.py:14`），无需新增依赖。
-- 后端为共享式部署（`ocbot.aixifs.com` 统一后台 + 共享 newapi key），所有登录用户本就共用
-  同一模型资源，因此该降级不引入新的越权面。
-- **风险提示**：任何登录用户都能直接 `curl` 该接口拿到 provider 的 `api_key`。若后台属于多租户、
-  用户之间不可信，请改用方案 C。
-
-### 方案 C —— 精细可控：新增专用权限键（多租户场景推荐）
-
-若希望"默认可用、但管理员可单独收回"，新增一个非 admin 类权限键，专供桌面工具凭证读取：
-
-1. `src/octop/infra/users/permissions.py` 的 `PERMISSIONS` 中新增：
+### 4.1 新增权限键（`src/octop/infra/users/permissions.py:152`）
 
 ```python
 "runtime_model": _p(
@@ -142,20 +99,56 @@ tool's environment"），密钥只到 Electron 主进程、不进浏览器 DOM�
 ),
 ```
 
-放进 `settings` 类即可被 `BASELINE_PERMISSIONS`（`:503-507`）自动纳入。
+- `category="settings"` → 自动进入 `BASELINE_PERMISSIONS`（`permissions.py:503-507`），
+  **新建**的用户与角色模板默认带这个键。
+- 标签走后台权限目录的既有机制（`list_permission_catalog`，`api/routers/users.py:332`），
+  按 `Accept-Language` 本地化；管理界面"用户 → 权限"选择器自动出现该条目。
 
-2. `src/octop/api/routers/providers.py:466` 改为：
+### 4.2 换掉门控（`src/octop/api/routers/providers.py:469`）
 
 ```diff
 -    _: Any = Depends(require_permission("providers")),
 +    _: Any = Depends(require_permission("runtime_model")),
 ```
 
-3. ⚠️ **必须补数据迁移**：`migrate.py:1178` 明确 "Existing users are never rewritten"，
-   已存在的 `user` 角色模板和已注册用户不会自动获得新权限。需加一次性迁移给存量 `user`
-   角色与用户补上 `runtime_model`，否则旧账号仍是 ❌。
+### 4.3 保留模型管理员的既有能力（`src/octop/infra/users/permissions.py:488-490`）
 
-4. 建议同步给 `GET /api/providers/active-model` 之外的相关桌面凭证接口做权限对齐审查。
+原先能管 provider 的人（持 `providers`）本来就握有这把密钥，不能因为换键而丢能力：
+
+```python
+IMPLIED_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    "runtime_model": ("providers",),
+}
+```
+
+`user_has_permission()` 在 `LEGACY_GRANTS` 之后追加这一段：`providers` 蕴含 `runtime_model`，
+反向不成立（普通用户不会因为拿到 `runtime_model` 就获得 provider 管理权）。
+
+### 4.4 存量数据迁移（`src/octop/infra/db/migrate.py:2762-2763, 2867-2876, 3037`）
+
+`migrate.py` 明确"Existing users are never rewritten"，所以必须显式补一次：
+
+```python
+_RUNTIME_MODEL_PERMISSIONS = ("runtime_model",)
+_RUNTIME_MODEL_PERMISSIONS_FLAG = "granted_runtime_model_permission"
+
+def _grant_runtime_model_permission(db: DatabasePool) -> None:
+    _grant_permission_keys_once(db, _RUNTIME_MODEL_PERMISSIONS, _RUNTIME_MODEL_PERMISSIONS_FLAG)
+```
+
+- 沿用仓库既有的"一次性补授权"范式（与 `experts`/`token_usage`、`personalization` 各 tab、
+  `bridge` 完全同构）：给存量 `users` 行与 `user_role` 模板各补一次键，
+  并在 `settings` 表写 `granted_runtime_model_permission` 标记。
+- **一次性、可收回**：管理员事后手动取消勾选后，标记已存在，迁移不会再次补回。
+- 在 `run_migrations()` 里调用（`migrate.py:3037`），随服务启动执行，SQLite / PostgreSQL 共用。
+
+### 4.5 回归测试
+
+| 文件 | 覆盖 |
+|---|---|
+| `tests/unit/db/test_runtime_model_permission_backfill.py` | 一次性补授权：存量 `user` 账号与角色模板拿到键；`admin` 不动；事后手动移除后不再补回 |
+| `tests/unit/users/test_permissions.py` | 权限目录分类与 `BASELINE_PERMISSIONS` 断言 |
+| `tests/integration/test_runtime_model_api.py` | 普通用户可读（200）；无该键的账号被拒（403） |
 
 ---
 
@@ -172,9 +165,24 @@ tool's environment"），密钥只到 Electron 主进程、不进浏览器 DOM�
 
 ---
 
-## 6. 验证步骤
+## 6. 部署
 
-1. 改完并部署后台后，用登录 token 复测：
+后端是 editable 安装（`direct_url.json` 指向本仓库），改完源码只需重启服务：
+
+```bash
+systemctl restart octop.service
+```
+
+重启会顺带跑 `run_migrations()`，存量账号在这一次启动里拿到 `runtime_model`。
+
+> 部署边界：本次只动后端（`src/octop/**`）与文档，**没有前端改动**，
+> 因此不需要在前端环境重新构建 dashboard 产物。
+
+---
+
+## 7. 验证步骤（部署后）
+
+1. 用登录 token 复测：
 
 ```bash
 curl -H "Authorization: Bearer <登录token>" \
@@ -188,17 +196,21 @@ curl -H "Authorization: Bearer <登录token>" \
 
 3. 再触发一次视频拆解，确认 `REA_VLM_MODEL` 实际被注入并能跑通。
 
+4. 抽查存量账号（本次改动最关键的一条）：生产库里 `role=user` 的账号
+   （4 个 SSO 账号）在 `users.permissions` 里应已含 `runtime_model`。
+
 ---
 
-## 7. 客户端侧已做的配合改动（后台无需重复处理）
+## 8. 客户端侧已做的配合改动（无需重复处理）
 
-本地 worktree 已提交 `88ae5921`，并合入 develop（`5f75d9e1`）：
+已提交 `88ae5921`，并合入 develop（`5f75d9e1`）：
 "重新检测"改为先关闭 rea-video 会话再探测，强制桌面壳重新读取凭证并注入 `REA_VLM_*`。
-该修复只解决"会话缓存导致凭证不刷新"，**无法绕过本次的 403**——权限仍需后台按上面修改。
+该修复只解决"会话缓存导致凭证不刷新"，**无法绕过本次的 403**——权限由本文 §4 解决。
 
 ---
 
-## 8. 一句话给后台
+## 9. 给后台的一句话
 
-> 请把 `GET /api/providers/runtime-model` 的权限从 `providers`（admin）降为登录用户可读
-> （方案 B，最小改动），或新增专用权限键并补存量用户迁移（方案 C）。模型配置无需改动。
+> `GET /api/providers/runtime-model` 已从 admin 级 `providers` 门控改为专用权限键
+> `runtime_model`（默认随 `user` 角色下发，管理员可单独收回；持 `providers` 的人不受影响），
+> 并已补一次性存量迁移。**模型配置无需改动**，部署后按 §7 复测即可。

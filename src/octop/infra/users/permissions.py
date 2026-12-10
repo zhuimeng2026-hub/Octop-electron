@@ -144,6 +144,17 @@ PERMISSIONS: dict[str, PermissionDef] = {
     "skill_packages": _p("skill_packages", "settings", "技能包", "Skill Packages"),
     "knowledge_bases": _p("knowledge_bases", "settings", "知识库", "Knowledge Base"),
     "bridge": _p("bridge", "settings", "云端协同", "Cloud collab"),
+    # Reads the active provider's credentials so a local tool can call the
+    # model itself. Not a provider-management permission: it grants no access
+    # to the provider list, to editing providers, or to the active-model
+    # switch. It exists because the desktop shell starts local tools with the
+    # server's model, and that shell authenticates as an ordinary user.
+    "runtime_model": _p(
+        "runtime_model",
+        "settings",
+        "本地工具模型凭证",
+        "Local tool model credentials",
+    ),
     # --- control (nav.control) — page/tab labels ---
     "terminal": _p("terminal", "control", "工作台/终端", "Workbench / Terminal"),
     "browser": _p("browser", "control", "工作台/浏览器", "Workbench / Browser"),
@@ -472,6 +483,13 @@ ALL_PERMISSION_KEYS: set[str] = set(PERMISSIONS)
 
 ASSIGNABLE_PERMISSION_KEYS: set[str] = {key for key, perm in PERMISSIONS.items() if perm.assignable}
 
+# A stronger key implies a weaker one at check time. Model management can
+# already read and rewrite the active model's key, so it keeps the
+# desktop-tool credential read that ``runtime_model`` gates.
+IMPLIED_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    "runtime_model": ("providers",),
+}
+
 # Retired umbrellas. Holding the parent grants every tab; holding any tab
 # still satisfies routes that check the parent (``connectors``).
 LEGACY_GRANTS: dict[str, tuple[str, ...]] = {
@@ -558,7 +576,7 @@ def user_has_permission(user: PermissionUser, key: str) -> bool:
             return True
         if key == parent and not held.isdisjoint(children):
             return True
-    return False
+    return any(implied in held for implied in IMPLIED_PERMISSIONS.get(key, ()))
 
 
 def validate_permission_keys(keys: list[str]) -> list[str]:

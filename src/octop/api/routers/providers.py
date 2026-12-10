@@ -458,12 +458,15 @@ class RuntimeModelConfig(BaseModel):
         "provider. This is the one route that hands out a stored key: the "
         "desktop shell needs it to start a local tool (a video studio) that "
         "calls the model itself. The key never reaches the browser — the "
-        "shell reads it and injects it into the tool's environment."
+        "shell reads it and injects it into the tool's environment. The "
+        "gate is the dedicated ``runtime_model`` permission (not the admin "
+        "``providers`` one): this is a desktop-tool credential route, not a "
+        "provider-management route."
     ),
     response_model=RuntimeModelConfig,
 )
 async def get_runtime_model_config(
-    _: Any = Depends(require_permission("providers")),
+    _: Any = Depends(require_permission("runtime_model")),
     server: Any = Depends(get_server),
 ) -> RuntimeModelConfig:
     """Resolve the active provider into credentials a local tool can use."""

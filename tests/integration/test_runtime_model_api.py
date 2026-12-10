@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.auth import create_user
+
 
 async def test_runtime_model_hands_out_the_active_providers_credentials(env):
     """GET /providers/runtime-model gives the shell what a local tool needs.
@@ -111,3 +113,59 @@ async def test_runtime_model_reports_vision_capabilities(env):
     body = r.json()
     assert body["input_modalities"] == ["text"]
     assert body["vision_models"] == ["MiniMax-M3.1-Flash-Preview"]
+
+
+async def test_runtime_model_is_readable_by_a_regular_user(env):
+    """The desktop shell calls this route with a normal user's token.
+
+    The shell is not an admin, so gating the route on the admin ``providers``
+    permission made the desktop tool see no model at all. It asks for its own
+    ``runtime_model`` key, which every signed-in user holds by default.
+    """
+    c, _, admin_auth = env
+    await c.post(
+        "/api/admin/providers",
+        headers=admin_auth,
+        json={
+            "name": "openai",
+            "kind": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "sk-secret",
+            "models": [{"id": "gpt-4o", "name": "GPT-4o", "enabled": True, "input": ["text"]}],
+        },
+    )
+    await c.put(
+        "/api/providers/active-model",
+        headers=admin_auth,
+        json={"provider_name": "openai", "model": "gpt-4o"},
+    )
+
+    user_auth = await create_user(c, admin_auth, username="shell-user")
+    r = await c.get("/api/providers/runtime-model", headers=user_auth)
+    assert r.status_code == 200
+    assert r.json()["model"] == "gpt-4o"
+
+
+async def test_runtime_model_is_denied_without_the_credential_key(env):
+    """The key is revocable: an account without it gets 403, not the model."""
+    c, _, admin_auth = env
+    await c.post(
+        "/api/admin/providers",
+        headers=admin_auth,
+        json={
+            "name": "openai",
+            "kind": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key": "sk-secret",
+            "models": [{"id": "gpt-4o", "name": "GPT-4o", "enabled": True, "input": ["text"]}],
+        },
+    )
+    await c.put(
+        "/api/providers/active-model",
+        headers=admin_auth,
+        json={"provider_name": "openai", "model": "gpt-4o"},
+    )
+
+    user_auth = await create_user(c, admin_auth, username="no-cred-user", permissions=[])
+    r = await c.get("/api/providers/runtime-model", headers=user_auth)
+    assert r.status_code == 403
