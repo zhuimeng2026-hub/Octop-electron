@@ -142,7 +142,7 @@ export type CapsuleChangeCardsModelFailure =
 
 /** What the user reads about a failure of the model path. */
 const MODEL_FAILURE_TEXT: Record<CapsuleChangeCardsModelFailure, string> = {
-  no_credentials: "本机没有可用的模型（未配置或未激活模型供应商）",
+  no_credentials: "本机拿不到模型凭据（未配置模型，或当前账号没有读取模型供应商的权限）",
   unreachable: "模型服务连不上",
   bad_response: "模型服务返回了错误",
   unreadable_answer: "模型没有返回可用的 JSON",
@@ -590,22 +590,27 @@ function resolveShots(
   };
 }
 
+/**
+ * The ways a request names a position.
+ *
+ * Two patterns, because "第一个和第三个镜头" names two shots and only the
+ * last one carries the shot word: "第 N 个" alone still names a position.
+ */
+const ORDINAL_PATTERNS = [
+  /第\s*(\d+|[一二两三四五六七八九十]+)\s*(?:个)?\s*(?:镜头|分镜|片段)/g,
+  /第\s*(\d+|[一二两三四五六七八九十]+)\s*个/g,
+  /(?:镜头|分镜)\s*(\d+)/g,
+  /(\d+)\s*号镜头/g,
+  /(?:shot|scene)\s*#?\s*(\d+)/gi,
+];
+
 /** The shots the request names by position. */
 function matchByPosition(
   intent: string,
   shots: CapsuleChangeShot[],
 ): CapsuleChangeShot[] {
   const matched = new Map<string, CapsuleChangeShot>();
-  // Two patterns, because "第一个和第三个镜头" names two shots and only the
-  // last one carries the shot word: "第 N 个" alone still names a position.
-  const ordinals = [
-    /第\s*(\d+|[一二两三四五六七八九十]+)\s*(?:个)?\s*(?:镜头|分镜|片段)/g,
-    /第\s*(\d+|[一二两三四五六七八九十]+)\s*个/g,
-    /(?:镜头|分镜)\s*(\d+)/g,
-    /(\d+)\s*号镜头/g,
-    /(?:shot|scene)\s*#?\s*(\d+)/gi,
-  ];
-  for (const pattern of ordinals) {
+  for (const pattern of ORDINAL_PATTERNS) {
     for (const match of intent.matchAll(pattern)) {
       const token = match[1];
       if (!token) continue;
@@ -682,6 +687,19 @@ function namesEveryShotUniformly(intent: string): boolean {
   return /统一|全都|都/.test(intent);
 }
 
+/**
+ * The request without the phrases that name the shots.
+ *
+ * "第 1 个镜头" and "带天使的镜头" say which shots to change; they do not ask
+ * for a new picture. Reading the fields without them keeps a subtitle request
+ * from carrying a picture change it never made.
+ */
+function stripShotReferences(intent: string, selection: ShotSelection | null): string {
+  let text = selection ? intent.replace(selection.phrase, " ") : intent;
+  for (const pattern of ORDINAL_PATTERNS) text = text.replace(pattern, " ");
+  return text;
+}
+
 /** The fields the request talks about. */
 function requestedFields(intent: string): CapsuleChangeFieldName[] {
   const fields: CapsuleChangeFieldName[] = [];
@@ -717,17 +735,17 @@ export function planChangeCardsWithRules(input: CapsuleChangeCardsInput): Capsul
       source: "rules",
     };
   }
-  // The phrase that picked the shots is not a request to change them: "带天使
-  // 的镜头" asks for the subtitle, not for a new picture.
-  const wanted = requestedFields(
-    selection ? input.intent.replace(selection.phrase, "") : input.intent,
-  );
+  // The phrases that picked the shots are not requests to change them: "带天使
+  // 的镜头" asks for the subtitle, not for a new picture. When the request
+  // says nothing else about the fields, the original wording decides.
+  const wanted = requestedFields(stripShotReferences(input.intent, selection));
+  const fields = wanted.length ? wanted : requestedFields(input.intent);
   const cards: CapsuleChangeCard[] = targets.map((shot) => {
-    const fields = wanted.length ? wanted : (["caption", "dialogue"] as CapsuleChangeFieldName[]);
+    const changeFields = fields.length ? fields : (["caption", "dialogue"] as CapsuleChangeFieldName[]);
     return {
       shotId: shot.id,
       shotLabel: shot.label || shot.id,
-      changes: fields.map((field) => ({
+      changes: changeFields.map((field) => ({
         field,
         before: field === "caption" ? shot.caption : field === "dialogue" ? shot.dialogue : "",
         after: "",

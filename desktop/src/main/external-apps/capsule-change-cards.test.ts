@@ -481,6 +481,22 @@ test("what the studio says a shot shows reaches the prompt and the matcher", () 
   );
 });
 
+test("the shot a request names is not a picture change it asked for", () => {
+  // "第 1 个镜头" says which shot to change; the request asks for a subtitle.
+  const captionOnly = planChangeCardsWithRules({
+    intent: "第1个镜头的字幕统一加上「新系统测试式样」",
+    shots,
+  });
+  assert.deepEqual(captionOnly.cards[0]?.changes.map((change) => change.field), ["caption"]);
+
+  // A request that really asks for a picture keeps that field.
+  const picture = planChangeCardsWithRules({
+    intent: "把第三个镜头的角色修一下",
+    shots,
+  });
+  assert.deepEqual(picture.cards[0]?.changes.map((change) => change.field), ["image_prompt"]);
+});
+
 test("a request that points at one shot is not a request about every shot", () => {
   assert.deepEqual(
     matchChangeShots("这个镜头看着都不错，把字幕改一下", shots).map((shot) => shot.id),
