@@ -345,6 +345,12 @@ export interface ExternalAppsBridge {
   ): Promise<ManagedComponentInstallState>;
   /** The installation state of the managed components, for progress. */
   managedInstallStatus?(): Promise<ManagedComponentInstallState[]>;
+  /**
+   * Install rea-video's OCR/ASR extras from the distribution point using the
+   * server-provided read-only token. Optional: older shells keep the MCP
+   * `install_extras` fallback.
+   */
+  installReaVideoExtras?(token?: string): Promise<ReaVideoExtrasInstallResult>;
 }
 
 /** One edit action the studio understands. */
@@ -577,6 +583,8 @@ export interface ManagedComponentInfo {
    * component is too old to know the tool the page calls.
    */
   expectedVersion?: string;
+  /** True when a developer source checkout shadows the downloaded component. */
+  developerOverride?: boolean;
 }
 
 /**
@@ -592,6 +600,22 @@ export interface ManagedComponentInstallState {
   partId: string | null;
   errorCode: string | null;
   message: string;
+}
+
+/** Result of filling rea-video's OCR/ASR extras from the distribution point. */
+export interface ReaVideoExtrasInstallResult {
+  ok: boolean;
+  /** The extra names actually installed, e.g. "ocr,asr". */
+  installed?: string;
+  /** Machine-readable failure reason when `ok` is false. */
+  errorCode?:
+    | "NO_COMPONENT"
+    | "NO_COORDINATES"
+    | "DOWNLOAD_FAILED"
+    | "HASH_MISMATCH"
+    | "EXTRACT_FAILED"
+    | "UNKNOWN";
+  message?: string;
 }
 
 /**

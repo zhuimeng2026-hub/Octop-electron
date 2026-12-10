@@ -9755,6 +9755,8 @@
       "inUseManual": "In use: {{path}}",
       "inUseManaged": "In use: the shell-managed component",
       "inUseManagedVersion": "In use: the shell-managed component ({{version}})",
+      "inUseDevCheckout": "In use: local source checkout ({{version}})",
+      "devCheckoutHint": "A local checkout is not governed by the version lock. Install now puts the OCR / speech dependencies into this checkout's virtual environment; check again afterwards.",
       "lockMismatch": "— this build expects {{expected}}.",
       "switchToManaged": "Use the managed component",
       "redownloadComponent": "Re-download component",

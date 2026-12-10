@@ -82,6 +82,7 @@ import {
 import { newExternalAppId } from "./external-apps/ids";
 import { resolveExternalAppEntry } from "./external-apps/entry-resolution";
 import { fetchComponentDownloadConfig } from "./external-apps/component-download";
+import { installReaVideoExtras } from "./external-apps/rea-video-extras";
 import {
   fetchRuntimeModelInfo,
   isCapsuleCinemaEntry,
@@ -1405,6 +1406,41 @@ function registerExternalAppsIpc(): void {
     );
     return state;
   });
+
+  // Fill OCR/ASR extras from the distribution point. Uses the server-provided
+  // read-only token (same channel as the managed installer) and never pip.
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsInstallExtras,
+    async (_event, token: unknown) => {
+      // Unpack into the copy the registry resolved now. In a dev shell that
+      // can be a source checkout with its own venv, not the packaged path.
+      const registration = externalApps
+        ?.listManagedComponents()
+        .find(
+          (item) =>
+            item.id === REA_VIDEO_COMPONENT_MANIFEST.id &&
+            item.state !== "unregistered",
+        );
+      const paths = registration?.paths ?? null;
+      return installReaVideoExtras({
+        backendBase,
+        loginToken: typeof token === "string" ? token : "",
+        appDataDirectory: appDataDir,
+        componentDirectory:
+          paths?.componentDirectory ??
+          join(
+            appDataDir,
+            "components",
+            "rea-video",
+            REA_VIDEO_COMPONENT_MANIFEST.version,
+          ),
+        runtimePath: paths?.runtimePath,
+        developerOverride: registration?.developerOverride ?? false,
+        version: REA_VIDEO_COMPONENT_MANIFEST.version,
+        fetchImpl: net.fetch as typeof fetch,
+      });
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
     if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");

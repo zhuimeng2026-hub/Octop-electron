@@ -1440,6 +1440,7 @@ export default function VideoBreakdownModal({
         {entry &&
           shellAvailable &&
           !manualEntry &&
+          !entryState?.managed?.developerOverride &&
           entryState?.upgradeAvailable && (
             <Alert
               type="warning"
@@ -1530,6 +1531,16 @@ export default function VideoBreakdownModal({
                   path: entry.path || entry.name,
                 })}
               </div>
+            ) : entry.developerOverride ? (
+              // A source checkout reports "local checkout" instead of a
+              // revision. Comparing it with the lock would only send the user
+              // to re-download a component the checkout keeps shadowing.
+              <div style={{ marginTop: 2 }}>
+                {t("videoBreakdown.env.inUseDevCheckout", {
+                  version:
+                    entry.version || t("videoBreakdown.env.versionUnknown"),
+                })}
+              </div>
             ) : (
               <div style={{ marginTop: 2 }}>
                 {entry.version
@@ -1579,6 +1590,13 @@ export default function VideoBreakdownModal({
                 >
                   {t("videoBreakdown.env.installNow")}
                 </Button>
+                {entryState?.managed?.developerOverride && (
+                  <div style={{ marginTop: 4 }}>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {t("videoBreakdown.env.devCheckoutHint")}
+                    </Typography.Text>
+                  </div>
+                )}
                 {/*
                   The upgrade entry point is always here, not only after a
                   failed install. A manual entry that shadows the component, or
@@ -1586,21 +1604,23 @@ export default function VideoBreakdownModal({
                   neither case does `installOutcome` ever become set, which is
                   what the old condition keyed off.
                 */}
-                <Button
-                  size="small"
-                  loading={upgradingComponent}
-                  disabled={
-                    installing ||
-                    rechecking ||
-                    upgradingComponent ||
-                    !shellAvailable
-                  }
-                  onClick={() => void upgradeComponent()}
-                >
-                  {entryState?.upgradeAvailable
-                    ? t("videoBreakdown.env.upgradeComponent")
-                    : t("videoBreakdown.env.redownloadComponent")}
-                </Button>
+                {!entryState?.managed?.developerOverride && (
+                  <Button
+                    size="small"
+                    loading={upgradingComponent}
+                    disabled={
+                      installing ||
+                      rechecking ||
+                      upgradingComponent ||
+                      !shellAvailable
+                    }
+                    onClick={() => void upgradeComponent()}
+                  >
+                    {entryState?.upgradeAvailable
+                      ? t("videoBreakdown.env.upgradeComponent")
+                      : t("videoBreakdown.env.redownloadComponent")}
+                  </Button>
+                )}
                 {manualEntry && (
                   <Popconfirm
                     title={t("videoBreakdown.env.removeLegacyEntry")}

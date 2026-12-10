@@ -247,6 +247,7 @@ export class ExternalAppManager {
       entryId: item.entry?.id ?? null,
       missingPaths: item.missingPaths,
       expectedVersion: item.paths?.manifest.version ?? "",
+      developerOverride: item.developerOverride,
     }));
   }
 

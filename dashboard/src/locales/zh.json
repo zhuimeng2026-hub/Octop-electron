@@ -9755,6 +9755,8 @@
       "inUseManual": "正在使用：{{path}}",
       "inUseManaged": "正在使用：受管组件",
       "inUseManagedVersion": "正在使用：受管组件（{{version}}）",
+      "inUseDevCheckout": "正在使用：本地开发源码（{{version}}）",
+      "devCheckoutHint": "本地源码不走版本锁；「一键安装」会把 OCR / 语音依赖装进这个源码的虚拟环境，装完点「重新检测」。",
       "lockMismatch": "—— 本版本期望 {{expected}}。",
       "switchToManaged": "改用受管组件",
       "redownloadComponent": "重新下载组件",

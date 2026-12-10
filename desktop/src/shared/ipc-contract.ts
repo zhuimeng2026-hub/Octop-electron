@@ -461,6 +461,12 @@ export interface ManagedComponentInfo {
    * running and to offer an upgrade.
    */
   expectedVersion?: string;
+  /**
+   * True when the shell resolves a developer source checkout instead of the
+   * downloaded component. Its "version" is a UI label, not a revision, so a
+   * version-lock comparison would be meaningless.
+   */
+  developerOverride?: boolean;
 }
 
 /**
@@ -481,6 +487,23 @@ export interface ManagedComponentInstallState {
   errorCode: string | null;
   /** Human-readable detail; safe to show. */
   message: string;
+}
+
+/** Result of filling rea-video's OCR/ASR extras from the distribution point. */
+export interface ReaVideoExtrasInstallResult {
+  ok: boolean;
+  /** The extra names actually installed, e.g. "ocr,asr". */
+  installed?: string;
+  /** Machine-readable failure reason when `ok` is false. */
+  errorCode?:
+    | "NO_COMPONENT"
+    | "NO_COORDINATES"
+    | "DOWNLOAD_FAILED"
+    | "HASH_MISMATCH"
+    | "EXTRACT_FAILED"
+    | "UNKNOWN";
+  /** Human-readable detail; safe to show. */
+  message?: string;
 }
 
 /**
@@ -838,6 +861,14 @@ export const IPC_CHANNELS = {
   externalAppsManagedInstall: "octop:external-apps:managed-install",
   /** The installation state of the managed video components. */
   externalAppsManagedInstallStatus: "octop:external-apps:managed-install-status",
+  /**
+   * Fill in rea-video's optional OCR/ASR dependencies from the small extras
+   * package on the distribution point. Unlike the MCP `install_extras` tool
+   * (which shells out to pip against the public index), the shell downloads
+   * the verified extras archive with the server-provided read-only token and
+   * unpacks it into the installed component — no public network, no PEP 668.
+   */
+  externalAppsInstallExtras: "octop:external-apps:install-extras",
   /**
    * Close the live MCP session of one entry.
    *

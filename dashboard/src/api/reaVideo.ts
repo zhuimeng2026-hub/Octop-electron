@@ -96,6 +96,8 @@ export interface ReaVideoEntry {
    * files off the renderer, and guessing would be worse than saying so.
    */
   version?: string;
+  /** True when the shell resolved a local source checkout, not a revisioned download. */
+  developerOverride?: boolean;
 }
 
 /**
@@ -124,6 +126,8 @@ export interface ReaVideoManagedState {
   versionMatchesLock: boolean;
   /** Revision the shell locks (the manifest's `version`). */
   expectedVersion: string;
+  /** True for a local source checkout: `version` is a label, not a revision. */
+  developerOverride?: boolean;
   /** Why the component cannot be used, when it cannot. */
   message?: string;
 }
@@ -150,6 +154,7 @@ export function findReaVideoManagedComponent(
     state: string;
     version: string;
     expectedVersion?: string;
+    developerOverride?: boolean;
     message?: string;
   }>,
 ): ReaVideoManagedState | null {
@@ -164,6 +169,7 @@ export function findReaVideoManagedComponent(
     version,
     versionMatchesLock: versionSatisfiesLock(version, expectedVersion),
     expectedVersion,
+    developerOverride: component.developerOverride ?? false,
     message: component.message,
   };
 }
@@ -405,6 +411,7 @@ export function resolveReaVideoEntryState(input: {
         path: "",
         source: "managed",
         version: managed?.version || undefined,
+        developerOverride: managed?.developerOverride ?? false,
       }
     : null;
 
@@ -418,7 +425,9 @@ export function resolveReaVideoEntryState(input: {
     // A version the shell cannot name proves nothing either way; only a named
     // version that differs from the lock is a stale install.
     upgradeAvailable:
-      !managedReady || !versionSatisfiesLock(managedVersion, expectedVersion),
+      !managedReady ||
+      (!managed?.developerOverride &&
+        !versionSatisfiesLock(managedVersion, expectedVersion)),
     removable: Boolean(manual),
     managedVersion,
     expectedVersion,
@@ -1316,6 +1325,35 @@ async function callInstallExtras(
   entry: ReaVideoEntry,
   extras: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  // Preferred path: the shell downloads the verified extras archive from the
+  // private distribution point with the server-provided read-only token and
+  // unpacks it into the managed component. No pip, no public index, no PEP 668.
+  // Only the shell-managed copy has a component directory to unpack into; a
+  // manual checkout still goes through its own `install_extras` tool below.
+  const bridge = getDesktopBridge()?.externalApps;
+  if (entry.source !== "manual" && bridge?.installReaVideoExtras) {
+    try {
+      const installed = await bridge.installReaVideoExtras(getAuthToken());
+      if (installed.ok) {
+        // The MCP session caches the module list at process start: without a
+        // close, the next capabilities probe still reports the old modules.
+        await closeExternalAppSession(entry.id).catch(() => undefined);
+        return { ok: true };
+      }
+      if (
+        installed.errorCode === "NO_COMPONENT" ||
+        installed.errorCode === "NO_COORDINATES"
+      ) {
+        // Structural problem the MCP fallback cannot fix either.
+        return { ok: false, error: installed.message || installed.errorCode };
+      }
+      // A download/extract failure is worth one try through the old tool: an
+      // older shell may still have a working pip path on this machine.
+    } catch {
+      // Bridge without the channel, or a transport error — fall through.
+    }
+  }
+
   const result = unwrapReaVideoResult(
     await invokeExternalApp(entry.id, {
       tool: "install_extras",

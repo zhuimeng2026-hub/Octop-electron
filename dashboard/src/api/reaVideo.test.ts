@@ -1099,6 +1099,25 @@ describe("resolveReaVideoEntryState", () => {
     expect(state.kind).toBe("managed");
     expect(state.upgradeAvailable).toBe(false);
   });
+
+  it("does not offer a re-download for a local source checkout", () => {
+    // "local checkout" is a label, not a stale revision. Re-downloading the
+    // managed copy cannot replace a checkout the shell keeps resolving.
+    const state = resolveReaVideoEntryState({
+      configured: [],
+      components: [
+        component({
+          version: "local checkout",
+          expectedVersion: LOCK,
+          developerOverride: true,
+        }),
+      ],
+    });
+    expect(state.entry?.source).toBe("managed");
+    expect(state.entry?.developerOverride).toBe(true);
+    expect(state.managed?.developerOverride).toBe(true);
+    expect(state.upgradeAvailable).toBe(false);
+  });
 });
 
 describe("findReaVideoManagedComponent", () => {

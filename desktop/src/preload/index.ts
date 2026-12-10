@@ -21,6 +21,7 @@ import {
   type ExternalAppTool,
   type ManagedComponentInfo,
   type ManagedComponentInstallState,
+  type ReaVideoExtrasInstallResult,
   type ExternalAppValidation,
   type IssuedSession,
   type LocalRemakeEditorAction,
@@ -334,6 +335,13 @@ const bridge = {
     /** The installation state of the managed components, for progress. */
     managedInstallStatus(): Promise<ManagedComponentInstallState[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManagedInstallStatus);
+    },
+    /**
+     * Fill rea-video's OCR/ASR extras from the distribution point with the
+     * server-provided read-only token (no pip, no public index).
+     */
+    installReaVideoExtras(token?: string): Promise<ReaVideoExtrasInstallResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsInstallExtras, token);
     },
     reaVideo: {
       start(input: Record<string, unknown>): Promise<unknown> {
