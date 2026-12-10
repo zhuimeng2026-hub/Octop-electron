@@ -302,6 +302,16 @@ const bridge = {
     ): Promise<ExternalAppInvokeResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsInvoke, id, options ?? {});
     },
+    /**
+     * Close the live MCP session of one entry.
+     *
+     * Called after a component was upgraded: the cached session keeps the
+     * old process (and therefore the old code) alive, so a capability probe
+     * right after the upgrade would still report the previous version.
+     */
+    closeSession(id: string): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsCloseSession, id);
+    },
     /** Tools exposed by an MCP-backed entry. */
     tools(id: string): Promise<ExternalAppTool[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
