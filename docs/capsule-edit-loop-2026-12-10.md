@@ -135,6 +135,42 @@ README 索引里的 `projects.md` 与 `product-image-batch-import.md` M2、`todo
 
 ---
 
+### 2.8 影棚主预览：满屏四态切换
+
+**缺口**：文档的「主预览」要求显示原片、关键帧、操作前后图与候选，**浏览源关键帧和候选是不同状态**，
+存在成片时可切回成片；实现上影棚编辑弹窗里只有一列候选，候选与成片分处两处，且没有满屏预览。
+
+**改法**：
+- 新增 `dashboard/src/components/CapsulePreviewStage.tsx`：满屏预览台，媒体铺满，顶部是四态切换，
+  **没有内容的那一态置灰而不是隐藏**（用户能看出这一格还空着），候选态下可在候选之间切换。
+- `CapsuleEditDialog.tsx` 补齐四个数据源：原片（工作区的视频素材）、关键帧（选中镜头的 `image_asset`）、
+  候选（该镜头已生成的候选素材）、成片（渲染结果），并在预览列加「满屏预览」进入。
+
+**验证**：新增 `CapsulePreviewStage.test.tsx` 4 条（四态呈现、切换回调、空态置灰、候选列表）；
+前端 vitest 5 个文件 37 项全绿；`tsc -b` 我的文件零错误；`vite build` 通过；中英 key 对齐通过。
+
+---
+
+### 2.9 影棚生视频通路核实：HL2.3 经中转站（与 harness 的生视频无关）
+
+**问题**：批量生成分镜视频能不能用 HL2.3（Hailuo 2.3）测？
+
+**核实结论**（完整过程、命令与实测输出见 [capsule-hailuo2.3-gateway-path.md](./capsule-hailuo2.3-gateway-path.md)）：
+
+- 影棚源码在本机下级子目录 `D:/Octop-electron/capsule-cinema`（独立 git 仓；桌面端受管组件清单钉在同一 commit
+  `55bf4b8`，即运行时用的就是这份）。Octop 仓 `.gitignore:211` 忽略该目录，两仓各自提交。
+- 影棚**自己直连中转站**发视频请求（`lib/local_channels/` 自建 `BaseTool` 子类打 `/v1/videos`），
+  **与 Octop 侧 harness 的生视频链路互不相干**；两侧唯一耦合是**凭证注入**
+  （`NEW_API_BASE` / `NEW_API_TOKEN`，仅当 Octop 当前 provider 为 `newapi` 时注入）。
+- **批量分镜生成可以用 HL2.3**：`--video_engine gateway-minimax-hailuo-2.3`，$0.28/条（`-Fast` $0.19），6s 与 10s 同价。
+- **改动卡的「镜头运动」今天不行**：`lib/src/editable_media.py:119-125` 硬编码官方 Seedance 适配器，走不到网关。
+- 顺带更正 2026-12-04 评审里的 **G-7 / G-9 / G-10**：影棚的适配层在 `lib/local_channels/`（合法包、随仓库提交），
+  离线自检 `scripts/check_gateway_video_tools.py` 17 项全过、exit 0；那轮评审看的是 bot 临时工作区里的 `local-channels/` 副本。
+
+**本轮未做任何付费提交**（只做离线自检与配置核对），也未改动影棚仓任何文件。
+
+---
+
 ## 3. 复核指引（给其他 LLM）
 
 ```bash
@@ -170,8 +206,8 @@ python scripts/run_eval_nightly.py --dry-run --domain CAP   # 期望 12 条
 
 ## 4. 已知未完成（下一轮）
 
-- 影棚编辑页的**主预览**仍不是文档里那套「原片/关键帧/候选/成片四态可切换」的完整形态：
-  本轮把**复刻编辑器**的成片预览做成了满屏面板，影棚弹窗里的候选仍是列表。
+- 影棚编辑页的四态满屏预览已补齐（§2.8）；剩下的缺口是**影棚弹窗内联的预览列仍是候选列表**，
+  没有把四态也放进弹窗本身（满屏面板已覆盖切换需求）。
 - 影棚侧缺 **试听**（v1 MCP 无对应工具）、**擦除效果预览**、**成片与候选并排核对**、
   **时间轴编排**。
 - CAP-011 / CAP-012 两条真机任务要人给素材与授权（B-004 的 live 配额口径）。

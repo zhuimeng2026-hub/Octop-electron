@@ -151,6 +151,7 @@ https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2
 | `scripts/publish-dist-release.py` | 改写三份清单的 urls → 上传 → 回读校验 |
 | `scripts/update-dist-settings.py` | 改远程后端三个 setting（默认预览，`--apply` 才写） |
 | `scripts/verify-dist-release.py` | 用**只读分发令牌**做端到端校验 |
+| `scripts/verify-managed-components.py` | 本机自检：已装组件的版本目录 vs 版本锁（含升级残留目录） |
 
 ### 5.1 发布
 
@@ -306,6 +307,69 @@ asr: OK via sherpa_onnx
 **结论**：正常路径是「装组件 → OCR/ASR 已经在里面了」。
 「一键安装」是**兜底**（组件在但依赖没装上 / 旧组件场景），不是常规必走步骤。
 
+### 7.6 ⚠️ 「装了旧组件」是**两条**独立的成因，别只修一条
+
+实测（2026-12-10，本机 `data/components/rea-video/` 下是
+`7a623e92cae35b21879423d14092c95eba006317`，而版本锁已经是 `f3665d0`）：
+
+| # | 成因 | 症状 | 修在哪 |
+|---|---|---|---|
+| C1 | `utils/fix-green-capsule-cinema.ps1` 自己写死了**旧版本号**（rea-video 是 `7a623e9`）→ 本脚本装进 `data\components` 的就是旧组件 | 旧组件 19 个工具，**没有** `install_extras` | 版本号已同步为 `f3665d0` / `55bf4b8`；自检脚本见 §9.2 |
+| C2 | 组件 zip **不带** OCR/ASR 依赖（§7.3 / §7.5：绿色包不含组件，组件依赖靠联网 `pip install`） | 升级到 `f3665d0` 之后仍要真跑一次安装 | 「一键安装」走 `install_extras`，前端在组件过旧时会**自动升级再重试** |
+
+C1 是最阴的一条：**没有任何代码路径会让这台机器装到版本锁里的那一版**，
+所以「升级就好」永远升不上去 —— 用户点一百次升级，装进去的还是 `7a623e9`。
+
+两者**缺一不可**：只升级组件不装依赖，`capabilities` 仍报
+`ocr:false / asr:false`；只装依赖不升级，旧组件根本没有这个工具。
+
+**代码合并不会升级用户机器上的组件**：合并 + 发版之后，还得重跑一次
+`utils/fix-green-capsule-cinema.ps1`（或重新下载组件），本机 `data/components`
+里才会真的换成新版本。发版说明里必须写清这一步。
+
+**组件升级后必须让 MCP 会话失效**：壳会复用存活的 stdio 会话
+（`desktop/src/main/external-apps/manager.ts` 的 `sessionFor()`），旧的
+`rea-video` 进程仍持有旧代码，`capabilities` 会继续返回旧结果。新增的
+`externalAppsCloseSession` 通道就是为这一步准备的：装完 → 关会话 → 再探测。
+
+### 7.7 旧版本组件目录的保留策略
+
+组件按版本平铺在 `<appData>/components/<id>/<version>/`
+（`managed-components.ts:45` `resolveManagedComponentPaths`），因此**升级不会
+覆盖旧目录，而是并存一个新目录**：
+
+```
+<appData>/components/rea-video/
+  f3665d0bbcc401adfed9c1f4e5b24cc3923a416e   ← 版本锁要的那一份
+  7a623e92cae35b21879423d14092c95eba006317   ← 升级前的残留，仍在盘上
+```
+
+- 组件**目录是否被使用，只由版本锁决定** —— 壳只解析
+  `<id>/<版本锁 version>/`，旧目录不会被任何代码路径加载。
+- **不自动删除**：删目录时组件的 venv / `python/` 可能正被一个残留进程占用
+  （Windows 上直接 `EBUSY`），在安装流程里顺手删会把「升级成功」变成
+  「升级失败」；而旧目录里也可能还有用户手工 `pip install -e .[ocr,asr]`
+  装进去的依赖，删错要重新联网下 450 MB+。回滚也只需要把版本锁改回旧 SHA，
+  文件还在就能立刻生效。
+- 因此旧目录**保留**，仅做人工清理：确认新版本工作正常后，可手动删除
+  `<appData>/components/<id>/` 下**不等于版本锁**的子目录释放空间。
+  手工清理的判定口径：目录名 ≠ 组件注册表（`managed-registry.ts`）里的
+  `version` 即可删；不要删别的。
+
+两个自检脚本职责不同，都要跑：
+
+```bash
+# 仓库内一致性：四处版本声明（注册表 / build-exe.ps1 / fix-green-capsule-cinema.ps1 / manifest）
+python3 scripts/check-video-component-locks.py
+
+# 本机已装版本 vs 版本锁，顺带列出升级残留目录
+python3 scripts/verify-managed-components.py --root <appData>
+```
+
+判据是**版本号比对**（`已装 == 版本锁`），不是「某个工具在不在」：旧版缺了某个工具
+只能说明这一份旧，推不出锁里那一版也缺 —— `install_extras` 正是这个例子
+（引入它的 `83011c0` 是版本锁 `f3665d0` 的祖先）。
+
 ## 8. 下次发布要改什么
 
 1. **组件 ZIP 变了** → 走 `utils/build-exe.ps1 -ExportVideoComponents` 重打包，
@@ -329,6 +393,38 @@ asr: OK via sherpa_onnx
 
 **已修**：capsule 版本锁升到 `55bf4b8`，`managed-registry.ts` 与 `build-exe.ps1` 两处同步。
 
+### 9.2 版本锁在仓库里有 4 份，改一处就漏一处（可执行自检）
+
+**症状**：本机 `data\components\rea-video/` 是 `7a623e9`，版本锁是 `f3665d0`
+→ 弹窗里点「一键安装」永远停在「组件版本过旧」。
+
+**根因**：同一个 commit 号写了好几处 ——
+`desktop/src/main/external-apps/managed-registry.ts`（壳的锁）、
+`utils/build-exe.ps1`（打包）、
+`utils/fix-green-capsule-cinema.ps1`（开发机装组件）、
+以及分发清单 `<staging>/manifest.json`。前两处一致，**第三处停在旧版本**，
+于是开发机装出来的是旧组件。
+
+**已修 + 自检脚本**：
+
+```bash
+python3 scripts/check-video-component-locks.py          # 人读
+python3 scripts/check-video-component-locks.py --json   # CI / 工具读
+```
+
+它解析上述四处的版本号互相比对，不一致即非零退出。**改版本锁时先跑它**，
+不要靠记忆同步 —— 这四个数只要有一个落后，装到机器上的就是旧组件（§7.6 C1）。
+
+仓库内一致 ≠ 机器上装对了。另一半是本机实测：
+
+```bash
+python3 scripts/verify-managed-components.py --root <appData>/data
+```
+
+它比对「`components/<id>/` 下已装的目录」与注册表里的版本锁，并列出升级残留的
+旧目录（§7.7）。两个脚本职责不同，**发布前两个都要 PASS**：前者查代码里的四处
+声明，后者查这台机器实际装的是哪一版。
+
 **下次打包前的自检**（两条都要过）：
 ```bash
 # ① 组件工作区 HEAD == 版本锁
@@ -338,7 +434,7 @@ git -C rea-video status --porcelain        # 只允许 ?? uv.lock 这类无害�
 # ② 打完后核对包内内容（见 §7.1 的解包比对法）
 ```
 
-### 9.2 打包脚本的 PS 5.1 解析错误（整个脚本一步都没跑）
+### 9.3 打包脚本的 PS 5.1 解析错误（整个脚本一步都没跑）
 
 **症状**：
 ```
@@ -366,7 +462,7 @@ Get-ChildItem 'D:\Octop-electron\utils' -Filter *.ps1 | ForEach-Object {
 }
 ```
 
-### 9.3 远程后端的 base path 前缀（loopback 直连会 404）
+### 9.4 远程后端的 base path 前缀（loopback 直连会 404）
 
 远程后台 `https://ocbot.aixifs.com/videogen` 由 nginx 反代到
 `127.0.0.1:8088`，且 **`OCTOP_BASE_PATH=/videogen`（后端自己剥前缀）**。
@@ -390,7 +486,7 @@ http://127.0.0.1:8088/videogen/api/providers/component-download → 401（路由
 - 远程 `component_download_token` = `7OQjhT…`（= `octop-deploy-key`，**只读**分发密钥）
 - 本机 `~/.cnb_token` = `ay0MJX…`（**有写权限**，发布用）
 
-### 9.4 远程后端本来就配好了（别误判）
+### 9.5 远程后端本来就配好了（别误判）
 
 ⚠️ 查后端 setting 要查**远程**的 DB，不是本机 `~/.octop/octop.db`。
 本机那份是空的（本地后台没跑分发），但那**不影响远程后台**——
@@ -406,7 +502,7 @@ for k in ['component_download_manifest_url','component_download_token','remotion
     print(k,'=',r.get(k))\""
 ```
 
-### 9.5 两份旧交接文档（已删除，勿再找）
+### 9.6 两份旧交接文档（已删除，勿再找）
 
 - `docs/handoff-video-component-republish.md` —— 本次重构前的组件分发交接文档，
   描述的是**三 Release**口径，已随架构变更删除。相关内容已并入本文档。

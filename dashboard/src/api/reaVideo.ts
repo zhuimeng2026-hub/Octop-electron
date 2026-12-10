@@ -15,15 +15,19 @@
  */
 
 import {
+  closeExternalAppSession,
   invokeExternalApp,
   listExternalApps,
   listManagedComponents,
 } from "./externalApps";
+import { getDesktopBridge } from "../utils/desktopBridge";
+import { getAuthToken } from "./request";
 import { isUsableExternalApp } from "../utils/externalAppPath";
-import { report as reportRendererError } from "../utils/rendererErrorReporter";
 import type {
   ExternalAppEntry,
   ExternalAppInvokeResult,
+  ManagedComponentInfo,
+  ManagedComponentInstallState,
 } from "../utils/desktopBridge";
 
 /** The tool that starts a background breakdown. */
@@ -73,6 +77,251 @@ export interface ReaVideoEntry {
   name: string;
   /** Root directory of the project, used to resolve relative paths. */
   path: string;
+  /**
+   * Which copy of rea-video this entry runs.
+   *
+   * The shell keeps its own versioned copy (`managed`) and may also hold a
+   * manual entry of the user's (`manual`) — a checkout they pointed the
+   * shell at. The two can be very different: the manual one carries no
+   * version, no lock, and no guarantee of the tools the managed one has. The
+   * dialog has to say which one is in use, because "the install button does
+   * nothing" is otherwise indistinguishable from "a broken install".
+   */
+  source?: "managed" | "manual";
+  /**
+   * The revision the loaded copy runs, when the shell knows it.
+   *
+   * Only the managed component reports one (it is the version lock in
+   * `managed-registry.ts`). A manual checkout reports none — we do not read
+   * files off the renderer, and guessing would be worse than saying so.
+   */
+  version?: string;
+}
+
+/**
+ * Which revision of the managed rea-video this build expects.
+ *
+ * Mirrors `REA_VIDEO_COMPONENT_MANIFEST.version` in
+ * `desktop/src/main/external-apps/managed-registry.ts`. The shell reports the
+ * revision it actually resolved, so the comparison here is "what is
+ * installed" against "what this build ships with" — a *version* comparison,
+ * never "does the tool exist". A tool missing from a copy of the component
+ * says nothing about the managed revision: `f3665d0` does have
+ * `install_extras`, `83011c0` (which introduced it) is its ancestor.
+ */
+export const REA_VIDEO_EXPECTED_VERSION =
+  "f3665d0bbcc401adfed9c1f4e5b24cc3923a416e";
+
+/** The managed component as the shell reports it, out of `listManagedComponents()`. */
+export interface ReaVideoManagedState {
+  /** Id of the shell registration, for example `managed-rea-video`. */
+  entryId: string;
+  /** `ready` and friends, straight from the shell. */
+  state: string;
+  /** The revision the installed files came from. */
+  version: string;
+  /** Whether the installed revision is the one this build expects. */
+  versionMatchesLock: boolean;
+  /** Revision the shell locks (the manifest's `version`). */
+  expectedVersion: string;
+  /** Why the component cannot be used, when it cannot. */
+  message?: string;
+}
+
+/**
+ * Whether a shell-reported managed component is one of rea-video's.
+ *
+ * The registration id is `managed-rea-video` (see the registry labels), and
+ * older shells used the bare component id. Both belong to the same component.
+ */
+export function isReaVideoComponentId(id: string): boolean {
+  return id.includes("rea-video");
+}
+
+/**
+ * Read the managed rea-video registration out of the shell's component list.
+ *
+ * Returns null when the shell reports none at all — an older shell, or one
+ * where the component was never registered.
+ */
+export function findReaVideoManagedComponent(
+  components: ReadonlyArray<{
+    id: string;
+    state: string;
+    version: string;
+    expectedVersion?: string;
+    message?: string;
+  }>,
+): ReaVideoManagedState | null {
+  const component = components.find((item) => isReaVideoComponentId(item.id));
+  if (!component) return null;
+  const version = (component.version ?? "").trim();
+  const expectedVersion =
+    (component.expectedVersion ?? "").trim() || REA_VIDEO_EXPECTED_VERSION;
+  return {
+    entryId: component.id,
+    state: component.state,
+    version,
+    versionMatchesLock: versionSatisfiesLock(version, expectedVersion),
+    expectedVersion,
+    message: component.message,
+  };
+}
+
+/**
+ * Whether an installed revision is the one the shell locks.
+ *
+ * An empty revision means the shell could not report one (a developer
+ * checkout, or an older shell) and proves nothing either way: a version check
+ * invented from missing data would send the user to re-download a component
+ * that is already correct. Revisions are compared by their short prefix too,
+ * because the shell reports the abbreviation the manifest carries.
+ */
+export function versionSatisfiesLock(
+  installed: string,
+  expected: string,
+): boolean {
+  const installedRevision = installed.trim();
+  if (!installedRevision) return true;
+  const locked = expected.trim();
+  if (!locked) return true;
+  return (
+    installedRevision === locked ||
+    installedRevision.startsWith(locked.slice(0, 7))
+  );
+}
+
+/** Whether a configured entry is a rea-video one, by directory or by name. */
+export function isReaVideoManualEntry(entry: {
+  kind: string;
+  path: string;
+  name: string;
+}): boolean {
+  if (entry.kind !== "mcp") return false;
+  const path = (entry.path ?? "").toLowerCase();
+  const name = (entry.name ?? "").toLowerCase();
+  return (
+    path.includes("rea-video") ||
+    name.includes("rea-video") ||
+    (entry.name ?? "").includes("视频拆解")
+  );
+}
+
+/**
+ * Pick the manual rea-video entry the user configured, if any.
+ *
+ * Only an entry that still validates counts: one whose directory was removed
+ * is already skipped by the shell (`isUsableEntry`), and reporting it as the
+ * active copy would be a lie the user cannot act on.
+ */
+export function findReaVideoManualEntry(
+  entries: ReadonlyArray<{
+    id: string;
+    kind: string;
+    path: string;
+    name: string;
+    enabled?: boolean;
+    validation?: { ok?: boolean };
+  }>,
+): (typeof entries)[number] | null {
+  return (
+    entries.find(
+      (entry) =>
+        isReaVideoManualEntry(entry) &&
+        entry.enabled !== false &&
+        entry.validation?.ok !== false,
+    ) ?? null
+  );
+}
+
+/**
+ * Whether two entries are the same configured application.
+ *
+ * Two ids, not one: when the manual entry and the managed registration point
+ * at the same directory, the shell reports the manual entry under its own id
+ * while the registration keeps its generated one. Comparing only the id made
+ * "the manual entry shadows the managed one" false in exactly that case, and
+ * the remove button then never rendered (A4).
+ */
+export function sameReaVideoEntry(
+  left: { id: string; path?: string } | null | undefined,
+  right: { id: string; path?: string } | null | undefined,
+): boolean {
+  if (!left || !right) return false;
+  if (left.id === right.id) return true;
+  const leftPath = (left.path ?? "").replace(/[\\/]+$/, "").toLowerCase();
+  const rightPath = (right.path ?? "").replace(/[\\/]+$/, "").toLowerCase();
+  return Boolean(leftPath) && leftPath === rightPath;
+}
+
+/**
+ * The full picture of which copy of rea-video a call will reach, and what the
+ * dialog may offer about it.
+ *
+ * The dialog used to infer this from "did the install fail with a stale
+ * component error", which only covers one of the situations below. That is why
+ * a user with a manual entry saw no upgrade path at all: the manual entry won,
+ * no install was ever attempted, and `installOutcome` stayed null so the
+ * button never rendered.
+ *
+ * The states, decided in this order:
+ *
+ * - `managed` — the managed component serves the calls at the locked revision.
+ * - `manual` — the user's own copy serves them. When the managed component is
+ *   also ready, the manual copy *shadows* it and may be any revision, so an
+ *   upgrade has to stay reachable.
+ * - `not-installed` — nothing usable.
+ *
+ * "Out of date" is always a version comparison against the lock, never "a tool
+ * is missing": a manual copy can lack a tool the managed one has, and that
+ * says nothing about the managed revision.
+ */
+export interface ReaVideoEntryState {
+  /** The entry a call goes to, or null when rea-video is not installed. */
+  entry: ReaVideoEntry | null;
+  /** The shell-managed component, when the shell reports one. */
+  managed: ReaVideoManagedState | null;
+  /** The user's own rea-video entry, when it validates. */
+  manual: ReaVideoEntry | null;
+  /** Every healthy manual rea-video entry — a removal offer per entry. */
+  manualEntries: ReaVideoEntry[];
+  /**
+   * `not-installed` — nothing usable; `managed` — the shell-managed component
+   * serves the calls; `manual` — the user's own copy serves them, whether or
+   * not a component is ready behind it.
+   */
+  kind: "not-installed" | "managed" | "manual";
+  /** True when the manual entry wins although the managed component is ready. */
+  shadowed: boolean;
+  /** True when the managed component needs an upgrade to reach the lock. */
+  upgradeAvailable: boolean;
+  /**
+   * True when there is a manual entry to remove.
+   *
+   * Not gated on the managed component: a user whose component is missing or
+   * out of date is otherwise stuck with the manual copy that shadows it and
+   * has no button to get rid of it (A4).
+   */
+  removable: boolean;
+  /** Revision of the managed component on disk, as the shell reports it. */
+  managedVersion: string;
+  /** Revision this build locks (see {@link REA_VIDEO_EXPECTED_VERSION}). */
+  expectedVersion: string;
+}
+
+/** The entry id the shell registers a managed component under. */
+export const MANAGED_REA_VIDEO_ENTRY_ID = "managed-rea-video";
+
+/**
+ * Whether an entry is the shell-managed component rather than a manual copy.
+ *
+ * The two are different code even when they serve the same feature, and the
+ * page has to tell them apart: the managed one is what an upgrade replaces,
+ * the manual one is what the user has to remove. The managed entry carries the
+ * id the shell registers it under, so the id is the identity.
+ */
+export function isManagedReaVideoEntry(entry: ReaVideoEntry): boolean {
+  return entry.id === MANAGED_REA_VIDEO_ENTRY_ID;
 }
 
 /**
@@ -105,44 +354,104 @@ export function findReaVideoEntry(
     ) ??
     candidates.find((entry) => entry.name.toLowerCase().includes("视频拆解"));
   if (!match) return null;
-  return { id: match.id, name: match.name, path: match.path };
+  return { id: match.id, name: match.name, path: match.path, source: "manual" };
 }
 
-/** Load the configured rea-video entry, or null when none is set up. */
-export async function loadReaVideoEntry(): Promise<ReaVideoEntry | null> {
-  try {
-    const configured = findReaVideoEntry(await listExternalApps());
-    if (configured) return configured;
+/**
+ * Resolve which copy of rea-video serves calls, and what to offer about it.
+ *
+ * This is the renderer's mirror of the shell's `resolveExternalAppEntry` /
+ * `isUsableEntry` rule: a validating manual entry wins, an unusable one is
+ * skipped in favour of the managed component. The extra information here is
+ * what the *dialog* needs — which copy won, whether it is out of date, and
+ * whether there is a removal to offer — so the entry points stay reachable in
+ * every one of those situations.
+ *
+ * Reads no state: the caller passes what the shell reported, so the same
+ * function answers the question in the page, in a test, and in the shell.
+ */
+export function resolveReaVideoEntryState(input: {
+  configured: readonly ExternalAppEntry[];
+  components: readonly ManagedComponentInfo[];
+}): ReaVideoEntryState {
+  const managedEntries = input.configured.filter(
+    (entry) => entry.kind === "mcp" && isUsableExternalApp(entry),
+  );
+  const manualEntries = managedEntries
+    .filter((entry) => isReaVideoManualEntry(entry))
+    .map(
+      (entry): ReaVideoEntry => ({
+        id: entry.id,
+        name: entry.name,
+        path: entry.path,
+        source: "manual",
+      }),
+    );
+  const manual = manualEntries[0] ?? null;
 
-    // The shell-managed registration is the normal way the component is
-    // installed: the shell registers and versions it itself, so it is *not*
-    // part of the user's entry list. Looking only at that list reported
-    // "not installed" for a component the shell had ready — the same gap the
-    // studio had before its loader learned to ask the managed channel.
-    const managed = await listManagedComponents();
-    const component = managed.find((item) => item.id.includes("rea-video"));
-    if (!component) {
-      reportRendererError(
-        "error",
-        new Error(
-          `[rea-video] no managed component; the shell reports: ` +
-            (managed.length
-              ? managed.map((item) => `${item.id}=${item.state}`).join(", ")
-              : "(no managed components at all)"),
-        ),
-      );
-      return null;
-    }
-    if (component.state !== "ready") return null;
-    return {
-      id: component.entryId ?? "managed-rea-video",
-      name: "rea-video",
-      path: "",
-    };
+  const managed = findReaVideoManagedComponent(input.components);
+  const managedReady = managed?.state === "ready";
+  const managedVersion = managed?.version ?? "";
+  const expectedVersion =
+    managed?.expectedVersion || REA_VIDEO_EXPECTED_VERSION;
+  const entry: ReaVideoEntry | null = manual
+    ? manual
+    : managedReady
+    ? {
+        // The registration id, never the bare component id: the remove and
+        // upgrade paths have to tell the managed copy from a manual one.
+        id: MANAGED_REA_VIDEO_ENTRY_ID,
+        name: "rea-video",
+        path: "",
+        source: "managed",
+        version: managed?.version || undefined,
+      }
+    : null;
+
+  return {
+    entry,
+    managed,
+    manual,
+    manualEntries,
+    kind: entry ? (manual ? "manual" : "managed") : "not-installed",
+    shadowed: Boolean(manual && managedReady),
+    // A version the shell cannot name proves nothing either way; only a named
+    // version that differs from the lock is a stale install.
+    upgradeAvailable:
+      !managedReady || !versionSatisfiesLock(managedVersion, expectedVersion),
+    removable: Boolean(manual),
+    managedVersion,
+    expectedVersion,
+  };
+}
+
+/**
+ * Load which copy of rea-video serves the calls, plus what the dialog offers
+ * about it (A1 / A2 / A3 / A4).
+ *
+ * One round-trip for both sources so the answer is consistent: reading the
+ * user's entries and the component list separately lets a render in between
+ * describe a state that never existed.
+ */
+export async function loadReaVideoEntryState(): Promise<ReaVideoEntryState> {
+  try {
+    const [configured, components] = await Promise.all([
+      listExternalApps(),
+      listManagedComponents(),
+    ]);
+    return resolveReaVideoEntryState({ configured, components });
   } catch {
-    // A failed load must not break the sidebar; the entry stays absent.
-    return null;
+    return resolveReaVideoEntryState({ configured: [], components: [] });
   }
+}
+
+/**
+ * Load the configured rea-video entry, or null when none is set up.
+ *
+ * The thin wrapper most callers want: same arbitration, only the entry.
+ */
+export async function loadReaVideoEntry(): Promise<ReaVideoEntry | null> {
+  return (await loadReaVideoEntryState()).entry;
 }
 
 /** One MCP result, unwrapped from the `{ok, op, data}` envelope. */
@@ -942,9 +1251,22 @@ export const REA_VIDEO_INSTALL_TIMEOUT_MS = 15 * 60_000;
  */
 export type ReaVideoInstallOutcome = {
   ok: boolean;
-  /** `stale-component` = the component does not know `install_extras`. */
-  kind?: "stale-component" | "failed";
+  /**
+   * `stale-component` = the component does not know `install_extras`, and no
+   * upgrade could be performed. `upgrade-failed` = the component was too old
+   * and the upgrade itself failed, so the install never ran.
+   */
+  kind?: "stale-component" | "upgrade-failed" | "failed";
   error?: string;
+  /**
+   * The rea-video revision that answered, when it could be read.
+   *
+   * "This copy is out of date" is only actionable next to the number: the
+   * user needs to compare it with the revision the build expects to tell a
+   * lagging version lock (a component-side problem) from a local install that
+   * never took (a local problem).
+   */
+  componentVersion?: string;
 };
 
 /**
@@ -964,14 +1286,36 @@ export function isStaleComponentError(text: string): boolean {
  *
  * The tool is exposed by rea-video itself (not the desktop shell): its MCP
  * server runs on the component's interpreter, so `sys.executable` targets the
- * right venv. Older components do not have this tool — the MCP SDK reports an
- * `Unknown tool` error, which we classify as `stale-component` so the caller
- * offers an upgrade instead of a useless pip command.
+ * right venv. A copy of the component from before `83011c0` does not have this
+ * tool — the MCP SDK reports an `Unknown tool` error, which we classify as
+ * `stale-component` so the caller upgrades instead of printing a pip command
+ * that cannot help.
+ *
+ * `kind: "stale-component"` is about **the copy that answered**, not about the
+ * managed revision: the version lock here (`f3665d0`) does have the tool.
+ *
+ * This is deliberately a single attempt. The upgrade-and-retry recovery lives
+ * in {@link installReaVideoExtrasWithUpgrade} — two nested recovery paths meant
+ * the outer one never saw the failure it exists to handle.
  */
 export async function installReaVideoExtras(
   entry: ReaVideoEntry,
   extras: string,
 ): Promise<ReaVideoInstallOutcome> {
+  const result = await callInstallExtras(entry, extras);
+  if (result.ok) return { ok: true };
+  if (!result.error)
+    return { ok: false, kind: "failed", error: "install failed" };
+  return isStaleComponentError(result.error)
+    ? { ok: false, kind: "stale-component", error: result.error }
+    : { ok: false, kind: "failed", error: result.error };
+}
+
+/** One `install_extras` attempt, before classification. */
+async function callInstallExtras(
+  entry: ReaVideoEntry,
+  extras: string,
+): Promise<{ ok: boolean; error?: string }> {
   const result = unwrapReaVideoResult(
     await invokeExternalApp(entry.id, {
       tool: "install_extras",
@@ -980,11 +1324,149 @@ export async function installReaVideoExtras(
     }),
   );
   if (result?.ok) return { ok: true };
-  const error = result?.error || result?.code || "install failed";
-  if (isStaleComponentError(error)) {
-    return { ok: false, kind: "stale-component", error };
+  return { ok: false, error: result?.error || result?.code || "" };
+}
+
+/**
+ * What the dialog can tell about the copy behind an entry.
+ *
+ * Only the shell-managed component carries a revision the renderer can name;
+ * a manual checkout does not, and saying "version unknown" is more useful than
+ * a number invented from a missing field.
+ */
+export function describeReaVideoEntry(entry: ReaVideoEntry | null): {
+  source: "managed" | "manual" | "none";
+  version: string;
+} {
+  if (!entry) return { source: "none", version: "" };
+  return {
+    source: entry.source === "manual" ? "manual" : "managed",
+    version: entry.version ?? "",
+  };
+}
+
+/**
+ * Install the managed rea-video component, then make the new code serve calls.
+ *
+ * Two steps, both required, and both were missing:
+ *
+ * 1. `installManaged` puts the revision the build expects on disk.
+ * 2. The shell's MCP session is **closed**. A cached session keeps its server
+ *    process alive (see `ExternalAppManager.sessionFor`), so the old process
+ *    would keep serving the old `rea_video` package — a capability probe right
+ *    after an upgrade would report exactly what it reported before, and the
+ *    user would conclude the upgrade failed (B3).
+ *
+ * Resolves to the install state. A caller that gets `ready` back may retry the
+ * extras install; anything else carries its own message.
+ */
+export async function upgradeReaVideoComponent(): Promise<ManagedComponentInstallState> {
+  const bridge = getDesktopBridge()?.externalApps;
+  if (!bridge?.installManaged) {
+    // Nothing to install with (an older shell, or not the desktop app). Say so
+    // in the shape the caller already renders.
+    return {
+      id: "rea-video",
+      state: "failed",
+      progress: null,
+      partId: null,
+      errorCode: "UNSUPPORTED",
+      message: "component install is not available in this shell",
+    };
   }
-  return { ok: false, kind: "failed", error };
+  const state = await bridge.installManaged("rea-video", getAuthToken());
+  if (state.state === "ready") await closeReaVideoSessions();
+  return state;
+}
+
+/**
+ * Drop the shell's live session(s) for rea-video.
+ *
+ * Both ids are asked for: the registration (`managed-rea-video`) and the bare
+ * component id, because which one the shell keyed the session under depends on
+ * the entry that was used. Closing an unknown id is a no-op.
+ */
+export async function closeReaVideoSessions(): Promise<void> {
+  await Promise.all([
+    closeExternalAppSession("managed-rea-video"),
+    closeExternalAppSession("rea-video"),
+  ]);
+}
+
+/**
+ * The result of "install the extras, upgrading the component first if the
+ * copy that answered did not know the tool".
+ *
+ * `upgraded` tells the caller whether a component upgrade happened, so it can
+ * re-resolve the entry (the entry id and the reported version both change)
+ * before probing again.
+ */
+export interface ReaVideoExtrasInstallOutcome extends ReaVideoInstallOutcome {
+  /** True when the managed component was re-downloaded during this call. */
+  upgraded?: boolean;
+  /** The revision the *previous* copy reported, when it was readable. */
+  previousVersion?: string;
+}
+
+/**
+ * Install the OCR / ASR extras, upgrading an out-of-date component first.
+ *
+ * A component from before `83011c0` has no `install_extras` tool, so the MCP
+ * SDK answers "Unknown tool" and nothing else happens. Telling the user to
+ * "upgrade and retry" left them with a button that did nothing on the next
+ * click too. This does the upgrade itself, then retries the very same call —
+ * the component behind the version lock does have the tool.
+ *
+ * The retry is attempted **once**, and only for a `stale-component` failure:
+ * a pip failure is not a version problem, and looping on it would just
+ * re-download the component for nothing.
+ */
+export async function installReaVideoExtrasWithUpgrade(
+  entry: ReaVideoEntry,
+  extras: string,
+): Promise<ReaVideoExtrasInstallOutcome> {
+  const first = await installReaVideoExtras(entry, extras);
+  if (first.ok || first.kind !== "stale-component") return first;
+
+  // Record which revision failed, so the caller can show the number instead
+  // of a claim (`f3665d0` is what the lock expects).
+  const previousVersion = entry.version;
+  const component = await upgradeReaVideoComponent();
+  if (component.state !== "ready") {
+    // The component never reached the lock, so it was never installed over —
+    // the copy that failed is still the one answering. Say that, rather than
+    // repeating a verdict the caller cannot act on.
+    return {
+      ok: false,
+      kind: "upgrade-failed",
+      upgraded: false,
+      previousVersion,
+      error: component.message || first.error,
+      componentVersion: previousVersion,
+    };
+  }
+
+  // The upgrade replaced the code under the entry. Two things have to follow
+  // or the retry hits the same missing tool: the live MCP session must go (the
+  // old process loaded the old package at handshake time), and the entry must
+  // be re-resolved — a manual copy that shadowed the component is not what is
+  // on disk now.
+  await closeReaVideoSessions();
+  const resolution = await loadReaVideoEntryState();
+  const target: ReaVideoEntry = resolution.entry ?? {
+    ...entry,
+    source: "managed",
+  };
+  const retried = await installReaVideoExtras(target, extras);
+  return {
+    ...retried,
+    upgraded: true,
+    previousVersion,
+    // Name the revision that answered the retry: after an upgrade that is the
+    // newly installed one, and it is what makes "still out of date" checkable.
+    componentVersion:
+      retried.componentVersion || resolution.managedVersion || previousVersion,
+  };
 }
 
 /**

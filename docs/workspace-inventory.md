@@ -17,32 +17,33 @@
 - 「干净」指 `git status --porcelain` 为空。
 - 一个工作树被删除前，它的分支才能删；分支被某个会话占用时，工作树不能删。
 
-## 2. 工作树（2026-12-10）
+## 2. 工作树（2026-12-10 收口：只剩主工作树）
 
 | 路径 | 分支 | HEAD | 已并入 develop | 状态 | 处置 |
 |---|---|---|---|---|---|
-| `D:/Octop-electron` | `develop` | 80963d5c | — | **有未提交改动**（他人） | 保留：改动不是本会话的 |
-| `.worktrees/octop-video` | `feat/capsule-change-cards` | 0399031f | 是（PR #56） | 干净 | 保留：另一个 Claude 会话的工作目录，会话仍在 |
-| `.worktrees/octop-docs` | `docs/workspace-inventory` | 本文件 | 否 | 干净 | 本文件合并后即可删 |
+| `D:/Octop-electron` | `develop` | b328ec18 | — | **有未提交改动**（他人：cnb 发布 / issue bot 线） | 保留：改动不是本会话的；本地落后远端（记录时 12 个提交），因存在他人未提交改动无法 fast-forward；实时差距用 `git rev-list --count develop..github/develop` 查 |
+
+`.worktrees/` **已清空**（本轮收口，见 §6 / §6.1）。删除工作树前必须先摘 junction，流程见 §6.1。
 
 ## 3. 本地分支（2026-12-10）
 
 | 分支 | HEAD | 上游 | 已并入 develop | 处置 |
 |---|---|---|---|---|
-| `develop` | 80963d5c | `github/develop` | — | 保留（主线） |
-| `feat/capsule-change-cards` | 0399031f | `github/feat/capsule-change-cards`（**gone**） | 是（PR #56） | 保留到那个会话关闭；之后可删 |
-| `feat/video-agent-ui` | df04e034 | `github/feat/video-agent-ui` | 是（PR #55） | 可删（长期分支，需先确认无人再推） |
+| `develop` | b328ec18 | `github/develop`（记录时远端 `dd276419`） | — | 保留（主线）；本地落后若干提交，待主工作树的他人改动落地后再同步 |
+| `feat/video-agent-ui` | df04e034 | `github/feat/video-agent-ui`（**gone**） | 是（PR #55） | 可删（长期分支，需先确认无人再推） |
 
 ## 4. 远端分支（GitHub，2026-12-10）
 
 | 分支 | HEAD | 说明 |
 |---|---|---|
-| `develop` | 80963d5c | 集成分支 |
+| `develop` | dd276419 | 集成分支（PR #67–#70 已合入） |
 | `main` | 90372536 | 发布分支（只接 `v*` tag） |
 | `feature/mcp-extension-registry` | f2f3fc3d | 已并入，但按长期分支保留 |
 | `feature/wechat-webview2-sso-host` | e0d95f16 | 已并入，内容另有 `keep/...` tag 锚定；按长期分支保留 |
 
 cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同步），本地不直接推 `origin`。
+GitHub 侧合并后的功能分支会被自动删除（`git ls-remote --heads github` 只剩上面 4 条），
+本地残留的 remote-tracking ref 用 `git remote prune github` 清掉。
 
 ## 5. 清理判据
 
@@ -68,6 +69,15 @@ cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同
 | 本地分支 `fix/capsule-breakdown-remake-handoff` | 拆解交接改递可执行的复刻项目 | PR #59 |
 | 本地分支 `feat/capsule-agent-capability-align` | Agent 全能力阶段 A–F | PR #60 / #61 |
 | 远端同名分支（GitHub） | 同上 | GitHub 合并后自动删除，已核对无残留 |
+| 工作树 `octop-video` / `capsule-cards` | 改动卡选片范围、Agent 全能力等（均已进 develop） | `git cherry` 为空 + 没有会话占用（`claude agents --json` 复核）→ 已删；对应本地分支 `feat/capsule-change-cards` / `fix/capsule-change-card-selection` 一并删除 |
+| 遗留空壳目录 `octop-video-fix2` / `octop-video-fix3` / `octop-video-fix5` / `verify-develop` / `video-relay-agent` | 只剩依赖副本的残留目录（git 已不认） | 摘掉 junction 后用 `mavis-trash` 移到回收站（可恢复） |
+| 本轮 docs 的临时工作树 `hl23-docs` / `ledger-refresh` / `hl23-fix` / `green-docs` / `ledger-final` | 影棚生视频通路核实、绿色目录口径、台账刷新 | 合并后即删（PR #67–#70） |
+
+### 6.1 删除工作树前必须先摘 junction
+
+删工作树前必须先摘掉里面的 junction，否则会连坐删掉共享依赖的**目标**目录（历史事故：清空主工作树
+`desktop/src/node_modules` 6 万余文件）。**完整安全顺序见 §7**，那里是唯一一份规程，不要重复写。
+| 工作树 `hl23-docs` + 本地分支 `docs/capsule-hailuo2.3-gateway-path` | 影棚生视频通路核实文档（HL2.3 经中转站） | PR #67；合并后即删（已删），远端分支由 GitHub 合并时自动删除（`ls-remote` 核对无残留） |
 
 **未清理、需要人确认的两处**：
 
@@ -86,8 +96,17 @@ cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同
 
 - 代价：共享依赖需要重装（`npm ci`）；被删的若是他人的依赖目录，就是别人的损失。
 - 规矩：**每个工作树各自 `npm ci`**，不要用 junction 共享依赖目录；确实要共享时，先把 junction
-  本身摘掉（`cmd /c rmdir <junction>` 只删链接不删目标），再删工作树。
-- 删除前先量一次目标目录的文件数，删完再量一次，确认没有连坐。
+  本身摘掉，再删工作树。
+- **安全顺序（2026-12-10 实测走通）**：
+  1. 盘点 junction：`Get-ChildItem <worktree> -Recurse -Depth 4 -Attributes ReparsePoint`
+  2. 摘链（只去掉 reparse point，不动目标内容；之后该路径变成普通空目录）：
+     `fsutil reparsepoint delete <path>`
+  3. 量一次目标目录的条目数，摘链前后必须一致（实测主工作树 `dashboard/node_modules` 769 /
+     `desktop/src/node_modules` 295 / `.venv` 8，摘链前后不变）
+  4. 删工作树：`git worktree remove --force <worktree>` → `git worktree prune`
+  5. 删分支：`git branch -D <branch>`（先确认 `git cherry develop <branch>` 为空、且没有会话占用）
+  6. 删目录级残留：用 `mavis-trash <path>` 移到回收站（可恢复）。**不要**用 `Remove-Item -Recurse`
+     （本机安全策略禁止），也不要退回 `cmd /c rmdir`（本机要求用 PowerShell 语法）
 
 ---
 

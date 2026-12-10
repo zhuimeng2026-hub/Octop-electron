@@ -103,8 +103,12 @@ $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
 # 受管组件版本，与 desktop/src/main/external-apps/managed-registry.ts 中的
 # CAPSULE_CINEMA_COMPONENT_MANIFEST / REA_VIDEO_COMPONENT_MANIFEST 保持一致。
-$CapsuleVersion = "ffbd2788ca629b2525d5fec4f4ce6278be22e226"
-$ReaVideoVersion = "7a623e92cae35b21879423d14092c95eba006317"
+# 这两行曾经落后于版本锁（rea-video 停在 7a623e9）：本脚本装进 data\components
+# 的是旧组件，而壳的版本锁已经是新组件，于是「一键安装」调的 install_extras
+# 工具在旧组件里根本不存在。改版本时同步改这里，并跑
+# `python3 scripts/check-video-component-locks.py` 自检，不要手改一处。
+$CapsuleVersion = "55bf4b848c174513d68aacae948955639526d8d4"
+$ReaVideoVersion = "f7257dc07ec2cbf7d280cb46392b95eca9e604b3"
 
 function Info([string]$m) { Write-Host "[fix-capsule] " -ForegroundColor Cyan -NoNewline; Write-Host $m }
 function Good([string]$m) { Write-Host "[fix-capsule] " -ForegroundColor Green -NoNewline; Write-Host $m }

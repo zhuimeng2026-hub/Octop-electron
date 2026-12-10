@@ -688,6 +688,16 @@ function namesEveryShotUniformly(intent: string): boolean {
 }
 
 /**
+ * The ways a request says "every shot" without naming one.
+ *
+ * They name the shots as surely as an ordinal does, so they are stripped the
+ * same way: "每个镜头的字幕" asks for subtitles, not for a new picture.
+ */
+const QUANTIFIER_SHOT_PATTERNS = [
+  /(?:每个|每一|所有|全部|全片|整条)\s*(?:镜头|分镜|片段)/g,
+];
+
+/**
  * The request without the phrases that name the shots.
  *
  * "第 1 个镜头" and "带天使的镜头" say which shots to change; they do not ask
@@ -697,6 +707,7 @@ function namesEveryShotUniformly(intent: string): boolean {
 function stripShotReferences(intent: string, selection: ShotSelection | null): string {
   let text = selection ? intent.replace(selection.phrase, " ") : intent;
   for (const pattern of ORDINAL_PATTERNS) text = text.replace(pattern, " ");
+  for (const pattern of QUANTIFIER_SHOT_PATTERNS) text = text.replace(pattern, " ");
   return text;
 }
 
