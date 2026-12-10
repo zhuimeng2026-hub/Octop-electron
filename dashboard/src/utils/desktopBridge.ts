@@ -1005,10 +1005,29 @@ export type LocalRemakeEditorAction =
   | { action: "save" | "render"; draft: LocalRemakeDraft }
   | { action: "pick"; kind: "video" | "voice"; shotId: number }
   | { action: "pick"; kind: "music" }
+  /**
+   * Put the product photo in place of a shot's picture.
+   *
+   * The image is one of the product photos the project was built around.
+   */
+  | { action: "applyProduct"; shotId: number; image: string }
   /** Plan an edit from a natural-language request. Read-only. */
   | { action: "plan"; intent: string; token?: string }
   /** Apply planned changes and render them as a new version. */
   | { action: "applyAndRender"; draft: LocalRemakeDraft; version?: number };
+
+/**
+ * The product a commerce remake is built around.
+ *
+ * `shots` lists the shots whose picture is already one of the product photos.
+ */
+export interface LocalRemakeProductState {
+  name: string;
+  sellingPoints: string[];
+  /** Absolute paths of the product photos on this machine. */
+  images: string[];
+  shots: number[];
+}
 
 export interface LocalRemakeEditorState {
   draft: LocalRemakeDraft;
@@ -1022,6 +1041,8 @@ export interface LocalRemakeEditorState {
   originalShots?: LocalRemakeOriginalShot[];
   /** The renders this project has produced so far. */
   versions?: LocalRemakeVersion[];
+  /** The product this remake is built around, when it was made for one. */
+  product?: LocalRemakeProductState;
   preview?: {
     playbackUrl: string;
     filename: string;
