@@ -825,6 +825,11 @@ export interface OctopDesktopBridge {
       jobId: string,
       outDir: string,
       action: "create" | "open",
+      product?: {
+        name: string;
+        selling_points?: string[];
+        images: string[];
+      } | null,
     ): Promise<
       | { status: "ready"; directory: string }
       | { status: "capsuleMissing" | "packageMissing" | "failed" }
@@ -1000,10 +1005,42 @@ export type LocalRemakeEditorAction =
   | { action: "save" | "render"; draft: LocalRemakeDraft }
   | { action: "pick"; kind: "video" | "voice"; shotId: number }
   | { action: "pick"; kind: "music" }
+  /**
+   * Put the product photo in place of a shot's picture.
+   *
+   * The image is one of the product photos the project was built around.
+   */
+  | { action: "applyProduct"; shotId: number; image: string }
+  /**
+   * Put the product photo in every shot the breakdown says shows a product.
+   *
+   * The image is one of the product photos the project was built around, and
+   * the shots are the ones the project names.
+   */
+  | { action: "applyProductAll"; image: string }
   /** Plan an edit from a natural-language request. Read-only. */
   | { action: "plan"; intent: string; token?: string }
   /** Apply planned changes and render them as a new version. */
   | { action: "applyAndRender"; draft: LocalRemakeDraft; version?: number };
+
+/**
+ * The product a commerce remake is built around.
+ *
+ * `shots` lists the shots whose picture is already one of the product photos.
+ */
+export interface LocalRemakeProductState {
+  name: string;
+  sellingPoints: string[];
+  /** Absolute paths of the product photos on this machine. */
+  images: string[];
+  /** The shots that already use a product photo. */
+  shots: number[];
+  /**
+   * The shots the breakdown says show a product, so a product photo could
+   * replace what the reference video showed there.
+   */
+  suggestedShots: number[];
+}
 
 export interface LocalRemakeEditorState {
   draft: LocalRemakeDraft;
@@ -1017,6 +1054,8 @@ export interface LocalRemakeEditorState {
   originalShots?: LocalRemakeOriginalShot[];
   /** The renders this project has produced so far. */
   versions?: LocalRemakeVersion[];
+  /** The product this remake is built around, when it was made for one. */
+  product?: LocalRemakeProductState;
   preview?: {
     playbackUrl: string;
     filename: string;

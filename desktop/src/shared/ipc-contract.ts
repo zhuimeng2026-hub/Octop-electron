@@ -601,6 +601,17 @@ export interface ExternalAppInvokeResult {
   data?: unknown;
 }
 
+/** Outcome of clearing the breakdown history rea-video keeps on disk. */
+export interface ReaVideoHistoryCleanupResult {
+  ok: boolean;
+  /** Records that were removed. */
+  removed: number;
+  /** Records that stayed: the running job and anything unreadable. */
+  kept: number;
+  /** Human-readable detail for the UI. */
+  message: string;
+}
+
 /** Snapshot of an external application, including its live validation state. */
 export type CapsuleEditAction =
   | { action: "read" }
@@ -823,6 +834,8 @@ export const IPC_CHANNELS = {
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
   externalAppsTools: "octop:external-apps:tools",
+  /** Clear the breakdown history rea-video keeps under its project root. */
+  reaVideoClearHistory: "octop:rea-video:clear-history",
   /** Connection diagnostics: handshake + tool capability probe (E7). */
   externalAppsDiagnose: "octop:external-apps:diagnose",
   capsuleEdit: "octop:capsule-edit:request",
@@ -913,6 +926,12 @@ export type LocalRemakeEditorAction =
   | { action: "pick"; kind: "video" | "voice"; shotId: number }
   | { action: "pick"; kind: "music" }
   /**
+   * Put the product photo in place of a shot's picture.
+   *
+   * The image is one of the product photos the project was built around.
+   */
+  | { action: "applyProduct"; shotId: number; image: string }
+  /**
    * Plan an edit from a natural-language request.
    *
    * The plan is read-only: it proposes wording changes and never touches the
@@ -976,6 +995,25 @@ export interface LocalRemakeEditPlan {
   source: "model" | "rules";
 }
 
+/**
+ * The product a commerce remake is built around.
+ *
+ * `shots` lists the shots whose picture is already one of the product photos.
+ */
+export interface LocalRemakeProductState {
+  name: string;
+  sellingPoints: string[];
+  /** Absolute paths of the product photos on this machine. */
+  images: string[];
+  /** The shots that already use a product photo. */
+  shots: number[];
+  /**
+   * The shots the breakdown says show a product, so a product photo could
+   * replace what the reference video showed there.
+   */
+  suggestedShots: number[];
+}
+
 export interface LocalRemakeEditorState {
   draft: LocalRemakeDraft;
   sourceAvailable: boolean;
@@ -988,6 +1026,8 @@ export interface LocalRemakeEditorState {
   originalShots?: LocalRemakeOriginalShot[];
   /** The renders this project has produced so far. */
   versions?: LocalRemakeVersion[];
+  /** The product this remake is built around, when it was made for one. */
+  product?: LocalRemakeProductState;
   preview?: {
     playbackUrl: string;
     filename: string;

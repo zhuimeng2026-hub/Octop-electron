@@ -8,6 +8,7 @@ import type {
   LocalRemakeDraft,
   LocalRemakeEditorState,
   LocalRemakeOriginalShot,
+  LocalRemakeProductState,
 } from "../../shared/ipc-contract";
 import { needsCommandInterpreter } from "./spawn";
 import { listMediaToolCandidates, resolveMediaTool } from "./tool-paths";
@@ -43,11 +44,32 @@ async function run(
 
 type Shot = LocalRemakeDraft["shots"][number];
 type ReferenceShot = { shot: number; start: number; end: number };
+/**
+ * The product a commerce remake is built around.
+ *
+ * The sheet carries it so the editor can offer the product photo as a picture
+ * for the shots that show the product. The photos are absolute paths on this
+ * machine: the studio read them from the product library.
+ */
+type ReferenceProduct = {
+  name?: string;
+  selling_points?: string[];
+  images?: string[];
+  /**
+   * The shots the reference video shows a product in.
+   *
+   * The breakdown named them, either by reading the material text or by
+   * looking at the picture. These are the shots a product photo could
+   * replace; they say nothing about what the editor has already done.
+   */
+  shots?: number[];
+};
 type ReferenceSheet = {
   shots: ReferenceShot[];
   captions?: Array<{ start: number; end: number; text: string }>;
   transcript?: Array<{ start: number; end: number; text: string }>;
   aspect?: string;
+  product?: ReferenceProduct | null;
 };
 type Media = "video" | "voice" | "music";
 
@@ -186,6 +208,51 @@ export async function importLocalRemakeAsset(
   } finally {
     await fs.rm(temp, { force: true });
   }
+}
+
+/**
+ * Put the product photo in place of a shot's picture.
+ *
+ * The picture is a still, and the renderer already knows how to hold one for
+ * the length of a shot. The shot is switched to the local picture, so the
+ * product replaces whatever the reference video showed there.
+ */
+export async function applyLocalRemakeProduct(
+  project: string,
+  shotId: number,
+  image: string,
+) {
+  await importLocalRemakeAsset(project, "video", shotId, image);
+  const draft = await readLocalDraft(project);
+  const shots = draft.shots.map((shot) =>
+    shot.id === shotId ? { ...shot, video: "local" as const } : shot,
+  );
+  await writeLocalDraft(project, { ...draft, shots });
+}
+
+/**
+ * Put the product photo in every named shot at once.
+ *
+ * The breakdown names the shots where the reference video showed a product.
+ * Replacing all of them in one go saves the user a click per shot, and the
+ * picture of a shot is a file of its own, so the shots do not depend on each
+ * other.
+ */
+export async function applyLocalRemakeProductToAll(
+  project: string,
+  shotIds: number[],
+  image: string,
+) {
+  if (!shotIds.length) return;
+  for (const shotId of shotIds) {
+    await importLocalRemakeAsset(project, "video", shotId, image);
+  }
+  const wanted = new Set(shotIds);
+  const draft = await readLocalDraft(project);
+  const shots = draft.shots.map((shot) =>
+    wanted.has(shot.id) ? { ...shot, video: "local" as const } : shot,
+  );
+  await writeLocalDraft(project, { ...draft, shots });
 }
 
 function isAspect(value: unknown): value is LocalRemakeDraft["aspect"] {
@@ -406,8 +473,65 @@ export async function readLocalRemake(
     voiceIds: voiceIds.filter(Boolean),
     originalShots: originalShotTexts(sheet, shots),
     versions: await listLocalRemakeVersions(project),
+    product: await readProduct(sheet, project),
   };
   return { state, shots };
+}
+
+/**
+ * The product this remake is built around, with the shots that show one and
+ * the shots that already use it.
+ *
+ * Two different questions, kept apart on purpose:
+ *
+ * - `suggestedShots` is what the breakdown said: the shots where the
+ *   reference video shows a product, so a product photo could go there.
+ * - `shots` is what the editor already did: a shot counts as using the
+ *   product when the picture file in the project is one of the product
+ *   photos. The picture is copied into the project when the user applies it,
+ *   so the copy is what identifies the shot.
+ *
+ * Mixing them up would make the editor label a shot as already replaced
+ * because the breakdown mentioned a product in it.
+ */
+async function readProduct(
+  sheet: ReferenceSheet,
+  project: string,
+): Promise<LocalRemakeProductState | undefined> {
+  const product = sheet.product;
+  if (!product) return undefined;
+  const images = (product.images ?? []).filter(
+    (item): item is string => typeof item === "string" && item.length > 0,
+  );
+  const name = (product.name ?? "").trim();
+  if (!name && !images.length) return undefined;
+  const productShots: number[] = [];
+  for (const shot of sheet.shots ?? []) {
+    const asset = localRemakeAsset(project, "video", shot.shot);
+    if (!(await isFile(asset))) continue;
+    const copied = await fs.readFile(asset).catch(() => null);
+    if (!copied) continue;
+    for (const image of images) {
+      const original = await fs.readFile(image).catch(() => null);
+      if (original && original.equals(copied)) {
+        productShots.push(shot.shot);
+        break;
+      }
+    }
+  }
+  const known = new Set((sheet.shots ?? []).map((shot) => shot.shot));
+  const suggestedShots = (product.shots ?? []).filter((number) =>
+    known.has(number),
+  );
+  return {
+    name,
+    sellingPoints: (product.selling_points ?? []).filter(
+      (item): item is string => typeof item === "string",
+    ),
+    images,
+    shots: productShots,
+    suggestedShots,
+  };
 }
 
 /**
@@ -434,6 +558,15 @@ function originalShotTexts(
       .join("\n")
       .slice(0, 1000),
   }));
+}
+
+/** The draft as it is saved, so a change can be made without the editor. */
+export async function readLocalDraft(project: string): Promise<LocalRemakeDraft> {
+  const raw = await fs.readFile(draftPath(project), "utf8").catch(() => null);
+  if (!raw) throw new LocalRemakeError("invalidDraft");
+  const draft = JSON.parse(raw) as LocalRemakeDraft;
+  if (!draft || !Array.isArray(draft.shots)) throw new LocalRemakeError("invalidDraft");
+  return draft;
 }
 
 async function writeLocalDraft(project: string, draft: LocalRemakeDraft, version?: number) {
@@ -609,23 +742,34 @@ async function resolveRenderToolsChecked(
   );
 }
 
-async function hasAudio(probe: string, path: string): Promise<boolean> {
-  const { stdout } = await run(
-    probe,
-    [
-      "-v",
-      "error",
-      "-select_streams",
-      "a:0",
-      "-show_entries",
-      "stream=index",
-      "-of",
-      "csv=p=0",
-      path,
-    ],
-    { timeout: 20_000 },
-  );
-  return Boolean(stdout.trim());
+/**
+ * Whether the file carries an audio track.
+ *
+ * A file that is not media at all — a product photo, for one — makes the
+ * probe fail rather than answer. That is not an audio track; it is simply
+ * no audio, so the caller can go on without it.
+ */
+export async function hasAudio(probe: string, path: string): Promise<boolean> {
+  try {
+    const { stdout } = await run(
+      probe,
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "csv=p=0",
+        path,
+      ],
+      { timeout: 20_000 },
+    );
+    return Boolean(stdout.trim());
+  } catch {
+    return false;
+  }
 }
 
 export async function renderLocalRemake(

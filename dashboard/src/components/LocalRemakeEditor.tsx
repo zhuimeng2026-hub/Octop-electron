@@ -144,6 +144,24 @@ export default function LocalRemakeEditor({
         (shot.dialogueSource !== "local" || state.voiceIds.includes(shot.id)) &&
         (shot.dialogueSource !== "reference" || state.hasReferenceDialogue),
     );
+  /**
+   * The product photo a shot can be replaced with.
+   *
+   * The first photo of the product is the one the editor offers; the shots
+   * that already use one are marked in the state.
+   */
+  const productImage = state?.product?.images?.[0] ?? "";
+  const productShots = state?.product?.shots ?? [];
+  /**
+   * The shots the breakdown says show a product.
+   *
+   * These are the shots a product photo could replace; the ones already
+   * using a product photo are counted apart, so a shot the editor has
+   * already handled is not offered again.
+   */
+  const suggestedProductShots = (state?.product?.suggestedShots ?? []).filter(
+    (id) => !productShots.includes(id),
+  );
   const missing = draft?.shots.filter((shot) => !complete(shot)).length ?? 0;
   const dialogueSources = new Set(
     draft?.shots.map((shot) => shot.dialogueSource),
@@ -244,6 +262,28 @@ export default function LocalRemakeEditor({
             ...result.state,
             draft: { ...current.draft, shots, musicSource },
           };
+        });
+      } else if (action.action === "applyProduct") {
+        // The shell put the photo in place; the shot now points at it.
+        setState((current) => {
+          if (!current) return result.state;
+          const shots = current.draft.shots.map((shot) =>
+            shot.id === action.shotId
+              ? { ...shot, video: "local" as const }
+              : shot,
+          );
+          return { ...result.state, draft: { ...current.draft, shots } };
+        });
+      } else if (action.action === "applyProductAll") {
+        // The shell put the photo in every product shot; each of those shots
+        // now points at it.
+        setState((current) => {
+          if (!current) return result.state;
+          const done = new Set(result.state.product?.shots ?? []);
+          const shots = current.draft.shots.map((shot) =>
+            done.has(shot.id) ? { ...shot, video: "local" as const } : shot,
+          );
+          return { ...result.state, draft: { ...current.draft, shots } };
         });
       } else {
         setState(result.state);
@@ -601,6 +641,30 @@ export default function LocalRemakeEditor({
                 message={t(`${key}.missingCount`, { count: missing })}
               />
             )}
+            {productImage && suggestedProductShots.length > 0 && (
+              <Card size="small" title={t(`${key}.productGroup`)}>
+                <Space wrap align="start">
+                  <Button
+                    disabled={Boolean(busy)}
+                    onClick={() =>
+                      void submit({
+                        action: "applyProductAll",
+                        image: productImage,
+                      })
+                    }
+                  >
+                    {t(`${key}.applyProductAll`, {
+                      count: suggestedProductShots.length,
+                    })}
+                  </Button>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t(`${key}.applyProductAllHint`, {
+                      count: suggestedProductShots.length,
+                    })}
+                  </Typography.Text>
+                </Space>
+              </Card>
+            )}
             <Typography.Title level={5} style={{ margin: "4px 0 0" }}>
               {t(`${key}.shotList`)}
             </Typography.Title>
@@ -662,7 +726,17 @@ export default function LocalRemakeEditor({
                           ]
                         : []),
                       ...(state.videoIds.includes(shot.id)
-                        ? [{ value: "local", label: t(`${key}.localPicture`) }]
+                        ? [
+                            {
+                              value: "local",
+                              // A shot whose picture is the product photo says
+                              // so, so the user can tell it apart from a clip
+                              // they imported themselves.
+                              label: productShots.includes(shot.id)
+                                ? t(`${key}.productPicture`)
+                                : t(`${key}.localPicture`),
+                            },
+                          ]
                         : []),
                     ]}
                   />
@@ -678,6 +752,20 @@ export default function LocalRemakeEditor({
                   >
                     {t(`${key}.pickVideo`)}
                   </Button>
+                  {productImage && (
+                    <Button
+                      disabled={Boolean(busy)}
+                      onClick={() =>
+                        void submit({
+                          action: "applyProduct",
+                          shotId: shot.id,
+                          image: productImage,
+                        })
+                      }
+                    >
+                      {t(`${key}.applyProduct`)}
+                    </Button>
+                  )}
                   {!complete(shot) && (
                     <Typography.Text type="danger">
                       {t(`${key}.missingMedia`)}

@@ -9615,6 +9615,12 @@
       "noPicture": "待选素材",
       "sourcePicture": "使用参考视频的对应片段",
       "localPicture": "使用导入的视频",
+      "productPicture": "使用商品图",
+      "productPictureHint": "本镜换成商品图（{{name}}）",
+      "applyProduct": "用商品图替换这一镜",
+      "productGroup": "商品画面",
+      "applyProductAll": "把商品图用到 {{count}} 个商品镜头",
+      "applyProductAllHint": "识别出 {{count}} 个画面里有商品的镜头，可一次性全部换成商品图。",
       "pickVideo": "选择本机视频",
       "pickVoice": "导入对白音频",
       "dialogueTrack": "对白音轨",
@@ -9673,7 +9679,16 @@
       "title": "拆解历史（{{count}}）",
       "current": "当前",
       "loading": "正在读取拆解历史…",
-      "unavailable": "读不到任务 {{id}} 的结果，它可能已被清理。"
+      "unavailable": "读不到任务 {{id}} 的结果，它可能已被清理。",
+      "entryMeta": "{{time}} · {{status}}",
+      "dirMeta": "产物目录：{{dir}}",
+      "status": {
+        "running": "进行中",
+        "completed": "已完成",
+        "failed": "失败",
+        "cancelled": "已取消",
+        "unknown": "状态未知"
+      }
     },
     "failed": "视频拆解失败。",
     "timedOut": "拆解任务（{{id}}）长时间没有返回结果，请稍后重新查询。",
@@ -9854,5 +9869,13 @@
       "empty": "请先选择或输入一个输出目录。",
       "hint": "请改选一个可用的目录，或重新输入路径后重试。"
     }
+  },
+  "videoProductPicker": {
+    "title": "商品（用于替换视频里的商品）",
+    "placeholder": "从商品库选一个商品",
+    "selected": "已选「{{name}}」，{{count}} 张商品图",
+    "noImage": "这个商品还没有可用的图片。请先在商品库里上传商品图。",
+    "loadFailed": "读不到商品库，请稍后重试。",
+    "desktopOnly": "商品图需要是本机文件，只有桌面客户端能用。"
   }
 }

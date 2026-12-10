@@ -61,6 +61,19 @@ export const GET_PACK_TOOL = "get_pack";
 export const STORYBOARD_EXPORT_TOOL = "storyboard_export";
 
 /**
+ * The product a commerce remake is built around.
+ *
+ * `images` are absolute local paths: the studio reads those files directly,
+ * so a browser-mode session (which has no file behind an asset) cannot
+ * supply them.
+ */
+export interface StoryboardExportProduct {
+  name: string;
+  selling_points?: string[];
+  images: string[];
+}
+
+/**
  * How long a single MCP call may run.
  *
  * The tools themselves are fast — `start_breakdown` only spawns a background
@@ -1077,6 +1090,15 @@ export interface ReaVideoJobListEntry {
   video?: string;
   /** Current state. */
   status: ReaVideoJobStatus;
+  /**
+   * When the job started, in epoch seconds.
+   *
+   * The tool reports it, but older builds did not, so it stays optional: a
+   * job without a timestamp is still usable, it just cannot be ordered.
+   */
+  started?: number;
+  /** When the job finished, in epoch seconds, when the tool reports it. */
+  finished?: number;
 }
 
 /** List the background breakdowns the tool remembers. */
@@ -1103,6 +1125,8 @@ export async function listReaVideoJobs(
         id,
         outDir: asString(job.out_dir) ?? asString(job.out) ?? "",
         video: asString(job.video),
+        started: asNumber(job.started),
+        finished: asNumber(job.finished),
         status:
           status === "running" ||
           status === "completed" ||
@@ -1579,13 +1603,24 @@ export async function refreshReaVideoCapabilities(
 export async function exportReaVideoStoryboard(
   entry: ReaVideoEntry,
   outDir: string,
+  /**
+   * The product the user picked for a commerce remake.
+   *
+   * rea-video writes it into the locked storyboard's `reference_design.object_reference`
+   * and ships the photo paths alongside, so the studio binds the product to
+   * every shot instead of guessing one. Omitted for a plain remake.
+   */
+  product?: StoryboardExportProduct,
 ): Promise<string | null> {
   if (!outDir) return null;
   try {
     const result = unwrapReaVideoResult(
       await invokeExternalApp(entry.id, {
         tool: STORYBOARD_EXPORT_TOOL,
-        payload: { out_dir: outDir },
+        payload: {
+          out_dir: outDir,
+          ...(product ? { product } : {}),
+        },
         timeoutMs: REA_VIDEO_TIMEOUT_MS,
       }),
     );

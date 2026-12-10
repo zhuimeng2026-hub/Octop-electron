@@ -9615,6 +9615,12 @@
       "noPicture": "Choose footage",
       "sourcePicture": "Use the matching reference clip",
       "localPicture": "Use the imported video",
+      "productPicture": "Use the product photo",
+      "productPictureHint": "This shot becomes the product photo ({{name}})",
+      "applyProduct": "Replace this shot with the product photo",
+      "productGroup": "Product picture",
+      "applyProductAll": "Use the product photo in {{count}} product shots",
+      "applyProductAllHint": "{{count}} shots were found to show a product; all of them can be replaced at once.",
       "pickVideo": "Choose local video",
       "pickVoice": "Import dialogue audio",
       "dialogueTrack": "Dialogue track",
@@ -9673,7 +9679,16 @@
       "title": "Breakdown history ({{count}})",
       "current": "current",
       "loading": "Loading breakdown history…",
-      "unavailable": "Job {{id}} no longer reports a result — it may have been cleaned up."
+      "unavailable": "Job {{id}} no longer reports a result — it may have been cleaned up.",
+      "entryMeta": "{{time}} · {{status}}",
+      "dirMeta": "Output folder: {{dir}}",
+      "status": {
+        "running": "running",
+        "completed": "completed",
+        "failed": "failed",
+        "cancelled": "cancelled",
+        "unknown": "unknown"
+      }
     },
     "failed": "Video breakdown failed.",
     "timedOut": "Breakdown job {{id}} did not report a result in time. Please check it again later.",
@@ -9854,5 +9869,13 @@
       "empty": "Choose or type an output directory first.",
       "hint": "Pick a folder that works, or type a path and try again."
     }
+  },
+  "videoProductPicker": {
+    "title": "Product (to replace the one in the video)",
+    "placeholder": "Pick a product from the library",
+    "selected": "Picked “{{name}}”, {{count}} product photos",
+    "noImage": "This product has no usable image yet. Upload one in the product library first.",
+    "loadFailed": "Could not read the product library. Try again later.",
+    "desktopOnly": "Product photos must be real files on this machine, so this needs the desktop app."
   }
 }
