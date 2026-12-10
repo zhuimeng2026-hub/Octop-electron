@@ -135,9 +135,13 @@ test("gateway media credentials are injected only for the gateway provider", () 
   assert.equal(gatewayEnv.NEW_API_BASE, "https://aikey4k.mengxa.com:8443/v1");
   assert.equal(gatewayEnv.NEW_API_TOKEN, "sk-secret");
   assert.equal(gatewayEnv.CREW_BASE_URL, "https://aikey4k.mengxa.com:8443/v1");
+  assert.equal(gatewayEnv.NEW_API_H3_ALLOWED_MODELS, "MiniMax-H3,MiniMax-H3-Max");
+  assert.equal(gatewayEnv.NEW_API_H3_VIDEO_MODEL, "MiniMax-H3-Max");
 
   const officialEnv = studioGatewayEnv({ ...info, provider_name: "minimax" });
   assert.equal(officialEnv.NEW_API_BASE, undefined);
   assert.equal(officialEnv.NEW_API_TOKEN, undefined);
+  assert.equal(officialEnv.NEW_API_H3_ALLOWED_MODELS, undefined);
+  assert.equal(officialEnv.NEW_API_H3_VIDEO_MODEL, undefined);
   assert.equal(officialEnv.CREW_MODEL_NAME, "MiniMax-M2.5");
 });
