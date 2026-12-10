@@ -151,6 +151,26 @@ README 索引里的 `projects.md` 与 `product-image-batch-import.md` M2、`todo
 
 ---
 
+### 2.9 影棚生视频通路核实：HL2.3 经中转站（与 harness 的生视频无关）
+
+**问题**：批量生成分镜视频能不能用 HL2.3（Hailuo 2.3）测？
+
+**核实结论**（完整过程、命令与实测输出见 [capsule-hailuo2.3-gateway-path.md](./capsule-hailuo2.3-gateway-path.md)）：
+
+- 影棚源码在本机下级子目录 `D:/Octop-electron/capsule-cinema`（独立 git 仓；桌面端受管组件清单钉在同一 commit
+  `55bf4b8`，即运行时用的就是这份）。Octop 仓 `.gitignore:211` 忽略该目录，两仓各自提交。
+- 影棚**自己直连中转站**发视频请求（`lib/local_channels/` 自建 `BaseTool` 子类打 `/v1/videos`），
+  **与 Octop 侧 harness 的生视频链路互不相干**；两侧唯一耦合是**凭证注入**
+  （`NEW_API_BASE` / `NEW_API_TOKEN`，仅当 Octop 当前 provider 为 `newapi` 时注入）。
+- **批量分镜生成可以用 HL2.3**：`--video_engine gateway-minimax-hailuo-2.3`，$0.28/条（`-Fast` $0.19），6s 与 10s 同价。
+- **改动卡的「镜头运动」今天不行**：`lib/src/editable_media.py:119-125` 硬编码官方 Seedance 适配器，走不到网关。
+- 顺带更正 2026-12-04 评审里的 **G-7 / G-9 / G-10**：影棚的适配层在 `lib/local_channels/`（合法包、随仓库提交），
+  离线自检 `scripts/check_gateway_video_tools.py` 17 项全过、exit 0；那轮评审看的是 bot 临时工作区里的 `local-channels/` 副本。
+
+**本轮未做任何付费提交**（只做离线自检与配置核对），也未改动影棚仓任何文件。
+
+---
+
 ## 3. 复核指引（给其他 LLM）
 
 ```bash
