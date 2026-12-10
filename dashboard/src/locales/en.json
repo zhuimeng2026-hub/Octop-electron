@@ -9673,7 +9673,16 @@
       "title": "Breakdown history ({{count}})",
       "current": "current",
       "loading": "Loading breakdown history…",
-      "unavailable": "Job {{id}} no longer reports a result — it may have been cleaned up."
+      "unavailable": "Job {{id}} no longer reports a result — it may have been cleaned up.",
+      "entryMeta": "{{time}} · {{status}}",
+      "dirMeta": "Output folder: {{dir}}",
+      "status": {
+        "running": "running",
+        "completed": "completed",
+        "failed": "failed",
+        "cancelled": "cancelled",
+        "unknown": "unknown"
+      }
     },
     "failed": "Video breakdown failed.",
     "timedOut": "Breakdown job {{id}} did not report a result in time. Please check it again later.",
@@ -9854,5 +9863,13 @@
       "empty": "Choose or type an output directory first.",
       "hint": "Pick a folder that works, or type a path and try again."
     }
+  },
+  "videoProductPicker": {
+    "title": "Product (to replace the one in the video)",
+    "placeholder": "Pick a product from the library",
+    "selected": "Picked “{{name}}”, {{count}} product photos",
+    "noImage": "This product has no usable image yet. Upload one in the product library first.",
+    "loadFailed": "Could not read the product library. Try again later.",
+    "desktopOnly": "Product photos must be real files on this machine, so this needs the desktop app."
   }
 }

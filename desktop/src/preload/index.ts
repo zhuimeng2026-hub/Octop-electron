@@ -134,8 +134,14 @@ const bridge = {
     open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null> {
       return ipcRenderer.invoke(IPC_CHANNELS.reaVideoResultOpen, { appId, jobId, outDir, reportPath, action });
     },
-    remakeProject(appId: string, jobId: string, outDir: string, action: "create" | "open") {
-      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoRemakeProject, { appId, jobId, outDir, action });
+    remakeProject(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      action: "create" | "open",
+      product?: { name: string; selling_points?: string[]; images: string[] } | null,
+    ) {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoRemakeProject, { appId, jobId, outDir, action, product });
     },
     localRemake(appId: string, jobId: string, outDir: string, request: LocalRemakeEditorAction, capsuleAppId?: string): Promise<LocalRemakeEditorResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.reaVideoLocalRemake, { appId, jobId, outDir, request, capsuleAppId });
@@ -316,6 +322,15 @@ const bridge = {
     /** Tools exposed by an MCP-backed entry. */
     tools(id: string): Promise<ExternalAppTool[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
+    },
+    /**
+     * Clear the breakdown history rea-video keeps under its project root.
+     *
+     * The records of the finished breakdowns go; the running one stays, and
+     * the results on disk are not touched.
+     */
+    clearReaVideoHistory(id: string): Promise<ReaVideoHistoryCleanupResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoClearHistory, id);
     },
     /** Connection diagnostics: handshake + tool capability probe. */
     diagnose(id: string): Promise<ExternalAppDiagnosis> {

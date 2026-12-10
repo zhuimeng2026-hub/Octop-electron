@@ -44,6 +44,7 @@ import {
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
 import { handoffBreakdown, pickBreakdownHandoff } from "../api/capHandoff";
+import type { StoryboardExportProduct } from "../api/reaVideo";
 import { removeExternalApp } from "../api/externalApps";
 import {
   breakdownOutputDir,
@@ -56,6 +57,7 @@ import ManagedComponentInstall from "./ManagedComponentInstall";
 import LocalRemakeEditor from "./LocalRemakeEditor";
 import OutputDirectorySetting from "./OutputDirectorySetting";
 import VideoBreakdownResult from "./VideoBreakdownResult";
+import VideoProductPicker from "./VideoProductPicker";
 import CapsuleStoryboardPanel from "./CapsuleStoryboardPanel";
 import CapsuleSceneTryPanel from "./CapsuleSceneTryPanel";
 
@@ -219,6 +221,11 @@ export default function VideoBreakdownModal({
   const [cancelling, setCancelling] = useState(false);
   const [handoffRunning, setHandoffRunning] = useState(false);
   const [handoffError, setHandoffError] = useState("");
+  /**
+   * The product a commerce remake is built around. It travels into the locked
+   * storyboard so the studio binds the product to every shot.
+   */
+  const [product, setProduct] = useState<StoryboardExportProduct | null>(null);
   const [handoffDone, setHandoffDone] = useState("");
   /**
    * Which artifact the handoff left behind: the executable remake project
@@ -772,12 +779,13 @@ export default function VideoBreakdownModal({
       saved.job.id,
       saved.job.outDir,
       "create",
+      product,
     );
     if (result.status !== "ready")
       return { directory: "", status: result.status };
     setRemakeProject({ jobId: saved.job.id, directory: result.directory });
     return { directory: result.directory, status: "ready" };
-  }, [saved, shell]);
+  }, [product, saved, shell]);
 
   /**
    * Hand this breakdown over to the re-render dialog.
@@ -801,6 +809,7 @@ export default function VideoBreakdownModal({
               saved?.job.summary?.trim() ||
               t("videoBreakdown.handoff.defaultRequirement"),
             breakdownDir: saved?.job.outDir ?? "",
+            product: product ?? undefined,
           });
       if (studio && (!studio.ok || !studio.workspaceDir)) {
         setHandoffError(
@@ -1127,6 +1136,13 @@ export default function VideoBreakdownModal({
               </>
             ) : (
               <>
+                {saved.job.outDir && shell?.reaVideoResult?.remakeProject && (
+                  <VideoProductPicker
+                    value={product}
+                    onChange={setProduct}
+                    disabled={remakeBusy}
+                  />
+                )}
                 {saved.job.outDir &&
                   shell?.reaVideoResult?.remakeProject &&
                   (currentRemake ? (

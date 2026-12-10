@@ -30,6 +30,7 @@ import {
   loadReaVideoEntry,
   exportReaVideoStoryboard,
   isStudioStoryboardPath,
+  type StoryboardExportProduct,
 } from "./reaVideo";
 
 /**
@@ -269,6 +270,12 @@ export async function handoffBreakdown(input: {
   breakdownDir?: string;
   /** Pre-exported storyboard path; skips the export step. */
   storyboardPath?: string;
+  /**
+   * The product a commerce remake is built around. It travels with the
+   * breakdown so the studio binds the product to every shot instead of
+   * inventing one.
+   */
+  product?: StoryboardExportProduct;
 }): Promise<CapsuleHandoffResult> {
   const entry = await loadCapsuleCinemaEntry();
   if (!entry) {
@@ -286,6 +293,7 @@ export async function handoffBreakdown(input: {
         const exported = await exportReaVideoStoryboard(
           reaEntry,
           input.breakdownDir,
+          input.product,
         );
         // Only a path the studio will accept is worth sending. Everything
         // else — an older rea-video without the tool, a tool that wrote

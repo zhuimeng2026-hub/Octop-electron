@@ -81,6 +81,7 @@ import {
 } from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
 import { resolveExternalAppEntry } from "./external-apps/entry-resolution";
+import { isReaVideoApp, reaVideoEntries } from "./external-apps/rea-video-entries";
 import { fetchComponentDownloadConfig } from "./external-apps/component-download";
 import { installReaVideoExtras } from "./external-apps/rea-video-extras";
 import {
@@ -1235,7 +1236,27 @@ function registerExternalAppsIpc(): void {
         const files = await Promise.all(["VIDEO.md", "breakdown.json"].map((name) => fs.stat(join(source.outDir, name)).catch(() => null)));
         if (!files.every((file) => file?.isFile())) return { status: "packageMissing" };
       }
-      const directory = await capsuleRemakeProject(runner, source.outDir, source.jobId, action);
+      // The product a commerce remake is built around. Its photos are read
+      // from disk by the studio, so only real paths are accepted here.
+      const rawProduct = input.product;
+      const product = rawProduct && typeof rawProduct === "object"
+        ? {
+            name: typeof (rawProduct as Record<string, unknown>).name === "string"
+              ? (rawProduct as Record<string, unknown>).name as string
+              : "",
+            selling_points: Array.isArray((rawProduct as Record<string, unknown>).selling_points)
+              ? ((rawProduct as Record<string, unknown>).selling_points as unknown[]).filter(
+                  (item): item is string => typeof item === "string",
+                )
+              : [],
+            images: Array.isArray((rawProduct as Record<string, unknown>).images)
+              ? ((rawProduct as Record<string, unknown>).images as unknown[]).filter(
+                  (item): item is string => typeof item === "string" && isAbsolute(item),
+                )
+              : [],
+          }
+        : null;
+      const directory = await capsuleRemakeProject(runner, source.outDir, source.jobId, action, product);
       if (!directory || (action === "open" && await shell.openPath(directory))) return { status: "failed" };
       return { status: "ready", directory };
     } catch (error) {
@@ -1248,10 +1269,13 @@ function registerExternalAppsIpc(): void {
     const appId = typeof input.appId === "string" ? input.appId : "";
     const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
     if (!isAbsolute(workspace)) return null;
-    const entries = externalApps.list();
+    const entries = reaVideoEntries(
+      externalApps.list(),
+      externalApps.listManagedComponents(),
+    );
     const runner = appId ? await resolveCapsuleRemakeRunner(appId) : null;
     if (!runner) return null;
-    for (const entry of entries.filter((item) => item.validation.ok && isReaVideoApp(item))) {
+    for (const entry of entries) {
       const result = await externalApps.invoke(entry.id, { tool: "list_jobs" });
       const payload = result.data as { ok?: boolean; jobs?: unknown; data?: { jobs?: unknown } } | undefined;
       const jobs = payload?.data?.jobs ?? payload?.jobs;
@@ -1571,11 +1595,6 @@ async function confirmReaVideoOutput(input: Record<string, unknown>, allowCancel
   if (outDir !== confirmedDir || !(await fs.stat(outDir)).isDirectory()) throw new Error("NOT_FOUND");
   const video = typeof reported.video === "string" && isAbsolute(reported.video) ? reported.video : "";
   return { outDir, jobId, video };
-}
-
-function isReaVideoApp(entry: ExternalAppConfig): boolean {
-  return entry.enabled && entry.kind === "mcp" &&
-    (entry.path.toLowerCase().includes("rea-video") || entry.name.toLowerCase().includes("rea-video") || entry.name.includes("视频拆解"));
 }
 
 function issueRerenderPlayback(result: NonNullable<Awaited<ReturnType<typeof resolveRerenderResult>>>): string {

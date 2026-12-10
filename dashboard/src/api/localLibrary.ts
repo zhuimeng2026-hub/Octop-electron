@@ -317,6 +317,23 @@ export const localLibrary = {
   },
 
   /**
+   * The absolute path of one stored asset.
+   *
+   * Local tools (the video studio) read real files, so a path is needed
+   * rather than bytes. Only the desktop shell can answer this; in browser mode
+   * there is no file behind the asset, and this returns null.
+   */
+  async assetPath(id: string): Promise<string | null> {
+    if (!isLocalLibraryAvailable()) return null;
+    try {
+      const res = await call<{ path: string }>("assetPath", { id });
+      return res?.path ?? null;
+    } catch {
+      return null;
+    }
+  },
+
+  /**
    * Render entirely from local material. `script` is the confirmed Remotion
    * script; `assetMap` maps each scene asset basename to a local asset id.
    *

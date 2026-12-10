@@ -52,12 +52,25 @@ export async function findCapsuleRemakeWorkspaceJob(runner: RemakeRunner, worksp
   return null;
 }
 
+/**
+ * The product a commerce remake is built around.
+ *
+ * The studio's brief reads it from a file, so the caller passes the product
+ * as data and the shell writes it next to the project.
+ */
+export interface RemakeProduct {
+  name: string;
+  selling_points?: string[];
+  images: string[];
+}
+
 /** The package directory must already have been confirmed against the rea-video job. */
 export async function capsuleRemakeProject(
   runner: RemakeRunner,
   packageDir: string,
   jobId: string,
   action: "create" | "open",
+  product?: RemakeProduct | null,
 ): Promise<string | null> {
   const root = await fs.realpath(runner.root);
   const output = join(root, "output");
@@ -71,7 +84,29 @@ export async function capsuleRemakeProject(
 
   const staged = await fs.mkdtemp(join(output, ".remake-"));
   try {
-    await run(runner.command, [runner.script, "start", "--package", packageDir, "-o", staged, "--", packageDir], {
+    const args = [runner.script, "start", "--package", packageDir, "-o", staged];
+    if (product && (product.name || product.images?.length)) {
+      // The brief reads the product from a file, so it never has to survive a
+      // command line. It sits beside the brief it belongs to.
+      const productFile = join(staged, "inputs", "product.json");
+      await fs.mkdir(join(staged, "inputs"), { recursive: true });
+      await fs.writeFile(
+        productFile,
+        JSON.stringify(
+          {
+            name: product.name ?? "",
+            selling_points: product.selling_points ?? [],
+            images: product.images ?? [],
+          },
+          null,
+          2,
+        ),
+        "utf8",
+      );
+      args.push("--product", productFile);
+    }
+    args.push("--", packageDir);
+    await run(runner.command, args, {
       cwd: root,
       timeout: 120_000,
       windowsHide: true,

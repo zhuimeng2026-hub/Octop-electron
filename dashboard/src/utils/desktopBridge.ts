@@ -825,6 +825,11 @@ export interface OctopDesktopBridge {
       jobId: string,
       outDir: string,
       action: "create" | "open",
+      product?: {
+        name: string;
+        selling_points?: string[];
+        images: string[];
+      } | null,
     ): Promise<
       | { status: "ready"; directory: string }
       | { status: "capsuleMissing" | "packageMissing" | "failed" }
