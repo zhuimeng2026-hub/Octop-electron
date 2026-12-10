@@ -108,6 +108,7 @@ param(
     [string]$ReaVideoSource = "",  # 组件源码目录；默认 <仓库>\rea-video
     [string]$CapsuleCinemaSource = "",  # 组件源码目录；默认 <仓库>\capsule-cinema
     [string]$VideoComponentsPythonSource = "",  # 共享 base python 源目录；默认取 desktop\portable\runtimes\<plat>
+    [string]$VideoExtrasWheelDir = "",  # rea-video 的 OCR/ASR 离线 wheel 目录；默认 <仓库>\utils\video-extras-wheels
     [ValidateSet("0", "1", "3", "5", "7", "9")]
     [string]$ZipCompressionLevel = "5",  # zip 压缩档位（7z -mx）。默认 5：与 7 同体积但快 2.8 倍
     [switch]$SkipResidueClean  # 跳过构建残留清理（默认清理；仅在调试 electron dist 时用）
@@ -774,6 +775,46 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
         if ($rc -ge 8) {
             Fail "复制组件 $($c.id) 的依赖失败（robocopy exit $rc）：$venvSite"
         }
+
+        # --- rea-video: 离线预装 OCR/ASR 可选依赖 ---------------------------
+        # OCR/ASR 不在 required 里（它们在 video-component-deps.json 的
+        # capabilities 里），过去靠 install_extras 走公网 PyPI 现场装，而且受管
+        # python 带 uv 的 EXTERNALLY-MANAGED 标记会被 PEP 668 直接拒绝。这里在
+        # 打包阶段从保留的原始 wheel 离线装进随包 site-packages，让 capabilities
+        # 出厂即为 true，用户端零联网、零 pip。
+        #
+        # --no-index + --find-links：只用本地 wheel，绝不回公网。
+        # --no-deps：numpy / onnxruntime / PIL / cv2(headless) / pyyaml 已在包里；
+        #            rapidocr 会带 GUI 版 opencv-python 覆盖 headless cv2，必须挡住。
+        # --break-system-packages：base python 带 EXTERNALLY-MANAGED。
+        if ($c.id -eq "rea-video") {
+            if (-not $VideoExtrasWheelDir) {
+                $VideoExtrasWheelDir = Join-Path $repo "utils\video-extras-wheels"
+            }
+            if (-not (Test-Path -LiteralPath $VideoExtrasWheelDir)) {
+                Fail "rea-video OCR/ASR wheel 目录不存在：$VideoExtrasWheelDir（用 -VideoExtrasWheelDir 指定）"
+            }
+            $stagedPython = Join-Path $pythonDest "python.exe"
+            $extras = @(
+                "rapidocr_onnxruntime", "sherpa_onnx", "sherpa_onnx_core",
+                "shapely", "pyclipper", "protobuf", "tqdm", "six"
+            )
+            # 子进程 stderr 在 Stop 模式下会变成终止错误，就地降级 preference 再恢复。
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                $extrasOut = & $stagedPython -m pip install `
+                    --no-index --find-links=$VideoExtrasWheelDir --no-deps --break-system-packages `
+                    $extras 2>&1 | Out-String
+                $extrasRc = $LASTEXITCODE
+            }
+            finally { $ErrorActionPreference = $prevEap }
+            if ($extrasRc -ne 0) {
+                Fail "rea-video OCR/ASR 离线预装失败（pip exit $extrasRc）：$extrasOut"
+            }
+            Info "rea-video OCR/ASR 离线预装完成（8 包，来自 $VideoExtrasWheelDir）"
+        }
+
         Info "组件运行时就绪：$($c.id) → python\（base $([IO.Path]::GetFileName($basePython))）"
     }
 
