@@ -207,6 +207,17 @@ export class ExternalAppManager {
     return this.store.load().find((entry) => entry.id === id) ?? null;
   }
 
+  /**
+   * The directory an entry lives in.
+   *
+   * A managed component is resolved through its manifest, so the user's own
+   * list alone does not know where it sits. The shell needs the path to reach
+   * the files a tool leaves behind — the breakdown history, for instance.
+   */
+  resolvePath(id: string): string | null {
+    return this.resolveEntry(id)?.path ?? null;
+  }
+
   /** Resolve a user entry first, then a manifest-backed managed component. */
   private resolveEntry(id: string): ExternalAppConfig | null {
     return this.find(id) ?? this.managedRegistrationFor(id)?.entry ?? null;
@@ -247,7 +258,6 @@ export class ExternalAppManager {
       entryId: item.entry?.id ?? null,
       missingPaths: item.missingPaths,
       expectedVersion: item.paths?.manifest.version ?? "",
-      developerOverride: item.developerOverride,
     }));
   }
 

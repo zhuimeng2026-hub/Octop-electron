@@ -2,7 +2,7 @@
 
 > 类型：需求
 > 状态：活文档
-> 最新核实：2026-12-01
+> 最新核实：2026-12-10
 
 编辑页、影棚 MCP 编辑能力和开发续跑见[胶囊影棚编辑后渲染](./capsule-editing.md)。
 
@@ -22,5 +22,7 @@
 |---|---|---|
 | 显式启动、弹窗内展示成片、重开恢复、定位文件 | 已实现·已验证 | `dashboard/src/components/VideoReRenderModal.test.tsx`，模拟桌面桥验证界面和调用 |
 | 识别本次产物、拒绝失效或越界文件、支持本机视频流 | 已实现·已验证 | `desktop/src/main/video/rerender-result.test.ts` 与 `job-manager.test.ts`，使用临时本机文件验证 |
+| 选中复刻项目后回溯源任务并进入本地编辑器 | 已实现·主进程层已验证 | `desktop/src/main/external-apps/rea-video-entries.test.ts`（把 ready 受管组件并入扫描）；实机用真实 rea-video MCP `list_jobs` 定位旧工作区源任务、载入 24 镜草稿（GUI 点击路径需重启客户端后人工复核） |
 
 自动化覆盖界面和桌面端文件处理。Windows 上使用实际胶囊影棚 MCP 渲染、播放和定位仍待实机验证。
+复刻项目这条路的源任务回溯与草稿载入，已在受管组件安装下于主进程层实机验证（2026-12-10）。
