@@ -113,13 +113,13 @@ INSERT OR REPLACE INTO settings(key, value) VALUES(
 ## 5. 令牌权限边界
 
 > 明文令牌**不写进文档**——CNB 令牌会轮换/过期，写死的值第二天可能就是废值。
-> 这里只记令牌名、位置、权限；查值看 `~/.ssh/cnb.cool.txt`（多段三行，按令牌名定位段）。
+> 这里只记令牌名、位置、权限；查值看 `~/.ssh/.cnb_token`（多段三行，按令牌名定位段）。
 
 | 令牌（按名引用） | 位置 | 权限 |
 |---|---|---|
-| `octop-deploy-key` | `~/.ssh/cnb.cool.txt` 第 2 段 | **只能读** deploy 库的 Release 附件；对未授权仓库 `403 errcode=10024 resource does not match` |
-| `octop-electron-three-git-repo-npc-start` | `~/.ssh/cnb.cool.txt` 第 1 段 | 仓库读写 + `repo-pr`；⚠️ **无 Release scope**（实测 2026-12-09） |
-| 发布用令牌（`cnb:<token>` 一行） | `~/.cnb_token` | 有 Release 写权限，与上面两把**不是同一把** |
+| `octop-deploy-key` | `~/.ssh/.cnb_token` 第 2 段 | **只能读** deploy 库的 Release 附件；对未授权仓库 `403 errcode=10024 resource does not match` |
+| `octop-electron-three-git-repo-npc-start` | `~/.ssh/.cnb_token` 第 1 段 | 仓库读写 + `repo-pr`；⚠️ **无 Release scope**（实测 2026-12-09） |
+| 发布用令牌（`cnb:<token>` 一行） | `~/.cnb_token`（= `~/.git-credentials` 的 cnb.cool 行，**同一把**） | main+deploy 仓 Release 读写 200；**无** `repo-cnb-history:r` |
 
 **客户端下发给用户的是 `octop-deploy-key`**（下载专用、只读）。
 

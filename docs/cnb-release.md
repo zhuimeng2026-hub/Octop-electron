@@ -82,8 +82,8 @@ CNB 也没有创建 commit 的 API（只有 `git/blobs` 建 blob、`git/contents
 Bearer token），脚本的读取顺序是 `--token` → `$CNB_TOKEN` → `~/.cnb_token`。
 
 > ⚠️ 仓库 `mengxa.com/octop-electron-deploy` 的组件分发令牌与客户端发布令牌
-> 可能不是同一个——令牌按仓库授权。本机 `~/.ssh/cnb.cool.txt` 里的
-> `octop-electron-three-git-repo-npc-start` 覆盖了本仓库 + capsule-cinema。
+> 可能不是同一个——令牌按仓库授权。本机 `~/.ssh/.cnb_token`（多段）里的
+> `octop-electron-three-git-repo-npc-start` 覆盖本仓库 + capsule-cinema。
 
 ### 2. 产物必须先在 GitHub Release 上
 

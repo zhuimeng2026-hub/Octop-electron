@@ -14,9 +14,16 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from cnb_npc_token import _token_from_text, resolve_cnb_token  # noqa: E402
+from cnb_npc_token import (  # noqa: E402
+    _token_from_text,
+    resolve_cnb_token,
+    resolve_named_cnb_token,
+)
 
-TOKEN = "ay0MJXIiUYf10894X9rjqNba6fD"
+# Fake 27-char alphanumeric values. Never real credentials: this file is
+# tracked in a public repo, so a real token here would be a leak.
+TOKEN = "FakeTokenAAAAAAAAAAAAAAAAA1"
+DEPLOY = "FakeTokenBBBBBBBBBBBBBBBBB2"
 
 
 @pytest.mark.parametrize(
@@ -52,9 +59,36 @@ def test_labeled_block_returns_the_first_token_only() -> None:
         "下载专用\n"
         "令牌名:octop-deploy-key\n"
         "Git Username:cnb\n"
-        "Token:7OQjhTVc1533rOu5wk68L6Oa1wB\n"
+        f"Token:{DEPLOY}\n"
     )
     assert _token_from_text(text) == TOKEN
+
+
+def test_named_token_selects_the_matching_block() -> None:
+    text = (
+        "令牌名:octop-electron-three-git-repo-npc-start\n"
+        "Git Username:cnb\n"
+        f"Token:{TOKEN}\n"
+        "令牌名:octop-deploy-key\n"
+        "Git Username:cnb\n"
+        f"Token:{DEPLOY}\n"
+    )
+    from cnb_npc_token import _named_token
+
+    assert _named_token(text, "octop-deploy-key") == DEPLOY
+    assert _named_token(text, "octop-electron-three-git-repo-npc-start") == TOKEN
+    assert _named_token(text, "no-such-name") == ""
+
+
+def test_named_token_from_file(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "cred.txt"
+    path.write_text(
+        f"令牌名:octop-deploy-key\nGit Username:cnb\nToken:{DEPLOY}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("CNB_TOKEN", raising=False)
+    monkeypatch.setenv("CNB_TOKEN_FILE", str(path))
+    assert resolve_named_cnb_token("octop-deploy-key") == DEPLOY
 
 
 def test_text_without_a_credential_yields_nothing() -> None:

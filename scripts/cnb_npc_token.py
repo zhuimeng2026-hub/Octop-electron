@@ -100,8 +100,56 @@ def resolve_cnb_token() -> str:
     )
 
 
+def _named_token(text: str, name: str) -> str:
+    """Return the token of a named block in a multi-token credentials file.
+
+    A file may carry several blocks of ``令牌名:<name>`` / ``Git Username:<...>``
+    / ``Token:<value>``. This returns the ``Token:`` value of the block whose
+    name matches, or an empty string when no block matches.
+    """
+    current = ""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("令牌名:"):
+            current = stripped.split(":", 1)[1].strip()
+        elif current == name and stripped.startswith(_TOKEN_LABELS) and ":" in stripped:
+            value = stripped.split(":", 1)[1].strip()
+            if _TOKEN_RE.match(value):
+                return value
+    return ""
+
+
+def resolve_named_cnb_token(name: str) -> str:
+    """A specific CNB token by its credential-block name.
+
+    Looks in ``CNB_TOKEN_FILE`` (when set), then the default and legacy files.
+    Raises ``RuntimeError`` when no block carries that name.
+    """
+    from_env = os.environ.get(f"CNB_TOKEN_{name.upper().replace('-', '_')}", "").strip()
+    if from_env:
+        return from_env
+
+    override = os.environ.get("CNB_TOKEN_FILE", "").strip()
+    candidates = [Path(override)] if override else [DEFAULT_TOKEN_FILE, LEGACY_TOKEN_FILE]
+    for path in candidates:
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        token = _named_token(text, name)
+        if token:
+            return token
+
+    looked = ", ".join(str(p) for p in candidates)
+    raise RuntimeError(
+        f"CNB token named {name!r} not found in a credentials file at: {looked}. "
+        "CNB_TOKEN_FILE overrides the path."
+    )
+
+
 __all__ = [
     "DEFAULT_TOKEN_FILE",
     "LEGACY_TOKEN_FILE",
     "resolve_cnb_token",
+    "resolve_named_cnb_token",
 ]

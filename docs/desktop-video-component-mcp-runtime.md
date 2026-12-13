@@ -102,7 +102,7 @@ executable: process.platform === "win32"
 
 ### 2.1 附带确认：cnb.cool 凭据可用
 
-`~/.ssh/cnb.cool.txt` 里的 token **有效**：
+`~/.ssh/.cnb_token` 里的 token **有效**：
 
 ```
 带认证访问 https://cnb.cool/mengxa.com/rea-video.git/info/refs  → 200
