@@ -268,6 +268,7 @@
     "TEAM_NOT_SHAREABLE": "Teams cannot be shared in this version.",
     "LOCAL_DOWNLOAD_UNAVAILABLE": "Saving to the host Downloads folder is only available when Octop is opened on this computer.",
     "FEATURE_DEPS_MISSING": "The optional component {{component}} is not installed. Install it and retry.",
+    "RUNTIME_APP_NOT_CONFIGURED": "This application model is not registered on the server.",
     "PRODUCT_LIBRARY_ASSET_INACTIVE": "The selected assets are no longer available: {{assets}}. Please reselect them and try again.",
     "PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED": "Confirm the storyboard before re-rendering its narration.",
     "SKILL_PACKAGE_COPY_DENIED": "The creator of this skill package has disabled copying its skills.",

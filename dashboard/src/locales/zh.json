@@ -268,6 +268,7 @@
     "TEAM_NOT_SHAREABLE": "当前版本不支持分享团队。",
     "LOCAL_DOWNLOAD_UNAVAILABLE": "仅在本机打开 Octop 时才能保存到系统「下载」文件夹。",
     "FEATURE_DEPS_MISSING": "可选组件 {{component}} 尚未安装。安装后重试即可。",
+    "RUNTIME_APP_NOT_CONFIGURED": "服务端尚未登记该应用模型。",
     "PRODUCT_LIBRARY_ASSET_INACTIVE": "所选素材已被停用，无法创建项目：{{assets}}。请重新选择后再试。",
     "PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED": "请先确认分镜，再重新生成配音。",
     "SKILL_PACKAGE_COPY_DENIED": "该技能包的创建者已禁止复制其中的技能。",
