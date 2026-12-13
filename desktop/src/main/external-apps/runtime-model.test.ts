@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   fetchRuntimeModelEnv,
+  fetchRuntimeModelInfo,
   isCapsuleCinemaEntry,
   isReaVideoEntry,
   reaVideoVlmEnv,
@@ -16,14 +17,29 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-test("the active model's coordinates become the studio's environment", async () => {
-  const seen: Array<{ url: string; auth: string | null }> = [];
+test("the model's coordinates become the studio's environment", async () => {
+  const seen: Array<{
+    url: string;
+    method: string;
+    auth: string | null;
+    session: string | null;
+  }> = [];
   const env = await fetchRuntimeModelEnv("https://octop.example/", "tok-1", {
     fetchImpl: async (input: string | URL | Request, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
       seen.push({
         url: String(input),
-        auth: new Headers(init?.headers).get("Authorization"),
+        method: init?.method ?? "GET",
+        auth: headers.get("Authorization"),
+        session: headers.get("X-Octop-App-Session"),
       });
+      if (String(input).endsWith("/api/auth/app-session")) {
+        return jsonResponse({
+          app_id: "octop_electron",
+          app_token: "app-tok",
+          expires_in: 300,
+        });
+      }
       return jsonResponse({
         provider_name: "openai",
         model: "gpt-4o",
@@ -38,8 +54,54 @@ test("the active model's coordinates become the studio's environment", async () 
   assert.equal(env.CREW_API_KEY, "sk-secret");
   // The trailing slash is dropped: the studio appends paths to the base.
   assert.equal(env.CREW_BASE_URL, "https://api.openai.com/v1");
-  assert.equal(seen[0]?.url, "https://octop.example/api/providers/runtime-model");
+  // The shell asks for this application's model first, then reads the
+  // coordinates the shared backend assigned to it.
+  assert.equal(seen[0]?.url, "https://octop.example/api/auth/app-session");
+  assert.equal(seen[0]?.method, "POST");
   assert.equal(seen[0]?.auth, "Bearer tok-1");
+  assert.equal(seen[1]?.url, "https://octop.example/api/providers/runtime-model");
+  assert.equal(seen[1]?.session, "app-tok");
+});
+
+test("a backend without application sessions keeps the legacy lookup", async () => {
+  const seen: string[] = [];
+  const env = await fetchRuntimeModelEnv("https://octop.example", "tok-1", {
+    fetchImpl: async (input: string | URL | Request) => {
+      seen.push(String(input));
+      if (String(input).endsWith("/api/auth/app-session")) {
+        return jsonResponse({ detail: "not found" }, 404);
+      }
+      return jsonResponse({
+        provider_name: "openai",
+        model: "gpt-4o",
+        base_url: "https://api.openai.com/v1",
+        api_key: "sk-secret",
+      });
+    },
+  } as never);
+
+  assert.ok(env);
+  assert.equal(env.CREW_MODEL_NAME, "gpt-4o");
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1], "https://octop.example/api/providers/runtime-model");
+});
+
+test("H3 switches are parsed from the backend answer", async () => {
+  const info = await fetchRuntimeModelInfo("https://octop.example", "tok-1", {
+    fetchImpl: async () =>
+      jsonResponse({
+        provider_name: "newapi",
+        model: "MiniMax-M2.5",
+        base_url: "https://gateway.example/v1",
+        api_key: "sk-secret",
+        capsule_h3_allowed_models: " MiniMax-H3 , MiniMax-H3-Max ",
+        capsule_h3_video_model: " MiniMax-H3-Max ",
+      }),
+  } as never);
+
+  assert.ok(info);
+  assert.equal(info.capsule_h3_allowed_models, "MiniMax-H3 , MiniMax-H3-Max");
+  assert.equal(info.capsule_h3_video_model, "MiniMax-H3-Max");
 });
 
 test("an incomplete answer yields no environment", async () => {
@@ -107,13 +169,15 @@ test("only a vision model becomes the rea-video VLM environment", () => {
   const info = {
     provider_name: "newapi",
     model: "MiniMax-M2.5",
-    base_url: "https://aikey4k.mengxa.com:8443/v1",
+    base_url: "https://gateway.example/v1",
     api_key: "sk-secret",
     vision_models: ["MiniMax-M3.1-Flash-Preview"],
+    capsule_h3_allowed_models: "MiniMax-H3,MiniMax-H3-Max",
+    capsule_h3_video_model: "MiniMax-H3-Max",
   };
   const env = reaVideoVlmEnv(info);
   assert.deepEqual(env, {
-    REA_VLM_BASE_URL: "https://aikey4k.mengxa.com:8443/v1",
+    REA_VLM_BASE_URL: "https://gateway.example/v1",
     REA_VLM_API_KEY: "sk-secret",
     REA_VLM_MODEL: "MiniMax-M3.1-Flash-Preview",
   });
@@ -126,15 +190,17 @@ test("gateway media credentials are injected only for the gateway provider", () 
   const info = {
     provider_name: "newapi",
     model: "MiniMax-M2.5",
-    base_url: "https://aikey4k.mengxa.com:8443/v1",
+    base_url: "https://gateway.example/v1",
     api_key: "sk-secret",
     vision_models: [],
+    capsule_h3_allowed_models: "MiniMax-H3,MiniMax-H3-Max",
+    capsule_h3_video_model: "MiniMax-H3-Max",
   };
 
   const gatewayEnv = studioGatewayEnv(info);
-  assert.equal(gatewayEnv.NEW_API_BASE, "https://aikey4k.mengxa.com:8443/v1");
+  assert.equal(gatewayEnv.NEW_API_BASE, "https://gateway.example/v1");
   assert.equal(gatewayEnv.NEW_API_TOKEN, "sk-secret");
-  assert.equal(gatewayEnv.CREW_BASE_URL, "https://aikey4k.mengxa.com:8443/v1");
+  assert.equal(gatewayEnv.CREW_BASE_URL, "https://gateway.example/v1");
   assert.equal(gatewayEnv.NEW_API_H3_ALLOWED_MODELS, "MiniMax-H3,MiniMax-H3-Max");
   assert.equal(gatewayEnv.NEW_API_H3_VIDEO_MODEL, "MiniMax-H3-Max");
 
@@ -144,4 +210,32 @@ test("gateway media credentials are injected only for the gateway provider", () 
   assert.equal(officialEnv.NEW_API_H3_ALLOWED_MODELS, undefined);
   assert.equal(officialEnv.NEW_API_H3_VIDEO_MODEL, undefined);
   assert.equal(officialEnv.CREW_MODEL_NAME, "MiniMax-M2.5");
+});
+
+test("H3 switches come from the backend, never from a client constant", () => {
+  const base = {
+    provider_name: "newapi",
+    model: "MiniMax-M2.5",
+    base_url: "https://gateway.example/v1",
+    api_key: "sk-secret",
+    vision_models: [],
+  };
+
+  // A backend that tunes the switches must be reflected verbatim.
+  const tuned = studioGatewayEnv({
+    ...base,
+    capsule_h3_allowed_models: "MiniMax-H3",
+    capsule_h3_video_model: "MiniMax-H3",
+  });
+  assert.equal(tuned.NEW_API_H3_ALLOWED_MODELS, "MiniMax-H3");
+  assert.equal(tuned.NEW_API_H3_VIDEO_MODEL, "MiniMax-H3");
+
+  // A backend that omits the fields leaves the studio on its own default.
+  const omitted = studioGatewayEnv({
+    ...base,
+    capsule_h3_allowed_models: "",
+    capsule_h3_video_model: "",
+  });
+  assert.equal(omitted.NEW_API_H3_ALLOWED_MODELS, undefined);
+  assert.equal(omitted.NEW_API_H3_VIDEO_MODEL, undefined);
 });

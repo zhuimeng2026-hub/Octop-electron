@@ -12,6 +12,18 @@
 /** Where the server exposes the active provider's coordinates. */
 const RUNTIME_MODEL_PATH = "/api/providers/runtime-model";
 
+/** Where the server issues a short-lived ticket for one application. */
+const APP_SESSION_PATH = "/api/auth/app-session";
+
+/**
+ * This shell's application identity.
+ *
+ * The server keeps one registry of application models, so the Electron client
+ * and the sibling desktop client ask the same backend for their own
+ * coordinates instead of pinning an address inside a build.
+ */
+export const ELECTRON_APP_ID = "octop_electron";
+
 /** How long the server may take to answer. */
 const RUNTIME_MODEL_TIMEOUT_MS = 20_000;
 
@@ -34,6 +46,19 @@ interface RuntimeModelResponse {
   base_url: string;
   api_key: string;
   vision_models?: string[];
+  capsule_h3_allowed_models?: string;
+  capsule_h3_video_model?: string;
+  app_id?: string;
+  protocol?: string;
+  max_tokens?: number;
+  timeout_ms?: number;
+}
+
+/** The server's answer to an application-session request. */
+interface AppSessionResponse {
+  app_id: string;
+  app_token: string;
+  expires_in: number;
 }
 
 /**
@@ -73,6 +98,14 @@ export interface RuntimeModelConfigInfo {
   base_url: string;
   api_key: string;
   vision_models: string[];
+  capsule_h3_allowed_models: string;
+  capsule_h3_video_model: string;
+  /** The application the server assigned these coordinates to. */
+  app_id?: string;
+  /** Output token limit the server allows for this application. */
+  max_tokens?: number | null;
+  /** Timeout the server advises for this application. */
+  timeout_ms?: number | null;
 }
 
 /** The environment rea-video reads its VLM configuration from. */
@@ -102,7 +135,7 @@ export function reaVideoVlmEnv(
 }
 
 /**
- * Read the active model's coordinates from the server.
+ * Read the model's coordinates from the server.
  *
  * Returns null when the server has no active model, when the caller is not
  * allowed to read providers, or when the request fails. The caller decides
@@ -116,33 +149,98 @@ export async function fetchRuntimeModelInfo(
   if (!baseURL || !token) return null;
   const fetchImpl = options?.fetchImpl ?? fetch;
   const endpoint = `${baseURL.replace(/\/$/, "")}${RUNTIME_MODEL_PATH}`;
+  const headers = { Authorization: `Bearer ${token}` };
+  const appToken = await fetchAppSession(baseURL, token, fetchImpl);
+  // A ticket is only worth sending when the server issued one. Without it the
+  // server keeps its legacy behavior and answers from the active model.
+  const headersWithSession = appToken
+    ? { ...headers, "X-Octop-App-Session": appToken }
+    : headers;
+  let response: Response;
   try {
-    const response = await fetchImpl(endpoint, {
-      headers: { Authorization: `Bearer ${token}` },
+    response = await fetchImpl(endpoint, {
+      headers: headersWithSession,
       signal: AbortSignal.timeout(RUNTIME_MODEL_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
-    const body = (await response.json()) as Partial<RuntimeModelResponse>;
-    const providerName =
-      typeof body.provider_name === "string" ? body.provider_name.trim() : "";
-    const model = typeof body.model === "string" ? body.model.trim() : "";
-    const baseUrl = typeof body.base_url === "string" ? body.base_url.trim() : "";
-    const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
-    if (!providerName || !model || !baseUrl || !apiKey) return null;
-    return {
-      provider_name: providerName,
-      model,
-      base_url: baseUrl.replace(/\/$/, ""),
-      api_key: apiKey,
-      vision_models: Array.isArray(body.vision_models)
-        ? body.vision_models.filter((m): m is string => typeof m === "string")
-        : [],
-    };
   } catch {
     // The server may be unreachable or the caller may lack the permission.
     // The tool then runs with whatever it has on its own.
     return null;
   }
+  if (!response.ok) return null;
+  return parseRuntimeModelInfo(await response.json());
+}
+
+/**
+ * Ask the server for a short-lived ticket bound to this application.
+ *
+ * Returns null when the server does not know the application, does not offer
+ * the endpoint, or refuses the request. The caller then keeps the legacy
+ * behavior: the server answers from its active model.
+ */
+async function fetchAppSession(
+  baseURL: string,
+  token: string,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  const endpoint = `${baseURL.replace(/\/$/, "")}${APP_SESSION_PATH}`;
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ app_id: ELECTRON_APP_ID }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(RUNTIME_MODEL_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    const body = (await response.json()) as Partial<AppSessionResponse>;
+    if (body.app_id !== ELECTRON_APP_ID) return null;
+    const appToken = typeof body.app_token === "string" ? body.app_token.trim() : "";
+    return appToken || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Turn the server's answer into the shape the shell injects. */
+function parseRuntimeModelInfo(body: unknown): RuntimeModelConfigInfo | null {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const parsed = body as Partial<RuntimeModelResponse>;
+  const providerName =
+    typeof parsed.provider_name === "string" ? parsed.provider_name.trim() : "";
+  const model = typeof parsed.model === "string" ? parsed.model.trim() : "";
+  const baseUrl = typeof parsed.base_url === "string" ? parsed.base_url.trim() : "";
+  const apiKey = typeof parsed.api_key === "string" ? parsed.api_key.trim() : "";
+  if (!providerName || !model || !baseUrl || !apiKey) return null;
+  return {
+    provider_name: providerName,
+    model,
+    base_url: baseUrl.replace(/\/$/, ""),
+    api_key: apiKey,
+    vision_models: Array.isArray(parsed.vision_models)
+      ? parsed.vision_models.filter((m): m is string => typeof m === "string")
+      : [],
+    capsule_h3_allowed_models:
+      typeof parsed.capsule_h3_allowed_models === "string"
+        ? parsed.capsule_h3_allowed_models.trim()
+        : "",
+    capsule_h3_video_model:
+      typeof parsed.capsule_h3_video_model === "string"
+        ? parsed.capsule_h3_video_model.trim()
+        : "",
+    app_id: typeof parsed.app_id === "string" ? parsed.app_id.trim() : "",
+    max_tokens:
+      typeof parsed.max_tokens === "number" && Number.isFinite(parsed.max_tokens)
+        ? parsed.max_tokens
+        : null,
+    timeout_ms:
+      typeof parsed.timeout_ms === "number" && Number.isFinite(parsed.timeout_ms)
+        ? parsed.timeout_ms
+        : null,
+  };
 }
 
 /** The studio environment the shell injects into Capsule Cinema. */
@@ -163,16 +261,22 @@ export function studioEnv(info: RuntimeModelConfigInfo): RuntimeModelEnv {
 export function studioGatewayEnv(info: RuntimeModelConfigInfo): RuntimeModelEnv {
   const env: RuntimeModelEnv = studioEnv(info);
   if (info.provider_name === "newapi") {
-    return {
+    const gatewayEnv: RuntimeModelEnv = {
       ...env,
       NEW_API_BASE: info.base_url,
       NEW_API_TOKEN: info.api_key,
-      // Managed components ship no .env, so the H3 gateway channel switches
-      // must travel with the injected credentials. Leaving the allow-list
-      // empty would make every H3 request fail before submission.
-      NEW_API_H3_ALLOWED_MODELS: "MiniMax-H3,MiniMax-H3-Max",
-      NEW_API_H3_VIDEO_MODEL: "MiniMax-H3-Max",
     };
+    // Managed components ship no .env, so the H3 gateway switches travel with
+    // the credentials. Both values are owned by the server's runtime-model
+    // response; an empty value is omitted so the studio keeps its own default
+    // rather than being pinned to a stale client-side constant.
+    if (info.capsule_h3_allowed_models) {
+      gatewayEnv.NEW_API_H3_ALLOWED_MODELS = info.capsule_h3_allowed_models;
+    }
+    if (info.capsule_h3_video_model) {
+      gatewayEnv.NEW_API_H3_VIDEO_MODEL = info.capsule_h3_video_model;
+    }
+    return gatewayEnv;
   }
   return env;
 }
