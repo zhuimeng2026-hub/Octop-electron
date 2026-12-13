@@ -1,7 +1,10 @@
 import { Alert, Button, Card, Space, Tag, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 
-import type { LocalRemakeEditChange, LocalRemakeEditPlan } from "../utils/desktopBridge";
+import type {
+  LocalRemakeEditChange,
+  LocalRemakeEditPlan,
+} from "../utils/desktopBridge";
 
 const key = "videoBreakdown.localRemake.changeCard";
 

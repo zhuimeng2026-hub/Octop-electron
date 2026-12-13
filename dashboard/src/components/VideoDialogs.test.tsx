@@ -45,6 +45,20 @@ vi.mock("../api/videoNarration", () => ({
 
 const localRender = vi.hoisted(() => vi.fn());
 
+/**
+ * The server timezone the breakdown dialog reads for its run timestamps.
+ *
+ * Left unmocked, the hook fires a real request on every mount and the test
+ * worker waits for it.
+ */
+const settingsApi = vi.hoisted(() => ({
+  timezone: vi.fn(async () => ({ timezone: "Asia/Shanghai" })),
+}));
+
+vi.mock("../api/modules/settings", () => ({
+  octopSettingsApi: { timezone: settingsApi.timezone },
+}));
+
 vi.mock("../api/localLibrary", () => ({
   localLibrary: { renderLocal: localRender },
 }));
