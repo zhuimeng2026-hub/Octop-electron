@@ -10,7 +10,8 @@
       3) 校验两个产物（体积 / SHA256；exe 另验 PE 头 / 后台地址烘焙）；
       4) 调 CNB OpenAPI 建或复用 Release，逐个上传两个附件
          （asset-upload-url → 预签名 PUT → verify_url 确认）；
-      5) finally 里还原 electron-builder 配置、切回原分支并恢复 stash。
+      5) finally 里还原 electron-builder 配置、切回原分支并恢复 stash
+         （工作区若已脏则跳过 pop，stash 原样保留供人工核对，不影响发布结果）。
 
     一次构建同时产出 zip（绿色包）与单个 portable exe，两个附件都发布到 Release。
     不产出 NSIS 安装器；exe 双击即跑（portable 自解压到临时目录）。
@@ -76,6 +77,12 @@ $ErrorActionPreference = "Stop"
 Set-StrictMode -Off                        # 直接运行时若 profile 开了 StrictMode，访问缺失属性会抛错
 $ProgressPreference = "SilentlyContinue"   # Invoke-WebRequest 的大响应进度条不刷屏
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+# PS 5.1 默认按本机 ANSI(GBK) 解码原生命令输出；node/electron-builder 写的是 UTF-8，
+# 中文会被解成「鍘嬬缉妗′綅」这类乱码，并经 Invoke-LoggedNative 一路写进日志。
+# 控制台切到 UTF-8 后子进程继承（build-exe.ps1 / node 均如此），捕获与落盘的中文才正确。
+# 脚本独立进程运行，退出即还原，不污染调用方控制台。
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 
 $scriptDir   = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $repoRoot    = Split-Path -Parent $scriptDir
@@ -795,8 +802,18 @@ finally {
     }
     if (-not $NoFetch) {
         if ($stashed) {
-            $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'stash', 'pop')
-            if ($rc -ne 0) { Warn "stash pop 失败（exit $rc），改动仍在 stash 里，请人工处理。" }
+            # 构建常耗时十几分钟，期间并行会话可能在同一工作区继续编辑。
+            # 此时工作区是 dirty 的，stash pop 必然冲突 abort——但发布早已完成，
+            # 这条 WARN 只会让人误以为脚本失败。工作区脏就直接跳过 pop：改动
+            # 原封不动留在 stash 里（不会丢），交给人工核对合并；工作区干净才恢复。
+            $dirtyAfter = (git -C $repoRoot status --porcelain)
+            if ($dirtyAfter) {
+                Info "工作区有改动，跳过 stash pop（避免与并行改动冲突）；stash 保留，请人工核对：$dirtyAfter"
+            }
+            else {
+                $rc = Invoke-LoggedNative git @('-C', $repoRoot, 'stash', 'pop')
+                if ($rc -ne 0) { Warn "stash pop 失败（exit $rc），改动仍在 stash 里，请人工处理。" }
+            }
         }
     }
     Log-Line "===== publish 运行结束 $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ====="
