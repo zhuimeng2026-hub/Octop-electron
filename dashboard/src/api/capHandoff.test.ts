@@ -256,6 +256,9 @@ describe("handoffBreakdown storyboard export", () => {
     expect(mocks.exportStoryboard).toHaveBeenCalledWith(
       expect.objectContaining({ id: "rea" }),
       "/out/ref",
+      // No product picked: the third slot stays undefined, which is what the
+      // studio treats as a plain remake.
+      undefined,
     );
     expect(mocks.invoke).toHaveBeenCalledWith(
       "studio",
