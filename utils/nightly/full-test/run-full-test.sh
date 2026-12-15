@@ -88,13 +88,23 @@ log() { echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')] full-test: $*";
 # webhook 发不进去）；OCTOP_NIGHTLY_WEBHOOK 若配了就顺带发一份。
 # 发送器不在仓库里（与本机 fulltest.env 同处），缺它就只记日志，不阻断作业。
 send_notice() {
-    local file="$1" sender="${OCTOP_NIGHTLY_FEISHU_SENDER:-$FULLTEST_HOME/notify-feishu.py}"
+    local file="$1"
+    # 优先用仓库内随作业脚本分发的那份（reset 后自动存在），其次才是
+    # FULLTEST_HOME 下的运行副本。两者都没有就只记日志，不阻断作业。
+    local sender="${OCTOP_NIGHTLY_FEISHU_SENDER:-}"
+    if [ -z "$sender" ]; then
+        if [ -x "$SCRIPT_DIR/notify-feishu.py" ]; then
+            sender="$SCRIPT_DIR/notify-feishu.py"
+        elif [ -x "$FULLTEST_HOME/notify-feishu.py" ]; then
+            sender="$FULLTEST_HOME/notify-feishu.py"
+        fi
+    fi
     local ok=0
-    if [ -x "$sender" ] && command -v python3 >/dev/null 2>&1; then
+    if [ -n "$sender" ] && [ -x "$sender" ] && command -v python3 >/dev/null 2>&1; then
         python3 -I "$sender" "$file" || log "飞书通知发送失败；正文保存在 $file"
         ok=1
     else
-        log "找不到飞书发送器（$sender），未推送"
+        log "找不到飞书发送器（$FULLTEST_HOME/notify-feishu.py），未推送"
     fi
     if [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ] && command -v curl >/dev/null 2>&1; then
         curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
