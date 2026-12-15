@@ -83,6 +83,28 @@ if [ -z "$UV" ]; then
 fi
 
 log() { echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')] full-test: $*"; }
+
+# 把通知正文推出去。飞书是主通道（应用消息要 Bearer token + JSON，纯文本
+# webhook 发不进去）；OCTOP_NIGHTLY_WEBHOOK 若配了就顺带发一份。
+# 发送器不在仓库里（与本机 fulltest.env 同处），缺它就只记日志，不阻断作业。
+send_notice() {
+    local file="$1" sender="${OCTOP_NIGHTLY_FEISHU_SENDER:-$FULLTEST_HOME/notify-feishu.py}"
+    local ok=0
+    if [ -x "$sender" ] && command -v python3 >/dev/null 2>&1; then
+        python3 -I "$sender" "$file" || log "飞书通知发送失败；正文保存在 $file"
+        ok=1
+    else
+        log "找不到飞书发送器（$sender），未推送"
+    fi
+    if [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ] && command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
+            --data-binary "@$file" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
+            || log "webhook 通知发送失败；正文保存在 $file"
+    elif [ "$ok" = 0 ]; then
+        log "未配置任何通知通道；正文保存在 $file"
+    fi
+}
+
 RUN_ID="$(TZ=Asia/Shanghai date '+%Y%m%dT%H%M%S%z')-$RANDOM"
 RUN_DATE="$(TZ=Asia/Shanghai date '+%F')"
 TARGET_SHA="${OCTOP_JOB_SHA:-${PINNED_SHA:-}}"
@@ -110,7 +132,7 @@ die() {
     local reason="$*" notice="$FULLTEST_HOME/run-reports/$RUN_ID/preflight-notification.txt"
     log "前置检查失败：$reason"
     write_run_state blocked "${TARGET_SHA:-}" "$reason"
-    if [ "${DRY_RUN:-0}" != 1 ] && [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ]; then
+    if [ "${DRY_RUN:-0}" != 1 ]; then
         mkdir -p "$(dirname "$notice")" 2>/dev/null || true
         {
             echo "Octop nightly test blocked"
@@ -119,13 +141,7 @@ die() {
             echo "reason: $reason"
             echo "report: $RUN_STATE"
         } > "$notice"
-        if command -v curl >/dev/null 2>&1; then
-            curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
-                --data-binary "@$notice" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
-                || log "阻塞通知发送失败；正文保存在 $notice"
-        else
-            log "找不到 curl，阻塞通知正文保存在 $notice"
-        fi
+        send_notice "$notice"
     fi
     RUN_COMPLETE=1
     exit 2
@@ -794,12 +810,8 @@ PY
         echo "reason: ${REMEDIATION_REASON:-由处理器生成修复候选并通过全量验证}"
         echo "report: $SUMMARY_MD"
     } > "$NOTIFY_FILE"
-    if [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ] && [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ]; then
-        curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
-            --data-binary "@$NOTIFY_FILE" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
-            || log "失败通知发送失败；通知正文保存在 $NOTIFY_FILE"
-    elif [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ]; then
-        log "未配置 OCTOP_NIGHTLY_WEBHOOK；需人工处理时请查看 $DISPATCH_RESULT"
+    if [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ]; then
+        send_notice "$NOTIFY_FILE"
     fi
 fi
 
