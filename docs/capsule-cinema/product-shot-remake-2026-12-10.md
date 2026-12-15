@@ -121,7 +121,8 @@ detected shots: [18, 22]
 ### 4.2 端到端：真实产物贯通
 
 ```
-$ python scripts/remake_reference.py start <VIDEO.md> --product product.json
+$ CC=/path/to/capsule-cinema     # 影 studio 包根目录；remake_reference.py 随包分发，不在本仓库
+$ python $CC/scripts/remake_reference.py start <VIDEO.md> --product product.json
 product shots detected: [18, 22]
 - 商品：中式实木茶桌 · 卖点 手工榫卯、整块胡桃木 · 要替换的镜头 [18, 22]
 ```
