@@ -28,7 +28,7 @@ description: 检查 Octop 二开仓库（/opt/Octop-electron）每晚 00:30 跑�
 | 6 | **定性（四选一）** | 真回归 / 测试侧缺陷 / 抖动 / 环境泄漏，各有判据；`At index N diff` 先怀疑**断言过期**；**别信 LLM 复核的归因** | §3.2–3.4 |
 | 7 | **定向复跑拿证据** | 用 fulltest 工作树的 venv 跑**那一个文件**（先清 `.pytest-tmp`）；复跑就绿 → 抖动，别改代码 | §4 |
 | 8 | **修** | 真回归改实现；测试侧缺陷**同步断言、别放宽**；抖动记录判据不改 | §3.2 §5.1 |
-| 9 | **验证 + 落地** | 对着将被测的 SHA 验证；`fix/*` 分支 → PR 进 `develop`（不是 `main`）；只推 GitHub，CNB 单向镜像 | §5 |
+| 9 | **验证 + 落地** | 对着将被测的 SHA 验证；`fix/*` 分支 → PR 进 `develop`（不是 `main`）；只推 GitHub，CNB 单向镜像（额度耗尽期例外见 §5） | §5 |
 | 10 | **写报告** | 结论 → 根因+证据（带提交号与基线对比）→ 定性 → 修法+落地 → 验证命令与结果 | §6 |
 
 **最容易错的三处**：认错轮次（第 0 步）、只盯后端而实际是 JS 段红（第 3 步）、把 LLM 复核
@@ -224,6 +224,25 @@ git push -u origin fix/<主题>
 
 **CNB 与 GitHub 的关系是单向镜像**（GitHub → CNB）：**只推 GitHub**，别只推 CNB 一边，
 否则 CNB 单边前进，镜像脚本报 non-fast-forward（那是设计行为，不是故障）。
+
+**例外：GitHub Actions 额度耗尽期间（2026-12 本月）**——流水线全断（所有 workflow
+2-3 秒即失败、`runner_name` 为空），镜像不会自动跑，只能手动同步。此时规则改为：
+
+1. 先查分叉 `git rev-list --left-right --count github/develop...origin/develop`
+2. CNB 领先 → 把那批提交合回 GitHub develop（走 PR），再推 CNB
+3. GitHub 领先 → 确认 `git merge-base --is-ancestor <CNB_REF> <github/develop>`
+   为真（可快进），再用 `cnb-api` token 推：
+   ```bash
+   # CNB 的 slug 与 GitHub 不同，从 `git remote -v` 的 origin 取
+   envctl creds --show CNB_TOKEN_WECHATBRIDGE_API --out /tmp/c.txt
+   git push "https://cnb:$(cat /tmp/c.txt)@cnb.cool/<CNB_REPO>.git" \
+       github/develop:refs/heads/develop
+   ```
+   实际例子：`octop_blender` 的 CNB 是 `cnb.cool/mengxa.com/octop_blender`，
+   `Octop-electron` 是 `cnb.cool/mengxa.com/Octop-electron`。
+4. **绝不用 `--force`**（会丢别人的提交）；收尾核对两边 SHA 与 tree hash
+5. 凭据报错（含 `Repository Not Found`）先查 `/opt/envctl`——CNB 的无效 token
+   不返回 401，详见全局 CLAUDE.md「凭据失效」一节
 
 GitHub API 可用（`gh` 未登录，用 token）：
 
