@@ -37,6 +37,22 @@
 # =============================================================================
 set -uo pipefail
 
+# cron 给子进程的 soft nofile 是 1024（systemd 默认），6 个 pytest worker 各开
+# 大量文件时会在阈值边缘偶发 [Errno 24] Too many open files——2026-12-16
+# octop_blender 那轮因此冒出 1049 个 setup 错误，全是同一原因，掩盖了真实结果。
+# systemd drop-in 改不到这里：cron 会自己把子进程的 soft limit 重置回 1024
+# （实测 `LimitNOFILE=65536:524288` 只作用于 cron 主进程）。所以由脚本自己抬。
+# 先试 65536，拿不到就退到 hard limit；都失败也不致命——只是回到原来的风险。
+if ulimit -n 65536 2>/dev/null; then
+    :
+else
+    _hard="$(ulimit -Hn 2>/dev/null || echo '')"
+    if [ -n "$_hard" ] && [ "$_hard" != "unlimited" ] && ulimit -n "$_hard" 2>/dev/null; then
+        :
+    fi
+fi
+unset _hard
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ── 路径与配置（全部绝对路径，不依赖 cwd，不依赖登录 shell）────────────────
