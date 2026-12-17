@@ -135,7 +135,7 @@ if (-not (Test-Path -LiteralPath $gitBash)) {
     Fail "找不到 Git Bash。请安装 Git for Windows，或把 bash.exe 路径传给 -BashPath。"
 }
 Info "Git Bash = $gitBash"
-Info "调用官方 package.sh 重建 1.0.3b8 绿色包（在线解析 uv.lock）..."
+Info "调用官方 package.sh 重建绿色包（在线解析 uv.lock）..."
 Push-Location $repo
 try {
     $env:OCTOP_GREEN_OFFLINE = $(if ($Offline) { "1" } else { "0" })
@@ -161,15 +161,20 @@ foreach ($k in $keys) {
     if (-not (Test-Path -LiteralPath (Join-Path $outTree $k))) { Fail "绿色目录缺文件：$k" }
 }
 $verTxt = Get-Content (Join-Path $outTree "VERSION.txt") -Raw
-if ($verTxt -notmatch "1\.0\.3b8") { Fail "VERSION.txt 版本不符：`n$verTxt" }
+# 期望版本从 pyproject.toml 动态读取，避免硬编码随项目升级而过期
+$expectedVer = if (Get-Content (Join-Path $repo "pyproject.toml") -Raw -ErrorAction SilentlyContinue -OutVariable pyProj) {
+    if ($pyProj -match '(?m)^\s*version\s*=\s*"([^"]+)"') { $Matches[1] } else { $null }
+} else { $null }
+if (-not $expectedVer) { Fail "无法从 pyproject.toml 读取版本号" }
+if ($verTxt -notmatch [regex]::Escape($expectedVer)) { Fail "VERSION.txt 版本不符（期望 $expectedVer）：`n$verTxt" }
 
 $verOut = & (Join-Path $outTree "runtime\python.exe") (Join-Path $outTree "launch.py") --version 2>&1
 Good "启动版本校验：$($verOut -join ' ')"
-if (($verOut -join ' ') -notmatch "1\.0\.3b8") {
+if (($verOut -join ' ') -notmatch [regex]::Escape($expectedVer)) {
     Write-Host "[green] WARN: 启动版本与预期不符，请人工复核。" -ForegroundColor Yellow
 }
 
-$zip = Join-Path $releases "Octop-portable-windows-amd64-1.0.3b8.zip"
+$zip = Join-Path $releases "Octop-portable-windows-amd64-$expectedVer.zip"
 Good "绿色目录：$outTree"
 if (Test-Path -LiteralPath $zip) {
     $size = [math]::Round((Get-Item -LiteralPath $zip).Length / 1MB, 1)
