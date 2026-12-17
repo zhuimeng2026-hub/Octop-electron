@@ -31,7 +31,8 @@
   },
   "dependencies": {
     "adm-zip": "^0.6.1",
-    "electron-updater": "^6.3.9"
+    "electron-updater": "^6.3.9",
+    "tar": "^7.5.22"
   },
   "devDependencies": {
     "@types/adm-zip": "^0.5.8",

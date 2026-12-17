@@ -29,6 +29,7 @@ param(
     [switch]$SkipDashboardSync,
     [switch]$DirOnly,
     [switch]$Mirror,
+    [switch]$NoMirror,
     [switch]$Check
 )
 
@@ -46,6 +47,13 @@ function Good([string]$m) {
 function Fail([string]$m) {
     Write-Host "[build] ERROR: $m" -ForegroundColor Red
     exit 1
+}
+function Clear-Env([string]$name) {
+    # 环境变量不存在时 Remove-Item 会因缺 Path 报错（沙箱 safe-delete 守卫更严格），
+    # 统一先判存在再删。
+    if (Test-Path -LiteralPath "Env:$name") {
+        Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+    }
 }
 
 # ---------------------------------------------------------------- 0. 路径与版本
@@ -160,8 +168,12 @@ $staleZip = Join-Path $stage "Octop-portable-windows-amd64-*.zip"
 $staleManifest = Join-Path $stage "portable-version.json"
 $staleSidecar = Join-Path $shellDir "resources\sidecar"
 foreach ($stale in @($staleZip, $staleManifest)) {
-    Get-ChildItem -LiteralPath $stage -Filter (Split-Path -Leaf $stale) -ErrorAction SilentlyContinue |
-        Remove-Item -Force -ErrorAction SilentlyContinue
+    # 空管道直接接 Remove-Item 会因缺少 Path 实参报错（无残留时必现），
+    # 显式逐项传 -LiteralPath 才会安全地跳过。
+    $staleFiles = @(Get-ChildItem -LiteralPath $stage -Filter (Split-Path -Leaf $stale) -ErrorAction SilentlyContinue)
+    foreach ($staleFile in $staleFiles) {
+        Remove-Item -LiteralPath $staleFile.FullName -Force -ErrorAction SilentlyContinue
+    }
 }
 if (Test-Path -LiteralPath $staleSidecar) {
     Info "清理旧 sidecar（Python runtime 解压目录）..."
@@ -212,22 +224,61 @@ $env:CSC_LINK = ""
 $env:CSC_KEY_PASSWORD = ""
 $env:WIN_CSC_LINK = ""
 $env:WIN_CSC_KEY_PASSWORD = ""
-if ($Mirror) {
-    $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
-    Info "使用国内镜像下载 NSIS / winCodeSign 二进制"
+# 与 build-remote-exe.ps1 一致：GitHub Releases 经本机代理会挂起，electron-builder
+# 的 got 请求最终 600s 超时（典型卡点是 @electron/get 每次构建重下
+# SHASUMS256.txt 做校验）。默认走 npmmirror；只有 -NoMirror 才直连 GitHub。
+$mirrorBase = "https://npmmirror.com/mirrors"
+if (-not $NoMirror) {
+    $env:ELECTRON_MIRROR = "$mirrorBase/electron/"
+    $env:ELECTRON_BUILDER_BINARIES_MIRROR = "$mirrorBase/electron-builder-binaries/"
+    Info "下载镜像：$($env:ELECTRON_MIRROR) / $($env:ELECTRON_BUILDER_BINARIES_MIRROR)（-Mirror 已默认开启）"
 }
-Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+else {
+    Clear-Env "ELECTRON_MIRROR"
+    Clear-Env "ELECTRON_BUILDER_BINARIES_MIRROR"
+    Info "已关闭下载镜像（-NoMirror），将直连 GitHub"
+}
+
+# 在 Electron 缓存根放一份 SHASUMS256.txt-<version>：electron-builder 会把它
+# 作为内联 checksums 使用，校验阶段不再访问网络（离线缓存命中也能通过）。
+$electronPkg = Join-Path $shellDir "node_modules\electron\package.json"
+if (-not (Test-Path -LiteralPath $electronPkg)) { Fail "找不到 $electronPkg（electron 未安装？）" }
+$electronVer = (Get-Content $electronPkg -Raw | ConvertFrom-Json).version
+$electronCache = Join-Path $env:LOCALAPPDATA "electron\Cache"
+$sumSeed = Join-Path $electronCache "SHASUMS256.txt-$electronVer"
+if (-not (Test-Path -LiteralPath $sumSeed)) {
+    New-Item -ItemType Directory -Force -Path $electronCache | Out-Null
+    $sumTmp = Join-Path $electronCache "SHASUMS256.txt-$electronVer.tmp"
+    Info "缓存 Electron $electronVer 校验和（来自 npmmirror）..."
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri "$mirrorBase/electron/$electronVer/SHASUMS256.txt" -OutFile $sumTmp -TimeoutSec 60 -ErrorAction Stop
+        $sumText = Get-Content $sumTmp -Raw
+        if ($sumText -notmatch "electron-v$([regex]::Escape($electronVer))-win32-x64\.zip") {
+            throw "SHASUMS256.txt 中找不到 electron-v$electronVer-win32-x64.zip"
+        }
+        Move-Item -LiteralPath $sumTmp -Destination $sumSeed -Force
+    }
+    catch {
+        Remove-Item -LiteralPath $sumTmp -Force -ErrorAction SilentlyContinue
+        Fail "无法准备 Electron 校验和（$sumSeed）：$($_.Exception.Message)"
+    }
+    Good "已缓存 Electron 校验和：$sumSeed"
+}
+else {
+    Info "Electron 校验和已缓存：$sumSeed"
+}
+Clear-Env "ELECTRON_RUN_AS_NODE"
 
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete
 # guard aborts electron-builder's cleanup of 50+ unused locale packs. Drop it
 # for the packaging subprocess only (mirrors build-remote-exe.ps1).
 $savedNodeOptions = $env:NODE_OPTIONS
-Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+Clear-Env "NODE_OPTIONS"
 # Duplicate proxy vars (upper/lower case) make Start-Process throw
 # "已添加项。字典中的关键字: HTTPS_PROXY". Keep only the upper-case set.
 $savedLowerProxy = @{ http = $env:http_proxy; https = $env:https_proxy }
-Remove-Item Env:http_proxy -ErrorAction SilentlyContinue
-Remove-Item Env:https_proxy -ErrorAction SilentlyContinue
+Clear-Env "http_proxy"
+Clear-Env "https_proxy"
 
 Push-Location $shellDir
 try {

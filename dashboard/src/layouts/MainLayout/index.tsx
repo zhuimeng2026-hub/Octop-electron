@@ -35,6 +35,7 @@ import { useLayoutMode } from "../../context/LayoutModeContext";
 import { useDashboardPushToast } from "../../hooks/useDashboardPushToast";
 import { DesktopVideoJobsProvider } from "../../context/DesktopVideoJobsContext";
 import DesktopVideoGlobalStatus from "../../components/DesktopVideoGlobalStatus";
+import DesktopRuntimeStatus from "../../components/DesktopRuntimeStatus";
 import { useRailShortcuts } from "../../hooks/useRailShortcuts";
 import { useDesktopMinimalLanding } from "../../hooks/useDesktopMinimalMode";
 
@@ -402,6 +403,7 @@ export default function MainLayout() {
                   }}
                 >
                   <DesktopVideoGlobalStatus />
+                  <DesktopRuntimeStatus />
                   <PwaUpdatePrompt />
                   <PwaAutoPrompt />
 

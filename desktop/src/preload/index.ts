@@ -206,6 +206,17 @@ const libraryBridge = {
 } as const;
 contextBridge.exposeInMainWorld("octopDesktopLibrary", libraryBridge);
 
+// The Python runtime bridge installs optional shards on demand after the server
+// reports FEATURE_DEPS_MISSING, and reports first-boot progress to the banner.
+// Same shape as the retired Go bridge: version + request(action, payload).
+const runtimeBridge = {
+  version: 1,
+  request<T = unknown>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+    return ipcRenderer.invoke(IPC_CHANNELS.runtimeRequest, action, payload);
+  },
+} as const;
+contextBridge.exposeInMainWorld("octopDesktopRuntime", runtimeBridge);
+
 // The failure page's Retry lives in this same window (the splash is not a
 // second BrowserWindow). Restart stays off `octopDesktop`. The channel string
 // matches `EARLY_IPC.restart`; importing that module would split this preload.

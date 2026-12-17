@@ -240,6 +240,8 @@ export const IPC_CHANNELS = {
   videoRequest: "octop:video-bridge:request",
   /** Local-first product library (material bytes never leave the machine). */
   libraryRequest: "octop:library-bridge:request",
+  /** Python runtime shard installer (first-boot + on-demand optional parts). */
+  runtimeRequest: "octop:runtime-bridge:request",
   /** Configured external applications (CLI / MCP). */
   externalAppsList: "octop:external-apps:list",
   externalAppsSave: "octop:external-apps:save",

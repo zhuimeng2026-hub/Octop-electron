@@ -67,6 +67,12 @@ export interface InstallOptions {
   logger: VideoLogger;
   onProgress?: (progress: PartProgress) => void;
   defaultConnections?: number;
+  /** Restrict installation to these part ids; omit to install all required parts. */
+  partIDs?: string[];
+  /** Archive suffix used for the cached download. Defaults to `.zip`. */
+  archiveSuffix?: string;
+  /** Extractor override (runtime shards are tar.gz, video components are zip). */
+  extract?: (archive: string, dest: string, part: ComponentPart) => Promise<void>;
 }
 
 interface Chunk {
@@ -230,6 +236,25 @@ function validateParts(parts: ComponentPart[]): void {
     }
     targets.add(target);
   }
+}
+
+/**
+ * Select parts to install. Without explicit ids this keeps the historical
+ * "required only" behavior; with ids it installs exactly those parts.
+ */
+export function selectParts(manifest: ComponentManifest, partIDs?: string[]): ComponentPart[] {
+  if (!partIDs) return manifest.parts.filter((part) => part.required);
+  const byId = new Map(manifest.parts.map((part) => [part.id, part]));
+  const selected: ComponentPart[] = [];
+  const seen = new Set<string>();
+  for (const id of partIDs) {
+    const part = byId.get(id);
+    if (!part) throw new ComponentDownloadError("PACKAGE_INVALID", `unknown part ${id}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    selected.push(part);
+  }
+  return selected;
 }
 
 function makeReporter(
@@ -474,7 +499,7 @@ async function fetchPart(
   );
 }
 
-async function extractArchive(
+export async function extractZipArchive(
   archive: string,
   dest: string,
   part: ComponentPart,
@@ -500,17 +525,33 @@ async function extractArchive(
   }
 }
 
-async function unpackPart(part: ComponentPart, archive: string, root: string): Promise<void> {
+export async function unpackPart(
+  part: ComponentPart,
+  archive: string,
+  root: string,
+  extract?: (archive: string, dest: string, part: ComponentPart) => Promise<void>,
+): Promise<void> {
   const dest = part.target ? join(root, part.target) : root;
   if (!part.append) await fs.rm(dest, { recursive: true, force: true });
   await fs.mkdir(dest, { recursive: true });
-  await extractArchive(archive, dest, part);
+  await (extract ?? extractZipArchive)(archive, dest, part);
 }
 
 export async function runComponentInstall(options: InstallOptions): Promise<void> {
-  const { root, cacheDir, manifest, network, logger, onProgress } = options;
+  const {
+    root,
+    cacheDir,
+    manifest,
+    network,
+    logger,
+    onProgress,
+    partIDs,
+    archiveSuffix = ".zip",
+    extract,
+  } = options;
   if (!root) throw new ComponentDownloadError("DOWNLOAD_FAILED", "no install root");
   validateParts(manifest.parts);
+  const selected = selectParts(manifest, partIDs);
   const partsDir = join(cacheDir, "parts");
   await fs.mkdir(partsDir, { recursive: true });
 
@@ -523,9 +564,7 @@ export async function runComponentInstall(options: InstallOptions): Promise<void
     await fs.mkdir(partsDir, { recursive: true });
   }
 
-  const total = manifest.parts
-    .filter((part) => part.required)
-    .reduce((sum, part) => sum + (part.size ?? 0), 0);
+  const total = selected.reduce((sum, part) => sum + (part.size ?? 0), 0);
   const received = new Map<string, number>();
   const report = (progress: PartProgress) => {
     received.set(progress.partId, progress.received);
@@ -534,9 +573,8 @@ export async function runComponentInstall(options: InstallOptions): Promise<void
     onProgress?.({ partId: progress.partId, received: done, total });
   };
 
-  for (const part of manifest.parts) {
-    if (!part.required) continue;
-    const archive = join(partsDir, `${part.id}.zip`);
+  for (const part of selected) {
+    const archive = join(partsDir, `${part.id}${archiveSuffix}`);
     const cached = state.parts[part.id];
     const expected = part.sha256 || cached?.expected || "";
     const reusable = cached && cached.expected === expected;
@@ -547,7 +585,7 @@ export async function runComponentInstall(options: InstallOptions): Promise<void
         const digest = await fileSHA256(archive);
         if (!expected || digest.toLowerCase() === expected.toLowerCase()) {
           logger(`video install: reusing cached ${part.id} archive`);
-          await unpackPart(part, archive, root);
+          await unpackPart(part, archive, root, extract);
           continue;
         }
       } catch {
@@ -573,7 +611,7 @@ export async function runComponentInstall(options: InstallOptions): Promise<void
     };
     // Save before extracting: a crash during unzip must not cost the download.
     await writeState(statePath, state);
-    await unpackPart(part, archive, root);
+    await unpackPart(part, archive, root, extract);
   }
   await writeState(statePath, state);
 }

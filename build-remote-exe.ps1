@@ -28,6 +28,7 @@ param(
     [string]$NodePath,
     [switch]$SkipBuild,
     [switch]$Mirror,
+    [switch]$NoMirror,
     [switch]$Check
 )
 
@@ -151,9 +152,48 @@ $env:CSC_LINK = ""
 $env:CSC_KEY_PASSWORD = ""
 $env:WIN_CSC_LINK = ""
 $env:WIN_CSC_KEY_PASSWORD = ""
-if ($Mirror) {
-    $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
-    Info "使用国内镜像下载 portable stub / winCodeSign 二进制"
+# GitHub Releases 经本机代理会长时间挂起，electron-builder 的 got 请求最终
+# 600s 超时（典型卡点是 @electron/get 每次构建都重新下载 SHASUMS256.txt 做
+# 校验）。默认走 npmmirror；只有显式 -NoMirror 才直连 GitHub。
+$mirrorBase = "https://npmmirror.com/mirrors"
+if (-not $NoMirror) {
+    $env:ELECTRON_MIRROR = "$mirrorBase/electron/"
+    $env:ELECTRON_BUILDER_BINARIES_MIRROR = "$mirrorBase/electron-builder-binaries/"
+    Info "下载镜像：$($env:ELECTRON_MIRROR) / $($env:ELECTRON_BUILDER_BINARIES_MIRROR)（-Mirror 已默认开启）"
+}
+else {
+    Remove-Item Env:ELECTRON_MIRROR -ErrorAction SilentlyContinue
+    Remove-Item Env:ELECTRON_BUILDER_BINARIES_MIRROR -ErrorAction SilentlyContinue
+    Info "已关闭下载镜像（-NoMirror），将直连 GitHub"
+}
+
+# 在 Electron 缓存根放一份 SHASUMS256.txt-<version>：electron-builder 会把它
+# 作为内联 checksums 使用，校验阶段不再访问网络（离线缓存命中也能通过）。
+$electronPkg = Join-Path $shellDir "node_modules\electron\package.json"
+if (-not (Test-Path -LiteralPath $electronPkg)) { Fail "找不到 $electronPkg（electron 未安装？）" }
+$electronVer = (Get-Content $electronPkg -Raw | ConvertFrom-Json).version
+$electronCache = Join-Path $env:LOCALAPPDATA "electron\Cache"
+$sumSeed = Join-Path $electronCache "SHASUMS256.txt-$electronVer"
+if (-not (Test-Path -LiteralPath $sumSeed)) {
+    New-Item -ItemType Directory -Force -Path $electronCache | Out-Null
+    $sumTmp = Join-Path $electronCache "SHASUMS256.txt-$electronVer.tmp"
+    Info "缓存 Electron $electronVer 校验和（来自 npmmirror）..."
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri "$mirrorBase/electron/$electronVer/SHASUMS256.txt" -OutFile $sumTmp -TimeoutSec 60 -ErrorAction Stop
+        $sumText = Get-Content $sumTmp -Raw
+        if ($sumText -notmatch "electron-v$([regex]::Escape($electronVer))-win32-x64\.zip") {
+            throw "SHASUMS256.txt 中找不到 electron-v$electronVer-win32-x64.zip"
+        }
+        Move-Item -LiteralPath $sumTmp -Destination $sumSeed -Force
+    }
+    catch {
+        Remove-Item -LiteralPath $sumTmp -Force -ErrorAction SilentlyContinue
+        Fail "无法准备 Electron 校验和（$sumSeed）：$($_.Exception.Message)"
+    }
+    Good "已缓存 Electron 校验和：$sumSeed"
+}
+else {
+    Info "Electron 校验和已缓存：$sumSeed"
 }
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 # WorkBuddy injects a node-language shim via NODE_OPTIONS whose safe-delete

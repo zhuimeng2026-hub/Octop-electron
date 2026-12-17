@@ -9369,5 +9369,13 @@
     "skipRulesHint": "例如：一次性查询问答、寒暄闲聊、临时草稿或不需要沉淀的中间调试内容。",
     "skipRulesPlaceholder": "描述不需要沉淀为长期记忆的信息类型，留空表示仅使用内置默认规则",
     "saveHint": "修改后，采用「继承全局」的专家会自动采用新配置；已显式自定义相应项目的专家不受影响。"
+  },
+  "runtimeInstall": {
+    "installing": "正在安装运行时组件 {{part}}",
+    "installed": "运行时组件安装完成",
+    "failed": "运行时组件安装失败",
+    "progress": "已下载 {{percent}}%",
+    "restartHint": "重启应用后新组件生效",
+    "restart": "立即重启"
   }
 }

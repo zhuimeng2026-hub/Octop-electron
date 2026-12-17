@@ -38,6 +38,14 @@ declare global {
       ): Promise<unknown>;
     };
     /**
+     * Always available in the Electron shell; absent in the browser. The
+     * runtime installer uses `restart()` after optional shards are installed
+     * so the Python process picks up the new sys.path on next launch.
+     */
+    octopShell?: {
+      restart(): void;
+    };
+    /**
      * The shell's local-first library bridge (PRD §3.7). Material bytes stay
      * on the client machine; the remote server is used only for AI recognition.
      * Absent in the browser, so feature detection gates every call.

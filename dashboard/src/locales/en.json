@@ -9369,5 +9369,13 @@
     "skipRulesHint": "For example: one-off queries, casual small talk, temporary drafts, or noisy debugging output.",
     "skipRulesPlaceholder": "Describe what should be skipped during extraction (leave blank for built-in defaults)",
     "saveHint": "Saving applies immediately to experts set to \"Inherit global\" without affecting experts with custom overrides."
+  },
+  "runtimeInstall": {
+    "installing": "Installing runtime component {{part}}",
+    "installed": "Runtime component installed",
+    "failed": "Runtime component failed to install",
+    "progress": "{{percent}}% downloaded",
+    "restartHint": "Restart the app to use the new components",
+    "restart": "Restart now"
   }
 }

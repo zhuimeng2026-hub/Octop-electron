@@ -7,8 +7,9 @@
 > **状态更新（2026-11-30 接手会话）**：§3.1「最高优先：主干未推」**已完成** —— 11 个提交已推至
 > `origin/main`，`git status -sb` 显示 `## main...origin/main`，无 ahead/behind。
 > 当前基线为 `665d19fb`。`pnpm run typecheck` 0 错；聚焦测试 25/25 通过。
-> 下一段可推进的是 G3，但它需要 manifest URL / 平台命名 / 进度 UI 等决策输入；
-> G4（dev SSO 去留）、G5（逐项能力取舍）同理需产品决策；D1–D5 仍被 G1–G5 闸门阻断。
+> **G3 P1 代码已完成（同日，未提交）**：见进度表 G3 行与 `desktop/src/main/runtime/`；
+> 剩余 P2 为 Windows 真机 12 项验收与其它平台分片发布。
+> G4（dev SSO 去留）、G5（逐项能力取舍）仍需产品决策；D1–D5 仍被 G1–G5 闸门阻断。
 
 ---
 

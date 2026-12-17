@@ -22,7 +22,7 @@
 | G2b 渲染桥接 render.ts | ✅ 完成 | 远端分支 `feature/g2-render-impl` = `765cc468`（实现 `8513af06`），已合入 main = `5a424731` |
 | G2c 识别客户端 recognize.ts | ✅ 完成 | 提交 `7bc94331`，recognize.ts + test，7/7 用例通过，已合入 main = `1b98ce1c` |
 | G2d 接线（契约+preload+IPC+index） | ✅ 完成 | 新增 `main/library/bridge.ts` + `bridge-ipc.ts` + `bridge-ipc.test.ts`（6/6）；ipc-contract 加 `libraryRequest` 通道 + `LibraryBridge` 类型；preload 暴露 `window.octopDesktopLibrary`；main/index.ts 装配 owner 解析（/api/auth/me）+ 两个选择器 + 保存对话框 |
-| G3 thin 分片 | ⬜ 未开始 | Python 运行时 thin 分片未迁进 Electron main |
+| G3 thin 分片 | ✅ 代码完成（P1） | `main/runtime/` 下载器 + `octopDesktopRuntime` 桥 + dashboard 顶条；manifest URL 配置驱动。P2 Windows 真机 12 项待验 |
 | G4 SSO / dev 登录 | ⬜ 未开始 | 本地 dev SSO 去留未定（**需产品决策**）；`OCTOP_BIND_HOST` 硬编码待改 |
 | G5 其他系统能力 | ⬜ 未开始 | 拖放 / 防休眠 / SAPI 语音 / 单实例锁 / Dock 重开 待逐项决定迁移或下线 |
 | D1 Go 源码 89 文件 | ⬜ 阻塞于 G1–G5 | 未删 |
@@ -72,8 +72,16 @@
 
 ### 已知遗留（未修）
 
-- **G2 已全绿且主干已推送（2026-11-30）**：本地 main 与 origin/main 同步于 `665d19fb`，
-  `git status -sb` 显示 `## main...origin/main`，无 ahead/behind。原 `91964239` ahead 10 的遗留已清。
+- **主干已推送**：`main` 与 `origin/main` 同步；G3 代码已加入但尚未提交（见下）。
+- **G3 P1 代码完成（2026-11-30）**：新增 `desktop/src/main/runtime/{download,manager,types}.ts`，
+  通用分片安装复用 `video/download.ts`（已加 `partIDs` / `archiveSuffix` / `extract` 三个可选参数，
+  默认行为不变），tar.gz 解压由显式声明的 `tar@7.5.22` 提供；`IPC_CHANNELS.runtimeRequest` +
+  preload `octopDesktopRuntime` + dashboard `DesktopRuntimeStatus` 顶条已接。
+  验证：`pnpm run typecheck` 0 错；runtime 6/6 + video 回归 8/8 + dashboard 顶条 2/2。
+  **未提交、未推送**，等需求方确认。
+- **G3 P2 外部待办**：manifest 仅 `windows-amd64` 1.4.0 已发布（实测 200），其它平台 404；
+  真机 12 项验收（设计文档 §9）、其它平台分片打包发布未做。
+- **主干历史**：原 `91964239` ahead 10 的遗留已清，交接状态见 `b2d03793`。
 - **`pack-green.ps1` / `build-exe.ps1` 的改动未提交**：属 Windows 免安装 exe 构建工作流，
   与 G2 无关，留在工作树待该工作流单独提交。
 - **G3 / G4 / G5 未开始**：其中 G4 的本地 dev SSO 去留、G5 的逐项能力取舍**需要产品决策**，
