@@ -45,6 +45,20 @@ vi.mock("../api/videoNarration", () => ({
 
 const localRender = vi.hoisted(() => vi.fn());
 
+/**
+ * The server timezone the breakdown dialog reads for its run timestamps.
+ *
+ * Left unmocked, the hook fires a real request on every mount and the test
+ * worker waits for it.
+ */
+const settingsApi = vi.hoisted(() => ({
+  timezone: vi.fn(async () => ({ timezone: "Asia/Shanghai" })),
+}));
+
+vi.mock("../api/modules/settings", () => ({
+  octopSettingsApi: { timezone: settingsApi.timezone },
+}));
+
 vi.mock("../api/localLibrary", () => ({
   localLibrary: { renderLocal: localRender },
 }));
@@ -119,6 +133,17 @@ describe("video dialogs", () => {
     expect(screen.getByText("胶囊影棚")).toBeTruthy();
     expect(screen.getByText("rea-video")).toBeTruthy();
     expect(screen.getAllByText("自动配置")).toHaveLength(2);
+  });
+
+  it("the breakdown dialog fills the window instead of a centred card", () => {
+    render(<VideoBreakdownModal open onClose={() => {}} />);
+    const dialog = document.querySelector(".ant-modal");
+    expect(dialog).toBeTruthy();
+    // The report is long — the dialog takes the whole width and carries the
+    // fullscreen class that turns the body into the scrolling region.
+    expect((dialog as HTMLElement).style.width).toBe("100vw");
+    const root = document.querySelector(".ant-modal-root");
+    expect(root?.className).toContain("fullscreen");
   });
 
   it("the re-render dialog offers the one-click preset when the tool is missing", async () => {

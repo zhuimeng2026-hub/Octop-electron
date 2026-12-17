@@ -1,18 +1,18 @@
 # 桌面组件下载：部署后复核下载效果
 
-> 状态：**实测复核记录（2026-11-27 07:10）**。不是新需求，不改变验收口径；后续复核按本文第 4 节执行，
-> ⚠️ 文中 `desktop/src/*.go` 行号是当时的 Go 壳实现，已随 Go 代码移除；同等逻辑现在在
-> `desktop/src/main/video/`（`download.ts` / `network.ts` / `environment.ts`）。结论与坑位仍适用，
-> 结论以当时的 DNS、线上清单和代码为准。
+> 状态：**实测复核手册（2026-12-09 更新）**。
+> ⚠️ 原版基于 `dw.mengxa.com` 多节点 CDN（已冻结），**分发通道已改为 CNB 私有仓单一 Release**。
+> 本文已按当前实际链路重写；Go 时代的 `desktop/src/*.go` 行号早已失效，同等逻辑现在在
+> `desktop/src/main/video/`（`download.ts` / `network.ts` / `environment.ts`）。
 > 规格来源：[平台 PRD §4.1 S4/S6](./PRD.md#41-桌面壳启动登录形态与功能的硬约束红线)、
 > [§5.2 改动落点与重打包判定](./PRD.md#52-改动落点与重打包判定产品结论)、
-> [§6 可靠性](./PRD.md#6-非功能需求)；产品侧摘要见 [PRD §5.3](./PRD.md#53-部署后复核组件下载的多节点并行效果2026-11-27)。
-> 相关：[桌面 Windows 构建 §组件下载](./desktop-windows-build.md)、
+> [§6 可靠性](./PRD.md#6-非功能需求)。
+> 相关：[分发产物汇总到单一 CNB Release](./distribution-single-release.md)、
 > [交付矩阵 §2 运行时分片与多节点下载](./RELEASE-MATRIX.md#2-运行时分片与多节点下载)。
 
-**一句话结论**：当 `dw.mengxa.com` 有三个 A 记录、且 manifest 里每个包同时列 https 与 http 镜像时，
-客户端的真实代码能把 4 个并行分片落到 **3 台不同服务器**，现场实测 16 MB / 13.2 s ≈ **1.21 MB/s**，
-约为单节点单连接（实测 0.61 MB/s）的 **2 倍**。这套效果依赖「双 scheme 镜像」这个结构性前提，见 §5。
+**一句话结论**：分发走 **CNB 私有仓的单一 Release**（`dist-2026-12-09`），
+私有仓附件**必须带 Bearer token**；CNB 附件走 CDN（302 到 `asset.cnb.cool`），
+支持 **Range**（实测 206），客户端的并行分块下载机制完整复用。
 
 ---
 
@@ -23,125 +23,93 @@ S4/S6 规定渲染引擎不在包内，登录后点「一键安装」按需拉�
 
 | 判定项 | 通过条件 | 证据来源 |
 |---|---|---|
-| DNS 多节点 | `dw.mengxa.com` 返回 ≥2 个 A 记录，各公共解析器结果一致 | `nslookup -type=A`，见 §4.1 |
-| 节点探测 | 客户端日志出现 `video install: probed dw.mengxa.com\|<scheme>: ...`，且每个 scheme 至少有 2 个成功节点 | `desktop-nav.log` |
-| 并行落位 | 4 个 Range 请求落在 ≥2 台不同机器；三 A + 双镜像时应为 3 台 | `httptrace.GotConn` 的 `RemoteAddr` 或 nginx 访问日志 |
-| 吞吐 | 单分片连接明显快于单节点基线；本轮 16 MB/13.2 s，长期观察 236 MB 约 3 分钟 | 现场计时 / 下载进度日志 |
+| 后端坐标 | `/api/providers/component-download` 返回的三个 `*_manifest_url` 都指向 `dist-2026-12-09` | curl 远程后端 |
+| 清单可取 | 三份清单带 token → **200**，且 `parts[].urls` 都指向新 tag | `curl -H "Authorization: Bearer <token>"` |
+| Range 可用 | 每个分片 `Range: bytes=0-1023` → **206** + `Accept-Ranges: bytes` | curl `-H "Range: ..."` |
+| 哈希一致 | 清单里的 `sha256` == CNB 记录的 `hash_value` == 本地文件 SHA256 | `scripts/verify-dist-release.py` |
+| 版本锁匹配 | 组件清单 `version` == `managed-registry.ts` 里的版本锁 | 同上脚本 |
+| 真实安装 | 登录后点「一键安装」成功，日志无 `PACKAGE_INVALID` / `DOWNLOAD_FAILED` | `desktop-nav.log` |
 
----
+> ⚠️ **最常见的失败模式**：`PACKAGE_INVALID`「组件 X 的版本 Y 与清单锁定的 Z 不一致」
+> → 壳里编译的版本锁与清单 `version` 对不上。客户端**不 git clone**，
+> 所以版本锁 SHA 在远端不可达也能装，但 **`version` 必须逐字相等**。
 
 ## 2. 代码链路（复核时按此追）
 
 | 位置 | 作用 |
 |---|---|
-| `desktop/src/video_install.go:111` | 取 `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL` 或构建时烘焙值，逗号分隔多 URL |
-| `desktop/src/video_install.go:146` | `componentsDownloadClient(manifestURLs, ...)` 先拉 manifest |
-| `desktop/src/video_install.go:161-165` | 从 `manifest.Parts[].URLs` 收集分片地址，**带 partURLs 重建 client**，让包体地址也被探测和 pin |
-| `desktop/src/video_components_client.go:270` | `len(ips) < 2` 直接跳过 pin，回退系统解析 → **DNS 只有 1 个 A 时不存在并行加速** |
-| `desktop/src/video_components_client.go:279-311` | 按 `(host, scheme)` 分别探测，结果按 **`host\|port`** 存健康节点；redirect 视为死节点 |
-| `desktop/src/video_components_client.go:341-399` | `nextSlot(host\|port, ...)` 在**每次新建连接**时轮换节点；复用 keep-alive 连接不换节点 |
-| `desktop/src/video_install.go:67`、`bootstrap/fetch.go:326-393` | `videoComponentConnections = 4`；分片 i 取 `part.URLs[i % len(mirrors)]`，即 https/http 交替 |
+| `src/octop/api/routers/providers.py` | `get_component_download_config()` 下发三个 URL + token |
+| `desktop/src/main/external-apps/component-download.ts` | 解析 `manifest_url` / `remotion_manifest_url` / `runtime_manifest_url` |
+| `desktop/src/main/external-apps/component-installer.ts` | `configure()` 覆盖构建期配置；`parseComponentCatalog()` 校验版本锁 |
+| `desktop/src/main/video/download.ts` | `manifestURLs()` 多镜像解析；`fetchManifestText()` 带 Bearer；`planChunks()` 分块 |
+| `desktop/src/main/video/network.ts` | 节点探测、健康池、`nextSlot()` 轮换 |
+| `desktop/src/main/runtime/manager.ts` | runtime 分片的鉴权与安装 |
 
 关键点：**轮询单位是连接，不是请求**；**健康池按端口隔离**，:443 的池与 :80 的池不是同一组机器。
 
----
+## 3. 复核步骤（照做）
 
-## 3. 2026-11-27 实测记录
+### 3.1 查后端坐标
 
-### 3.1 DNS
-
-`dw.mengxa.com` 返回三个 A：`1.14.182.208`、`175.178.192.87`、`175.178.33.107`。
-本机路由器（192.168.20.1）、8.8.8.8、119.29.29.29、223.5.5.5 四个解析器返回的集合一致。
-> 对照：2026-11-26 21:40 曾只剩 1 个 A，当时客户端按代码逻辑走单节点；DNS 恢复后无需改客户端即可重新生效。
-
-### 3.2 线上清单
-
-`https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json`：
-
-| 分片 | 大小 | urls |
-|---|---|---|
-| `core` | 109,801,646 B | `https://.../core.zip`、`http://.../core.zip` |
-| `browser` | 125,919,250 B | `https://.../browser.zip`、`http://.../browser.zip` |
-
-两个包都明确带 `connections: 4`；两个镜像同域名、不同 scheme——这是三台机器都被用上的前提。
-
-### 3.3 节点按协议存活（必须用对应端口的 `--resolve`）
-
-| 节点 | HTTPS :443 | HTTP :80 |
-|---|---|---|
-| `1.14.182.208` | ✅ 200 | ✅ 200 |
-| `175.178.192.87` | ❌ `tls: unrecognized name`（nginx 无该域名 server 块） | ✅ 200 |
-| `175.178.33.107` | ✅ 200 | ❌ 301 跳 https |
-
-因此 **:443 健康池只有 2 台、:80 健康池只有 2 台**，不是每个端口 3 台。
-
-### 3.4 真实代码的现场验证
-
-临时测试文件调用真实的 `componentsDownloadClient`（真 DNS、真探测），再按 `downloadParallel` 的镜像顺序
-发 4 个 Range 请求，用 `httptrace.GotConn` 记录落点。验证后临时文件已删除，`desktop/src` 工作树干净。
-
-客户端探测日志原文：
-
-```text
-video install: probed dw.mengxa.com|https: 175.178.192.87 failed (remote error: tls: unrecognized name), 175.178.33.107 55ms, 1.14.182.208 54ms
-video install: probed dw.mengxa.com|http: 175.178.192.87 14ms, 175.178.33.107 failed (HTTP 301 (redirect)), 1.14.182.208 18ms
+```bash
+ssh ocdev.aixifs.com "cd /opt/octop-data && /opt/Octop-electron/.venv/bin/python -c \"
+import sqlite3
+c=sqlite3.connect('file:/opt/octop-data/octop.db?mode=ro',uri=True)
+r=dict(c.execute('select key,value from settings').fetchall())
+for k in ['component_download_manifest_url','remotion_download_manifest_url','runtime_download_manifest_url']:
+    print(k,'=',r.get(k))\""
 ```
 
-4 个分片的落位（全部 206，无复用连接）：
+三个值都应含 `dist-2026-12-09`。
 
-| 分片 | 镜像 scheme | 实际连接目标 |
-|---|---|---|
-| 0 | https | `175.178.33.107:443` |
-| 1 | http | `1.14.182.208:80` |
-| 2 | https | `1.14.182.208:443` |
-| 3 | http | `175.178.192.87:80` |
+### 3.2 查清单可取 + Range 可用
 
-**三台机器全部参与**；16 MB 用时 13.2 s ≈ **1.21 MB/s**。
+```bash
+TOKEN=<只读分发令牌>
+BASE=https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09
 
-### 3.5 吞吐对照（curl 单节点基线）
+for m in manifest.json manifest-remotion.json manifest-runtime.json; do
+  echo "--- $m ---"
+  curl -s -H "Authorization: Bearer $TOKEN" "$BASE/$m" | head -c 200; echo
+done
 
-| 布局 | 各连接平均速度 | 说明 |
-|---|---|---|
-| 单连接 → `1.14.182.208` | 637 KB/s | 基线 ≈ 0.61 MB/s |
-| 客户端同款 2+1+1 布局 | 631 / 384 / 369 / 305 KB/s | `208` 上两条连接合计 ≈ 689 KB/s，仍贴着单节点出口上限 |
-| 一机一条（3 连接） | 621 + 564 + 346 KB/s | 跨节点叠加成立 |
+# Range 探测（取清单里任一分片的 urls[0]）
+curl -s -o /dev/null -w "status=%{http_code}\n" \
+  -H "Authorization: Bearer $TOKEN" -H "Range: bytes=0-1023" \
+  "$BASE/core.zip"
+```
 
-**瓶颈是节点公网出口，不是单连接限速**：同节点加连接或换协议都不叠加，收益来自多一台机器。
-等分分片带来一个副作用——`208` 背两个分片、耗时约为别人的两倍，慢节点先完成后闲置，
-所以实测 1.21 MB/s 低于「三节点满载 1.5–1.6 MB/s」的理论值。
+期望：清单 200；分片 **206**。
 
----
+### 3.3 跑自动化校验
 
-## 4. 部署后复核步骤（下次照做）
+```bash
+cd D:/Octop-electron
+python scripts/verify-dist-release.py
+```
 
-1. **查 DNS**：`nslookup -type=A dw.mengxa.com`，再至少查一个公共解析器；少于 2 个 A 就先修 DNS，不必往下测。
-2. **按 scheme 探节点**：`--resolve` 的端口必须与 URL scheme 对应（https→443、http→80），
-   否则 http 请求配 `:443:` 的 resolve 会被忽略、静默落到 DNS 那台，误判其它节点「通」：
+它会校验：三份清单可下载 + schema 正确 + 每分片 Range 206 +
+清单 sha256/size == 本地产物 + 组件 `version` == 注册表版本锁。
 
-   ```bash
-   URL=https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json
-   for ip in 1.14.182.208 175.178.192.87 175.178.33.107; do
-     curl -s -o /dev/null --noproxy '*' --max-time 12 --resolve "dw.mengxa.com:443:$ip" \
-       -w "$ip code=%{http_code}\n" "$URL"
-   done
-   ```
+### 3.4 触发真实安装
 
-   对 `http://` 版本把 `:443:` 改成 `:80:`，301 视为该节点在此协议上不可用。
-3. **查 manifest**：确认 `parts[].urls` 同时含 https 和 http；只有单一 scheme 时，最多只有 2 台健康节点能用。
-4. **触发真实安装**：登录后点「一键安装」，看 `desktop-nav.log` 是否出现 `video install: probed ...`。
-   没有这行日志说明客户端没走到 pin 逻辑（DNS 单 A、旧 exe 或 URL 配置异常），此时不能判为通过。
-5. **核对落位与速度**：结合 nginx 访问日志或 `GotConn` 确认分片跨机器；16 MB 应在 15 s 量级。
-   若仍要十几分钟，先查 DNS 是否回退到单 A、是否有节点 301/TLS 失败、是否出现 `unexpected EOF` 重传。
-6. **留证据**：记录日期、清单版本、DNS A 记录、探测日志、落位表和实测速度；结论变更时同步更新本文。
+登录后点「一键安装」，看 `desktop-nav.log`：
 
----
+- 有 `video install: manifest fetch failed` → 清单取不到（URL 或 token 问题）
+- 有 `PACKAGE_INVALID` → 版本锁与清单 `version` 不一致
+- 有 `DOWNLOAD_FAILED` → 分片下载失败（看是不是 `urls` 为空）
 
-## 5. 边界与后续改进
+### 3.5 留证据
 
-- 三台全用上依赖 **manifest 同时列 https + http 镜像**；任一协议单独看只有 2 台健康。
-- 连接分配发生在**新建连接**时；keep-alive 复用不会换节点，第二个分片包通常沿用第一批连接。
-- 节点出口上限约 0.6 MB/s（`33.107` 更低），多开连接不能突破单机上限。
-- 未做（需服务器配置）：给 `175.178.192.87` 补 `:443` 的 `dw.mengxa.com` server 块，或让 `175.178.33.107` 的 `:80` 直接出文件。
-  任一落地后，单一协议也有 3 台健康节点，不再依赖双镜像；改动后须重跑第 4 节。
-- 流量额度不构成本下载链路的单 IP 硬顶：轻量套餐的 300 GB/月是**按实例**的出流量包，超额按量计费而非断网，
-  三台各自独立；本节的并行下载结论不因额度口径改变。
+记录日期、清单版本、探测结果、Range 状态码、落位表；结论变更时同步更新本文。
+
+## 4. 边界与已知限制
+
+- **私有仓必须带 token**：匿名访问返回 401/404，这是设计如此。
+- **CNB 附件走 CDN**（302 到 `asset.cnb.cool`），支持 Range → 并行分块下载可用。
+- ⚠️ **清单里的 `urls` 必须是完整直链**（写全 URL，不是相对名）。
+  漏填 → `resolvePartURLs()` 返回空数组 → **零个下载地址，安装必失败**。
+- ⚠️ **换 Release tag 要改三处**：后端 settings、`electron.vite.config.ts` 的构建期兜底、
+  三份清单里的 `urls`。漏一处就断链。
+- `dw.mengxa.com` **已冻结**，不再是客户端分发通道；它现在的角色是
+  **Remotion / runtime 产物的取货源**（文件仍可访问，实测 200）。

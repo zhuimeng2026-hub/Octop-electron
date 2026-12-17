@@ -451,6 +451,22 @@ export interface ManagedComponentInfo {
   message: string;
   entryId: string | null;
   missingPaths: string[];
+  /**
+   * The version the shell requires (the manifest's version lock).
+   *
+   * `version` is what is actually on disk, and the two disagree whenever the
+   * distributed component was never upgraded — the case behind "the install
+   * button does nothing": the component on disk is old enough that it never
+   * had the tool the page calls. The page needs both to say which one it is
+   * running and to offer an upgrade.
+   */
+  expectedVersion?: string;
+  /**
+   * True when the shell resolves a developer source checkout instead of the
+   * downloaded component. Its "version" is a UI label, not a revision, so a
+   * version-lock comparison would be meaningless.
+   */
+  developerOverride?: boolean;
 }
 
 /**
@@ -471,6 +487,23 @@ export interface ManagedComponentInstallState {
   errorCode: string | null;
   /** Human-readable detail; safe to show. */
   message: string;
+}
+
+/** Result of filling rea-video's OCR/ASR extras from the distribution point. */
+export interface ReaVideoExtrasInstallResult {
+  ok: boolean;
+  /** The extra names actually installed, e.g. "ocr,asr". */
+  installed?: string;
+  /** Machine-readable failure reason when `ok` is false. */
+  errorCode?:
+    | "NO_COMPONENT"
+    | "NO_COORDINATES"
+    | "DOWNLOAD_FAILED"
+    | "HASH_MISMATCH"
+    | "EXTRACT_FAILED"
+    | "UNKNOWN";
+  /** Human-readable detail; safe to show. */
+  message?: string;
 }
 
 /**
@@ -568,6 +601,17 @@ export interface ExternalAppInvokeResult {
   data?: unknown;
 }
 
+/** Outcome of clearing the breakdown history rea-video keeps on disk. */
+export interface ReaVideoHistoryCleanupResult {
+  ok: boolean;
+  /** Records that were removed. */
+  removed: number;
+  /** Records that stayed: the running job and anything unreadable. */
+  kept: number;
+  /** Human-readable detail for the UI. */
+  message: string;
+}
+
 /** Snapshot of an external application, including its live validation state. */
 export type CapsuleEditAction =
   | { action: "read" }
@@ -585,6 +629,131 @@ export interface CapsuleAgentPlanResult {
   status: string;
   data?: unknown;
   issues: string[];
+}
+
+/**
+ * One field of a change card.
+ *
+ * The field names are told apart because they do not end up in the same
+ * place: the caption is burned into the picture, the dialogue is the wording
+ * of the voice track.
+ */
+export type CapsuleChangeFieldName = "caption" | "dialogue" | "image_prompt" | "video";
+
+/** One field's before / after pair. */
+export interface CapsuleChangeField {
+  field: CapsuleChangeFieldName;
+  /**
+   * What the shot carries now.
+   *
+   * Always taken from the workspace, never from the model — a model that
+   * misremembers the old wording cannot make the card lie about it. Empty for
+   * `image_prompt`: the studio keeps the frame, not the prompt that made it.
+   */
+  before: string;
+  /** What the change would write. */
+  after: string;
+}
+
+/** One shot's proposed change. */
+export interface CapsuleChangeCard {
+  shotId: string;
+  shotLabel: string;
+  /** The fields this shot's change touches. */
+  changes: CapsuleChangeField[];
+  /** Why the agent proposes this change. */
+  rationale: string;
+  /** The voice that would speak the new wording. */
+  voiceId?: string;
+  /** The language of the new wording. */
+  language?: "en" | "zh";
+  /** Whether adopting this card may spend money. */
+  paid?: boolean;
+  /** Which provider would be called. */
+  provider?: string;
+}
+
+/** The result of planning change cards. */
+export interface CapsuleChangeCardsResult {
+  ok: boolean;
+  /**
+   * The outcome.
+   *
+   * "ready" when cards were produced, "needs_disambiguation" when the
+   * request did not say which shot it meant, and a failure code otherwise.
+   */
+  status: string;
+  /** The planned cards, one per shot. */
+  cards: CapsuleChangeCard[];
+  /** Why the plan is not usable, when it is not. */
+  issues: string[];
+  /**
+   * Whether the plan came from the model or from the local fallback rules.
+   *
+   * Absent when no plan ran at all — a workspace that could not be read is
+   * not the rules' doing.
+   */
+  source?: "model" | "rules";
+}
+
+/**
+ * Which planner wrote a proposal.
+ *
+ * "model" is the relay-backed planner; "rules" is the local matcher. The
+ * user is told which one ran, because a rule-based plan is a guess and a
+ * model plan is a reading of what they asked for.
+ */
+export type CapsulePlanSource = "model" | "rules";
+
+/** One recipe the studio can run. */
+export interface CapsuleRecipe {
+  /** The recipe's directory name, as the studio knows it. */
+  name: string;
+  /** The human-readable name. */
+  displayName?: string;
+  /** One line describing what the recipe makes. */
+  summary?: string;
+  /** The category the recipe belongs to. */
+  category?: string;
+  /** When the recipe is the right choice. */
+  whenToUse?: string;
+  /** When the recipe is the wrong choice. */
+  whenNotToUse?: string;
+  /** The inputs the recipe requires. */
+  requiredInputs?: string[];
+}
+
+/** One provider capability the studio can unlock. */
+export interface CapsuleProviderCapability {
+  /** The kind of media the capability produces. */
+  category: string;
+  /** The providers that already work. */
+  ready: string[];
+  /** The providers that could work with more configuration. */
+  unlock: string[];
+}
+
+/**
+ * The studio's own report about itself.
+ *
+ * The re-render screen shows this so the agent's capabilities are visible
+ * before something fails. Every tool behind it is read-only and free.
+ */
+export interface CapsuleStudioProfile {
+  /** Whether the studio answered at all. */
+  ok: boolean;
+  /** True when the studio's planner has a model to call. */
+  planningModelConfigured: boolean;
+  /** Whether the machine can render at all. */
+  ffmpegOk: boolean;
+  /** How many recipes the studio ships. */
+  recipeCount: number;
+  /** The recipes, ready to render. */
+  recipes: CapsuleRecipe[];
+  /** The provider capabilities, ready and unlockable. */
+  capabilities: CapsuleProviderCapability[];
+  /** Why the report is missing, when it is. */
+  error?: string;
 }
 
 export interface ExternalAppEntry extends ExternalAppConfig {
@@ -665,11 +834,22 @@ export const IPC_CHANNELS = {
   externalAppsValidate: "octop:external-apps:validate",
   externalAppsInvoke: "octop:external-apps:invoke",
   externalAppsTools: "octop:external-apps:tools",
+  /** Clear the breakdown history rea-video keeps under its project root. */
+  reaVideoClearHistory: "octop:rea-video:clear-history",
   /** Connection diagnostics: handshake + tool capability probe (E7). */
   externalAppsDiagnose: "octop:external-apps:diagnose",
   capsuleEdit: "octop:capsule-edit:request",
   /** Read-only natural-language intent planner; never invokes a paid tool. */
   capsuleAgentPlan: "octop:capsule-agent:plan",
+  /**
+   * Read-only multi-shot change-card planner.
+   *
+   * Separate from `capsuleAgentPlan` so the single-shot proposal path keeps
+   * its own channel and shape: the two answer different questions.
+   */
+  capsuleAgentChangeCards: "octop:capsule-agent:change-cards",
+  /** What the studio can do on this machine; read-only and free. */
+  capsuleStudioProfile: "octop:capsule-studio:profile",
   rerenderResultResolve: "octop:rerender-result:resolve",
   rerenderWorkspaceCheck: "octop:rerender-result:check-workspace",
   rerenderResultOpen: "octop:rerender-result:open",
@@ -694,6 +874,23 @@ export const IPC_CHANNELS = {
   externalAppsManagedInstall: "octop:external-apps:managed-install",
   /** The installation state of the managed video components. */
   externalAppsManagedInstallStatus: "octop:external-apps:managed-install-status",
+  /**
+   * Fill in rea-video's optional OCR/ASR dependencies from the small extras
+   * package on the distribution point. Unlike the MCP `install_extras` tool
+   * (which shells out to pip against the public index), the shell downloads
+   * the verified extras archive with the server-provided read-only token and
+   * unpacks it into the installed component — no public network, no PEP 668.
+   */
+  externalAppsInstallExtras: "octop:external-apps:install-extras",
+  /**
+   * Close the live MCP session of one entry.
+   *
+   * A component upgrade replaces the code on disk, but a cached stdio server
+   * keeps running the old code in memory — every later call, including
+   * `capabilities`, keeps answering from the old build. Closing the session
+   * makes the next call start the new code.
+   */
+  externalAppsCloseSession: "octop:external-apps:close-session",
   reaVideoStart: "octop:rea-video:start",
   reaVideoStatus: "octop:rea-video:status",
   reaVideoCancel: "octop:rea-video:cancel",
@@ -727,7 +924,95 @@ export type LocalRemakeEditorAction =
   | { action: "load" | "open" }
   | { action: "save" | "render"; draft: LocalRemakeDraft }
   | { action: "pick"; kind: "video" | "voice"; shotId: number }
-  | { action: "pick"; kind: "music" };
+  | { action: "pick"; kind: "music" }
+  /**
+   * Put the product photo in place of a shot's picture.
+   *
+   * The image is one of the product photos the project was built around.
+   */
+  | { action: "applyProduct"; shotId: number; image: string }
+  /**
+   * Plan an edit from a natural-language request.
+   *
+   * The plan is read-only: it proposes wording changes and never touches the
+   * draft, so the user can keep adjusting before anything is applied.
+   */
+  | { action: "plan"; intent: string; token?: string }
+  /**
+   * Apply planned changes and render them as a new version.
+   *
+   * The changes are applied to the draft the caller sends, so the card the
+   * user confirmed is the thing that gets rendered.
+   */
+  | { action: "applyAndRender"; draft: LocalRemakeDraft; version?: number };
+
+export interface LocalRemakeOriginalShot {
+  id: number;
+  /** The subtitle the breakdown produced for this shot. */
+  caption: string;
+  /** The dialogue the breakdown produced for this shot. */
+  dialogue: string;
+}
+
+/** A rendered take of the remake. Versions never move backwards. */
+export interface LocalRemakeVersion {
+  version: number;
+  relativePath: string;
+  rendered: boolean;
+  size: number;
+  modifiedAt: number;
+}
+
+/**
+ * One shot's proposed change.
+ *
+ * `before` is what the project says now, `after` is what the agent proposes.
+ * Only the wording moves: the picture and the audio tracks stay as they are.
+ */
+export interface LocalRemakeEditChange {
+  shotId: number;
+  /** The subtitle before the change. */
+  captionBefore: string;
+  /** The subtitle after the change. */
+  captionAfter: string;
+  /** The dialogue wording before the change. */
+  dialogueBefore: string;
+  /** The dialogue wording after the change. */
+  dialogueAfter: string;
+  /** Why the agent made this change, in one line. */
+  rationale: string;
+}
+
+/** The result of planning an edit from a natural-language request. */
+export interface LocalRemakeEditPlan {
+  /** Whether the plan can be applied as it stands. */
+  ok: boolean;
+  /** The planned changes, per shot. */
+  changes: LocalRemakeEditChange[];
+  /** Why the plan is not usable, when it is not. */
+  issues: string[];
+  /** Whether the plan came from the model or from the local fallback rules. */
+  source: "model" | "rules";
+}
+
+/**
+ * The product a commerce remake is built around.
+ *
+ * `shots` lists the shots whose picture is already one of the product photos.
+ */
+export interface LocalRemakeProductState {
+  name: string;
+  sellingPoints: string[];
+  /** Absolute paths of the product photos on this machine. */
+  images: string[];
+  /** The shots that already use a product photo. */
+  shots: number[];
+  /**
+   * The shots the breakdown says show a product, so a product photo could
+   * replace what the reference video showed there.
+   */
+  suggestedShots: number[];
+}
 
 export interface LocalRemakeEditorState {
   draft: LocalRemakeDraft;
@@ -737,11 +1022,22 @@ export interface LocalRemakeEditorState {
   hasMusic: boolean;
   hasReferenceDialogue: boolean;
   hasReferenceMusic: boolean;
-  preview?: { playbackUrl: string; filename: string };
+  /** The wording the breakdown produced, for change cards to compare against. */
+  originalShots?: LocalRemakeOriginalShot[];
+  /** The renders this project has produced so far. */
+  versions?: LocalRemakeVersion[];
+  /** The product this remake is built around, when it was made for one. */
+  product?: LocalRemakeProductState;
+  preview?: {
+    playbackUrl: string;
+    filename: string;
+    /** The version this preview belongs to, when the render was versioned. */
+    version?: number;
+  };
 }
 
 export type LocalRemakeEditorResult =
-  | { status: "ready"; state: LocalRemakeEditorState; picked?: true }
+  | { status: "ready"; state: LocalRemakeEditorState; picked?: true; plan?: LocalRemakeEditPlan }
   | {
       status: "missingProject" | "invalidDraft" | "missingMedia" | "missingRuntime" | "busy" | "failed";
       /**

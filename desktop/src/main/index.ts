@@ -60,8 +60,18 @@ import {
 import { ExternalAppManager } from "./external-apps/manager";
 import { ComponentInstaller, readCnbToken } from "./external-apps/component-installer";
 import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
-import { importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
+import { applyLocalRemakeProduct, applyLocalRemakeProductToAll, importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, localRemakeVersionOutput, nextLocalRemakeVersion, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
+import { planRemakeEditsWithModel, planRemakeEditsWithRules, summaryFromDraft } from "./external-apps/remake-edit-planner";
 import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
+import { planCapsuleEditWithModel, type CapsuleLlmCredentials } from "./external-apps/capsule-agent-llm";
+import {
+  changeShotsFromSnapshot,
+  describeModelFailure,
+  planChangeCardsWithModel,
+  planChangeCardsWithRules,
+  type CapsuleChangeCardsModelFailure,
+} from "./external-apps/capsule-change-cards";
+import { readCapsuleStudioProfile } from "./external-apps/capsule-profile";
 import { ReaVideoClient } from "./external-apps/rea-video-client";
 import {
   CAPSULE_CINEMA_COMPONENT_MANIFEST,
@@ -71,7 +81,9 @@ import {
 } from "./external-apps/managed-registry";
 import { newExternalAppId } from "./external-apps/ids";
 import { resolveExternalAppEntry } from "./external-apps/entry-resolution";
+import { isReaVideoApp, reaVideoEntries } from "./external-apps/rea-video-entries";
 import { fetchComponentDownloadConfig } from "./external-apps/component-download";
+import { installReaVideoExtras } from "./external-apps/rea-video-extras";
 import {
   fetchRuntimeModelInfo,
   isCapsuleCinemaEntry,
@@ -157,7 +169,7 @@ import { createEarlyWindow } from "./windows/early-window";
 import { hasRendererCrashed, isQuitRequestedByUser } from "./windows/crash-watch";
 import { runDesktopSso } from "./sso/desktop-sso";
 import { DESKTOP_SSO_KIND, SsoError } from "./sso/sso-url";
-import { isHostUnavailable, preloadWebView2Sso, runWebView2Sso } from "./sso/webview2-sso";
+import { hostUnavailableReason, isHostUnavailable, preloadWebView2Sso, runWebView2Sso, type HostUnavailableReason } from "./sso/webview2-sso";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import { DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE } from "./windows/size";
 import type { EarlyWindow } from "./windows/early-window";
@@ -853,27 +865,148 @@ function registerExternalAppsIpc(): void {
     const selectedShotId = typeof input.selectedShotId === "string" ? input.selectedShotId.trim() : "";
     const fail = (status: string, ...issues: string[]) => ({ ok: false, status, data: {}, issues });
     if (!appId || !intent || !isAbsolute(workspaceDir)) return fail("invalid_request", "appId, intent and an absolute workspace_dir are required");
-    const entry = resolveExternalApp(appId);
-    const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
-    if (!entry || !entry.enabled || !isCapsuleApp(entry) || (configuredEntry !== undefined && !configuredEntry.validation.ok)) return fail("unavailable", "Capsule Cinema is not available");
-    if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
-    const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
-    const workspace = await fs.realpath(workspaceDir).catch(() => null);
-    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
     try {
-      const tools = await externalApps.listTools(appId);
-      if (!tools.some((item) => item.name === "read_editable_project")) return fail("update-required", "Capsule Cinema does not expose read_editable_project");
-      const invoked = await externalApps.invoke(appId, { tool: "read_editable_project", payload: { workspace_dir: workspace }, timeoutMs: 120_000 });
-      if (!invoked.ok) return fail(invoked.code || "failed", invoked.message);
-      const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
-      const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
-      if (envelope.ok === false || data.ok === false) return fail(typeof envelope.status === "string" ? envelope.status : "failed", ...(Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message]));
-      const plan = planCapsuleEdit({ intent, selectedShotId, snapshot: data as unknown as CapsuleSnapshot });
-      return { ok: plan.ok, status: plan.status, data: plan.data ?? {}, issues: plan.issues };
+      const read = await readCapsuleProjectSnapshot(appId, workspaceDir);
+      if (!read.ok) return fail(read.status, ...read.issues);
+      const snapshot = read.snapshot;
+      // The agent plan is written by the model the user configured, so the
+      // natural-language intent ("fix the character in the third shot") is
+      // read by a model rather than guessed by a keyword table. The rules stay
+      // as the fallback: a machine without an active model, or a gateway that
+      // answers with something unusable, still gets a plan.
+      const credentials = await resolveAgentCredentials(
+        typeof input.token === "string" ? input.token : "",
+      );
+      const modelPlan = credentials
+        ? await planCapsuleEditWithModel(credentials, { intent, selectedShotId, snapshot })
+        : null;
+      const plan = modelPlan ?? planCapsuleEdit({ intent, selectedShotId, snapshot });
+      const source = modelPlan ? "model" : "rules";
+      if (!modelPlan) {
+        desktopLog().warn(
+          `[capsule-agent] plan fell back to the local rules: ${credentials ? "no usable plan" : "no active model"}`,
+        );
+      }
+      const issues = [...plan.issues];
+      if (!modelPlan) {
+        issues.unshift(
+          credentials
+            ? "模型没能给出可用提案，已回落到本地规则。"
+            : "本机没有可用的模型（未配置或未激活模型供应商），已回落到本地规则。",
+        );
+      }
+      return {
+        ok: plan.ok,
+        status: plan.status,
+        data: { ...(plan.data ?? {}), source },
+        issues,
+      };
     } catch (error) {
       desktopLog().warn(`[capsule-agent] plan failed: ${error instanceof Error ? error.message : String(error)}`);
       return fail("failed", "Capsule Cinema planning failed");
     }
+  });
+  // Read-only multi-shot change-card planner. It shares the workspace read
+  // and every check with the planner above, so a card can never be planned
+  // for a workspace the single-shot path would refuse.
+  ipcMain.handle(IPC_CHANNELS.capsuleAgentChangeCards, async (_event, args: unknown) => {
+    const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
+    const appId = typeof input.appId === "string" ? input.appId : "";
+    const workspaceDir = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
+    const intent = typeof input.intent === "string" ? input.intent.trim() : "";
+    const fail = (status: string, ...issues: string[]) => ({
+      ok: false,
+      status,
+      cards: [],
+      issues,
+    });
+    if (!appId || !intent || !isAbsolute(workspaceDir)) return fail("invalid_request", "appId, intent and an absolute workspace_dir are required");
+    try {
+      const read = await readCapsuleProjectSnapshot(appId, workspaceDir);
+      if (!read.ok) return fail(read.status, ...read.issues);
+      const snapshot = read.snapshot;
+      // Only the shot summary leaves the machine: the cards are planned from
+      // the wording the studio already holds, never from a file path.
+      const shots = changeShotsFromSnapshot(snapshot);
+      const credentials = await resolveAgentCredentials(
+        typeof input.token === "string" ? input.token : "",
+      );
+      // Why the model could not plan, when it could not. A machine with no
+      // active model and a model that answered with something unusable are
+      // different problems, and the user has to hear which one it is.
+      const modelFailure: { value: CapsuleChangeCardsModelFailure | null } = {
+        value: credentials ? null : "no_credentials",
+      };
+      const modelPlan = credentials
+        ? await planChangeCardsWithModel(
+            credentials,
+            {
+              intent,
+              shots,
+              voices: snapshot.voices,
+              capabilities: snapshot.capabilities,
+              candidates: snapshot.candidates,
+            },
+            {
+              onFailure: (reason) => {
+                modelFailure.value = reason;
+              },
+            },
+          )
+        : null;
+      const plan =
+        modelPlan ??
+        planChangeCardsWithRules({
+          intent,
+          shots,
+          voices: snapshot.voices,
+          capabilities: snapshot.capabilities,
+          candidates: snapshot.candidates,
+        });
+      if (modelFailure.value) {
+        desktopLog().warn(
+          `[capsule-agent] change cards fell back to the local rules: ${modelFailure.value}`,
+        );
+      }
+      const issues = [...plan.issues];
+      if (!modelPlan && modelFailure.value) {
+        issues.unshift(
+          `模型规划不可用（${describeModelFailure(modelFailure.value)}），已回落到本地规则。`,
+        );
+      }
+      return {
+        ok: plan.ok,
+        status: plan.status ?? (plan.ok ? "ready" : "needs_disambiguation"),
+        cards: plan.cards,
+        issues,
+        source: plan.source,
+      };
+    } catch (error) {
+      desktopLog().warn(`[capsule-agent] change cards failed: ${error instanceof Error ? error.message : String(error)}`);
+      return fail("failed", "Capsule Cinema planning failed");
+    }
+  });
+  // What the studio can do on this machine. The tools behind it are
+  // read-only and free, so the re-render screen can show the agent's real
+  // capabilities before anything is spent.
+  ipcMain.handle(IPC_CHANNELS.capsuleStudioProfile, async (_event, appId: unknown) => {
+    const id = typeof appId === "string" ? appId : "";
+    const entry = resolveExternalApp(id);
+    if (!entry || !entry.enabled || !isCapsuleApp(entry)) {
+      return {
+        ok: false,
+        planningModelConfigured: false,
+        ffmpegOk: false,
+        recipeCount: 0,
+        recipes: [],
+        capabilities: [],
+        error: "Capsule Cinema is not available",
+      };
+    }
+    return readCapsuleStudioProfile(
+      (target, options) => externalApps.invoke(target, options),
+      id,
+    );
   });
   ipcMain.handle(IPC_CHANNELS.rerenderWorkspaceCheck, async (_event, args: unknown) => {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
@@ -988,6 +1121,24 @@ function registerExternalAppsIpc(): void {
     },
   );
 
+  // A cached MCP session keeps its server process — and therefore the code it
+  // started with — alive between calls. After a component was upgraded that
+  // process still answers from the old package, so the caller asks for the
+  // session to be dropped and the next call to start the new code.
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsCloseSession,
+    async (_event, id: unknown) => {
+      if (typeof id !== "string" || !id) {
+        throw new Error("INVALID_CONFIG");
+      }
+      const closed = externalApps.closeSession(id);
+      desktopLog().info(
+        `[external-apps] close-session id=${id} closed=${closed}`,
+      );
+      return closed;
+    },
+  );
+
   ipcMain.handle(
     IPC_CHANNELS.externalAppsTools,
     async (_event, id: unknown) => {
@@ -1085,7 +1236,27 @@ function registerExternalAppsIpc(): void {
         const files = await Promise.all(["VIDEO.md", "breakdown.json"].map((name) => fs.stat(join(source.outDir, name)).catch(() => null)));
         if (!files.every((file) => file?.isFile())) return { status: "packageMissing" };
       }
-      const directory = await capsuleRemakeProject(runner, source.outDir, source.jobId, action);
+      // The product a commerce remake is built around. Its photos are read
+      // from disk by the studio, so only real paths are accepted here.
+      const rawProduct = input.product;
+      const product = rawProduct && typeof rawProduct === "object"
+        ? {
+            name: typeof (rawProduct as Record<string, unknown>).name === "string"
+              ? (rawProduct as Record<string, unknown>).name as string
+              : "",
+            selling_points: Array.isArray((rawProduct as Record<string, unknown>).selling_points)
+              ? ((rawProduct as Record<string, unknown>).selling_points as unknown[]).filter(
+                  (item): item is string => typeof item === "string",
+                )
+              : [],
+            images: Array.isArray((rawProduct as Record<string, unknown>).images)
+              ? ((rawProduct as Record<string, unknown>).images as unknown[]).filter(
+                  (item): item is string => typeof item === "string" && isAbsolute(item),
+                )
+              : [],
+          }
+        : null;
+      const directory = await capsuleRemakeProject(runner, source.outDir, source.jobId, action, product);
       if (!directory || (action === "open" && await shell.openPath(directory))) return { status: "failed" };
       return { status: "ready", directory };
     } catch (error) {
@@ -1098,10 +1269,13 @@ function registerExternalAppsIpc(): void {
     const appId = typeof input.appId === "string" ? input.appId : "";
     const workspace = typeof input.workspaceDir === "string" ? input.workspaceDir.trim() : "";
     if (!isAbsolute(workspace)) return null;
-    const entries = externalApps.list();
+    const entries = reaVideoEntries(
+      externalApps.list(),
+      externalApps.listManagedComponents(),
+    );
     const runner = appId ? await resolveCapsuleRemakeRunner(appId) : null;
     if (!runner) return null;
-    for (const entry of entries.filter((item) => item.validation.ok && isReaVideoApp(item))) {
+    for (const entry of entries) {
       const result = await externalApps.invoke(entry.id, { tool: "list_jobs" });
       const payload = result.data as { ok?: boolean; jobs?: unknown; data?: { jobs?: unknown } } | undefined;
       const jobs = payload?.data?.jobs ?? payload?.jobs;
@@ -1115,7 +1289,7 @@ function registerExternalAppsIpc(): void {
     const input = args && typeof args === "object" ? args as Record<string, unknown> : {};
     const request = input.request && typeof input.request === "object" ? input.request as Record<string, unknown> : {};
     const { action } = request;
-    if (action !== "load" && action !== "open" && action !== "pick" && action !== "save" && action !== "render") return { status: "invalidDraft" };
+    if (action !== "load" && action !== "open" && action !== "pick" && action !== "save" && action !== "render" && action !== "plan" && action !== "applyAndRender" && action !== "applyProduct" && action !== "applyProductAll") return { status: "invalidDraft" };
     try {
       const capsuleAppId = typeof input.capsuleAppId === "string" ? input.capsuleAppId : undefined;
       const [source, runner] = await Promise.all([confirmReaVideoOutput(input, false).catch(() => null), resolveCapsuleRemakeRunner(capsuleAppId)]);
@@ -1123,7 +1297,7 @@ function registerExternalAppsIpc(): void {
       const project = await capsuleRemakeProject(runner, source.outDir, source.jobId, "open");
       if (!project) return { status: "missingProject" };
 
-      const changingDraft = action === "save" || action === "render";
+      const changingDraft = action === "save" || action === "render" || action === "applyAndRender";
       if (changingDraft && (!request.draft || typeof request.draft !== "object")) return { status: "invalidDraft" };
       let { state, shots } = await readLocalRemake(project, source.video, changingDraft ? request.draft : undefined, source.outDir);
       let picked: true | undefined;
@@ -1144,8 +1318,56 @@ function registerExternalAppsIpc(): void {
           ({ state } = await readLocalRemake(project, source.video, undefined, source.outDir));
         }
       }
+      // The product photo replaces the picture of one shot. Only the photos the
+      // project was built around are accepted: an arbitrary path would let a
+      // caller put anything on the timeline.
+      if (action === "applyProduct") {
+        const shotId = Number(request.shotId);
+        const image = typeof request.image === "string" ? request.image : "";
+        const product = state.product;
+        if (!product || !product.images.includes(image)) return { status: "invalidDraft" };
+        if (!shots.some((shot) => shot.shot === shotId)) return { status: "invalidDraft" };
+        await applyLocalRemakeProduct(project, shotId, image);
+        ({ state } = await readLocalRemake(project, source.video, undefined, source.outDir));
+      }
+      // The same photo goes into every shot the breakdown says shows a
+      // product. The shots come from the project itself, so a caller cannot
+      // aim this at shots the product was not meant for.
+      if (action === "applyProductAll") {
+        const image = typeof request.image === "string" ? request.image : "";
+        const product = state.product;
+        if (!product || !product.images.includes(image)) return { status: "invalidDraft" };
+        const suggested = product.suggestedShots ?? [];
+        const known = new Set(shots.map((shot) => shot.shot));
+        const targets = suggested.filter((shotId) => known.has(shotId));
+        if (!targets.length) return { status: "invalidDraft" };
+        await applyLocalRemakeProductToAll(project, targets, image);
+        ({ state } = await readLocalRemake(project, source.video, undefined, source.outDir));
+      }
+      // Planning reads the wording and proposes changes without touching the
+      // draft, so the user can keep adjusting before anything is applied.
+      if (action === "plan") {
+        const intent = typeof request.intent === "string" ? request.intent.trim() : "";
+        if (!intent) return { status: "invalidDraft" };
+        const summary = summaryFromDraft(state.draft);
+        const credentials = await resolveAgentCredentials(
+          typeof request.token === "string" ? request.token : "",
+        );
+        const plan = credentials
+          ? await planRemakeEditsWithModel(credentials, { intent, shots: summary })
+          : null;
+        const resolved = plan ?? planRemakeEditsWithRules({ intent, shots: summary });
+        return { status: "ready", state, picked, plan: resolved };
+      }
+      // The version a render lands in. A retry reuses the number it was
+      // given, so a failed take does not burn a version.
+      const version = action === "applyAndRender"
+        ? (typeof request.version === "number" && Number.isSafeInteger(request.version) && request.version > 0
+          ? request.version
+          : await nextLocalRemakeVersion(project))
+        : undefined;
       if (action === "save") await saveLocalRemake(project, state.draft);
-      if (action === "render") {
+      if (action === "render" || action === "applyAndRender") {
         await renderLocalRemake(
           project,
           source.video,
@@ -1154,14 +1376,25 @@ function registerExternalAppsIpc(): void {
           source.outDir,
           strictGreen?.root ?? dirname(process.execPath),
           strictWindowsGreen,
+          version,
         );
       }
       const outputRoot = await fs.realpath(join(runner.root, "output"));
-      const result = await resolveRerenderResult(outputRoot, project, localRemakeOutput(project));
+      // A versioned render resolves its own file; without one the flat path
+      // is the latest take.
+      const result = await resolveRerenderResult(
+        outputRoot,
+        project,
+        version === undefined ? localRemakeOutput(project) : localRemakeVersionOutput(project, version),
+      );
       if (result) {
         if (action === "open" && await shell.openPath(result.path)) return { status: "failed" };
-        state.preview = { playbackUrl: issueRerenderPlayback(result), filename: result.filename };
-      } else if (action === "open" || action === "render") {
+        state.preview = {
+          playbackUrl: issueRerenderPlayback(result),
+          filename: result.filename,
+          ...(version === undefined ? {} : { version }),
+        };
+      } else if (action === "open" || action === "render" || action === "applyAndRender") {
         return { status: "failed" };
       }
       return { status: "ready", state, picked };
@@ -1223,6 +1456,41 @@ function registerExternalAppsIpc(): void {
     );
     return state;
   });
+
+  // Fill OCR/ASR extras from the distribution point. Uses the server-provided
+  // read-only token (same channel as the managed installer) and never pip.
+  ipcMain.handle(
+    IPC_CHANNELS.externalAppsInstallExtras,
+    async (_event, token: unknown) => {
+      // Unpack into the copy the registry resolved now. In a dev shell that
+      // can be a source checkout with its own venv, not the packaged path.
+      const registration = externalApps
+        ?.listManagedComponents()
+        .find(
+          (item) =>
+            item.id === REA_VIDEO_COMPONENT_MANIFEST.id &&
+            item.state !== "unregistered",
+        );
+      const paths = registration?.paths ?? null;
+      return installReaVideoExtras({
+        backendBase,
+        loginToken: typeof token === "string" ? token : "",
+        appDataDirectory: appDataDir,
+        componentDirectory:
+          paths?.componentDirectory ??
+          join(
+            appDataDir,
+            "components",
+            "rea-video",
+            REA_VIDEO_COMPONENT_MANIFEST.version,
+          ),
+        runtimePath: paths?.runtimePath,
+        developerOverride: registration?.developerOverride ?? false,
+        version: REA_VIDEO_COMPONENT_MANIFEST.version,
+        fetchImpl: net.fetch as typeof fetch,
+      });
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.reaVideoStart, async (_event, input: unknown) => {
     if (!input || typeof input !== "object") throw new Error("INVALID_CONFIG");
@@ -1355,11 +1623,6 @@ async function confirmReaVideoOutput(input: Record<string, unknown>, allowCancel
   return { outDir, jobId, video };
 }
 
-function isReaVideoApp(entry: ExternalAppConfig): boolean {
-  return entry.enabled && entry.kind === "mcp" &&
-    (entry.path.toLowerCase().includes("rea-video") || entry.name.toLowerCase().includes("rea-video") || entry.name.includes("视频拆解"));
-}
-
 function issueRerenderPlayback(result: NonNullable<Awaited<ReturnType<typeof resolveRerenderResult>>>): string {
   const capability = randomBytes(32).toString("hex");
   rerenderVideoCapabilities.set(capability, {
@@ -1403,6 +1666,38 @@ function isCapsuleApp(entry: ExternalAppConfig): boolean {
 }
 
 /**
+ * Read a workspace's editable snapshot.
+ *
+ * Both the single-shot planner and the change-card planner read the project
+ * through this one function, so the checks a workspace has to pass are the
+ * same for both — a change card can never be planned for a workspace the
+ * single-shot path would refuse.
+ */
+async function readCapsuleProjectSnapshot(
+  appId: string,
+  workspaceDir: string,
+): Promise<
+  | { ok: true; snapshot: CapsuleSnapshot }
+  | { ok: false; status: string; issues: string[] }
+> {
+  const entry = resolveExternalApp(appId);
+  const configuredEntry = externalApps.list().find((candidate) => candidate.id === appId);
+  if (!entry || !entry.enabled || !isCapsuleApp(entry) || (configuredEntry !== undefined && !configuredEntry.validation.ok)) return { ok: false, status: "unavailable", issues: ["Capsule Cinema is not available"] };
+  if (entry.kind !== "mcp") return { ok: false, status: "update-required", issues: ["This Capsule Cinema installation needs an MCP editing companion"] };
+  const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
+  const workspace = await fs.realpath(workspaceDir).catch(() => null);
+  if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return { ok: false, status: "invalid_workspace", issues: ["Workspace is outside the registered Capsule output directory"] };
+  const tools = await externalApps.listTools(appId);
+  if (!tools.some((item) => item.name === "read_editable_project")) return { ok: false, status: "update-required", issues: ["Capsule Cinema does not expose read_editable_project"] };
+  const invoked = await externalApps.invoke(appId, { tool: "read_editable_project", payload: { workspace_dir: workspace }, timeoutMs: 120_000 });
+  if (!invoked.ok) return { ok: false, status: invoked.code || "failed", issues: [invoked.message] };
+  const envelope = invoked.data && typeof invoked.data === "object" ? invoked.data as Record<string, unknown> : {};
+  const data = (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope) as Record<string, unknown>;
+  if (envelope.ok === false || data.ok === false) return { ok: false, status: typeof envelope.status === "string" ? envelope.status : "failed", issues: Array.isArray(envelope.issues) ? envelope.issues.filter((item): item is string => typeof item === "string") : [invoked.message] };
+  return { ok: true, snapshot: data as unknown as CapsuleSnapshot };
+}
+
+/**
  * Resolve an entry by id, user-configured first and managed second.
  *
  * The Capsule Cinema studio is normally a managed component, so it is not in
@@ -1425,6 +1720,57 @@ async function capsuleOutputRoot(appId: string): Promise<string | null> {
   const entry = resolveExternalApp(appId);
   if (!entry || !entry.enabled || !isCapsuleApp(entry)) return null;
   return fs.realpath(join(entry.path, "output")).catch(() => null);
+}
+
+/**
+ * The credentials the agent planner writes its plan with.
+ *
+ * They are the active model's, which is exactly what the shell injects into
+ * the studio as `CREW_*` and into rea-video as `REA_VLM_*`. Using the same
+ * source is what makes the plan come from the same relay the studio would
+ * have used, so the plan and the studio's own reasoning agree.
+ *
+ * Returns null when the caller has no token or the server has no active
+ * model. The caller then falls back to the rule-based planner.
+ */
+async function resolveAgentCredentials(token: string): Promise<CapsuleLlmCredentials | null> {
+  if (!token || !backendBase) return null;
+  const info = await fetchRuntimeModelInfo(backendBase, token);
+  if (!info) return null;
+  return { baseUrl: info.base_url, apiKey: info.api_key, model: info.model };
+}
+
+/**
+ * The fallback notice for a host that could not be used.
+ *
+ * The wording decides what the user does next, so each cause names the fix
+ * instead of calling the machine incapable. A checkout that never built the
+ * host is the common case and the easiest one to misread: the old single
+ * message sent people to check their WeChat installation for a build problem.
+ */
+function hostUnavailableMessage(reason: HostUnavailableReason): { zh: string; en: string } {
+  switch (reason) {
+    case "host-missing":
+      return {
+        zh: "微信快速登录组件未构建，已切换到扫码登录。请在 desktop/sso-host 目录执行 go build -o build/octop-sso-host.exe . 后重试。",
+        en: "The WeChat quick-login host is not built, so QR login is used instead. Run \"go build -o build/octop-sso-host.exe .\" in desktop/sso-host and retry.",
+      };
+    case "runtime-missing":
+      return {
+        zh: "本机缺少 WebView2 运行时，已切换到扫码登录。安装 WebView2 Runtime 后即可使用快速登录。",
+        en: "The WebView2 runtime is missing, so QR login is used instead. Install the WebView2 Runtime to enable quick login.",
+      };
+    case "host-spawn-failed":
+      return {
+        zh: "微信快速登录组件无法启动，已切换到扫码登录。",
+        en: "The WeChat quick-login host could not start, so QR login is used instead.",
+      };
+    case "unsupported-platform":
+      return {
+        zh: "当前系统不支持微信快速登录，已切换到扫码登录。",
+        en: "WeChat quick login is not supported on this system, so QR login is used instead.",
+      };
+  }
 }
 
 /**
@@ -1836,12 +2182,15 @@ function registerIpcHandlers(): void {
     } catch (err) {
       if (request.signal.aborted) throw new SsoError("cancelled");
       if (benchmarkMode === "bridge" || !isHostUnavailable(err)) throw err;
-      desktopLog().warn("[sso] WebView2 host unavailable; switching to QR login");
+      const reason = hostUnavailableReason(err) ?? "host-missing";
+      desktopLog().warn(`[sso] WebView2 host unavailable (${reason}); switching to QR login`);
+      // The cause decides what the user can act on. A checkout that never
+      // built the host is a build problem, not a machine problem, and saying
+      // otherwise sends the user hunting for their WeChat installation.
+      const message = hostUnavailableMessage(reason);
       const options = {
         type: "info" as const,
-        message: app.getLocale().toLowerCase().startsWith("zh")
-          ? "本机不可用微信快速登录，已切换到扫码登录"
-          : "WeChat quick login is unavailable on this device. Switching to QR code login.",
+        message: app.getLocale().toLowerCase().startsWith("zh") ? message.zh : message.en,
         signal: request.signal,
       };
       const parent = BrowserWindow.fromWebContents(sender);

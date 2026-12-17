@@ -37,6 +37,7 @@ export type LibraryAction =
   | "productAssets"
   | "archiveGroups"
   | "read"
+  | "assetPath"
   | "renderLocal"
   | "saveLocal"
   | "saveLocalBatch"
@@ -179,6 +180,15 @@ export async function libraryAction(
       if (!id) throw new LibraryError("LIBRARY_INVALID");
       const { data, asset } = await store.read(id);
       return { id, mediaType: asset.mediaType, data: data.toString("base64") };
+    }
+
+    // The absolute path of one stored asset. A downstream local tool — the
+    // video studio, for instance — needs a real file path, not the bytes.
+    case "assetPath": {
+      const id = stringPayload(payload, "id");
+      if (!id) throw new LibraryError("LIBRARY_INVALID");
+      const { path, asset } = await store.pathFor(id);
+      return { id, path, mediaType: asset.mediaType, filename: asset.filename };
     }
 
     case "renderLocal": {

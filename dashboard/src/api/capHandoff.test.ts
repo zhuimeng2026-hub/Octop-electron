@@ -3,6 +3,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   handoffBreakdown,
   handoffBreakdownToStudio,
+  pickBreakdownHandoff,
   readHandoffError,
   readWorkspaceDir,
 } from "./capHandoff";
@@ -194,6 +195,31 @@ describe("capHandoff", () => {
   });
 });
 
+describe("pickBreakdownHandoff", () => {
+  it("hands over the remake project: it is the one the dialog can render", () => {
+    expect(
+      pickBreakdownHandoff(
+        "/studio/output/remake-0123456789abcdef0123",
+        "/studio/output/run_01",
+      ),
+    ).toEqual({
+      kind: "remake",
+      workspaceDir: "/studio/output/remake-0123456789abcdef0123",
+    });
+  });
+
+  it("falls back to the studio's shot list when there is no remake project", () => {
+    expect(pickBreakdownHandoff("", "/studio/output/run_01")).toEqual({
+      kind: "studio",
+      workspaceDir: "/studio/output/run_01",
+    });
+  });
+
+  it("hands over nothing when neither artifact exists", () => {
+    expect(pickBreakdownHandoff("", "")).toBeNull();
+  });
+});
+
 describe("handoffBreakdown storyboard export", () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -230,6 +256,9 @@ describe("handoffBreakdown storyboard export", () => {
     expect(mocks.exportStoryboard).toHaveBeenCalledWith(
       expect.objectContaining({ id: "rea" }),
       "/out/ref",
+      // No product picked: the third slot stays undefined, which is what the
+      // studio treats as a plain remake.
+      undefined,
     );
     expect(mocks.invoke).toHaveBeenCalledWith(
       "studio",

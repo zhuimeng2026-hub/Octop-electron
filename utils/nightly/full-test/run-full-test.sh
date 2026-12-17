@@ -37,6 +37,22 @@
 # =============================================================================
 set -uo pipefail
 
+# cron 给子进程的 soft nofile 是 1024（systemd 默认），6 个 pytest worker 各开
+# 大量文件时会在阈值边缘偶发 [Errno 24] Too many open files——2026-12-16
+# octop_blender 那轮因此冒出 1049 个 setup 错误，全是同一原因，掩盖了真实结果。
+# systemd drop-in 改不到这里：cron 会自己把子进程的 soft limit 重置回 1024
+# （实测 `LimitNOFILE=65536:524288` 只作用于 cron 主进程）。所以由脚本自己抬。
+# 先试 65536，拿不到就退到 hard limit；都失败也不致命——只是回到原来的风险。
+if ulimit -n 65536 2>/dev/null; then
+    :
+else
+    _hard="$(ulimit -Hn 2>/dev/null || echo '')"
+    if [ -n "$_hard" ] && [ "$_hard" != "unlimited" ] && ulimit -n "$_hard" 2>/dev/null; then
+        :
+    fi
+fi
+unset _hard
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ── 路径与配置（全部绝对路径，不依赖 cwd，不依赖登录 shell）────────────────
@@ -83,6 +99,38 @@ if [ -z "$UV" ]; then
 fi
 
 log() { echo "[$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M:%S %Z')] full-test: $*"; }
+
+# 把通知正文推出去。飞书是主通道（应用消息要 Bearer token + JSON，纯文本
+# webhook 发不进去）；OCTOP_NIGHTLY_WEBHOOK 若配了就顺带发一份。
+# 发送器不在仓库里（与本机 fulltest.env 同处），缺它就只记日志，不阻断作业。
+send_notice() {
+    local file="$1"
+    # 优先用仓库内随作业脚本分发的那份（reset 后自动存在），其次才是
+    # FULLTEST_HOME 下的运行副本。两者都没有就只记日志，不阻断作业。
+    local sender="${OCTOP_NIGHTLY_FEISHU_SENDER:-}"
+    if [ -z "$sender" ]; then
+        if [ -x "$SCRIPT_DIR/notify-feishu.py" ]; then
+            sender="$SCRIPT_DIR/notify-feishu.py"
+        elif [ -x "$FULLTEST_HOME/notify-feishu.py" ]; then
+            sender="$FULLTEST_HOME/notify-feishu.py"
+        fi
+    fi
+    local ok=0
+    if [ -n "$sender" ] && [ -x "$sender" ] && command -v python3 >/dev/null 2>&1; then
+        python3 -I "$sender" "$file" || log "飞书通知发送失败；正文保存在 $file"
+        ok=1
+    else
+        log "找不到飞书发送器（$FULLTEST_HOME/notify-feishu.py），未推送"
+    fi
+    if [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ] && command -v curl >/dev/null 2>&1; then
+        curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
+            --data-binary "@$file" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
+            || log "webhook 通知发送失败；正文保存在 $file"
+    elif [ "$ok" = 0 ]; then
+        log "未配置任何通知通道；正文保存在 $file"
+    fi
+}
+
 RUN_ID="$(TZ=Asia/Shanghai date '+%Y%m%dT%H%M%S%z')-$RANDOM"
 RUN_DATE="$(TZ=Asia/Shanghai date '+%F')"
 TARGET_SHA="${OCTOP_JOB_SHA:-${PINNED_SHA:-}}"
@@ -110,7 +158,7 @@ die() {
     local reason="$*" notice="$FULLTEST_HOME/run-reports/$RUN_ID/preflight-notification.txt"
     log "前置检查失败：$reason"
     write_run_state blocked "${TARGET_SHA:-}" "$reason"
-    if [ "${DRY_RUN:-0}" != 1 ] && [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ]; then
+    if [ "${DRY_RUN:-0}" != 1 ]; then
         mkdir -p "$(dirname "$notice")" 2>/dev/null || true
         {
             echo "Octop nightly test blocked"
@@ -119,13 +167,7 @@ die() {
             echo "reason: $reason"
             echo "report: $RUN_STATE"
         } > "$notice"
-        if command -v curl >/dev/null 2>&1; then
-            curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
-                --data-binary "@$notice" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
-                || log "阻塞通知发送失败；正文保存在 $notice"
-        else
-            log "找不到 curl，阻塞通知正文保存在 $notice"
-        fi
+        send_notice "$notice"
     fi
     RUN_COMPLETE=1
     exit 2
@@ -794,12 +836,8 @@ PY
         echo "reason: ${REMEDIATION_REASON:-由处理器生成修复候选并通过全量验证}"
         echo "report: $SUMMARY_MD"
     } > "$NOTIFY_FILE"
-    if [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ] && [ -n "${OCTOP_NIGHTLY_WEBHOOK:-}" ]; then
-        curl -fsS --max-time 20 -X POST -H 'Content-Type: text/plain' \
-            --data-binary "@$NOTIFY_FILE" "$OCTOP_NIGHTLY_WEBHOOK" >/dev/null 2>&1 \
-            || log "失败通知发送失败；通知正文保存在 $NOTIFY_FILE"
-    elif [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ]; then
-        log "未配置 OCTOP_NIGHTLY_WEBHOOK；需人工处理时请查看 $DISPATCH_RESULT"
+    if [ "$REMEDIATION_STATUS" != "repair_candidate_ready" ]; then
+        send_notice "$NOTIFY_FILE"
     fi
 fi
 

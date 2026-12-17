@@ -217,6 +217,17 @@ git 凭据实测可用），需 `repo-release:r/rw`；接口约定见 [docs/cnb-
 （它们已经在这儿了，不重复复制、不覆盖）；找不到时才回退到 `C:\capsule-cinema` / `C:\rea-video`。
 要用别的目录就加 `-CapsuleSource` / `-ReaVideoSource`。
 
+**版本号必须与壳的版本锁一致**：脚本里的 `$CapsuleVersion` / `$ReaVideoVersion`
+是受管组件的版本目录名，必须等于
+`desktop/src/main/external-apps/managed-registry.ts` 里的
+`CAPSULE_CINEMA_COMPONENT_MANIFEST.version` / `REA_VIDEO_COMPONENT_MANIFEST.version`。
+两处曾经不同步（rea-video 停在 `7a623e9`），脚本装进 `data\components` 的就是旧组件——
+旧组件没有 `install_extras` 工具，弹窗里「一键安装」因此永远无效。改版本号后跑一次自检：
+
+```bash
+python3 scripts/check-video-component-locks.py
+```
+
 **选哪个绿色版**：不给 `-GreenRoot` 时，脚本在 `desktop\src\release\` 下找候选
 （`green\Octop-desktop-windows-amd64-<版本>\` 与 `win-unpacked\`），**自动选优**：
 已装组件的优先，否则取最近修改过的。多个候选时会打印选择过程；要指定就用

@@ -43,9 +43,8 @@ async function writeFixtureFile(file: string, contents = "fixture\n"): Promise<v
 }
 
 async function makeManager(appDataDirectory: string, version: string) {
-  const registry = new ManagedComponentRegistry(appDataDirectory, [
-    { ...REA_VIDEO_COMPONENT_MANIFEST, version },
-  ]);
+  const manifest = { ...REA_VIDEO_COMPONENT_MANIFEST, version };
+  const registry = new ManagedComponentRegistry(appDataDirectory, [manifest]);
   return new ExternalAppManager({
     store: new ExternalAppStore(join(appDataDirectory, "external-apps.json")),
     managedComponentRegistry: registry,
@@ -109,6 +108,13 @@ test("manager marks a manifest-derived rea-video MCP entry ready when files vali
     assert.equal(result?.validation?.ok, true);
     assert.equal(result?.entry?.kind, "mcp");
     assert.equal(result?.entry?.args[0], entryPath);
+
+    // The renderer has to tell "installed version" apart from "required
+    // version": a component that never got upgraded reports the one it has,
+    // and only the lock says which build it should have.
+    const info = manager.listManagedComponentInfo()[0];
+    assert.equal(info?.version, "test-version");
+    assert.equal(info?.expectedVersion, "test-version");
   } finally {
     manager.dispose();
     await rm(appDataDirectory, { recursive: true, force: true });

@@ -25,9 +25,9 @@ def _config() -> MediaProviderConfig:
         id="gw",
         provider="newapi",
         api_key="sk-test",
-        base_url="https://aikey4k.mengxa.com:8443/v1",
-        image_model="image-01",
-        video_model="MiniMax-Hailuo-2.3",
+        base_url="https://gateway.invalid/v1",
+        image_model="custom-image-model",
+        video_model="custom-video-model",
     )
 
 
@@ -50,11 +50,11 @@ async def test_image_submission_uses_the_standard_endpoint() -> None:
             ImageGenerationRequest(prompt="a blue circle", count=1)
         )
 
-    assert seen["url"] == "https://aikey4k.mengxa.com:8443/v1/images/generations"
+    assert seen["url"] == "https://gateway.invalid/v1/images/generations"
     body = seen["body"]
     assert isinstance(body, dict)
     assert body["response_format"] == "b64_json"
-    assert body["model"] == "image-01"
+    assert body["model"] == "custom-image-model"
     assert len(submission.artifacts) == 1
 
 
@@ -69,7 +69,7 @@ async def test_video_submission_uses_the_standard_endpoint() -> None:
         provider = NewApiGatewayMediaProvider(_config(), client=client)
         submission = await provider.submit_video(VideoGenerationRequest(prompt="a blue circle"))
 
-    assert seen["url"] == "https://aikey4k.mengxa.com:8443/v1/videos"
+    assert seen["url"] == "https://gateway.invalid/v1/videos"
     assert submission.task is not None
     assert submission.task.task_id == "task-1"
 
@@ -85,7 +85,7 @@ async def test_task_polling_uses_the_standard_endpoint() -> None:
             200,
             json={
                 "status": "succeeded",
-                "video_url": "https://aikey4k.mengxa.com:8443/v1/videos/task-1/content",
+                "video_url": "https://gateway.invalid/v1/videos/task-1/content",
             },
         )
 
@@ -93,11 +93,11 @@ async def test_task_polling_uses_the_standard_endpoint() -> None:
         provider = NewApiGatewayMediaProvider(_config(), client=client)
         update = await provider.poll(ProviderTask(task_id="task-1", kind="video", model="m"))
 
-    assert seen["url"] == "https://aikey4k.mengxa.com:8443/v1/videos/task-1"
+    assert seen["url"] == "https://gateway.invalid/v1/videos/task-1"
     assert isinstance(update, MediaJobUpdate)
     assert update.status == "succeeded"
     assert len(update.artifacts) == 1
-    assert update.artifacts[0].url == "https://aikey4k.mengxa.com:8443/v1/videos/task-1/content"
+    assert update.artifacts[0].url == "https://gateway.invalid/v1/videos/task-1/content"
 
 
 async def test_task_polling_cancelled_sets_error_code() -> None:

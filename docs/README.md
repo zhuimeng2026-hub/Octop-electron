@@ -101,13 +101,18 @@
 | [rea-video-integration-parameters.md](./rea-video-integration-parameters.md) | **rea-video 调用参数完整手册**（17 个 MCP 操作全参数面、`decompose` 完整参数与影响范围、Octop 已接/未接清单、已知坑位速查） |
 | [rea-video-feature-tasks.md](./rea-video-feature-tasks.md) | **rea-video 功能实施规格**（F1–F8：分步缓存 + 进度适配 + Octop 侧调用补齐；含实测基线、验收用例、里程碑、工作量估计；交 CNB 侧实施） |
 | [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md) | **rea-video → capsule-cinema 交接面**（拆解结果怎么传给重渲染：R1 复刻 / R2 胶囊草稿 / R3 分镜交接三条路线、文件契约、executor 三态、Octop 接线位置、已知坑位与缺口） |
+| [runtime-model-403-desktop-vlm-backend-fix.md](./runtime-model-403-desktop-vlm-backend-fix.md) | **缺陷修复**：桌面端"多模态模型未检测到"——`/providers/runtime-model` 被 admin 级 `providers` 门控导致 403；已改用专用权限键 `runtime_model` 并补存量迁移（方案 C，已实现，待部署复测） |
+| [capsule-hailuo2.3-gateway-path.md](./capsule-hailuo2.3-gateway-path.md) | **影棚生视频通路**：影棚源码的实际位置（`D:/Octop-electron/capsule-cinema`，独立仓）、影棚自建网关适配层直连中转站（与 Octop 侧 harness 无关）、HL2.3 的能力边界与计费、批量分镜生成能否用它；并更正 2026-12-04 评审里的 G-7 / G-9 / G-10 |
 | [bug-windows-rename-eperm-render-fails.md](./bug-windows-rename-eperm-render-fails.md) | **缺陷**：Windows 上渲染记录被并发读取时 rename 报 EPERM，渲染被误判为 `failed`（产物其实已生成）；含根因实测、排除的两个错误假设、原子写重试修复与验收数据 |
 | [design/portable-video-components/PRD.md](./design/portable-video-components/PRD.md) | Octop 对 rea-video 与 Capsule Cinema 的受管组件集成、绿色版部署和开发期本地源码调试说明 |
+| [design/portable-video-components/PUBLISH-COMPONENTS.md](./design/portable-video-components/PUBLISH-COMPONENTS.md) | 受管组件发布到 CNB 私有仓的上传 + 下载链路（凭据、三步上传、token 下发、速度对比） |
+| [design/portable-video-components/RUNTIME-SHARDS-CNB-HANDOFF.md](./design/portable-video-components/RUNTIME-SHARDS-CNB-HANDOFF.md) | **Python runtime 分片的分发契约与当前状态**（6 个分片、tar.gz 解包、鉴权边界、产物取货源） |
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
 | [design/video-production-workbench/rerender-result-preview.md](./design/video-production-workbench/rerender-result-preview.md) | 胶囊影棚重新渲染的成片预览、文件定位与验收 |
 | [design/video-production-workbench/capsule-editing.md](./design/video-production-workbench/capsule-editing.md) | 胶囊影棚编辑页、MCP 接口、成片验收和断点续跑 |
+| [design/video-production-workbench/capsule-multi-change-card-ticket.md](./design/video-production-workbench/capsule-multi-change-card-ticket.md) | 胶囊影棚「多镜头改动卡」的实施规格：接口形状、数据边界、分阶段验收与禁止项 |
 | [design/desktop-video-bridge-contract.md](./design/desktop-video-bridge-contract.md) | 桌面视频桥接现行契约：全部桥接动作、状态机、错误码与 ZIP 安全不变量 |
 | [design/beginner-ui-refresh.md](./design/beginner-ui-refresh.md) | 新手界面优化设计，含功能保留清单、实施步骤与验收 |
 | [design/beginner-ui-audit/README.md](./design/beginner-ui-audit/README.md) | 新手界面审计（桌面首启、视频向导、本机素材库的空态与引导问题；A/B/C 已实施，D/E 未实施） |
@@ -142,6 +147,7 @@
 | 文档 | 说明 |
 |---|---|
 | [deployment-pitfalls.md](./deployment-pitfalls.md) | 部署踩坑清单（路径前缀、代理、agent-running、依赖索引源等） |
+| [distribution-single-release.md](./distribution-single-release.md) | **分发口径权威文档**（视频组件 / Remotion 渲染器 / Python runtime 分片 → **单一 CNB Release `dist-2026-12-09`**，三份清单按用途分名；含发布/更新/校验脚本与「必须同步改的三处」） |
 | [deployment-boundary.md](./deployment-boundary.md) | 前后端部署边界契约（**唯一权威**：后端环境永不构建前端，`src/octop/dashboard/` 是唯一交接物） |
 | [base-path-deployment.md](./base-path-deployment.md) | 子路径部署（`base_path` / `base_url`） |
 | [windows-deploy-script.md](./windows-deploy-script.md) | Windows 一键部署前端产物（PowerShell） |
@@ -175,8 +181,10 @@
 | 文档 | 说明 |
 |---|---|
 | [eval/README.md](./eval/README.md) | 评测规范（**规范性**）：L0–L4 分层、任务集格式、判定规则、集合划分与 CI 接入；样板见 [eval/examples/](./eval/examples/product-video-multi-category.yaml) |
-| [backlog.md](./backlog.md) | 工程待办登记（**规范性**）：条目格式、优先级语义、可无人值守执行的规格要求；当前条目 B-001…B-013 |
+| [backlog.md](./backlog.md) | 工程待办登记（**规范性**）：条目格式、优先级语义、可无人值守执行的规格要求；当前条目 B-001…B-015 |
 | [todo.md](./todo.md) | 需要人 / 特定环境的待办（扫码、真机、真实账号）；与 backlog 的分流见 §文档维护规范第 7 条 |
+| [workspace-inventory.md](./workspace-inventory.md) | 工作树与分支台账：当前状态、清理判据与踩坑（活文档） |
+| [capsule-edit-loop-2026-12-10.md](./capsule-edit-loop-2026-12-10.md) | 胶囊影棚编辑闭环的实施与复核记录（2026-12-10，供其他 LLM 复核） |
 | [wip-branch-workflow.md](./wip-branch-workflow.md) | WIP 分支工作流（**规范性**）：未提交工作树的快照、重放规则、保留与清理判据、与镜像链路的关系 |
 | [feishu-rewrite-rules.md](./feishu-rewrite-rules.md) | 飞书通俗版改写规则（**发布口径，非产品需求**）：把 PRD.md 改写成人话版的范围、术语与事实边界 |
 | [../AGENTS.md §12](../AGENTS.md) | 需求措辞（RFC 2119 关键词）、Definition of Ready / Done、评测义务与规范文档地图 |
@@ -203,7 +211,13 @@
 
 1. **单一权威来源**：同一结论只在一篇文档中维护；其它文档用相对链接指向它，不复述、不另造判定逻辑。若发现两篇文档结论冲突，先确认哪篇随代码更新，再合并另一篇。
    需求文档维护产品行为与状态；`backlog.md` 承载跨层工程执行规格（例如 B-001）；`eval/` 负责证据与需求映射；Issue/PR 负责协作跟踪。它们互相链接，不能各自维护第二份执行清单。
-2. **活文档标注**：随代码演进的文档在页首声明「状态：活文档」与「最新核实日期」；被取代的文档移入 [archive/](./archive/) 并标注取代它的文档。
+2. **活文档标注**：随代码演进的文档在页首声明「状态：活文档」与「最新核实日期」。
+   **任务完成即删，不留历史交接文档**：一次性的会话交接 / bot 派单 / 断点接手文档
+   （`handoff-*.md`、`session-handoff-*.md`），在其任务完成并合入 `develop` 后
+   **直接删除**，结论并入对应的活文档（需求 / 设计 / 规范）。
+   ⚠️ 不要把它们挪进 `archive/` —— 归档只保留**有独立参考价值**的历史设计
+   （如已退役的实现方案、被推翻的架构决策），而不是「谁做了什么」的流水账。
+   删除前必须确认：① 文档里的结论都已并入活文档；② 没有别的文档/代码引用它。
 3. **状态诚实**：设计态、未实现、draft、历史记录必须在页首显式声明（参考 `projects.md`、`telegram.md`、`archive/product-library-mvp.md` 的写法），避免读者误当作现行能力。
 4. **链接规范**：目录内一律使用相对 Markdown 链接（如 `./api.md`、`./adr/002-database-backends.md`），保证仓库可整体搬迁；新增/删除/移动文档后必须全局检查断链。
 5. **命名规范**：小写 kebab-case；专题前缀按子系统统一（`desktop-*`、`product-*`、`connectors-*`、`design/*`）；ADR 按序号放 `adr/`。

@@ -133,6 +133,31 @@ export class ExternalAppManager {
   }
 
   /**
+   * Close the live MCP session of one entry, if any.
+   *
+   * A session is reused on purpose (see {@link sessions}), which means a
+   * server process keeps running the code it started with. That is wrong
+   * right after the component behind the entry was replaced: the old process
+   * still holds the old `rea_video` package, so `capabilities` keeps
+   * reporting what the previous version could do. Closing the session makes
+   * the next call spawn the newly installed code.
+   *
+   * Returns whether a live session was actually closed.
+   */
+  closeSession(id: string): boolean {
+    const session = this.sessions.get(id);
+    if (!session) return false;
+    try {
+      session.close();
+    } catch {
+      // The process may already have exited; dropping it is what matters.
+    }
+    this.sessions.delete(id);
+    this.logger.info(`[external-apps] mcp session closed entry=${id}`);
+    return true;
+  }
+
+  /**
    * Close every live MCP session.
    *
    * The shell calls this when it shuts down, so no server process outlives
@@ -182,6 +207,17 @@ export class ExternalAppManager {
     return this.store.load().find((entry) => entry.id === id) ?? null;
   }
 
+  /**
+   * The directory an entry lives in.
+   *
+   * A managed component is resolved through its manifest, so the user's own
+   * list alone does not know where it sits. The shell needs the path to reach
+   * the files a tool leaves behind — the breakdown history, for instance.
+   */
+  resolvePath(id: string): string | null {
+    return this.resolveEntry(id)?.path ?? null;
+  }
+
   /** Resolve a user entry first, then a manifest-backed managed component. */
   private resolveEntry(id: string): ExternalAppConfig | null {
     return this.find(id) ?? this.managedRegistrationFor(id)?.entry ?? null;
@@ -221,6 +257,7 @@ export class ExternalAppManager {
       message: item.message,
       entryId: item.entry?.id ?? null,
       missingPaths: item.missingPaths,
+      expectedVersion: item.paths?.manifest.version ?? "",
     }));
   }
 

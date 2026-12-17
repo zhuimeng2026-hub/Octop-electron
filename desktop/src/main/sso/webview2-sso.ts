@@ -12,9 +12,26 @@ const SSO_TIMEOUT_SECONDS = 300;
 const HOST_EXE = "octop-sso-host.exe";
 const MAX_STDOUT_BYTES = 32 * 1024; // Includes JSON escaping of a 4096-byte code.
 
+/**
+ * Why the WebView2 host could not be used.
+ *
+ * The fallback notice used to say the same thing for every cause, so a
+ * checkout that simply never built the host binary read as "this machine
+ * cannot do quick login" — the user chased their WeChat installation instead
+ * of the missing build. Each cause now names itself.
+ */
+export type HostUnavailableReason =
+  | "unsupported-platform"
+  | "host-missing"
+  | "host-spawn-failed"
+  | "runtime-missing";
+
 class HostUnavailable extends SsoError {
-  constructor() {
+  readonly reason: HostUnavailableReason;
+
+  constructor(reason: HostUnavailableReason) {
     super("start");
+    this.reason = reason;
   }
 }
 
@@ -22,6 +39,11 @@ class PreloadUnavailable extends Error {}
 
 export function isHostUnavailable(err: unknown): boolean {
   return err instanceof HostUnavailable;
+}
+
+/** The reason behind a host failure, or null when the error is not one. */
+export function hostUnavailableReason(err: unknown): HostUnavailableReason | null {
+  return err instanceof HostUnavailable ? err.reason : null;
 }
 
 interface HostLocation {
@@ -68,7 +90,7 @@ export function parseWebView2Result(stdout: string, exitCode: number | null, run
       (error === "start" || error === "cancelled" || error === "timeout" || error === "exchange")) {
     // An OAuth start failure has the same code. The host emits the exact
     // runtime-missing diagnostic only before creating the window.
-    if (error === "start" && runtimeMissing) throw new HostUnavailable();
+    if (error === "start" && runtimeMissing) throw new HostUnavailable("runtime-missing");
     throw new SsoError(error);
   }
   throw new SsoError("start");
@@ -109,7 +131,8 @@ function startWebView2Host(
 ) {
   if (!backendBase || kind !== DESKTOP_SSO_KIND) throw new SsoError("start");
   const executable = resolveWebView2Host(location);
-  if (!executable || !existsSync(executable)) throw new HostUnavailable();
+  if (!executable) throw new HostUnavailable("unsupported-platform");
+  if (!existsSync(executable)) throw new HostUnavailable("host-missing");
 
   let child: ReturnType<typeof spawnHost>;
   try {
@@ -121,7 +144,7 @@ function startWebView2Host(
     if (preload) args.push("--preload");
     child = launch(executable, args, preload);
   } catch {
-    throw new HostUnavailable();
+    throw new HostUnavailable("host-spawn-failed");
   }
 
   let settled = false;
@@ -174,7 +197,7 @@ function startWebView2Host(
     child.on("error", () => {
       if (!release()) return;
       if (preload && !activated) reject(new PreloadUnavailable());
-      else reject(started ? new SsoError("start") : new HostUnavailable());
+      else reject(started ? new SsoError("start") : new HostUnavailable("host-spawn-failed"));
     });
     child.once("close", (exitCode) => {
       if (!release()) return;

@@ -126,6 +126,7 @@ does not set these headers itself.
 | `PUT`    | `/auth/ldap/config` | admin | Upsert directory settings; `bind_password` is write-only (omit to keep the stored one) |
 | `POST`   | `/auth/ldap/config/test` | admin | Service bind + probe of `user_base_dn` → `{ok, detail}` |
 | `POST`   | `/auth/logout` | user | `204` |
+| `POST`   | `/auth/app-session` | user | Body `{app_id}`; issues `{app_id, app_token, expires_in}` for a registered, enabled runtime application. Requires `runtime_model`; the short-lived token is bound to the user, app ID, and issuing access JWT. |
 | `GET`    | `/auth/me` | user | `{id, username, role, display_name, locale, ...}` |
 | `PATCH`  | `/auth/me` | user | body `{display_name?, locale?, ...}` |
 | `POST`   | `/auth/change-password` | user | body `{old_password, new_password}` → `204`, with a replacement access token in `X-Octop-Access-Token`. Outstanding tokens stop working. Accounts without a local password (directory/SSO-provisioned) get `PASSWORD_NOT_SET` |
@@ -341,6 +342,9 @@ starts a new conversation on the channel and ignores the history pin.
 | `POST`   | `/admin/providers` | admin | same body as user POST; row has `user_id = NULL` |
 | `PATCH`  | `/admin/providers/{id}` | admin | as user PATCH but works on shared rows |
 | `DELETE` | `/admin/providers/{id}` | admin | `204` |
+| `GET`/`PUT` | `/admin/providers/runtime-apps` | providers | Read/replace `{apps:[{app_id, enabled, provider_name, model, max_tokens, timeout_ms, allowed_user_ids}]}`. Empty `allowed_user_ids` permits all users who also have `runtime_model` and can see the selected model. A replace that omits a registered shipped application (`octop_blender`, `octop_electron`) is refused with `403 FORBIDDEN`; disable it instead. |
+| `GET`    | `/providers/runtime-model` | runtime_model | Returns `{provider_name, model, base_url, api_key, input_modalities, vision_models}`; with `X-Octop-App-Session`, resolves that enabled app's configured model and adds `{app_id, protocol: "openai", max_tokens, timeout_ms}`. App requests also require app enablement, the optional account allowlist, and model visibility. This route sends the real stored provider key to the authorized desktop process; it never reaches the browser. Without the app-session header, only legacy `octop_electron` compatibility applies: global active model when no app binding exists, configured app model when bound; a disabled binding fails without fallback. |
+| `GET`    | `/providers/component-download` | user | Catalog URLs and the deploy token the desktop shell needs to install the video components. |
 
 ## Models
 

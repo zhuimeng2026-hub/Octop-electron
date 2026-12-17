@@ -28,9 +28,9 @@ import { validateEntry } from "./validate";
  */
 export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "rea-video",
-  version: "f3665d0bbcc401adfed9c1f4e5b24cc3923a416e",
+  version: "f7257dc07ec2cbf7d280cb46392b95eca9e604b3",
   repository: "zhuimeng2026-hub/rea-video",
-  source: "https://github.com/zhuimeng2026-hub/rea-video/commit/f3665d0bbcc401adfed9c1f4e5b24cc3923a416e",
+  source: "https://github.com/zhuimeng2026-hub/rea-video/commit/f7257dc07ec2cbf7d280cb46392b95eca9e604b3",
   entry: "scripts/rea_video_mcp.py",
   runtime: {
     kind: "python",
@@ -57,9 +57,9 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
  */
 export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "capsule-cinema",
-  version: "ffbd2788ca629b2525d5fec4f4ce6278be22e226",
+  version: "71bef734eb4c4bed93d9a1036e56f46979cbba80",
   repository: "zhuimeng2026-hub/capsule-cinema",
-  source: "https://github.com/zhuimeng2026-hub/capsule-cinema/commit/ffbd2788ca629b2525d5fec4f4ce6278be22e226",
+  source: "https://github.com/zhuimeng2026-hub/capsule-cinema/commit/71bef734eb4c4bed93d9a1036e56f46979cbba80",
   entry: "scripts/mcp_server.py",
   runtime: {
     kind: "python",

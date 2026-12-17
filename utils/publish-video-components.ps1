@@ -4,7 +4,9 @@
 
 .DESCRIPTION
     走 CNB OpenAPI 的三步上传：创建 Release → 取预签名上传地址 → PUT + 确认。
-    凭据读 ~/.cnb_token（格式 cnb:<token>，密码部分用作 Bearer token）。
+    凭据直接调用 scripts/cnb_npc_token.py 的 resolve_cnb_token() 解析，
+    数据源是 ~/.ssh/.cnb_token（"令牌:" 标签，自动取第一个有效 token），
+    不再读 ~/.cnb_token，避免手写文本混入换行/中文导致 URL 非法。
 
     用法（仓库根目录）：
       powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-components.ps1 `
@@ -37,14 +39,19 @@ function Good([string]$m) { Write-Host "[publish] " -ForegroundColor Green -NoNe
 function Fail([string]$m) { Write-Host "[publish] ERROR: $m" -ForegroundColor Red; exit 1 }
 
 # --- 凭据 ---------------------------------------------------------------
-$tokenFile = Join-Path $HOME ".cnb_token"
-if (-not (Test-Path -LiteralPath $tokenFile)) {
-    Fail "找不到 $tokenFile（里面应存 cnb:<token> 形式）"
+# 统一走 scripts/cnb_npc_token.py：从 ~/.ssh/.cnb_token 的「令牌:」标签解析，
+# 返回干净的 27 位 token。避免再读手写 ~/.cnb_token（换行/中文会污染 URL）。
+$tokenModule = Join-Path (Split-Path -Parent $PSScriptRoot) "scripts\cnb_npc_token.py"
+if (-not (Test-Path -LiteralPath $tokenModule)) {
+    Fail "找不到凭据解析模块：$tokenModule"
 }
-$raw = (Get-Content -LiteralPath $tokenFile -Raw).Trim()
-$separator = $raw.IndexOf(":")
-$token = if ($separator -ge 0) { $raw.Substring($separator + 1).Trim() } else { $raw }
-if (-not $token) { Fail "$tokenFile 是空的" }
+$pyCode = "import sys; sys.path.insert(0, r'$($PSScriptRoot | Split-Path -Parent)\scripts'); from cnb_npc_token import resolve_cnb_token; print(resolve_cnb_token())"
+$token = (& python -c $pyCode 2>&1 | Select-Object -Last 1).Trim()
+if (-not $token -or $token -notmatch '^[A-Za-z0-9]{27}$') {
+    Fail "解析 CNB token 失败（来自 ~/.ssh/.cnb_token）：$token"
+}
+Info "CNB token 已从 ~/.ssh/.cnb_token 解析（前缀 $($token.Substring(0,6))）"
+$user = "cnb"
 
 $headers = @{
     Authorization  = "Bearer $token"
@@ -103,7 +110,6 @@ if ($catalog) {
 
 # --- 取仓库 HEAD（target_commitish 必填） --------------------------------
 $env:GIT_TERMINAL_PROMPT = "0"
-$user = if ($separator -ge 0) { $raw.Substring(0, $separator) } else { "cnb" }
 $headLine = & git -c "credential.helper=" ls-remote "https://${user}:${token}@cnb.cool/$Slug.git" HEAD 2>&1 | Select-Object -First 1
 $head = ($headLine -split "`t")[0].Trim()
 if ($head -notmatch "^[0-9a-f]{40}$") {

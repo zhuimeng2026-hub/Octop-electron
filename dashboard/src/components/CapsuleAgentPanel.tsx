@@ -14,8 +14,11 @@ import { useTranslation } from "react-i18next";
 import {
   getDesktopBridge,
   type CapsuleAgentPlanResult,
+  type CapsuleChangeCardsResult,
 } from "../utils/desktopBridge";
+import { getAuthToken } from "../api/request";
 import type { CapsuleEditDraft } from "./CapsuleEditDialog";
+import CapsuleChangeCardList from "./CapsuleChangeCardList";
 
 type Props = {
   appId: string;
@@ -62,6 +65,9 @@ export function proposalToDraft(
     voice_id: proposal.voice_id,
     language: proposal.language,
     dialogue: proposal.dialogue,
+    // A clip the Agent asked to start from a still must not silently become
+    // a text-to-video request.
+    mode: proposal.mode,
   };
 }
 
@@ -87,8 +93,12 @@ export default function CapsuleAgentPanel({
   const [plan, setPlan] = useState<CapsuleAgentPlanResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [cards, setCards] = useState<CapsuleChangeCardsResult | null>(null);
+  const [cardsBusy, setCardsBusy] = useState(false);
+  const [cardsError, setCardsError] = useState("");
 
   const planCall = getDesktopBridge()?.externalApps?.capsuleAgentPlan;
+  const cardsCall = getDesktopBridge()?.externalApps?.capsuleAgentChangeCards;
   const editCall = getDesktopBridge()?.externalApps?.capsuleEdit;
 
   const loadProject = useCallback(async () => {
@@ -126,6 +136,7 @@ export default function CapsuleAgentPanel({
           workspaceDir,
           intent.trim(),
           shotId || undefined,
+          getAuthToken() || undefined,
         );
         setPlan(answer);
       } catch (err) {
@@ -137,6 +148,30 @@ export default function CapsuleAgentPanel({
     },
     [appId, intent, planCall, workspaceDir],
   );
+
+  // The change cards answer a different question from the proposal above:
+  // what does each shot say now, and what would it say after. Planning them
+  // never touches the project either — the cards are read-only until the
+  // user adopts one.
+  const runCards = useCallback(async () => {
+    if (!cardsCall || !intent.trim()) return;
+    setCardsBusy(true);
+    setCardsError("");
+    setCards(null);
+    try {
+      const answer = await cardsCall(
+        appId,
+        workspaceDir,
+        intent.trim(),
+        getAuthToken() || undefined,
+      );
+      setCards(answer);
+    } catch (err) {
+      setCardsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCardsBusy(false);
+    }
+  }, [appId, cardsCall, intent, workspaceDir]);
 
   // Switching the context shot recomputes the plan, but never on its own
   // generates a preview or spends money.
@@ -233,6 +268,12 @@ export default function CapsuleAgentPanel({
           autoSize={{ minRows: 2, maxRows: 4 }}
           disabled={disabled || busy}
         />
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          {t(
+            "capsuleAgent.intentHint",
+            "提案：先点选上面的镜头，再说这个镜头要改成什么；改动卡：说「第 N 个镜头」或「每个字幕」，可一次覆盖多个镜头。",
+          )}
+        </Typography.Text>
         <Button
           type="primary"
           onClick={() => void runPlan(selectedShotId)}
@@ -241,7 +282,36 @@ export default function CapsuleAgentPanel({
         >
           {t("capsuleAgent.plan", "生成提案（只读）")}
         </Button>
+        {cardsCall && (
+          <Button
+            onClick={() => void runCards()}
+            disabled={disabled || busy || cardsBusy || !intent.trim()}
+            loading={cardsBusy}
+          >
+            {t("capsuleAgent.planCards", "生成改动卡（只读）")}
+          </Button>
+        )}
         {error && <Alert type="error" showIcon message={error} />}
+        {cardsError && <Alert type="error" showIcon message={cardsError} />}
+        {cards && (
+          <>
+            {cards.issues.length > 0 && (
+              <Alert
+                type={
+                  cards.status === "needs_disambiguation" ? "warning" : "error"
+                }
+                showIcon
+                message={cards.issues.join("；")}
+              />
+            )}
+            <CapsuleChangeCardList
+              cards={cards.cards ?? []}
+              source={cards.source}
+              disabled={disabled}
+              onAdopt={(draft) => onAdopt?.(draft)}
+            />
+          </>
+        )}
         {plan && plan.issues.length > 0 && (
           <Alert
             type={plan.status === "needs_disambiguation" ? "warning" : "error"}
@@ -278,6 +348,15 @@ export default function CapsuleAgentPanel({
               <Space wrap>
                 <Tag color="blue">{proposal.kind}</Tag>
                 {proposal.shot_label && <Tag>{proposal.shot_label}</Tag>}
+                {plan?.data?.source === "model" ? (
+                  <Tag color="purple">
+                    {t("capsuleAgent.sourceModel", "Agent 模型规划")}
+                  </Tag>
+                ) : (
+                  <Tag color="default">
+                    {t("capsuleAgent.sourceRules", "规则匹配")}
+                  </Tag>
+                )}
                 {proposal.scope === "workspace" ? (
                   <Tag color="gold">
                     {t("capsuleAgent.workspaceScope", "整体级")}

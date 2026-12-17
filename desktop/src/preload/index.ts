@@ -8,6 +8,8 @@ import {
   type CapsuleEditAction,
   type CapsuleEditResult,
   type CapsuleAgentPlanResult,
+  type CapsuleChangeCardsResult,
+  type CapsuleStudioProfile,
   type ClientSettings,
   type DashboardUpdateResult,
   type ExternalAppConfig,
@@ -19,6 +21,8 @@ import {
   type ExternalAppTool,
   type ManagedComponentInfo,
   type ManagedComponentInstallState,
+  type ReaVideoExtrasInstallResult,
+  type ReaVideoHistoryCleanupResult,
   type ExternalAppValidation,
   type IssuedSession,
   type LocalRemakeEditorAction,
@@ -131,8 +135,14 @@ const bridge = {
     open(appId: string, jobId: string, outDir: string, reportPath: string | undefined, action: "report" | "folder"): Promise<{ path: string; filename: string } | boolean | null> {
       return ipcRenderer.invoke(IPC_CHANNELS.reaVideoResultOpen, { appId, jobId, outDir, reportPath, action });
     },
-    remakeProject(appId: string, jobId: string, outDir: string, action: "create" | "open") {
-      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoRemakeProject, { appId, jobId, outDir, action });
+    remakeProject(
+      appId: string,
+      jobId: string,
+      outDir: string,
+      action: "create" | "open",
+      product?: { name: string; selling_points?: string[]; images: string[] } | null,
+    ) {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoRemakeProject, { appId, jobId, outDir, action, product });
     },
     localRemake(appId: string, jobId: string, outDir: string, request: LocalRemakeEditorAction, capsuleAppId?: string): Promise<LocalRemakeEditorResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.reaVideoLocalRemake, { appId, jobId, outDir, request, capsuleAppId });
@@ -265,8 +275,21 @@ const bridge = {
     capsuleEdit(appId: string, workspaceDir: string, request: CapsuleEditAction): Promise<CapsuleEditResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleEdit, { appId, workspaceDir, request });
     },
-    capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string): Promise<CapsuleAgentPlanResult> {
-      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId });
+    capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string, token?: string): Promise<CapsuleAgentPlanResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId, token });
+    },
+    /**
+     * Read-only multi-shot change-card planning.
+     *
+     * Never invokes a paid tool: it only reads the project and asks the
+     * model what should change.
+     */
+    capsuleAgentChangeCards(appId: string, workspaceDir: string, intent: string, token?: string): Promise<CapsuleChangeCardsResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentChangeCards, { appId, workspaceDir, intent, token });
+    },
+    /** What the studio can do on this machine; read-only and free. */
+    capsuleStudioProfile(appId: string): Promise<CapsuleStudioProfile> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleStudioProfile, appId);
     },
     list(): Promise<ExternalAppEntry[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsList);
@@ -287,9 +310,28 @@ const bridge = {
     ): Promise<ExternalAppInvokeResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsInvoke, id, options ?? {});
     },
+    /**
+     * Close the live MCP session of one entry.
+     *
+     * Called after a component was upgraded: the cached session keeps the
+     * old process (and therefore the old code) alive, so a capability probe
+     * right after the upgrade would still report the previous version.
+     */
+    closeSession(id: string): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsCloseSession, id);
+    },
     /** Tools exposed by an MCP-backed entry. */
     tools(id: string): Promise<ExternalAppTool[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsTools, id);
+    },
+    /**
+     * Clear the breakdown history rea-video keeps under its project root.
+     *
+     * The records of the finished breakdowns go; the running one stays, and
+     * the results on disk are not touched.
+     */
+    clearReaVideoHistory(id: string): Promise<ReaVideoHistoryCleanupResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoClearHistory, id);
     },
     /** Connection diagnostics: handshake + tool capability probe. */
     diagnose(id: string): Promise<ExternalAppDiagnosis> {
@@ -309,6 +351,13 @@ const bridge = {
     /** The installation state of the managed components, for progress. */
     managedInstallStatus(): Promise<ManagedComponentInstallState[]> {
       return ipcRenderer.invoke(IPC_CHANNELS.externalAppsManagedInstallStatus);
+    },
+    /**
+     * Fill rea-video's OCR/ASR extras from the distribution point with the
+     * server-provided read-only token (no pip, no public index).
+     */
+    installReaVideoExtras(token?: string): Promise<ReaVideoExtrasInstallResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.externalAppsInstallExtras, token);
     },
     reaVideo: {
       start(input: Record<string, unknown>): Promise<unknown> {

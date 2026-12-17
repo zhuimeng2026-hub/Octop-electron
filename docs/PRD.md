@@ -252,15 +252,28 @@
 
 #### 3.2.3 对话修改拆解结果并渲染新版
 
-> 状态：**产品预期，尚未实现**（2026-12-08 核实）。
+> 状态：**部分已实现**（2026-12-10 核实）。
 >
-> 本节描述的「改动卡 → 确认 → 出片」闭环**当前没有实现**，不要当作现状引用。
-> 已实现的部分只有：拆解弹窗能把手里的拆解结果**交接给胶囊影棚**（R3 分镜路线），
-> 以及影棚侧**已有工作区**时的单镜重做与重新合成。
-> 「对话改字幕/配音 → 改动卡 → 按版本出片」这条链路的待实施项，
-> 及其与 rea-video 拆解结果、胶囊影棚渲染之间的交接面，见：
-> - [video-toolchain-integration-plan.md](./video-toolchain-integration-plan.md)（A1/A2/A3 分档）
-> - [rea-video-capsule-cinema-handoff.md](./rea-video-capsule-cinema-handoff.md)（两条下级应用之间的传递面）
+> **已实现（v1 切片）**：复刻编辑器内的对话面板 → 改动卡（按镜头展示字幕/配音文案的修改前后）
+> → 「应用并渲染」→ 保存为**项目内递增版本**（`release/v<N>/local-remake.mp4`）→ 本机渲染 →
+> 成片预览标明版本号。规划走中转站 LLM，请求体只含分镜摘要（镜头号、字幕文本、配音文案文本），
+> 不含本机路径与素材库内容；模型不可达时回落到本地规则。
+
+**2026-12-10 追加（胶囊影棚侧）**：影棚的改动卡链路补齐——多镜头多字段卡片（字幕 / 对白 /
+画面运动）带音色与语种，只提这个工作区做得到的编辑；拆解结果的交接改为递**复刻项目**，
+所以「重新渲染视频」里能直接进本地编辑器渲染成片，不必先生成付费的分镜视频。
+详见 [capsule-editing.md](./design/video-production-workbench/capsule-editing.md)。
+>
+> **本切片的口径边界（已定）**：只做**字幕与配音文案**。字幕烧录进画面，改完在成片里立即可见；
+> 配音文案只记录进草稿与版本，**声音仍由所选音轨决定**——本机渲染管线不读台词文本，
+> 要让配音真正变化须另行接入 TTS 或影棚付费通道（不在本切片）。
+>
+> **尚未实现**：素材库选图、本机短片替换、后台图生视频、镜头重排、对话页（`/chat`）承载形态。
+> 本切片的对话入口是**编辑器内的对话面板**，不是桌面对话页：后端对桌面端外部应用零感知，
+> 走 `/chat` 需要新增服务端工具通路。
+>
+> 实施规格见
+> [video-edit-change-card.md](./design/video-production-workbench/video-edit-change-card.md)。
 
 从「拆解完成」窗口点击「用对话修改视频」，复用桌面对话页面并自动带入本次拆解结果。对话顶部始终显示正在编辑的视频及版本。用户可以用自然语言指定修改，例如「把第一个镜头的字幕改成『登机箱也能装下一周行李』，把结尾配音改成『点击查看尺寸』」。
 
@@ -547,7 +560,7 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 **S5/S6 的事实补充（防止把交付形态做偏）**：
 - **绿色版以应用目录交付**：正式包的设置、日志、缓存与新装渲染组件使用 `Octop.exe` 同级的 `data/`。Electron 壳改走 `electron-builder.config.ts` 的 `win.target: ["zip"]`——打包整个应用目录成压缩包（`nsis` 配置块与 `installer.nsh` 已于 2026-12-01 删除），解压双击 `Octop.exe` 即用。
 - **★「双击即跑」不等于「功能完整」**：绿色版的底线是**能显示界面、能正常登录**；渲染引擎（Remotion + Chromium + node_modules，约 550 MB）**默认剥离**，随包分发即违背 S6。用户未装渲染引擎时「视频环境」页显示「需要安装」，点「一键安装」即从 manifest URL 拉取——这是**正常状态**，不是缺陷，不得因此把渲染引擎塞回安装包。
-- **★ manifest URL 必须烘焙多节点**：`dw.mengxa.com` 的 DNS 轮询节点中有一个 HTTPS 握手失败、一个证书过期；只烘焙单个 HTTPS URL 时「一键安装」约 1/3 概率取不到 manifest。客户端的 `componentsDownloadClient` 会逐 IP 探测并避开坏节点，因此 URL 列表必须含可达节点。
+- **★ manifest URL 指向 CNB 私有仓**：分发已统一到 `mengxa.com/octop-electron-deploy` 的单一 Release（`dist-2026-12-09`），三类产品（视频组件 / Remotion 渲染器 / Python runtime 分片）用**不同附件名**的清单区分（`manifest.json` / `manifest-remotion.json` / `manifest-runtime.json`）。客户端**按后端下发的完整 URL** 取清单（`/api/providers/component-download`），构建期烘焙值只作后端不可用时的兜底。私有仓附件**必须带 Bearer token**；CNB 附件走 CDN 且支持 Range（206），并行分块下载可用。⚠️ 换 tag 必须同步改三处：后端 settings、`electron.vite.config.ts` 兜底值、三份清单里的 `urls`。详见 [分发产物汇总到单一 CNB Release](./distribution-single-release.md)。
 - **`VIDEO_COMPONENTS_URL` 必须是 manifest.json，不是安装包 exe**：该值交给 `bootstrap.LoadManifest` 解析 `parts[]` 逐块下载，填 `.exe` URL 会解析失败。旧格式链接见 [桌面 Windows 构建](./desktop-windows-build.md)，勿用。
 - **素材管理与数据落点**：服务端 UI 仍是**识别与交互入口**（S2/S3），但素材本体与分类结果的**权威存储在客户端本机**（§3.7）；thin 壳需具备本机数据目录读写能力，服务端不再承担素材托管职责。
 - **打包体积实测、节点清单与实机验证记录**：见 [桌面 Windows 构建](./desktop-windows-build.md) 与 [桌面引导安装器设计](./desktop-bootstrap-installer.md)，本文不复述。

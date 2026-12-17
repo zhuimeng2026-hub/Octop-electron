@@ -2,12 +2,33 @@
 export interface CapsuleSnapshot {
   revision: string;
   duration_ms?: number;
-  shots: { id: string; start_ms: number; end_ms: number; label?: string }[];
+  shots: {
+    id: string;
+    start_ms: number;
+    end_ms: number;
+    label?: string;
+    /**
+     * What the shot shows, when the studio describes it.
+     *
+     * The studio's current shape does not carry it; a newer one may. The
+     * change-card planner reads it when it is there, so a request that picks
+     * shots by what is in the picture can be judged.
+     */
+    image_prompt?: string;
+  }[];
   dialogue?: { id: string; start_ms: number; end_ms: number; text: string }[];
   captions?: { id: string; start_ms: number; end_ms: number; text: string }[];
   assets?: { id: string; kind: string; path: string }[];
   capabilities?: Record<string, { enabled: boolean; reason?: string }>;
   voices?: { id: string; language: string }[];
+  /**
+   * The candidates this workspace has already confirmed.
+   *
+   * The studio keeps them under the workspace's `edits/` directory and
+   * reports their summaries here, so the Agent knows what it may build on
+   * instead of proposing a second take of a shot that is already done.
+   */
+  candidates?: { id: string; kind: string; shot_id?: string; state?: string }[];
 }
 
 export type CapsuleEditProposal = {
@@ -31,11 +52,24 @@ export type CapsuleEditProposal = {
 
 export type CapsuleAgentPlanResult = {
   ok: boolean;
-  status: "ready" | "needs_disambiguation" | "invalid_request" | "failed";
+  status:
+    | "ready"
+    | "needs_disambiguation"
+    | "capability_missing"
+    | "invalid_request"
+    | "failed";
   data?: {
     revision: string;
     proposal?: CapsuleEditProposal;
     candidates?: { shot_id: string; label: string; start_ms: number; end_ms: number }[];
+    /**
+     * Which planner produced this plan.
+     *
+     * "model" is the relay-backed planner; "rules" is the local matcher.
+     * The user is told which one ran, because a rule-based plan is a guess
+     * and a model plan is a reading of what they asked for.
+     */
+    source?: "model" | "rules";
   };
   issues: string[];
 };
@@ -134,6 +168,33 @@ export function matchShot(
 /** True for built-in system voices; calling those is free. */
 export const isFreeVoice = (voiceId: string): boolean => voiceId.startsWith("windows/");
 
+/**
+ * Whether a request means *every* shot rather than one of them.
+ *
+ * "每个字幕都加上…"、"所有镜头"、"整条视频的文案" name the whole project.
+ * A matcher that only understands ordinals and quoted wording would answer
+ * "I cannot tell which shots you mean" — when it can: all of them.
+ */
+export function namesEveryShot(intent: string): boolean {
+  return /每个|每一|所有|全部|整条|整片|全片/.test(intent);
+}
+
+/**
+ * Whether the workspace can run an edit kind.
+ *
+ * The studio reports one entry per kind. A workspace that reports nothing is
+ * assumed to be able to do everything: that is what an older studio means,
+ * and refusing an edit there would break a machine that could run it.
+ */
+export function editCapability(
+  snapshot: CapsuleSnapshot | undefined,
+  kind: CapsuleEditProposal["kind"],
+): { enabled: boolean; reason?: string } {
+  const capability = snapshot?.capabilities?.[kind];
+  if (!capability) return { enabled: true };
+  return { enabled: capability.enabled, reason: capability.reason };
+}
+
 /** Annotate a proposal with the provider and whether it may incur a paid call. */
 export function estimateCost(
   proposal: CapsuleEditProposal,
@@ -172,11 +233,31 @@ export function estimateCost(
   return { ...proposal, paid: !isFreeVoice(voiceId), provider: isFreeVoice(voiceId) ? undefined : "system" };
 }
 
-function defaultVoice(snapshot: CapsuleSnapshot, language: "en" | "zh"): string {
-  const preferred = (snapshot.voices ?? []).find(
+/**
+ * The language a line of wording is written in.
+ *
+ * The studio records what it is given, so a Chinese line has to be read by a
+ * Chinese voice and an English line by an English one.
+ */
+export function detectLanguage(text: string): "en" | "zh" {
+  return /[一-龥]/.test(text) ? "zh" : "en";
+}
+
+/**
+ * The voice that speaks a line.
+ *
+ * A free system voice is preferred; when the workspace has none, any voice of
+ * that language is better than none, because an edit without a voice cannot
+ * be previewed at all.
+ */
+export function defaultVoice(
+  voices: { id: string; language: string }[] | undefined,
+  language: "en" | "zh",
+): string {
+  const preferred = (voices ?? []).find(
     (voice) => voice.language === language && isFreeVoice(voice.id),
   );
-  return preferred?.id ?? (snapshot.voices ?? []).find((voice) => voice.language === language)?.id ?? "";
+  return preferred?.id ?? (voices ?? []).find((voice) => voice.language === language)?.id ?? "";
 }
 
 function promptFromIntent(intent: string, fallback: string): string {
@@ -240,8 +321,8 @@ export function planCapsuleEdit(input: CapsuleAgentInput): CapsuleAgentPlanResul
 
   let proposal: CapsuleEditProposal;
   if (kind === "voice" || kind === "voice_captions") {
-    const language: "en" | "zh" = /[一-龥]/.test(trimmed) ? "zh" : "en";
-    const voiceId = defaultVoice(snapshot, language);
+    const language = detectLanguage(trimmed);
+    const voiceId = defaultVoice(snapshot.voices, language);
     const dialogue: Record<string, string> = originalDialogue
       ? { [shot.id]: originalDialogue }
       : { [shot.id]: "" };

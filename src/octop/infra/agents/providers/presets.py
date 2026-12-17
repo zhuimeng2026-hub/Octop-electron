@@ -289,18 +289,13 @@ def _embedding_cloud_presets() -> list[dict[str, Any]]:
 
 
 def _newapi_gateway_preset() -> dict[str, Any]:
-    """New API gateway preset using the names registered on the gateway.
-
-    The upstream MiniMax presets point at MiniMax directly and omit the
-    ``-Preview`` suffix the gateway requires, so a separate preset is the only
-    way to use the gateway without changing direct-to-MiniMax users.
-    """
+    """New API gateway entry; endpoint, key, and models are admin-configured."""
     return {
         "id": "newapi",
         "name": "New API 网关",
-        "base_url": "https://aikey4k.mengxa.com:8443/v1",
+        "base_url": "",
         "protocol": "openai",
-        "api_key_prefix": "sk-",
+        "api_key_prefix": "",
         "purpose": "chat",
         "vendor": "newapi",
         "vendor_name": "New API",
@@ -308,40 +303,7 @@ def _newapi_gateway_preset() -> dict[str, Any]:
         "provider_group": "newapi",
         "provider_group_name": "New API",
         "provider_variant": "gateway",
-        "models": [
-            {
-                "id": "MiniMax-M3.1-Flash-Preview",
-                "name": "MiniMax-M3.1-Flash-Preview",
-                "enabled": True,
-                "input": ["text", "image"],
-            },
-            {
-                "id": "MiniMax-M3",
-                "name": "MiniMax-M3",
-                "enabled": True,
-                "input": ["text", "image"],
-            },
-            {
-                "id": "MiniMax-M2.7",
-                "name": "MiniMax-M2.7",
-                "enabled": True,
-            },
-            {
-                "id": "MiniMax-M2.7-highspeed",
-                "name": "MiniMax-M2.7-highspeed",
-                "enabled": True,
-            },
-            {
-                "id": "MiniMax-M2.5",
-                "name": "MiniMax-M2.5",
-                "enabled": True,
-            },
-            {
-                "id": "MiniMax-M2.5-highspeed",
-                "name": "MiniMax-M2.5-highspeed",
-                "enabled": True,
-            },
-        ],
+        "models": [],
     }
 
 
@@ -353,8 +315,13 @@ def load_provider_presets() -> list[dict[str, Any]]:
 
     bundled = resources.files("octop_harness.providers").joinpath("provider_template.json")
     out = [serialize_provider_preset(p) for p in load_provider_templates(str(bundled))]
-    if not any(p.get("id") == "newapi" for p in out):
+    gateway_index = next((i for i, p in enumerate(out) if p.get("id") == "newapi"), None)
+    if gateway_index is None:
         out.append(_newapi_gateway_preset())
+    else:
+        # Do not let a harness template reintroduce gateway endpoint, key, or
+        # model defaults; persisted provider settings supply those values.
+        out[gateway_index] = _newapi_gateway_preset()
     if not any(p.get("id") == "openai-codex" for p in out):
         out.insert(
             0,

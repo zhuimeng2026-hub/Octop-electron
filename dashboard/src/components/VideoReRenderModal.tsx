@@ -39,6 +39,7 @@ import type {
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import ExternalAppPresets from "./ExternalAppPresets";
 import LocalRemakeEditor from "./LocalRemakeEditor";
+import CapsuleStudioProfilePanel from "./CapsuleStudioProfilePanel";
 import ManagedComponentInstall from "./ManagedComponentInstall";
 import CapsuleEditDialog from "./CapsuleEditDialog";
 
@@ -662,7 +663,13 @@ export default function VideoReRenderModal({
   };
 
   if (open && editorTarget) {
-    return <LocalRemakeEditor request={requestLocalRemake} onClose={onClose} />;
+    return (
+      <LocalRemakeEditor
+        request={requestLocalRemake}
+        onClose={onClose}
+        studioWorkspaceDir={workspace}
+      />
+    );
   }
   if (open && capsuleEditOpen && entry && workspace) {
     return (
@@ -816,6 +823,9 @@ export default function VideoReRenderModal({
             </div>
           )}
         </div>
+        {entry && (
+          <CapsuleStudioProfilePanel appId={entry.id} disabled={running} />
+        )}
         {entry && workspaceDir && shell?.externalApps?.capsuleEdit && (
           <Button
             onClick={() => setCapsuleEditOpen(true)}
