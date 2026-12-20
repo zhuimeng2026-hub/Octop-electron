@@ -28,3 +28,11 @@ python3 /opt/octop-nightly-shared/skills/octop-nightly-check/scripts/collect_nig
 
 **先看输出头部那几行**（项目 / 调度 / 复核模型 / 产物目录 ← 判定依据），
 确认没读到另一个仓库的结果再看数字。
+
+**两个项目都要查时用 `--all`**（一次采完，不漏检）：
+
+```bash
+python3 /opt/octop-nightly-shared/skills/octop-nightly-check/scripts/collect_nightly.py --all
+```
+
+不用 `--all` 时，输出末尾会提示「本次未覆盖：<另一个项目>」——看到这行说明还有一个没查。
