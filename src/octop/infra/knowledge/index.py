@@ -6,7 +6,8 @@ import json
 import math
 import sqlite3
 import struct
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,10 +35,21 @@ class KnowledgeIndex:
     def path(self) -> Path:
         return self._path
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        # ``with sqlite3.connect(...) as conn`` only commits or rolls back — it
+        # does not close, so the connection lingers until the cyclic GC reaches
+        # it. Every query in this module goes through here, so a long-lived
+        # service that keeps retrieving accumulates file descriptors until the
+        # process hits its nofile limit (observed: +2 fds per ``search``).
+        # Close deterministically instead of relying on GC.
         conn = sqlite3.connect(self._path)
         conn.execute("PRAGMA busy_timeout = 30000")
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _initialize(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
