@@ -362,6 +362,11 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 #    共享层 /opt/envctl/shared.d/minimax.conf —— 全量测试的 LLM 复核会 source
 ```
 
+> **`utils/` → `scripts/` 迁移（2026-12-22）**：作业脚本目录从 `utils/nightly/` 并入
+> `scripts/nightly/`。仓库内的引用已随迁移提交改完，但**crontab 与运行时启动器在仓库外**，
+> 必须按 [nightly-utils-to-scripts-cutover.md](./nightly-utils-to-scripts-cutover.md) 单独切换。
+> 要点：先合入远端再改 crontab；`/opt/octop_blender` 尚未迁移，它那条 crontab 行不能动。
+
 ### 5.2 改动作业脚本之后
 
 只改仓库里的 `scripts/nightly/<作业>/`（那一份就是唯一出处），**不需要**重装任何东西——
@@ -579,6 +584,13 @@ git -C /opt/Octop-electron show origin/develop:scripts/nightly/run-from-develop.
 - **前端构建不在本机做**：本机是后端环境，`npm run build` 会 OOM。
   00:30 那条只做 `npx tsc -b` 与前端测试，不产出 `src/octop/dashboard/` 制品
   （见 [deployment-boundary.md](./deployment-boundary.md)）。
+- **crontab 里的脚本相对路径必须与远端内容一致**：启动器是
+  `TARGET="$WT/$REL"`，完全按 crontab 传的相对路径取文件，不做新旧兼容。
+  `utils/nightly/` → `scripts/nightly/` 迁移时，crontab 必须与远端合入**同时或之后**改；
+  先改 crontab 会 `exit 2`。切换步骤见
+  [nightly-utils-to-scripts-cutover.md](./nightly-utils-to-scripts-cutover.md)。
+  同一份启动器也被 `/opt/octop_blender` 使用（该仓库仍是 `utils/nightly/`），
+  所以锁判定同时匹配两种前缀，别把它收紧成只认 `scripts/`。
 - **拆两路并行跑时，必须给每路不同的 `OCTOP_FULLTEST_HOME`**：工作树
   `WORKTREE="$FULLTEST_HOME/fulltest-worktree"` 与锁文件都是从 `FULLTEST_HOME`
   派生的，两路共用会互相 checkout/reset 同一个工作树。

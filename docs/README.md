@@ -164,6 +164,7 @@
 | [git-credentials.md](./git-credentials.md) | 多远端与共享 credential store 的凭据管理 |
 | [upstream-sync.md](./upstream-sync.md) | 与上游 TencentCloud/Octop 同步的基线、冲突面与固定流程 |
 | [nightly-jobs.md](./nightly-jobs.md) | 三条夜间定时作业的设计原理（00:30 全量测试 / 01:15 巡检 / 02:30 镜像预热）：时间安排、入口分层、老路为什么退役 |
+| [nightly-utils-to-scripts-cutover.md](./nightly-utils-to-scripts-cutover.md) | **一次性运维切换**：脚本目录 `utils/` → `scripts/` 迁移后，crontab 与仓库外启动器怎么改（先合远端再改 crontab；`/opt/octop_blender` 那条不能动） |
 | [develop-quality-review-2026-12-01.md](./develop-quality-review-2026-12-01.md) | develop 代码质量抽查、聚焦验证与分阶段续做入口 |
 | [nightly-full-test-review.md](./nightly-full-test-review.md) | develop 夜间全量测试评估、历史误报与改造验收口径 |
 | [develop-integration-and-nightly-test-workflow.md](./develop-integration-and-nightly-test-workflow.md) | 日常 PR 合入、风险分层测试、00:30 全量回归与失败交接流程 |

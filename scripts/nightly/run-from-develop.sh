@@ -49,7 +49,11 @@ die() { log "启动失败：$*"; exit 2; }
 LOCK_DIR="${OCTOP_NIGHTLY_LOCK_DIR:-${OCTOP_FULLTEST_HOME:-/opt/octop-nightly}}"
 mkdir -p "$LOCK_DIR" 2>/dev/null || die "建锁目录失败：$LOCK_DIR"
 LOCK_KEY="$(basename "$WT")"
-if [[ "$REL" == scripts/nightly/full-test/* ]]; then LOCK_KEY="full-test"; fi
+# 两种前缀都要认：utils/ 是 2026-12-22 迁移前的路径，/opt/octop_blender 尚未迁移，
+# 仍以 utils/nightly/ 调用本启动器。只认新前缀会让两条 full-test 作业都退回
+# basename（都叫 launcher-fulltest），靠各自的 OCTOP_FULLTEST_HOME 才没撞车——
+# 那是副产品，不是保证。
+if [[ "$REL" == */nightly/full-test/* ]]; then LOCK_KEY="full-test"; fi
 LOCK_FILE="${OCTOP_JOB_LOCK_FILE:-$LOCK_DIR/.${LOCK_KEY}.lock}"
 exec 9>"$LOCK_FILE" || die "无法打开锁文件：$LOCK_FILE"
 if ! flock -n 9; then
