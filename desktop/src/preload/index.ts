@@ -12,6 +12,7 @@ import {
   type CapsuleStudioProfile,
   type ClientSettings,
   type DashboardUpdateResult,
+  type DramaBridge,
   type ExternalAppConfig,
   type ExternalAppDiagnosis,
   type ExternalAppEntry,
@@ -442,6 +443,16 @@ const libraryBridge = {
   },
 } as const;
 contextBridge.exposeInMainWorld("octopDesktopLibrary", libraryBridge);
+
+// T-008 政务微短剧 bridge (B group). The page passes its bearer token with
+// every call; the shell resolves the account and never trusts a page claim.
+const dramaBridge: DramaBridge = {
+  version: 1,
+  request(action, token, payload = {}) {
+    return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, action, token, payload);
+  },
+};
+contextBridge.exposeInMainWorld("octopDesktopDrama", dramaBridge);
 
 // The failure page's Retry lives in this same window (the splash is not a
 // second BrowserWindow). Restart stays off `octopDesktop`. The channel string

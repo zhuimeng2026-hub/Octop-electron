@@ -131,6 +131,12 @@ import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
+import { registerDramaBridgeIpc } from "./micro-drama/bridge-ipc";
+import { DramaBridge } from "./micro-drama/bridge";
+import { DramaStore } from "./micro-drama/store";
+import { BillingLedger } from "./micro-drama/billing";
+import type { DeliverySpec } from "./micro-drama/delivery";
+import { defaultLicenseRegistry } from "./micro-drama/delivery";
 import { checkRerenderWorkspace, isPathInside, resolveRerenderResult } from "./video/rerender-result";
 import {
   isCapsuleWorkspace,
@@ -3032,6 +3038,29 @@ async function boot(): Promise<void> {
         ),
     },
   });
+
+  // T-008 政务微短剧 dramaV1 bridge (B group). Portable data lives under the
+  // application data directory; each account is isolated by a hash of the id
+  // resolved from the bearer token (never from the page). Simulated adapters
+  // only — no paid call is made. Delivery writes under the configured output
+  // root when set, otherwise the portable data directory.
+  const dramaOutputDir = (): string => outputDirectoryStore.load().outputRoot || appDataDir;
+  const dramaDeliverySpec = (): DeliverySpec => ({
+    width: 1080,
+    height: 1920,
+    fps: 25,
+    minBitrateKbps: 4000,
+  });
+  const dramaBridge = new DramaBridge({
+    store: new DramaStore({ root: appDataDir }),
+    billing: new BillingLedger(appDataDir),
+    account: (token) => verifiedLibraryOwner(token, backendBase),
+    outputDir: dramaOutputDir,
+    deliverySpec: dramaDeliverySpec,
+    licenseRegistry: defaultLicenseRegistry,
+    onUpdated: (job) => desktopLog().info(`drama job ${job.job_id} -> ${job.status} ${job.progress}`),
+  });
+  registerDramaBridgeIpc(ipcMain, dramaBridge);
 
   // Remote thin shell: full remote Dashboard, no local backend and no
   // octop:// protocol. API/WS traffic stays same-origin on the remote service;
