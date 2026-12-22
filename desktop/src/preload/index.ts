@@ -12,7 +12,6 @@ import {
   type CapsuleStudioProfile,
   type ClientSettings,
   type DashboardUpdateResult,
-  type DramaBridge,
   type ExternalAppConfig,
   type ExternalAppDiagnosis,
   type ExternalAppEntry,
@@ -387,6 +386,27 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.sessionRevoke, accessToken);
     },
   },
+  // T-008 政务微短剧 dramaV1 bridge (B group). Mounted on octopDesktop so the
+  // page's `getDesktopBridge()?.dramaV1` finds it (and stops falling back to
+  // its local mock). Each method maps to one IPC method call; the shell
+  // resolves the account internally and returns a DramaResponse envelope.
+  dramaV1: {
+    save(project: unknown): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "save", project);
+    },
+    load(key: { project_id: string; episode_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "load", key);
+    },
+    submit(project: unknown): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "submit", project);
+    },
+    getJob(key: { job_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "getJob", key);
+    },
+    cancel(key: { job_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "cancel", key);
+    },
+  },
   // WeChat SSO (S7). This must be the ONLY exposeInMainWorld("octopDevSso")
   // call: Electron throws on a duplicate key and keeps the FIRST API bound,
   // so a later "fixed" bridge would never reach the renderer.
@@ -443,16 +463,6 @@ const libraryBridge = {
   },
 } as const;
 contextBridge.exposeInMainWorld("octopDesktopLibrary", libraryBridge);
-
-// T-008 政务微短剧 bridge (B group). The page passes its bearer token with
-// every call; the shell resolves the account and never trusts a page claim.
-const dramaBridge: DramaBridge = {
-  version: 1,
-  request(action, token, payload = {}) {
-    return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, action, token, payload);
-  },
-};
-contextBridge.exposeInMainWorld("octopDesktopDrama", dramaBridge);
 
 // The failure page's Retry lives in this same window (the splash is not a
 // second BrowserWindow). Restart stays off `octopDesktop`. The channel string

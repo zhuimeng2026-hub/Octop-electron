@@ -190,22 +190,19 @@ export interface LibraryBridge {
 /**
  * The `dramaV1` desktop bridge for the政务 AI micro-drama (T-008, B group).
  *
- * A owns the page-side definition and simulates this bridge; B implements it
- * in the shell. Shapes are kept structural here (no import from `main/`) so the
- * preload stays coupled only to the shared contract.
+ * A owns the page-side definition (`dashboard/src/utils/desktopBridge.ts`) and
+ * simulates this bridge; B implements it in the shell. The shape below mirrors
+ * A's `DramaV1Bridge` exactly: five method-style calls, each resolving to a
+ * `DramaResponse<T>` envelope (success payload OR `{error:{code,message,
+ * retryable,trace_id}}`). No token is passed — the shell resolves the account
+ * from its own device session.
  */
 export interface DramaBridge {
-  version: 1;
-  /**
-   * Invoke one dramaV1 action. `token` is the page bearer token; the shell
-   * resolves the account from it. Rejects with an `Error` whose message is the
-   * stable contract code (e.g. `REVIEW_REQUIRED`).
-   */
-  request(
-    action: "save" | "load" | "submit" | "getJob" | "cancel" | "rework" | "delivery",
-    token: string,
-    payload?: Record<string, unknown>,
-  ): Promise<unknown>;
+  save(project: unknown): Promise<unknown>;
+  load(key: { project_id: string; episode_id: string }): Promise<unknown>;
+  submit(project: unknown): Promise<unknown>;
+  getJob(key: { job_id: string }): Promise<unknown>;
+  cancel(key: { job_id: string }): Promise<unknown>;
 }
 
 export interface ExternalAppConfig {

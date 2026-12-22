@@ -21,6 +21,9 @@ export interface DramaCharacter {
   id: string;
   name: string;
   voice_id: string;
+  reference_image?: string;
+  costume?: string;
+  locked?: { reference_image?: boolean; costume?: boolean; voice_id?: boolean };
 }
 
 /** One line spoken by a character inside a scene. */
@@ -35,6 +38,9 @@ export interface DramaScene {
   duration_sec: number;
   location: string;
   dialogue: DramaDialogue[];
+  action?: string;
+  camera?: string;
+  subtitle?: string;
 }
 
 /** Renderer assignment. `attempt` increments on every (re)submit. */
@@ -42,6 +48,9 @@ export interface DramaRenderState {
   provider: string;
   job_id: string | null;
   attempt: number;
+  status?: DramaJobStatus;
+  progress?: number;
+  output_id?: string | null;
 }
 
 /**
@@ -75,6 +84,70 @@ export interface DramaProject {
   width: number;
   height: number;
   fps: number;
+  /**
+   * A2/A3 optional workflow fields. B does not act on them, but preserves them
+   * verbatim through save/load/rework so A's policy facts, reviews, checklist
+   * and packaging survive a round-trip through the desktop bridge.
+   */
+  policy_facts?: DramaPolicyFact[];
+  outline?: DramaOutline;
+  reviews?: DramaReviewRecord[];
+  confirmed_checklist?: DramaChecklistItem[];
+  rework_scene_ids?: string[];
+  packaging?: DramaPackaging;
+}
+
+/** Optional policy-fact card from A2 (source/provenance carried through). */
+export interface DramaPolicyFact {
+  id: string;
+  assertion: string;
+  source_url?: string;
+  source_fingerprint?: string;
+  quote: string;
+  scope: string;
+  effective_date: string;
+  status: "unverified" | "verified" | "rejected";
+  verified_by?: string;
+  verified_at?: string;
+}
+
+/** Optional story outline from A2. */
+export interface DramaOutline {
+  source_question: string;
+  logline: string;
+  beats: string[];
+}
+
+/** Optional review sign-off record from A3. */
+export interface DramaReviewRecord {
+  id: string;
+  stage: "business" | "script" | "sample" | "release";
+  decision: "approved" | "rejected" | "changes_requested";
+  revision: number;
+  round: number;
+  comment: string;
+  signed_by: string;
+  signed_at: string;
+  stale?: boolean;
+  scene_ids?: string[];
+}
+
+/** Optional P0/P1 confirmed-checklist item from A3. */
+export interface DramaChecklistItem {
+  key: string;
+  label: string;
+  value: string;
+  confirmed_by: string;
+  confirmed_at: string;
+  not_applicable?: boolean;
+}
+
+/** Optional packaging spec from A2/A3. */
+export interface DramaPackaging {
+  opening: string;
+  ending: string;
+  watermark: string;
+  subtitle_font: string;
 }
 
 /**
@@ -96,7 +169,12 @@ export type DramaStatus =
   | "cancelled"
   | "failed";
 
-/** The stable error codes frozen in the contract. */
+/**
+ * The stable error codes frozen in the contract — exactly the nine codes A
+ * owns in `dashboard/src/utils/desktopBridge.ts`. Do not add a code here
+ * without A updating the shared definition; internal-only conditions are
+ * mapped onto one of these (e.g. a missing job is `INVALID_CONTRACT`).
+ */
 export type DramaErrorCode =
   | "INVALID_CONTRACT"
   | "FACT_UNVERIFIED"
@@ -106,10 +184,27 @@ export type DramaErrorCode =
   | "DUPLICATE_CHARGE_GUARD"
   | "RENDER_FAILED"
   | "ASSET_LICENSE_REQUIRED"
-  | "DELIVERY_FAILED"
-  | "CANCELLED"
-  | "NOT_FOUND"
-  | "AUTH_REQUIRED";
+  | "DELIVERY_FAILED";
+
+/** The subset of {@link DramaStatus} a render job may report to the page. */
+export type DramaJobStatus = Extract<
+  DramaStatus,
+  "queued" | "rendering" | "rendered" | "cancelled" | "failed"
+>;
+
+/** Success payload or a uniform error envelope (the A-owned `DramaResponse<T>`). */
+export type DramaResponse<T> = T | { error: DramaErrorBody };
+
+/** Whether a dramaV1 response is the error envelope. */
+export function isDramaError<T>(value: DramaResponse<T>): value is { error: DramaErrorBody } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "error" in value &&
+    typeof (value as { error?: unknown }).error === "object" &&
+    (value as { error: unknown }).error !== null
+  );
+}
 
 /**
  * Uniform failure envelope. `trace_id` is stable per failure and correlates
@@ -122,10 +217,10 @@ export interface DramaErrorBody {
   trace_id: string;
 }
 
-/** Result of a render-job bridge call. Progress is 0–1, output may be empty. */
+/** Result of a render-job bridge call — the A-owned `DramaJob` shape. */
 export interface DramaJobResult {
   job_id: string;
-  status: DramaStatus;
+  status: DramaJobStatus;
   revision: number;
   progress: number;
   output_id: string | null;

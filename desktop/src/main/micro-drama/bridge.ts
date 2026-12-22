@@ -1,14 +1,18 @@
 /**
  * The `dramaV1` desktop bridge — B's implementation of the shared contract.
  *
- * A simulates the same bridge in the page; B implements it here in the shell.
- * Once B's bridge passes independent acceptance and merges to develop, A
- * switches the page from its mock to this real bridge.
+ * A simulates the same bridge in the page; B implements it in the shell. Once
+ * B's bridge passes independent acceptance and merges to develop, A switches
+ * the page from its mock to this real bridge via `window.octopDesktop.dramaV1`.
  *
- * Ownership rule: the account id is resolved from the bearer token by the
- * caller (main), never from the page payload. Every project/job is therefore
- * scoped to one account, and no key or customer data ever enters this module's
- * logs.
+ * Two ownership rules:
+ * - The public surface matches A's `DramaV1Bridge` exactly: five method-style
+ *   calls (`save/load/submit/getJob/cancel`), each resolving to a
+ *   `DramaResponse<T>` — success payload OR `{error:{code,message,retryable,
+ *   trace_id}}`. The methods NEVER reject; a failure is always the envelope.
+ * - There is no token parameter. The account is resolved inside the shell
+ *   from the registered device session (see `DramaBridgeDeps.account`), so a
+ *   page cannot claim another account and no key is ever handed to the page.
  */
 
 import type { BillingLedger } from "./billing";
@@ -16,9 +20,11 @@ import {
   cloneProject,
   DramaError,
   dedupKey,
+  isDramaError,
   validateProject,
   type DramaJobResult,
   type DramaProject,
+  type DramaResponse,
 } from "./contract";
 import { deliver, reworkScene, type DeliveryPackage, type DeliverySpec, type LicenseRegistry } from "./delivery";
 import { DramaScheduler, jobResult } from "./scheduler";
@@ -28,13 +34,26 @@ import { DramaStore, type DramaJobRecord } from "./store";
 export interface DramaBridgeDeps {
   store: DramaStore;
   billing: BillingLedger;
-  /** Resolve the account id from a bearer token; throws on a bad token. */
-  account(token: string): Promise<string>;
+  /**
+   * Resolve the current account id inside the shell. Called with no argument —
+   * the page supplies no token. Implementations should use the registered
+   * device session and fall back to a deterministic local account offline.
+   */
+  account(): Promise<string>;
   /** Portable output root for delivery files. */
   outputDir(): string;
   deliverySpec(): DeliverySpec;
   licenseRegistry(): LicenseRegistry;
   onUpdated?: (job: DramaJobRecord) => void;
+}
+
+/** The A-owned method-style bridge shape, mirrored here so B's surface is exact. */
+export interface DramaV1Methods {
+  save(project: DramaProject): Promise<DramaResponse<DramaProject>>;
+  load(key: { project_id: string; episode_id: string }): Promise<DramaResponse<DramaProject>>;
+  submit(project: DramaProject): Promise<DramaResponse<DramaJobResult>>;
+  getJob(key: { job_id: string }): Promise<DramaResponse<DramaJobResult>>;
+  cancel(key: { job_id: string }): Promise<DramaResponse<DramaJobResult>>;
 }
 
 /** One scheduler per account — the single render slot is process-wide, but jobs are account-scoped. */
@@ -44,6 +63,34 @@ export class DramaBridge {
 
   constructor(deps: DramaBridgeDeps) {
     this.deps = deps;
+  }
+
+  /** The object mounted as `window.octopDesktop.dramaV1`. */
+  get methods(): DramaV1Methods {
+    return {
+      save: (project) => this.guard(() => this.saveFor(undefined, project)),
+      load: (key) => this.guard(() => this.loadFor(undefined, key)),
+      submit: (project) => this.guard(() => this.submitFor(undefined, project)),
+      getJob: (key) => this.guard(() => this.getJobFor(undefined, key)),
+      cancel: (key) => this.guard(() => this.cancelFor(undefined, key)),
+    };
+  }
+
+  /** Wrap a core call so it never rejects: failures become the error envelope. */
+  private async guard<T>(fn: () => Promise<T>): Promise<DramaResponse<T>> {
+    try {
+      return await fn();
+    } catch (error) {
+      const drama = error instanceof DramaError
+        ? error
+        : new DramaError("RENDER_FAILED", "internal drama error", true);
+      return { error: drama.toBody() };
+    }
+  }
+
+  /** Resolve the account once per call, inside the shell. */
+  private async account(): Promise<string> {
+    return this.deps.account();
   }
 
   private schedulerFor(account: string): DramaScheduler {
@@ -60,81 +107,70 @@ export class DramaBridge {
     return s;
   }
 
-  /** Dispatch one bridge action. All failures are thrown as {@link DramaError}. */
-  async request(action: string, token: string, payload: Record<string, unknown>): Promise<unknown> {
-    if (!token) throw new DramaError("AUTH_REQUIRED", "token is required", false);
-    const account = await this.deps.account(token);
-    switch (action) {
-      case "save":
-        return this.save(account, asProject(payload["project"]));
-      case "load":
-        return this.load(account, asString(payload["project_id"]), asString(payload["episode_id"]));
-      case "submit":
-        return this.submit(account, asProject(payload["project"]));
-      case "getJob":
-        return this.getJob(account, asString(payload["job_id"]));
-      case "cancel":
-        return this.cancel(account, asString(payload["job_id"]));
-      case "rework":
-        return this.rework(account, asProject(payload["project"]), asString(payload["scene_id"]), payload["dialogue"]);
-      case "delivery":
-        return this.delivery(account, asString(payload["job_id"]));
-      default:
-        throw new DramaError("INVALID_CONTRACT", `unknown action ${action}`, false);
-    }
-  }
+  // ---- Core logic. Kept account-explicit for testability; `_token` is unused
+  // and only present so the internal signatures stay symmetrical with A's
+  // original draft. The shell account always wins. ----
 
-  /** Save a project version (append-only; a rework creates a new revision). */
-  async save(account: string, project: DramaProject): Promise<DramaProject> {
+  async saveFor(_token: string | undefined, project: DramaProject): Promise<DramaProject> {
     const problems = validateProject(project);
     if (problems.length) throw new DramaError("INVALID_CONTRACT", problems.join("; "), false);
+    const account = await this.account();
     const version = await this.deps.store.saveProject(account, project);
     return version.project;
   }
 
-  /** Load the latest saved version of a project/episode. */
-  async load(account: string, projectId: string, episodeId: string): Promise<DramaProject | null> {
-    if (!projectId || !episodeId) throw new DramaError("INVALID_CONTRACT", "project_id/episode_id required", false);
-    return this.deps.store.loadProject(account, projectId, episodeId);
+  async loadFor(
+    _token: string | undefined,
+    key: { project_id: string; episode_id: string },
+  ): Promise<DramaProject> {
+    if (!key || !key.project_id || !key.episode_id) {
+      throw new DramaError("INVALID_CONTRACT", "project_id/episode_id required", false);
+    }
+    const account = await this.account();
+    const found = await this.deps.store.loadProject(account, key.project_id, key.episode_id);
+    if (!found) throw new DramaError("INVALID_CONTRACT", "Project not found", false);
+    return found;
   }
 
   /**
-   * Submit an approved project to the render queue.
-   *
-   * Drafts and every pre-approval state are refused with `REVIEW_REQUIRED` —
-   * the real entry re-checks the SAVED version and its approval state, not the
-   * object the page happens to pass.
+   * Submit an approved project to the render queue. Re-checks the SAVED version
+   * and its approval state, not the object the page happens to pass.
    */
-  async submit(account: string, project: DramaProject): Promise<DramaJobResult> {
+  async submitFor(_token: string | undefined, project: DramaProject): Promise<DramaJobResult> {
     const problems = validateProject(project);
     if (problems.length) throw new DramaError("INVALID_CONTRACT", problems.join("; "), false);
+    const account = await this.account();
 
-    // The authoritative copy is what was saved, not the caller's object.
+    // Authoritative copy is what was saved; a stale/missing revision is refused.
     const saved = await this.deps.store.loadProject(account, project.project_id, project.episode_id);
-    const authoritative = saved ?? project;
-    if (authoritative.status !== "approved") {
+    if (!saved || saved.revision !== project.revision) {
+      throw new DramaError("REVIEW_REQUIRED", "Submit must match the saved approved revision", false);
+    }
+    if (saved.status !== "approved") {
       throw new DramaError("REVIEW_REQUIRED", "project is not approved", false);
+    }
+    // A policy assertion that is not verified never reaches the renderer.
+    if (saved.policy_facts?.some((f) => f.status !== "verified")) {
+      throw new DramaError("FACT_UNVERIFIED", "a policy fact is not verified", false);
     }
 
     const scheduler = this.schedulerFor(account);
     const key = dedupKey({
       account,
-      projectId: authoritative.project_id,
-      episodeId: authoritative.episode_id,
+      projectId: saved.project_id,
+      episodeId: saved.episode_id,
       sceneId: "*",
       step: "submit",
-      inputVersion: `${authoritative.revision}`,
+      inputVersion: `${saved.revision}`,
     });
-
-    // Guard against a duplicate submit of the same approved version.
     const reserved = await this.deps.billing.reserve({
       dedupKey: key,
       account,
-      projectId: authoritative.project_id,
-      episodeId: authoritative.episode_id,
+      projectId: saved.project_id,
+      episodeId: saved.episode_id,
       sceneId: "*",
       step: "submit",
-      inputVersion: `${authoritative.revision}`,
+      inputVersion: `${saved.revision}`,
       supplierTaskId: null,
       amount: null,
       currency: "CNY",
@@ -144,7 +180,7 @@ export class DramaBridge {
       throw new DramaError("DUPLICATE_CHARGE_GUARD", "this version was already submitted", false);
     }
 
-    const toRender = cloneProject(authoritative);
+    const toRender = cloneProject(saved);
     toRender.status = "queued";
     toRender.render.attempt += 1;
     const job = this.deps.store.newJob({
@@ -157,22 +193,23 @@ export class DramaBridge {
     return jobResult(job);
   }
 
-  async getJob(account: string, jobId: string): Promise<DramaJobResult> {
-    if (!jobId) throw new DramaError("INVALID_CONTRACT", "job_id required", false);
-    const job = await this.deps.store.loadJob(account, jobId);
-    if (!job) throw new DramaError("NOT_FOUND", `job ${jobId} not found`, false);
+  async getJobFor(_token: string | undefined, key: { job_id: string }): Promise<DramaJobResult> {
+    if (!key || !key.job_id) throw new DramaError("INVALID_CONTRACT", "job_id required", false);
+    const account = await this.account();
+    const job = await this.deps.store.loadJob(account, key.job_id);
+    if (!job) throw new DramaError("INVALID_CONTRACT", "Job not found", false);
     return jobResult(job);
   }
 
-  async cancel(account: string, jobId: string): Promise<DramaJobResult> {
-    if (!jobId) throw new DramaError("INVALID_CONTRACT", "job_id required", false);
+  async cancelFor(_token: string | undefined, key: { job_id: string }): Promise<DramaJobResult> {
+    if (!key || !key.job_id) throw new DramaError("INVALID_CONTRACT", "job_id required", false);
+    const account = await this.account();
     const scheduler = this.schedulerFor(account);
-    return jobResult(await scheduler.cancel(jobId));
+    return jobResult(await scheduler.cancel(key.job_id));
   }
 
-  /** Local rework: one scene, bumped revision, back to `script_pending`. */
-  async rework(
-    account: string,
+  /** B-only extension (not in A's five methods): one-scene local rework. */
+  async reworkFor(
     project: DramaProject,
     sceneId: string,
     rawDialogue: unknown,
@@ -184,15 +221,17 @@ export class DramaBridge {
       return { character_id: asString(r["character_id"]), text: asString(r["text"]) };
     });
     const next = reworkScene({ project, sceneId, dialogue });
+    const account = await this.account();
     await this.deps.store.saveProject(account, next);
     return next;
   }
 
-  /** Export + QA a rendered job. */
-  async delivery(account: string, jobId: string): Promise<DeliveryPackage> {
+  /** B-only extension: export + QA a rendered job. */
+  async deliveryFor(jobId: string): Promise<DeliveryPackage> {
     if (!jobId) throw new DramaError("INVALID_CONTRACT", "job_id required", false);
+    const account = await this.account();
     const job = await this.deps.store.loadJob(account, jobId);
-    if (!job) throw new DramaError("NOT_FOUND", `job ${jobId} not found`, false);
+    if (!job) throw new DramaError("INVALID_CONTRACT", "Job not found", false);
     return deliver({
       job,
       outputDir: this.deps.outputDir(),
@@ -201,22 +240,15 @@ export class DramaBridge {
     });
   }
 
-  /** Recover interrupted jobs for an account at startup. */
-  async recover(account: string): Promise<number> {
-    return this.deps.store.recover(account);
+  /** Recover interrupted jobs for the current account at startup. */
+  async recover(): Promise<number> {
+    return this.deps.store.recover(await this.account());
   }
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
 }
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function asProject(value: unknown): DramaProject {
-  return asRecord(value) as unknown as DramaProject;
-}
+// Re-export for callers that already import the envelope helpers from here.
+export { isDramaError };

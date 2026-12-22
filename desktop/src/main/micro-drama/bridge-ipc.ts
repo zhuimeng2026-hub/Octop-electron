@@ -1,38 +1,62 @@
 /**
  * IPC wiring for the `dramaV1` desktop bridge.
  *
- * Mirrors `video/bridge-ipc.ts` and `library/bridge-ipc.ts`: the `ipcMain`
- * slice is declared structurally so the wiring is unit-testable without
- * booting Electron, and failures are re-thrown with the stable contract code.
+ * The page calls `window.octopDesktop.dramaV1.save(project)` etc. The preload
+ * maps each method to `IPC_CHANNELS.dramaV1Request` with a method name and a
+ * single argument. The shell dispatches to the matching method, resolves the
+ * account internally, and returns the `DramaResponse<T>` envelope directly —
+ * it never throws, so the page's `isDramaError()` check works unchanged.
  */
 
 import { IPC_CHANNELS } from "../../shared/ipc-contract";
-import { DramaError } from "./contract";
-import { DramaBridge } from "./bridge";
+import { DramaBridge, type DramaV1Methods } from "./bridge";
+import { DramaError, type DramaResponse } from "./contract";
 
 /** The slice of Electron's `ipcMain` this module needs. */
 export interface DramaIpcMain {
   handle(channel: string, listener: (...args: unknown[]) => unknown): void;
 }
 
+/** Method names reachable from the page (A's five-method bridge). */
+export type DramaIpcMethod = keyof DramaV1Methods;
+
+const METHODS: readonly DramaIpcMethod[] = ["save", "load", "submit", "getJob", "cancel"];
+
 /** Register the dramaV1 request channel. */
 export function registerDramaBridgeIpc(ipc: DramaIpcMain, bridge: DramaBridge): void {
   ipc.handle(
     IPC_CHANNELS.dramaV1Request,
-    async (_event: unknown, action: unknown, token: unknown, payload: unknown) => {
-      try {
-        if (typeof action !== "string") {
-          throw new DramaError("INVALID_CONTRACT", "action must be a string", false);
-        }
-        return await bridge.request(
-          action,
-          typeof token === "string" ? token : "",
-          payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {},
-        );
-      } catch (error) {
-        if (error instanceof DramaError) throw new Error(error.code);
-        throw new Error("RENDER_FAILED");
+    async (_event: unknown, method: unknown, arg: unknown): Promise<DramaResponse<unknown>> => {
+      const fail = (code: DramaError["code"], message: string): DramaResponse<unknown> => ({
+        error: new DramaError(code, message, false).toBody(),
+      });
+      if (typeof method !== "string" || !METHODS.includes(method as DramaIpcMethod)) {
+        return fail("INVALID_CONTRACT", `unknown dramaV1 method ${String(method)}`);
       }
+      const m = bridge.methods;
+      const payload = arg && typeof arg === "object" ? (arg as Record<string, unknown>) : {};
+      try {
+        switch (method as DramaIpcMethod) {
+          case "save":
+            return await m.save(payload as never);
+          case "load":
+            return await m.load(payload as never);
+          case "submit":
+            return await m.submit(payload as never);
+          case "getJob":
+            return await m.getJob(payload as never);
+          case "cancel":
+            return await m.cancel(payload as never);
+        }
+      } catch (error) {
+        // The bridge methods themselves never reject; this is a last-resort
+        // guard so a wiring bug can never freeze the renderer's invoke().
+        const drama = error instanceof DramaError
+          ? error
+          : new DramaError("RENDER_FAILED", "internal drama error", true);
+        return { error: drama.toBody() };
+      }
+      return fail("INVALID_CONTRACT", "unreachable");
     },
   );
 }

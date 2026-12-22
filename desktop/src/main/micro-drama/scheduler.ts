@@ -24,7 +24,9 @@ import {
   dedupKey,
   sceneInputVersion,
   type DramaJobResult,
+  type DramaJobStatus,
   type DramaProject,
+  type DramaStatus,
 } from "./contract";
 import { BillingLedger } from "./billing";
 import { adapterFor, RateLimiter, type SceneRenderInput } from "./providers";
@@ -82,7 +84,7 @@ export class DramaScheduler {
   /** Cancel a job: release the slot if it held one, persist `cancelled`. */
   async cancel(jobId: string, reason = "cancelled by user"): Promise<DramaJobRecord> {
     const job = await this.deps.store.loadJob(this.deps.account, jobId);
-    if (!job) throw new DramaError("NOT_FOUND", `job ${jobId} not found`, false);
+    if (!job) throw new DramaError("INVALID_CONTRACT", `job ${jobId} not found`, false);
     const idx = this.queue.indexOf(jobId);
     if (idx >= 0) this.queue.splice(idx, 1);
     this.paused.delete(jobId);
@@ -259,10 +261,25 @@ export class DramaScheduler {
 }
 
 /** Public shape of a job record for the bridge. */
+/** Statuses a job record can actually hold are all within DramaJobStatus. */
+function jobStatus(status: DramaStatus): DramaJobStatus {
+  switch (status) {
+    case "queued":
+    case "rendering":
+    case "rendered":
+    case "cancelled":
+    case "failed":
+      return status;
+    default:
+      // A job is never left in a script/review state; fail closed if one is.
+      return "failed";
+  }
+}
+
 export function jobResult(job: DramaJobRecord): DramaJobResult {
   return {
     job_id: job.job_id,
-    status: job.status,
+    status: jobStatus(job.status),
     revision: job.revision,
     progress: Math.max(0, Math.min(1, job.progress)),
     output_id: job.output_id,
