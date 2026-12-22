@@ -108,6 +108,11 @@ export interface NavItem {
 > 才会回落到默认位置而不是消失。
 > 现成例子：`export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender", "video-breakdown", "video-narration"] as const;`
 
+> **公共后台边界（T-008，2026-12-22 记录）**：第 4 处 `src/octop/infra/users/preferences.py` 属于公共后台。
+> T-008 A 组 PR #85 已为 `/micro-drama` 侧栏项在该文件 `SIDEBAR_NAV_KEYS` 增加 `"micro-drama"` 一行；
+> 这是已合入的例外，不是「新增侧栏项可自行改后台」的先例。后续涉及第 4 处的改动须先与公共后台归属方
+> `octop_blender` 确认，并保留 `"micro-drama"`。详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
+
 ### ⚠️ 临时隐藏名单
 
 `sidebarNav.tsx` 里的 `TEMP_HIDDEN_NAV_KEYS` 是产品侧主动隐藏某些入口的开关。

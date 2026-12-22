@@ -595,6 +595,9 @@ A 模拟、B 实现同名桌面桥 `dramaV1`。约定 `save(project)`、`load({p
 **B＝台式机**，负责桌面生产、MiniMax/Capsule 适配、持久化队列、单渲染槽、不重复付费、局部返工、成本和交付，并负责专业机/真机联调。队列记录 job/attempt/event，断电可恢复；同一设备同时仅一个真实渲染。
 
 公共后台归 `octop_blender`，两个开发分支不改公共后台；远程后端只按已确认 API 调用，本地绿色版只用已存在能力。未提交代码、未确认 endpoint 和参考文档都不能写成“已上线”。
+
+> **公共后台边界执行记录（2026-12-22）**：上述约束原则上不变，但 A 组 PR #85 为 `/micro-drama` 侧栏入口，已在公共后台 `src/octop/infra/users/preferences.py` 的 `SIDEBAR_NAV_KEYS` 中增加 `"micro-drama"` 一行（合并提交 `076952b3`）。这是已合入的例外，不是放宽约束；后续 T-008 工作与 `feature/t008-integration` 联调分支不得再直接修改公共后台，确需配合须先与 `octop_blender` 确认，并保留该行。详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
+
 | 编号 | 唯一负责人和文件范围 | 独立完成标准 |
 |---|---|---|
 | A1 | A · `dashboard/src/pages/MicroDrama/`、路由、侧栏、双语 locales | 新入口可选独立片或系列，保存规格模板，原商品向导不变 |
