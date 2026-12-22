@@ -91,7 +91,7 @@ export interface NavSection {
   items: NavItem[];
 }
 
-/** Every nav item key the sidebar can show. Keep in sync with `SIDEBAR_NAV_KEYS` in `octop.infra.users.preferences`. */
+/** Every nav item key the sidebar can show. Layout persistence is local; the backend `SIDEBAR_NAV_KEYS` copy in `octop.infra.users.preferences` is legacy-only. */
 export const SIDEBAR_NAV_KEYS = [
   "chat",
   "product-library",

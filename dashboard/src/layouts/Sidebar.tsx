@@ -46,6 +46,10 @@ import {
   type NavSection,
 } from "./sidebarNav";
 import { sectionsFromLayout, type SidebarNavLayout } from "./sidebarNavLayout";
+import {
+  loadSidebarNavLayout,
+  saveSidebarNavLayout,
+} from "./sidebarNavStorage";
 import SidebarNavCustomizer from "./SidebarNavCustomizer";
 import OnboardingGuide from "../components/OnboardingGuide";
 import VideoReRenderModal from "../components/VideoReRenderModal";
@@ -328,11 +332,17 @@ export default function Sidebar({
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
+    const localLayout = loadSidebarNavLayout(user.id);
+    setSavedLayout(localLayout === undefined ? null : localLayout);
     void preferencesApi
       .get()
       .then((prefs) => {
         if (cancelled) return;
-        setSavedLayout(prefs.sidebar_nav ?? null);
+        if (localLayout === undefined) {
+          const migrated = prefs.sidebar_nav ?? null;
+          saveSidebarNavLayout(user.id, migrated);
+          setSavedLayout(migrated);
+        }
         // Open the welcome guide once per session for users who have not
         // finished or skipped it yet.
         //
@@ -361,7 +371,7 @@ export default function Sidebar({
         });
       })
       .catch(() => {
-        /* keep the default nav */
+        /* keep the local (or default) nav */
       });
     return () => {
       cancelled = true;
@@ -484,6 +494,7 @@ export default function Sidebar({
   const customizer = (
     <SidebarNavCustomizer
       open={customizerOpen}
+      userId={user?.id ?? null}
       catalog={catalog}
       layout={savedLayout}
       onClose={() => setCustomizerOpen(false)}

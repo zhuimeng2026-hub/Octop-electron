@@ -92,7 +92,9 @@ export interface NavItem {
 }
 ```
 
-### ⚠️ 改侧栏必须同步的四处
+### ⚠️ 改侧栏必须同步的位置（当前布局本机存储）
+
+当前侧栏布局由前端本机按用户保存（`dashboard/src/layouts/sidebarNavStorage.ts`，`localStorage`，键 `octop:sidebar-nav-layout:v1:<userId>`），新增侧栏项只需同步下面前三处。第 4 处是旧版远程 `sidebar_nav` 接口的兼容白名单，当前前端不再提交 `sidebar_nav`，**不要为新侧栏 key 修改第 4 处**。
 
 漏掉任何一处，入口都可能「存在但看不见」：
 
@@ -101,7 +103,7 @@ export interface NavItem {
 | 1 | `dashboard/src/layouts/sidebarNav.tsx` → `SIDEBAR_NAV_KEYS` | 侧栏自定义器不认识该 key |
 | 2 | 同上 → `SIDEBAR_GROUPED_NAV_KEYS` | 分组归属判定失败 |
 | 3 | 同上 → `NEWLY_ADDED_NAV_KEYS` | **老用户保存过的布局会把新 key 当成"用户删掉的项"而隐藏** |
-| 4 | `src/octop/infra/users/preferences.py` → `SIDEBAR_NAV_KEYS` | 后端保存布局时抛 `unknown sidebar nav item` |
+| 4 | `src/octop/infra/users/preferences.py` → `SIDEBAR_NAV_KEYS`（旧版兼容） | 仅旧版前端仍走 `PATCH /api/preferences` 的 `sidebar_nav` 时相关；当前前端已改为本机存储 |
 
 > **第 3 条是最隐蔽的**：`sidebarNavLayout.ts` 的 `editorFromCatalog()` 把「存储的布局里没提到的
 > key」一律视为隐藏。**新版本新增的 key 必须显式加进 `NEWLY_ADDED_NAV_KEYS`**，
@@ -109,9 +111,10 @@ export interface NavItem {
 > 现成例子：`export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender", "video-breakdown", "video-narration"] as const;`
 
 > **公共后台边界（T-008，2026-12-22 记录）**：第 4 处 `src/octop/infra/users/preferences.py` 属于公共后台。
-> T-008 A 组 PR #85 已为 `/micro-drama` 侧栏项在该文件 `SIDEBAR_NAV_KEYS` 增加 `"micro-drama"` 一行；
-> 这是已合入的例外，不是「新增侧栏项可自行改后台」的先例。后续涉及第 4 处的改动须先与公共后台归属方
-> `octop_blender` 确认，并保留 `"micro-drama"`。详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
+> T-008 A 组 PR #85 曾为 `/micro-drama` 侧栏项在该文件 `SIDEBAR_NAV_KEYS` 增加 `"micro-drama"` 一行；
+> 该例外已在 `feature/t008-integration` 回退：侧栏布局改为前端本机存储，公共后台不再包含该 key。
+> 后续新增侧栏项只同步前三处；确需改动第 4 处须先与公共后台归属方 `octop_blender` 确认。
+> 详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
 
 ### ⚠️ 临时隐藏名单
 
@@ -505,7 +508,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
   ├─ 检查 NEWLY_ADDED_NAV_KEYS 是否含该 key
   │    └─ 不含 → 老用户布局会隐藏它 → 加进去
   │
-  ├─ 检查四处 SIDEBAR_NAV_KEYS 是否同步
+  ├─ 检查前三处侧栏 key 是否同步（布局已本机存储；后台白名单仅兼容旧客户端）
   │    └─ 漏 → 按 §2 的表补齐
   │
   └─ 入口在但点了报错
@@ -562,7 +565,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
 | 桌面端 MCP 代理 | `desktop/src/main/external-apps/mcp-client.ts`、`manager.ts` |
 | 配置校验 / 存储 | `desktop/src/main/external-apps/validate.ts`、`store.ts` |
 | IPC 契约 | `desktop/src/shared/ipc-contract.ts` |
-| 后端侧栏键 | `src/octop/infra/users/preferences.py` |
+| 后端侧栏键（旧版远程布局兼容） | `src/octop/infra/users/preferences.py` |
 | 打包脚本 | `build-exe.ps1`（**注意不构建前端**） |
 | 外部应用自身文档 | `D:\capsule-cinema\docs\mcp.md` |
 

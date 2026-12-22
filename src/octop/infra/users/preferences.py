@@ -37,7 +37,6 @@ SIDEBAR_NAV_KEYS = frozenset(
         "workbench",
         "remote-desktop",
         "acp",
-        "micro-drama",
         "video-wizard",
         "video-rerender",
         "video-breakdown",

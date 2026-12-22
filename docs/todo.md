@@ -596,7 +596,7 @@ A 模拟、B 实现同名桌面桥 `dramaV1`。约定 `save(project)`、`load({p
 
 公共后台归 `octop_blender`，两个开发分支不改公共后台；远程后端只按已确认 API 调用，本地绿色版只用已存在能力。未提交代码、未确认 endpoint 和参考文档都不能写成“已上线”。
 
-> **公共后台边界执行记录（2026-12-22）**：上述约束原则上不变，但 A 组 PR #85 为 `/micro-drama` 侧栏入口，已在公共后台 `src/octop/infra/users/preferences.py` 的 `SIDEBAR_NAV_KEYS` 中增加 `"micro-drama"` 一行（合并提交 `076952b3`）。这是已合入的例外，不是放宽约束；后续 T-008 工作与 `feature/t008-integration` 联调分支不得再直接修改公共后台，确需配合须先与 `octop_blender` 确认，并保留该行。详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
+> **公共后台边界执行记录（2026-12-22）**：A 组 PR #85 曾为 `/micro-drama` 侧栏入口在公共后台 `src/octop/infra/users/preferences.py` 的 `SIDEBAR_NAV_KEYS` 中增加 `"micro-drama"` 一行（合并提交 `076952b3`）。该例外已在 `feature/t008-integration` 处理：侧栏布局改为前端本机存储（按用户 id 隔离，`sidebarNavStorage.ts`），并回退该白名单行；公共后台当前不含 `"micro-drama"`。后续 T-008 工作不得直接修改公共后台，确需配合须先与 `octop_blender` 确认。详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
 
 | 编号 | 唯一负责人和文件范围 | 独立完成标准 |
 |---|---|---|
