@@ -12,7 +12,7 @@
  */
 
 /** Which bridge holds the slot. */
-export type RenderSlotSource = "video" | "library";
+export type RenderSlotSource = "video" | "library" | "micro-drama";
 
 export interface RenderReservation {
   /** The bridge that took the slot. */

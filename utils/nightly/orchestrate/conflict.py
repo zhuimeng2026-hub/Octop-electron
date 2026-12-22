@@ -25,6 +25,7 @@ runner 用 ACP（Agent Client Protocol）的 stdio JSON-RPC 会话，与仓库�
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -66,12 +67,15 @@ class ConflictContext:
     conflicted_paths: tuple[str, ...] = ()
 
     def prompt(self, worktree: Path, attempt: int) -> str:
-        files = "\n".join(f"- {p}" for p in self.conflicted_paths) or "（git 未列出文件，见 git status）"
+        files = (
+            "\n".join(f"- {p}" for p in self.conflicted_paths)
+            or "（git 未列出文件，见 git status）"
+        )
         return f"""你正在为仓库 {worktree} 解决一次合并冲突。
 
 ## PR 目标
 #{self.pr_number} {self.pr_title}
-{(self.pr_body or '（PR 正文为空）').strip()[:4000]}
+{(self.pr_body or "（PR 正文为空）").strip()[:4000]}
 
 ## 基线
 目标分支：{self.target_branch}
@@ -115,7 +119,9 @@ DEFAULT_RUNNERS = (
 )
 
 
-def resolve_runner(preferred: str = "", runners: Sequence[RunnerSpec] = DEFAULT_RUNNERS) -> RunnerSpec | None:
+def resolve_runner(
+    preferred: str = "", runners: Sequence[RunnerSpec] = DEFAULT_RUNNERS
+) -> RunnerSpec | None:
     """按偏好/可用性挑 runner。装不上就返回 None——调用方据此跳过，不报错。"""
     if preferred:
         for spec in runners:
@@ -162,21 +168,15 @@ def run_agent(
         out, _ = proc.communicate(prompt, timeout=timeout_s)
         return proc.returncode == 0, out or ""
     except subprocess.TimeoutExpired:
-        try:
+        with contextlib.suppress(OSError):
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except OSError:
-            pass
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             proc.communicate(timeout=10)
-        except subprocess.TimeoutExpired:
-            pass
         return False, f"超时（{timeout_s}s）"
     finally:
         if proc.poll() is None:
-            try:
+            with contextlib.suppress(OSError):
                 os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            except OSError:
-                pass
 
 
 @dataclass
@@ -265,7 +265,9 @@ class ConflictFixer:
                     conflicted_paths=conflicts,
                 )
 
-            self._log(f"PR #{ctx.pr_number} 冲突文件 {len(conflicts)} 个，第 {attempt} 次调用 {self.runner.name}")
+            self._log(
+                f"PR #{ctx.pr_number} 冲突文件 {len(conflicts)} 个，第 {attempt} 次调用 {self.runner.name}"
+            )
             prompt = ConflictContext(
                 pr_number=ctx.pr_number,
                 pr_title=ctx.pr_title,
@@ -338,7 +340,9 @@ class ConflictFixer:
 
             sha = self._commit(wt, ctx)
             if sha:
-                return FixResult(status=FIXED, sha=sha, attempts=attempt, conflicted_paths=conflicts)
+                return FixResult(
+                    status=FIXED, sha=sha, attempts=attempt, conflicted_paths=conflicts
+                )
             self.repo.abort_in_progress()
             last = FixResult(
                 status=VERIFY_FAILED,

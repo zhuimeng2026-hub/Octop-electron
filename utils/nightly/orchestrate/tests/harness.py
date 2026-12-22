@@ -75,7 +75,6 @@ class Fixture:
         return rev(self.source, f"refs/heads/{branch}")
 
 
-
 def init_fixture(root: Path) -> Fixture:
     """建一套「GitHub + 集成远端 + 造 PR 的工作树」。"""
     root = Path(root)
@@ -86,15 +85,21 @@ def init_fixture(root: Path) -> Fixture:
 
     # push.autoSetupRemote：clone 一个还没提交的空库时不会有远程追踪分支，
     # 不设这个标志的话第一次 `git push -q origin HEAD:refs/heads/main` 会被静默跳过。
-    subprocess.run(["git", "init", "--bare", "-q", "--initial-branch=main", str(source)], check=True)
-    subprocess.run(["git", "init", "--bare", "-q", "--initial-branch=develop", str(integration)], check=True)
+    subprocess.run(
+        ["git", "init", "--bare", "-q", "--initial-branch=main", str(source)], check=True
+    )
+    subprocess.run(
+        ["git", "init", "--bare", "-q", "--initial-branch=develop", str(integration)], check=True
+    )
     subprocess.run(["git", "init", "-q", "--initial-branch=develop", str(work)], check=True)
     # 工作树以裸库为 remote：编排在工作树里 fetch / merge，远端名必须是它认识的。
     subprocess.run(["git", "-C", str(work), "remote", "add", "source", str(source)], check=True)
     mirror = root / "mirror.git"
     subprocess.run(["git", "init", "--bare", "-q", str(mirror)], check=True)
     subprocess.run(["git", "-C", str(work), "remote", "add", "mirror", str(mirror)], check=True)
-    subprocess.run(["git", "-C", str(work), "remote", "add", "integration", str(integration)], check=True)
+    subprocess.run(
+        ["git", "-C", str(work), "remote", "add", "integration", str(integration)], check=True
+    )
 
     write(work, "README.md", "# demo\n\ndemo repo for nightly orchestrator tests\n")
     write(work, "app.txt", "base line\n")
@@ -165,7 +170,9 @@ def inventory_path(fx: Fixture) -> Path:
     return fx.root / "inventory.json"
 
 
-def advance_develop(fx: Fixture, name: str, content: str, message: str = "chore: move develop") -> str:
+def advance_develop(
+    fx: Fixture, name: str, content: str, message: str = "chore: move develop"
+) -> str:
     """在 develop 上造一个新提交并推到「GitHub」。用于验证「测试期间 develop 前进」。"""
     work = fx.work
     git(work, "fetch", "-q", "source", "develop:refs/remotes/source/develop")

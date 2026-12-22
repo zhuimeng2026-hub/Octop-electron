@@ -94,10 +94,15 @@ def mirror_status(
     if expected_sha and not git.rev(expected_sha):
         # 祖先判定要两边都有对象。源侧的对象一般在锚定仓库里，没有就只读拉一次。
         try:
-            git.fetch(source_remote, "+refs/heads/*:refs/remotes/%s/*" % source_remote)
+            git.fetch(source_remote, f"+refs/heads/*:refs/remotes/{source_remote}/*")
         except Exception:  # noqa: BLE001
             return MIRROR_UNKNOWN, sha
-    if expected_sha and git.rev(sha) and git.rev(expected_sha) and git.is_ancestor(sha, expected_sha):
+    if (
+        expected_sha
+        and git.rev(sha)
+        and git.rev(expected_sha)
+        and git.is_ancestor(sha, expected_sha)
+    ):
         return MIRROR_BEHIND, sha
     return MIRROR_UNKNOWN, sha
 
@@ -137,7 +142,10 @@ class Promoter:
 
         remote_main_ref = f"refs/heads/{self.main_branch}"
         try:
-            self.git.fetch(self.source_remote, f"+{remote_main_ref}:refs/remotes/{self.source_remote}/{self.main_branch}")
+            self.git.fetch(
+                self.source_remote,
+                f"+{remote_main_ref}:refs/remotes/{self.source_remote}/{self.main_branch}",
+            )
         except subprocess.SubprocessError as exc:
             res.status = FAILED
             res.reason = f"取不到 {self.source_remote}/{self.main_branch}：{exc}"

@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""发布门禁证据：把「哪一轮、哪个 SHA、跑了什么范围、结论如何」写成机器可读文件。
-
-存在的理由：``run-full-test.sh`` 的退出码表达不了它的全部结论。
+"""发布门禁核验：**只读** ``run-state.json``，判这一轮能不能推进 ``main``。
 
 ============================  ==========================================
 情形                          退出码
@@ -13,57 +11,86 @@
 ``--dry-run`` 预检通过         0   ← 什么都没测
 ``--backend-only`` 通过        0   ← 只测了后端
 ``--js-only`` 通过             0   ← 没测后端（后端结论记 skipped）
-全量跑完但 ``last-tested-rev`` 仍被写入（脚本原有行为）
 ============================  ==========================================
 
 所以 ``exit 0`` 既不证明跑的是完整范围，也不证明跑的是哪个 SHA——夜间推进
-``main`` 不能拿它当依据。本模块产出 ``gate-<run_id>.json``，由编排器**逐项**
-核验：run_id 相同、被测 SHA 相同、``scope == "full"``、``conclusion == "pass"``，
-以及每个必跑阶段都有真实的通过记录。任何一项缺失即「不得推进」。
+``main`` 不能拿它当依据。
 
-同时 ``last-tested-rev`` 只在门禁真正通过时才更新——失败、阻塞、partial、
-dry-run 一律不写，避免「上一次通过」被误读成「这一版通过」。
+**为什么不再另立一套门禁格式**
+──────────────────────────────
+``utils/nightly/full-test/run-full-test.sh`` 已经在每轮写下 ``run-state.json``，
+字段固定为 ``run_id`` / ``scheduled_date`` / ``timezone`` / ``commit`` / ``scope`` /
+``status`` / ``reason``。那是仓库里**唯一**的门禁状态格式——夜间巡检、汇总报告、
+其它作业都按它读。编排器如果自己再造一套 ``gate-<run_id>.json``，就会有两个
+「这一轮到底绿没绿」的真相源，迟早对不上。
+
+所以本模块**只读不改**：解析那份 ``run-state.json``，逐项核验——
+
+1. ``commit`` 恰好是本轮要推进的那个**完整 40 位 SHA**（不靠 ``last-tested-rev``
+   之类的共享指针推断，那正是原脚本的坑）；
+2. ``scope`` 是**完整范围**（``--backend-only`` / ``--js-only`` 一律不算，
+   ``--dry-run`` 根本不写状态文件，所以是「证据缺失」而不是「范围不对」）；
+3. ``status == "pass"``（``fail`` / ``blocked`` / ``running`` 都不算）；
+4. 完整范围下的四个前端/桌面壳阶段都有 ``rc=0`` 的实测记录（读脚本自己写的
+   ``stages-<run_id>.tsv``），少一个都不放行。
+
+任何一项缺失即「不得推进」。**口径只有这一处实现**，编排器与
+``python -m gate verify`` 命令行共用。
 """
 
 from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
-GATE_VERSION = 1
+# ── 与 run-full-test.sh 的 write_run_state 一一对应 ──────────────────────────
+# 字段名与顺序照抄脚本里的 printf；少一个字段就是证据不完整，不接受。
+RUN_STATE_FIELDS = (
+    "run_id",
+    "scheduled_date",
+    "timezone",
+    "commit",
+    "scope",
+    "status",
+    "reason",
+)
 
-SCOPE_FULL = "full"
-SCOPE_BACKEND = "backend"
-SCOPE_JS = "js"
-SCOPE_DRY_RUN = "dry-run"
-SCOPES = (SCOPE_FULL, SCOPE_BACKEND, SCOPE_JS, SCOPE_DRY_RUN)
+# scope 是脚本里的人类可读字符串。三种取值的**全集**——出现别的就是脚本改过
+# 口径了，本模块必须跟着改，否则只能判「范围不认识」并拒绝推进。
+SCOPE_FULL = "Python backend, Dashboard, Electron desktop"
+SCOPE_BACKEND = "Python backend"
+SCOPE_JS = "Dashboard, Electron desktop"
+SCOPES = (SCOPE_FULL, SCOPE_BACKEND, SCOPE_JS)
 
-CONCL_PASS = "pass"
-CONCL_FAIL = "fail"
-CONCL_BLOCKED = "blocked"
-CONCL_SKIPPED = "skipped"
+STATUS_PASS = "pass"
+STATUS_FAIL = "fail"
+STATUS_BLOCKED = "blocked"
+STATUS_RUNNING = "running"
+STATUSES = (STATUS_PASS, STATUS_FAIL, STATUS_BLOCKED, STATUS_RUNNING)
 
-# 完整模式的必跑阶段。缺任何一个都不算「完整范围」。
-FULL_REQUIRED_STAGES = ("backend", "fe-typecheck", "fe-test", "desktop-typecheck", "desktop-test")
+# 完整范围下必须**真实执行并通过**的前端/桌面壳阶段。后端不在这里——它的结论
+# 已经折进 run-state.json 的 status（脚本自己拿后端报告的 commit+final 复核过）。
+FULL_REQUIRED_STAGES = ("fe-typecheck", "fe-test", "desktop-typecheck", "desktop-test")
 
-# 各范围下必须**真实执行并通过**的阶段集合。
+# 各范围下必须通过的阶段集合。
 REQUIRED_PASS_STAGES: dict[str, tuple[str, ...]] = {
     SCOPE_FULL: FULL_REQUIRED_STAGES,
-    SCOPE_BACKEND: ("backend",),
-    SCOPE_JS: ("fe-typecheck", "fe-test", "desktop-typecheck", "desktop-test"),
+    SCOPE_JS: FULL_REQUIRED_STAGES,
+    SCOPE_BACKEND: (),
 }
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class GateError(RuntimeError):
     """门禁证据不可用或不可采信。调用方据此**不推进** ``main``。"""
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass
@@ -86,7 +113,7 @@ class StageRecord:
         }
 
     @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "StageRecord":
+    def from_dict(cls, raw: Mapping[str, Any]) -> StageRecord:
         return cls(
             id=str(raw.get("id", "")),
             rc=int(raw.get("rc", -1)),
@@ -97,72 +124,97 @@ class StageRecord:
 
 
 @dataclass
-class GateResult:
-    """一轮全量测试的门禁证据。"""
+class RunState:
+    """``run-state.json`` 的原样映射——**字段与脚本写出的完全一致**。
+
+    这里不做任何换算：``scope`` 保留脚本的人类可读字符串，``status`` 保留
+    pass/fail/blocked/running。换算只发生在核验时（:func:`verify_release_gate`），
+    免得「读出来的」和「写下去的」两套口径。
+    """
 
     run_id: str
-    sha: str
+    scheduled_date: str
+    timezone: str
+    commit: str
     scope: str
-    conclusion: str
-    stages: list[StageRecord] = field(default_factory=list)
-    target_ref: str = ""
-    started_at: str = ""
-    finished_at: str = field(default_factory=_utc_now)
-    summary_path: str = ""
-    gate_version: int = GATE_VERSION
-    extra: dict[str, Any] = field(default_factory=dict)
+    status: str
+    reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
-        data: dict[str, Any] = {
-            "gate_version": self.gate_version,
+        return {
             "run_id": self.run_id,
-            "sha": self.sha,
+            "scheduled_date": self.scheduled_date,
+            "timezone": self.timezone,
+            "commit": self.commit,
             "scope": self.scope,
-            "conclusion": self.conclusion,
-            "target_ref": self.target_ref,
-            "started_at": self.started_at,
-            "finished_at": self.finished_at,
-            "summary_path": self.summary_path,
-            "stages": [s.to_dict() for s in self.stages],
+            "status": self.status,
+            "reason": self.reason,
         }
-        if self.extra:
-            data["extra"] = dict(self.extra)
-        return data
-
-    def write(self, path: Path) -> Path:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
-        return path
 
     @classmethod
-    def load(cls, path: Path) -> "GateResult":
+    def from_dict(cls, raw: Mapping[str, Any]) -> RunState:
+        missing = [f for f in RUN_STATE_FIELDS if f not in raw]
+        if missing:
+            raise GateError("run-state.json 缺字段：" + "、".join(missing))
+        return cls(
+            run_id=str(raw["run_id"]),
+            scheduled_date=str(raw["scheduled_date"]),
+            timezone=str(raw["timezone"]),
+            commit=str(raw["commit"]),
+            scope=str(raw["scope"]),
+            status=str(raw["status"]),
+            reason=str(raw["reason"]),
+        )
+
+    @classmethod
+    def load(cls, path: Path) -> RunState:
+        """读一份 ``run-state.json``。读不到 / 不是 JSON / 缺字段，一律 :class:`GateError`。"""
         try:
             raw = json.loads(Path(path).read_text(encoding="utf-8"))
         except FileNotFoundError as exc:
-            raise GateError(f"门禁文件不存在：{path}") from exc
+            raise GateError(f"运行状态文件不存在：{path}") from exc
         except json.JSONDecodeError as exc:
-            raise GateError(f"门禁文件不是合法 JSON：{path}（{exc}）") from exc
+            raise GateError(f"运行状态文件不是合法 JSON：{path}（{exc}）") from exc
         if not isinstance(raw, dict):
-            raise GateError(f"门禁文件顶层不是对象：{path}")
-        try:
-            stages = [StageRecord.from_dict(s) for s in raw.get("stages", []) or []]
-            return cls(
-                run_id=str(raw["run_id"]),
-                sha=str(raw["sha"]),
-                scope=str(raw["scope"]),
-                conclusion=str(raw["conclusion"]),
-                stages=stages,
-                target_ref=str(raw.get("target_ref", "")),
-                started_at=str(raw.get("started_at", "")),
-                finished_at=str(raw.get("finished_at", "")),
-                summary_path=str(raw.get("summary_path", "")),
-                gate_version=int(raw.get("gate_version", 0) or 0),
-                extra=dict(raw.get("extra", {}) or {}),
-            )
-        except KeyError as exc:
-            raise GateError(f"门禁文件缺字段 {exc}：{path}") from exc
+            raise GateError(f"运行状态文件顶层不是对象：{path}")
+        return cls.from_dict(raw)
+
+
+@dataclass
+class GateEvidence:
+    """一份可核验的门禁证据：``run-state.json`` + 阶段实测结果。
+
+    ``source`` 记的是那份状态文件的路径——编排器要求它落在**本轮自己建的**目录里，
+    这样「这份证据属于本轮」不靠推断，靠路径说话。
+    """
+
+    state: RunState
+    stages: list[StageRecord] = field(default_factory=list)
+    source: str = ""
+
+    @property
+    def run_id(self) -> str:
+        return self.state.run_id
+
+    @property
+    def commit(self) -> str:
+        return self.state.commit
+
+    @property
+    def scope(self) -> str:
+        return self.state.scope
+
+    @property
+    def conclusion(self) -> str:
+        """兼容旧叫法：``status`` 就是这一轮的结论。"""
+        return self.state.status
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "run_state": self.state.to_dict(),
+            "stages": [s.to_dict() for s in self.stages],
+            "source": self.source,
+        }
 
 
 @dataclass
@@ -180,61 +232,86 @@ class GateVerdict:
         return "通过" if self.ok else "不通过：" + "；".join(self.reasons)
 
 
-def _stage_ids(result: GateResult) -> set[str]:
-    return {s.id for s in result.stages}
+def load_stage_tsv(path: Path) -> list[StageRecord]:
+    """读脚本自己写的 ``stages-<run_id>.tsv``（id / rc / 用时 / 起 / 止 / 日志 / 摘要）。
+
+    文件不存在不是错误——返回空列表，由核验环节按「缺少阶段结果」拒掉。
+    """
+    path = Path(path)
+    if not path.exists():
+        return []
+    stages: list[StageRecord] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts = line.split("\t")
+        if len(parts) < 3 or not parts[0]:
+            continue
+        try:
+            rc = int(parts[1])
+            duration = int(parts[2] or 0)
+        except ValueError:
+            continue
+        stages.append(
+            StageRecord(
+                id=parts[0],
+                rc=rc,
+                duration_s=duration,
+                log=parts[5] if len(parts) > 5 else "",
+                summary=parts[6] if len(parts) > 6 else "",
+            )
+        )
+    return stages
+
+
+def _stage_ids(evidence: GateEvidence) -> set[str]:
+    return {s.id for s in evidence.stages}
 
 
 def verify_release_gate(
-    result: GateResult,
+    evidence: GateEvidence,
     *,
-    expect_run_id: str,
     expect_sha: str,
+    expect_run_id: str = "",
     require_full: bool = True,
 ) -> GateVerdict:
-    """核验门禁四件套并落实「完整范围 + 真实通过」。
+    """核验门禁证据并落实「完整范围 + 真实通过」。
 
     ``expect_sha`` 必须**恰好**等于本轮测试的完整 SHA——不带缩写、不靠
     ``last-tested-rev`` 之类的共享文件推断（那正是原脚本的坑）。
     """
     reasons: list[str] = []
+    state = evidence.state
 
-    if not result.run_id:
-        reasons.append("门禁文件缺 run_id")
-    elif not expect_run_id:
-        reasons.append("调用方没给本轮 run_id（无法证明这份证据属于本轮）")
-    elif result.run_id != expect_run_id:
-        reasons.append(f"run_id 不符：期望 {expect_run_id}，实际 {result.run_id}")
+    if not state.run_id:
+        reasons.append("运行状态缺 run_id")
+    elif expect_run_id and state.run_id != expect_run_id:
+        reasons.append(f"run_id 不符：期望 {expect_run_id}，实际 {state.run_id}")
 
-    if not result.sha:
-        reasons.append("门禁文件缺被测 SHA")
+    if not state.commit:
+        reasons.append("运行状态缺被测 SHA")
     elif not expect_sha:
         reasons.append("调用方没给被测 SHA")
-    elif result.sha != expect_sha:
-        reasons.append(f"被测 SHA 不符：期望 {expect_sha}，实际 {result.sha}")
-    elif len(result.sha) != 40:
-        reasons.append(f"被测 SHA 不是完整 40 位：{result.sha}")
+    elif state.commit != expect_sha:
+        reasons.append(f"被测 SHA 不符：期望 {expect_sha}，实际 {state.commit}")
+    elif len(state.commit) != 40:
+        reasons.append(f"被测 SHA 不是完整 40 位：{state.commit}")
 
-    if result.scope not in SCOPES:
-        reasons.append(f"未知范围：{result.scope}")
+    if state.scope not in SCOPES:
+        reasons.append(f"未知范围：{state.scope}")
 
-    if require_full:
-        if result.scope == SCOPE_DRY_RUN:
-            reasons.append("本轮是 --dry-run，没有执行任何检查")
-        elif result.scope != SCOPE_FULL:
-            reasons.append(f"本轮只跑了 {result.scope}，不是完整范围")
+    if require_full and state.scope != SCOPE_FULL:
+        reasons.append(f"本轮只跑了 {state.scope}，不是完整范围")
 
-    if result.conclusion != CONCL_PASS:
-        reasons.append(f"结论不是 pass：{result.conclusion}")
+    if state.status != STATUS_PASS:
+        reasons.append(f"结论不是 pass：{state.status}")
+    elif state.status not in STATUSES:
+        reasons.append(f"未知结论：{state.status}")
 
-    if result.gate_version != GATE_VERSION:
-        reasons.append(f"门禁文件版本不匹配：{result.gate_version} != {GATE_VERSION}")
-
-    required = REQUIRED_PASS_STAGES.get(result.scope, ())
-    ids = _stage_ids(result)
+    required = REQUIRED_PASS_STAGES.get(state.scope, ())
+    ids = _stage_ids(evidence)
     missing = [sid for sid in required if sid not in ids]
     if missing:
         reasons.append("缺少阶段结果：" + "、".join(missing))
-    failed = [s.id for s in result.stages if s.rc != 0]
+    failed = [s.id for s in evidence.stages if s.rc != 0]
     if failed:
         reasons.append("阶段未通过：" + "、".join(failed))
 
@@ -242,11 +319,11 @@ def verify_release_gate(
 
 
 def verify_promotable(
-    result: GateResult,
+    evidence: GateEvidence,
     *,
-    expect_run_id: str,
     expect_sha: str,
     current_develop_sha: str,
+    expect_run_id: str = "",
     require_full: bool = True,
 ) -> GateVerdict:
     """在 :func:`verify_release_gate` 之上加一条：验证的就是要推进的那个 SHA。
@@ -255,14 +332,17 @@ def verify_promotable(
     但**没有**被测的提交绝不能搭车推上去。
     """
     verdict = verify_release_gate(
-        result, expect_run_id=expect_run_id, expect_sha=expect_sha, require_full=require_full
+        evidence,
+        expect_sha=expect_sha,
+        expect_run_id=expect_run_id,
+        require_full=require_full,
     )
     reasons = list(verdict.reasons)
     if not current_develop_sha:
         reasons.append("拿不到当前 develop SHA，无法确认要推进哪个提交")
-    elif result.sha != current_develop_sha:
+    elif evidence.commit != current_develop_sha:
         reasons.append(
-            f"本轮验证的是 {result.sha}，而 develop 已到 {current_develop_sha}；"
+            f"本轮验证的是 {evidence.commit}，而 develop 已到 {current_develop_sha}；"
             "不得推进未经本轮验证的提交"
         )
     return GateVerdict(ok=not reasons, reasons=reasons)
@@ -287,91 +367,67 @@ def promote_ancestor_ok(gate_sha: str, main_sha: str, merge_base: str | None) ->
     return GateVerdict(ok=not reasons, reasons=reasons)
 
 
-def render_stage_tsv(stages: Iterable[StageRecord], dest: Path) -> None:
-    """把阶段结果写成 ``run-full-test.sh`` 认的 TSV（id / rc / 用时 / 起 / 止 / 日志 / 摘要）。"""
-    rows = []
-    for s in stages:
-        rows.append(
-            "\t".join([s.id, str(s.rc), str(s.duration_s), "", "", s.log, s.summary.replace("\t", " ")])
-        )
-    dest.write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
+def write_run_state(
+    path: Path,
+    *,
+    run_id: str,
+    commit: str,
+    scope: str,
+    status: str,
+    scheduled_date: str = "",
+    timezone: str = "Asia/Shanghai",
+    reason: str = "",
+) -> Path:
+    """按 develop 的 ``run-state.json`` 格式原子写一份状态。
 
-
-def _load_stage_file(path: Path) -> list[StageRecord]:
-    stages: list[StageRecord] = []
-    if not path.exists():
-        return stages
-    for line in path.read_text(encoding="utf-8").splitlines():
-        parts = line.split("\t")
-        if len(parts) < 3 or not parts[0]:
-            continue
-        try:
-            rc = int(parts[1])
-            duration = int(parts[2] or 0)
-        except ValueError:
-            continue
-        stages.append(
-            StageRecord(
-                id=parts[0],
-                rc=rc,
-                duration_s=duration,
-                summary=parts[3] if len(parts) > 3 else "",
-            )
-        )
-    return stages
+    **编排器不用它**——状态由 ``run-full-test.sh`` 自己写，编排器只读。
+    留着这个函数是为了让「格式只有一处」：谁要写状态，都写同一种形状。
+    """
+    payload = {
+        "run_id": run_id,
+        "scheduled_date": scheduled_date or datetime.now(UTC).strftime("%Y-%m-%d"),
+        "timezone": timezone,
+        "commit": commit,
+        "scope": scope,
+        "status": status,
+        "reason": reason,
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return path
 
 
 def main(argv: list[str] | None = None) -> int:
-    """供 ``run-full-test.sh`` 与编排器调用的最小命令行。
+    """``python -m gate verify --state <run-state.json> --sha <sha>``。
 
-    子命令：
-
-    ``emit``   写门禁文件（``--stages`` 读 TSV：id / rc / 用时 / 摘要）。
-    ``verify`` 核验门禁文件，不通过即非零退出；全部理由打到 stdout。
+    核验一份运行状态是不是可推进的发布门禁；不通过即非零退出，全部理由打到
+    stdout。**没有** ``emit`` 子命令——状态由测试脚本自己写，编排器只读。
     """
     import argparse
-    import sys
 
     parser = argparse.ArgumentParser(prog="octop_nightly_gate")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    emit = sub.add_parser("emit", help="写 gate-<run_id>.json")
-    emit.add_argument("--out", required=True)
-    emit.add_argument("--run-id", required=True)
-    emit.add_argument("--sha", required=True)
-    emit.add_argument("--scope", required=True, choices=SCOPES)
-    emit.add_argument("--conclusion", required=True)
-    emit.add_argument("--target-ref", default="")
-    emit.add_argument("--started-at", default="")
-    emit.add_argument("--summary-path", default="")
-    emit.add_argument("--stages", default="")
-
-    verify = sub.add_parser("verify", help="核验 gate 文件是否为可推进的发布门禁")
-    verify.add_argument("--gate", required=True)
-    verify.add_argument("--run-id", required=True)
-    verify.add_argument("--sha", required=True)
+    verify = sub.add_parser("verify", help="核验 run-state.json 是否为可推进的发布门禁")
+    verify.add_argument("--state", required=True, help="run-state.json 的路径")
+    verify.add_argument("--sha", required=True, help="期望的被测完整 SHA")
+    verify.add_argument("--run-id", default="", help="期望的 run_id（给了才核对）")
+    verify.add_argument("--stages", default="", help="stages-<run_id>.tsv 的路径")
     verify.add_argument("--full", action="store_true", default=True)
     verify.add_argument("--allow-partial", dest="full", action="store_false")
 
     args = parser.parse_args(argv)
-    if args.cmd == "emit":
-        result = GateResult(
-            run_id=args.run_id,
-            sha=args.sha,
-            scope=args.scope,
-            conclusion=args.conclusion,
-            stages=_load_stage_file(Path(args.stages)) if args.stages else [],
-            target_ref=args.target_ref,
-            started_at=args.started_at,
-            summary_path=args.summary_path,
-        )
-        result.write(Path(args.out))
-        return 0
 
+    state = RunState.load(Path(args.state))
+    stages = load_stage_tsv(Path(args.stages)) if args.stages else []
+    evidence = GateEvidence(state=state, stages=stages, source=str(args.state))
     verdict = verify_release_gate(
-        GateResult.load(Path(args.gate)),
-        expect_run_id=args.run_id,
+        evidence,
         expect_sha=args.sha,
+        expect_run_id=args.run_id,
         require_full=args.full,
     )
     print(verdict.as_text())
