@@ -386,6 +386,27 @@ const bridge = {
       return ipcRenderer.invoke(IPC_CHANNELS.sessionRevoke, accessToken);
     },
   },
+  // T-008 政务微短剧 dramaV1 bridge (B group). Mounted on octopDesktop so the
+  // page's `getDesktopBridge()?.dramaV1` finds it (and stops falling back to
+  // its local mock). Each method maps to one IPC method call; the shell
+  // resolves the account internally and returns a DramaResponse envelope.
+  dramaV1: {
+    save(project: unknown): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "save", project);
+    },
+    load(key: { project_id: string; episode_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "load", key);
+    },
+    submit(project: unknown): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "submit", project);
+    },
+    getJob(key: { job_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "getJob", key);
+    },
+    cancel(key: { job_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "cancel", key);
+    },
+  },
   // WeChat SSO (S7). This must be the ONLY exposeInMainWorld("octopDevSso")
   // call: Electron throws on a duplicate key and keeps the FIRST API bound,
   // so a later "fixed" bridge would never reach the renderer.

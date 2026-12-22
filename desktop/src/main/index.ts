@@ -131,6 +131,12 @@ import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
+import { registerDramaBridgeIpc } from "./micro-drama/bridge-ipc";
+import { DramaBridge } from "./micro-drama/bridge";
+import { DramaStore } from "./micro-drama/store";
+import { BillingLedger } from "./micro-drama/billing";
+import type { DeliverySpec } from "./micro-drama/delivery";
+import { defaultLicenseRegistry } from "./micro-drama/delivery";
 import { checkRerenderWorkspace, isPathInside, resolveRerenderResult } from "./video/rerender-result";
 import {
   isCapsuleWorkspace,
@@ -280,6 +286,11 @@ let dashboardOrigin: string | null = null;
 // service every API/WS call goes to — read per request (not captured), so a
 // configuration change takes effect without a relaunch.
 let backendBase: string | null = null;
+// T-008 dramaV1: the account is resolved INSIDE the shell from the registered
+// device session — the page supplies no token and cannot claim another user.
+// Default is a deterministic offline account so the green build works without
+// a backend; a successful session register replaces it with the verified owner.
+let dramaAccountId = "local-offline";
 // The transport the API path uses. Created during boot: it owns the direct
 // session and the system-proxy fallback, and it warms the connection so the
 // first request after a login does not pay a cold TLS handshake.
@@ -2132,18 +2143,30 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.sessionRegister, (_event, accessToken: unknown): Promise<boolean> => {
-    if (!isUsableAccessToken(accessToken)) return Promise.resolve(false);
-    return deviceSession?.register(accessToken) ?? Promise.resolve(false);
+  ipcMain.handle(IPC_CHANNELS.sessionRegister, async (_event, accessToken: unknown): Promise<boolean> => {
+    if (!isUsableAccessToken(accessToken)) return false;
+    const ok = await (deviceSession?.register(accessToken) ?? Promise.resolve(false));
+    if (ok) {
+      // Resolve the verified owner inside the shell and scope all drama data
+      // to it. Falls back to the offline account when no backend is available.
+      try {
+        dramaAccountId = await verifiedLibraryOwner(accessToken, backendBase);
+      } catch {
+        dramaAccountId = "local-offline";
+      }
+    }
+    return ok;
   });
 
   ipcMain.handle(IPC_CHANNELS.sessionRenew, (): Promise<IssuedSession | null> => {
     return deviceSession?.renew() ?? Promise.resolve(null);
   });
 
-  ipcMain.handle(IPC_CHANNELS.sessionRevoke, (_event, accessToken: unknown): Promise<boolean> => {
-    if (!isUsableAccessToken(accessToken)) return Promise.resolve(false);
-    return deviceSession?.revoke(accessToken) ?? Promise.resolve(false);
+  ipcMain.handle(IPC_CHANNELS.sessionRevoke, async (_event, accessToken: unknown): Promise<boolean> => {
+    if (!isUsableAccessToken(accessToken)) return false;
+    const ok = await (deviceSession?.revoke(accessToken) ?? Promise.resolve(false));
+    if (ok) dramaAccountId = "local-offline";
+    return ok;
   });
 
   // WeChat SSO (S7): the shell owns the OAuth window and returns only the
@@ -3032,6 +3055,30 @@ async function boot(): Promise<void> {
         ),
     },
   });
+
+  // T-008 政务微短剧 dramaV1 bridge (B group). Portable data lives under the
+  // application data directory; each account is isolated by a hash of the id
+  // resolved from the registered device session (never from the page — the
+  // dramaV1 methods carry no token). Simulated adapters only — no paid call.
+  // Delivery writes under the configured output root when set, otherwise the
+  // portable data directory.
+  const dramaOutputDir = (): string => outputDirectoryStore.load().outputRoot || appDataDir;
+  const dramaDeliverySpec = (): DeliverySpec => ({
+    width: 1080,
+    height: 1920,
+    fps: 25,
+    minBitrateKbps: 4000,
+  });
+  const dramaBridge = new DramaBridge({
+    store: new DramaStore({ root: appDataDir }),
+    billing: new BillingLedger(appDataDir),
+    account: async () => dramaAccountId,
+    outputDir: dramaOutputDir,
+    deliverySpec: dramaDeliverySpec,
+    licenseRegistry: defaultLicenseRegistry,
+    onUpdated: (job) => desktopLog().info(`drama job ${job.job_id} -> ${job.status} ${job.progress}`),
+  });
+  registerDramaBridgeIpc(ipcMain, dramaBridge);
 
   // Remote thin shell: full remote Dashboard, no local backend and no
   // octop:// protocol. API/WS traffic stays same-origin on the remote service;
