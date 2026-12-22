@@ -8,7 +8,11 @@ import {
   type DramaResponse,
   type DramaV1Bridge,
 } from "../../utils/desktopBridge";
-import { validateContract, validatePolicyFacts, makeDramaError } from "./validation";
+import {
+  validateContract,
+  validatePolicyFacts,
+  makeDramaError,
+} from "./validation";
 
 const STORE_KEY = "octop.microDrama.bridge.v1";
 
@@ -19,7 +23,9 @@ interface MockStore {
 
 let memoryStore: MockStore = { projects: {}, jobs: {} };
 
-function bridgeKey(project: Pick<DramaProject, "project_id" | "episode_id">): string {
+function bridgeKey(
+  project: Pick<DramaProject, "project_id" | "episode_id">,
+): string {
   return `${project.project_id}::${project.episode_id}`;
 }
 
@@ -100,7 +106,11 @@ export function createMockDramaBridge(): DramaV1Bridge {
         (job) => job.status === "queued" || job.status === "rendering",
       );
       if (activeJob) {
-        return makeDramaError("QUEUE_BUSY", "The single render slot is busy", true);
+        return makeDramaError(
+          "QUEUE_BUSY",
+          "The single render slot is busy",
+          true,
+        );
       }
       const duplicate = Object.values(store.jobs).find(
         (job) =>
@@ -116,7 +126,9 @@ export function createMockDramaBridge(): DramaV1Bridge {
         );
       }
       const job: DramaJob & { project_key: string } = {
-        job_id: `job_${Date.now().toString(36)}${Math.floor(Math.random() * 1296)
+        job_id: `job_${Date.now().toString(36)}${Math.floor(
+          Math.random() * 1296,
+        )
           .toString(36)
           .padStart(2, "0")}`,
         status: "queued",
@@ -140,7 +152,10 @@ export function createMockDramaBridge(): DramaV1Bridge {
         job.status = "rendering";
         job.progress = 0.1;
       } else if (job.status === "rendering") {
-        job.progress = Math.min(1, Math.round((job.progress + 0.25) * 100) / 100);
+        job.progress = Math.min(
+          1,
+          Math.round((job.progress + 0.25) * 100) / 100,
+        );
         if (job.progress >= 1) {
           job.status = "rendered";
           job.progress = 1;

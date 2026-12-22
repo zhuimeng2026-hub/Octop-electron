@@ -73,10 +73,7 @@ export default function EditorPanel({ project, template, onChange }: Props) {
     message.success(t("microDrama.editor.saved"));
   };
 
-  const patchCharacter = (
-    index: number,
-    partial: Partial<DramaCharacter>,
-  ) =>
+  const patchCharacter = (index: number, partial: Partial<DramaCharacter>) =>
     setDraft((prev) => ({
       ...prev,
       characters: prev.characters.map((item, itemIndex) =>
@@ -125,7 +122,8 @@ export default function EditorPanel({ project, template, onChange }: Props) {
     const candidate: DramaPolicyFact = {
       ...fact,
       status: "verified",
-      verified_by: fact.verified_by?.trim() || reviewerName.trim() || "local-reviewer",
+      verified_by:
+        fact.verified_by?.trim() || reviewerName.trim() || "local-reviewer",
       verified_at: new Date().toISOString(),
     };
     const issue = validateFact(candidate);
@@ -275,7 +273,9 @@ export default function EditorPanel({ project, template, onChange }: Props) {
             <Card
               key={fact.id}
               size="small"
-              title={`${fact.id} · ${t(`microDrama.editor.factStatus.${fact.status}`)}`}
+              title={`${fact.id} · ${t(
+                `microDrama.editor.factStatus.${fact.status}`,
+              )}`}
               extra={
                 <Space>
                   <Tag color={fact.status === "verified" ? "green" : "orange"}>
@@ -286,7 +286,9 @@ export default function EditorPanel({ project, template, onChange }: Props) {
                       size="small"
                       danger
                       onClick={() =>
-                        patchFacts(facts.filter((_, itemIndex) => itemIndex !== index))
+                        patchFacts(
+                          facts.filter((_, itemIndex) => itemIndex !== index),
+                        )
                       }
                     >
                       {t("microDrama.editor.remove")}
@@ -330,7 +332,9 @@ export default function EditorPanel({ project, template, onChange }: Props) {
                   <Input
                     value={fact.source_fingerprint ?? ""}
                     onChange={(event) =>
-                      patchFact(index, { source_fingerprint: event.target.value })
+                      patchFact(index, {
+                        source_fingerprint: event.target.value,
+                      })
                     }
                   />
                 </Col>
@@ -367,7 +371,11 @@ export default function EditorPanel({ project, template, onChange }: Props) {
                 </Col>
                 <Col span={24}>
                   <Space>
-                    <Button size="small" type="primary" onClick={() => verifyFact(index)}>
+                    <Button
+                      size="small"
+                      type="primary"
+                      onClick={() => verifyFact(index)}
+                    >
                       {t("microDrama.editor.verify")}
                     </Button>
                     <Button
@@ -482,7 +490,11 @@ export default function EditorPanel({ project, template, onChange }: Props) {
                     <Checkbox
                       checked={Boolean(character.locked?.reference_image)}
                       onChange={(event) =>
-                        patchLock(index, "reference_image", event.target.checked)
+                        patchLock(
+                          index,
+                          "reference_image",
+                          event.target.checked,
+                        )
                       }
                     >
                       {t("microDrama.editor.lockReferenceImage")}
@@ -514,7 +526,13 @@ export default function EditorPanel({ project, template, onChange }: Props) {
       <Card
         title={t("microDrama.editor.scenesTitle")}
         extra={
-          <Tag color={Math.abs(totalDuration - draft.duration_sec) > 1e-6 ? "red" : "green"}>
+          <Tag
+            color={
+              Math.abs(totalDuration - draft.duration_sec) > 1e-6
+                ? "red"
+                : "green"
+            }
+          >
             {t("microDrama.editor.totalDuration", {
               total: totalDuration,
               expected: draft.duration_sec,
@@ -591,7 +609,11 @@ export default function EditorPanel({ project, template, onChange }: Props) {
                   />
                 </Col>
               </Row>
-              <Space direction="vertical" size={4} style={{ width: "100%", marginTop: 8 }}>
+              <Space
+                direction="vertical"
+                size={4}
+                style={{ width: "100%", marginTop: 8 }}
+              >
                 <Text strong>{t("microDrama.editor.dialogue")}</Text>
                 {scene.dialogue.map((line, lineIndex) => (
                   <Row gutter={8} key={`${scene.id}-${lineIndex}`}>

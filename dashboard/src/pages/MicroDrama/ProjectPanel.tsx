@@ -56,9 +56,13 @@ function statusColor(status: DramaStatus): string {
   if (status === "delivered" || status === "approved") return "green";
   if (status === "failed" || status === "rejected" || status === "cancelled")
     return "red";
-  if (status === "fact_pending" || status === "review_pending")
-    return "orange";
-  if (status === "queued" || status === "rendering" || status === "rendered" || status === "final_review")
+  if (status === "fact_pending" || status === "review_pending") return "orange";
+  if (
+    status === "queued" ||
+    status === "rendering" ||
+    status === "rendered" ||
+    status === "final_review"
+  )
     return "blue";
   return "default";
 }
@@ -124,18 +128,21 @@ export default function ProjectPanel({
 
   const patchP1 = (
     key: (typeof P1_ITEM_KEYS)[number],
-    partial: Partial<{ value: string; confirmed_by: string; not_applicable: boolean }>,
+    partial: Partial<{
+      value: string;
+      confirmed_by: string;
+      not_applicable: boolean;
+    }>,
   ) =>
     setDraft((prev) => ({
       ...prev,
       p1_items: P1_ITEM_KEYS.map((itemKey) => {
-        const current =
-          prev.p1_items.find((item) => item.key === itemKey) ?? {
-            key: itemKey,
-            value: "",
-            confirmed_by: "",
-            not_applicable: false,
-          };
+        const current = prev.p1_items.find((item) => item.key === itemKey) ?? {
+          key: itemKey,
+          value: "",
+          confirmed_by: "",
+          not_applicable: false,
+        };
         return itemKey === key ? { ...current, ...partial } : current;
       }),
     }));
@@ -160,7 +167,8 @@ export default function ProjectPanel({
   };
 
   const createStandalone = () => {
-    const title = standaloneTitle.trim() || t("microDrama.project.standalonePlaceholder");
+    const title =
+      standaloneTitle.trim() || t("microDrama.project.standalonePlaceholder");
     if (!templateValid) {
       message.error(t("microDrama.project.templateInvalid"));
       return;
@@ -223,9 +231,7 @@ export default function ProjectPanel({
     {
       title: t("microDrama.project.colKind"),
       key: "kind",
-      render: (_, record) => (
-        <Tag>{t(`microDrama.kind.${record.kind}`)}</Tag>
-      ),
+      render: (_, record) => <Tag>{t(`microDrama.kind.${record.kind}`)}</Tag>,
     },
     {
       title: t("microDrama.project.colSeries"),
@@ -286,7 +292,10 @@ export default function ProjectPanel({
               <Segmented
                 value={draft.content_mode}
                 options={[
-                  { value: "standalone", label: t("microDrama.kind.standalone") },
+                  {
+                    value: "standalone",
+                    label: t("microDrama.kind.standalone"),
+                  },
                   { value: "episode", label: t("microDrama.kind.episode") },
                 ]}
                 onChange={(value) =>
@@ -443,14 +452,12 @@ export default function ProjectPanel({
               <Select
                 style={{ width: "100%" }}
                 value={draft.production_mode}
-                options={[
-                  "undetermined",
-                  "ai",
-                  "live_action_mix",
-                ].map((value) => ({
-                  value,
-                  label: t(`microDrama.project.productionModes.${value}`),
-                }))}
+                options={["undetermined", "ai", "live_action_mix"].map(
+                  (value) => ({
+                    value,
+                    label: t(`microDrama.project.productionModes.${value}`),
+                  }),
+                )}
                 onChange={(value) => patch({ production_mode: value })}
               />
             </div>
@@ -483,7 +490,11 @@ export default function ProjectPanel({
         </Row>
         <Divider />
         <Text strong>{t("microDrama.project.p1Title")}</Text>
-        <Space direction="vertical" size="small" style={{ width: "100%", marginTop: 8 }}>
+        <Space
+          direction="vertical"
+          size="small"
+          style={{ width: "100%", marginTop: 8 }}
+        >
           {P1_ITEM_KEYS.map((key) => {
             const item = p1Item(key);
             return (
@@ -650,7 +661,10 @@ export default function ProjectPanel({
                       />
                     </Col>
                     <Col xs={24} md={8}>
-                      <Button onClick={saveSeriesDraft} style={{ marginTop: 22 }}>
+                      <Button
+                        onClick={saveSeriesDraft}
+                        style={{ marginTop: 22 }}
+                      >
                         {t("microDrama.project.saveSeries")}
                       </Button>
                     </Col>

@@ -1,4 +1,9 @@
-import { createProjectFromTemplate, defaultSeries, defaultTemplate, sampleCharacters } from "./fixtures";
+import {
+  createProjectFromTemplate,
+  defaultSeries,
+  defaultTemplate,
+  sampleCharacters,
+} from "./fixtures";
 import type { DramaWorkspace } from "./types";
 import { projectKey } from "./types";
 
@@ -35,11 +40,12 @@ export function loadWorkspace(): DramaWorkspace {
       (item) => item && item.project_id && item.episode_id,
     );
     const activeKey =
-      parsed.activeKey && projects.some((item) => projectKey(item) === parsed.activeKey)
+      parsed.activeKey &&
+      projects.some((item) => projectKey(item) === parsed.activeKey)
         ? parsed.activeKey
         : projects.length > 0
-          ? projectKey(projects[0])
-          : null;
+        ? projectKey(projects[0])
+        : null;
     return {
       projects,
       activeKey,

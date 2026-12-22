@@ -2,19 +2,21 @@ import { useCallback, useMemo, useState } from "react";
 import { Alert, Space, Tabs, Tag, message } from "antd";
 import { useTranslation } from "react-i18next";
 import PageShell from "../../layouts/PageShell";
-import {
-  isDramaError,
-  type DramaProject,
-} from "../../utils/desktopBridge";
+import { isDramaError, type DramaProject } from "../../utils/desktopBridge";
 import EditorPanel from "./EditorPanel";
 import ProjectPanel, { type CreateProjectInput } from "./ProjectPanel";
+import ReviewPanel from "./ReviewPanel";
 import { resolveDramaBridge } from "./mockBridge";
 import { createProjectFromTemplate } from "./fixtures";
 import { loadWorkspace, saveWorkspace } from "./workspace";
 import type { DramaSeries, DramaSpecTemplate, DramaWorkspace } from "./types";
 import { findProject, projectKey } from "./types";
 
-export default function MicroDramaPage() {
+export default function MicroDramaPage({
+  initialTab = "project",
+}: {
+  initialTab?: string;
+}) {
   const { t } = useTranslation();
   const [workspace, setWorkspace] = useState<DramaWorkspace>(() =>
     loadWorkspace(),
@@ -116,7 +118,10 @@ export default function MicroDramaPage() {
           template: input.template,
           kind: "standalone",
           title: input.title,
-          project_id: `prj_standalone_${String(standaloneCount + 1).padStart(3, "0")}`,
+          project_id: `prj_standalone_${String(standaloneCount + 1).padStart(
+            3,
+            "0",
+          )}`,
           episode_id: "ep_001",
         });
       }
@@ -137,7 +142,19 @@ export default function MicroDramaPage() {
       const projects = workspace.projects.map((item) =>
         projectKey(item) === key ? next : item,
       );
-      commit({ ...workspace, projects });
+      const series =
+        next.kind === "episode" && next.series_id
+          ? workspace.series.map((item) =>
+              item.series_id === next.series_id
+                ? {
+                    ...item,
+                    characters: next.characters,
+                    packaging: next.packaging ?? item.packaging,
+                  }
+                : item,
+            )
+          : workspace.series;
+      commit({ ...workspace, projects, series });
       saveProjectToBridge(next);
     },
     [commit, saveProjectToBridge, workspace],
@@ -166,7 +183,7 @@ export default function MicroDramaPage() {
           }
         />
         <Tabs
-          defaultActiveKey="project"
+          defaultActiveKey={initialTab}
           items={[
             {
               key: "project",
@@ -191,6 +208,25 @@ export default function MicroDramaPage() {
                 <EditorPanel
                   project={activeProject}
                   template={workspace.template}
+                  onChange={handleProjectChange}
+                />
+              ) : (
+                <Alert
+                  type="info"
+                  showIcon
+                  message={t("microDrama.noProject")}
+                />
+              ),
+            },
+            {
+              key: "review",
+              label: t("microDrama.tabs.review"),
+              children: activeProject ? (
+                <ReviewPanel
+                  project={activeProject}
+                  template={workspace.template}
+                  bridge={bridge}
+                  mode={mode}
                   onChange={handleProjectChange}
                 />
               ) : (

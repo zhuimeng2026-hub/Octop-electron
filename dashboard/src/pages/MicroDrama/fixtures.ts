@@ -1,4 +1,10 @@
-import type { DramaCharacter, DramaKind, DramaPolicyFact, DramaProject, DramaScene } from "../../utils/desktopBridge";
+import type {
+  DramaCharacter,
+  DramaKind,
+  DramaPolicyFact,
+  DramaProject,
+  DramaScene,
+} from "../../utils/desktopBridge";
 import {
   P1_ITEM_KEYS,
   type DramaP1Item,
@@ -11,7 +17,10 @@ const DEMO_DIALOGUE: Array<[string, string]> = [
   ["需要准备哪些材料？", "请按照服务指南列明的材料清单准备。"],
   ["这项业务适用于哪些情况？", "适用范围以服务指南和窗口核对结果为准。"],
   ["我可以在这里一次办完吗？", "符合条件并材料齐全的，可以按流程受理。"],
-  ["办理过程中需要补充材料吗？", "如需补正，工作人员会一次性告知需要补正的内容。"],
+  [
+    "办理过程中需要补充材料吗？",
+    "如需补正，工作人员会一次性告知需要补正的内容。",
+  ],
   ["结果什么时候可以领取？", "办理时限以服务指南公布的信息为准。"],
   ["如果本人不能到场怎么办？", "可以按服务指南说明的委托方式办理。"],
   ["线上可以查询进度吗？", "可以通过政务服务渠道查询办理进度。"],
@@ -167,7 +176,10 @@ export function buildScenes(
       duration_sec: duration,
       location: "服务大厅",
       dialogue,
-      action: index % 2 === 0 ? "群众上前咨询，工作人员回应" : "工作人员指向服务指南并说明流程",
+      action:
+        index % 2 === 0
+          ? "群众上前咨询，工作人员回应"
+          : "工作人员指向服务指南并说明流程",
       camera: CAMERA_MOVES[index % CAMERA_MOVES.length],
       subtitle,
     };
@@ -206,7 +218,11 @@ export function createProjectFromTemplate(
     scenes,
     status: "fact_pending",
     render: { provider: "minimax", job_id: null, attempt: 0 },
-    cost: { currency: template.currency, quoted: template.quote_per_episode, actual: null },
+    cost: {
+      currency: template.currency,
+      quoted: template.quote_per_episode,
+      actual: null,
+    },
     revision: 1,
     width: template.width,
     height: template.height,

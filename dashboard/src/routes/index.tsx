@@ -81,6 +81,7 @@ export const pathToKey: Record<string, string> = {
   "/product-library/video-wizard": "video-wizard",
   "/video-environment": "video-environment",
   "/micro-drama": "micro-drama",
+  "/micro-drama/review": "micro-drama",
   "/bridge": "bridge",
   "/personalization": "personalization",
   "/personalization/skills": "personalization",
@@ -195,6 +196,10 @@ export const routeConfigs: RouteConfig[] = [
   },
   { path: "/video-environment", element: <VideoEnvironmentPage /> },
   { path: "/micro-drama", element: <MicroDramaPage /> },
+  {
+    path: "/micro-drama/review",
+    element: <MicroDramaPage initialTab="review" />,
+  },
   { path: "/bridge", element: <BridgePage /> },
   {
     path: "/personalization/acp",

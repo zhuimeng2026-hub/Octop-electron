@@ -6,7 +6,14 @@ import type {
 } from "../../utils/desktopBridge";
 import type { DramaSpecTemplate } from "./types";
 
-const CAMERA_MOVES = ["全景缓推", "中景跟随", "双人中景", "近景切换", "过肩镜头", "正反打"];
+const CAMERA_MOVES = [
+  "全景缓推",
+  "中景跟随",
+  "双人中景",
+  "近景切换",
+  "过肩镜头",
+  "正反打",
+];
 
 function splitDuration(total: number, count: number): number[] {
   const safeCount = Math.max(1, Math.round(count));
@@ -34,7 +41,10 @@ export function generateStoryFromQuestion(
     question.trim() || "群众想了解政务服务事项的办理条件与材料。";
   const first = characters[0]?.id ?? "c1";
   const second = characters[1]?.id ?? first;
-  const names = [characters[0]?.name ?? "群众", characters[1]?.name ?? "工作人员"];
+  const names = [
+    characters[0]?.name ?? "群众",
+    characters[1]?.name ?? "工作人员",
+  ];
   const factLines = facts.filter((fact) => fact.quote.trim());
   const beats = [
     `群众提出诉求：${sourceQuestion}`,
@@ -46,7 +56,8 @@ export function generateStoryFromQuestion(
   const logline = `围绕“${sourceQuestion}”，${names[0]}在服务大厅向${names[1]}咨询，${names[1]}按政策原文逐项说明。`;
   const durations = splitDuration(template.duration_sec, template.shot_count);
   const scenes: DramaScene[] = durations.map((duration, index) => {
-    const fact = factLines.length > 0 ? factLines[index % factLines.length] : null;
+    const fact =
+      factLines.length > 0 ? factLines[index % factLines.length] : null;
     let firstLine: string;
     let secondLine: string;
     if (index === 0) {

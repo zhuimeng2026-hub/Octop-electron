@@ -34,13 +34,20 @@ export function validateFact(fact: DramaPolicyFact): DramaError | null {
     return makeDramaError("FACT_UNVERIFIED", "Policy assertion is empty").error;
   }
   if (!fact.quote.trim()) {
-    return makeDramaError("FACT_UNVERIFIED", "Policy fact needs a source quote").error;
+    return makeDramaError("FACT_UNVERIFIED", "Policy fact needs a source quote")
+      .error;
   }
   if (!fact.scope.trim()) {
-    return makeDramaError("FACT_UNVERIFIED", "Policy fact needs an applicable scope").error;
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      "Policy fact needs an applicable scope",
+    ).error;
   }
   if (!fact.effective_date.trim()) {
-    return makeDramaError("FACT_UNVERIFIED", "Policy fact needs an effective date").error;
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      "Policy fact needs an effective date",
+    ).error;
   }
   if (!fact.source_url?.trim() && !fact.source_fingerprint?.trim()) {
     return makeDramaError(
@@ -49,7 +56,8 @@ export function validateFact(fact: DramaPolicyFact): DramaError | null {
     ).error;
   }
   if (fact.status !== "verified") {
-    return makeDramaError("FACT_UNVERIFIED", "Policy fact is not verified").error;
+    return makeDramaError("FACT_UNVERIFIED", "Policy fact is not verified")
+      .error;
   }
   if (!fact.verified_by?.trim() || !fact.verified_at?.trim()) {
     return makeDramaError(
@@ -119,7 +127,11 @@ export function validateContract(project: DramaProject): DramaError | null {
   }
   const characterIds = new Set<string>();
   for (const character of project.characters) {
-    if (!character.id.trim() || !character.name.trim() || !character.voice_id.trim()) {
+    if (
+      !character.id.trim() ||
+      !character.name.trim() ||
+      !character.voice_id.trim()
+    ) {
       return invalid("character id, name and voice_id are required");
     }
     if (characterIds.has(character.id)) {
@@ -134,7 +146,8 @@ export function validateContract(project: DramaProject): DramaError | null {
   const sceneIds = new Set<string>();
   for (const scene of project.scenes) {
     if (!scene.id.trim()) return invalid("scene id is required");
-    if (sceneIds.has(scene.id)) return invalid(`duplicate scene id: ${scene.id}`);
+    if (sceneIds.has(scene.id))
+      return invalid(`duplicate scene id: ${scene.id}`);
     sceneIds.add(scene.id);
     if (!Number.isFinite(scene.duration_sec) || scene.duration_sec <= 0) {
       return invalid(`scene ${scene.id} duration must be positive`);

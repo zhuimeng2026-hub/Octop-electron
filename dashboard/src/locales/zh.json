@@ -10080,6 +10080,77 @@
       "dialogue": "对白",
       "lineText": "台词",
       "totalDuration": "镜头合计：{{total}} / {{expected}} 秒"
+    },
+    "review": {
+      "statusTitle": "流程与渲染任务",
+      "colStatus": "当前状态",
+      "revision": "版本 r{{revision}}",
+      "provider": "渲染供应商",
+      "costQuoted": "预估报价",
+      "costActual": "实付",
+      "attempt": "尝试次数",
+      "submitRender": "提交渲染",
+      "cancelRender": "取消渲染",
+      "batch": "批量排产",
+      "batchMock": "模拟模式：批量入口已解锁，不发起真实批量任务",
+      "batchBlocked": "样片未通过审核，禁止批量制作",
+      "job": "任务",
+      "output": "产物",
+      "noJob": "尚未提交渲染任务",
+      "factsRequired": "政策事实未全部核验，只能停留在事实待核验，不能排渲染",
+      "approvedTag": "已通过",
+      "pendingTag": "待签核",
+      "nextRound": "本次签核为第 {{round}} 轮",
+      "signer": "签字人",
+      "comment": "审核意见",
+      "approve": "通过",
+      "reject": "驳回",
+      "requestChanges": "要求修改并局部返工",
+      "reworkTitle": "局部返工范围",
+      "reworkHint": "指定镜头后选择「要求修改并局部返工」：状态回到待确认剧本 script_pending 并递增 revision，旧审核记录全部失效。",
+      "lastRework": "最近局部返工镜头：{{scenes}}",
+      "checklistTitle": "样片通过时确认的清单",
+      "recordsTitle": "审核记录",
+      "noRecords": "暂无审核记录",
+      "recorded": "审核记录已保存",
+      "colChecklistItem": "确认项",
+      "colChecklistValue": "确认值",
+      "colStage": "环节",
+      "colDecision": "结论",
+      "colRevision": "版本",
+      "colRound": "轮次",
+      "colComment": "意见",
+      "colSigner": "签字人",
+      "colSignedAt": "签字时间",
+      "colState": "有效性",
+      "stale": "已失效",
+      "active": "有效",
+      "stages": {
+        "business": "业务口径",
+        "script": "剧本分镜",
+        "sample": "样片",
+        "release": "发布版"
+      },
+      "stageHints": {
+        "business": "政策事实全部核验后签核业务口径。",
+        "script": "需先通过业务口径；角色参考图/服装/音色须锁定，分镜字段完整。",
+        "sample": "需先通过剧本分镜与事实核验；通过后写回已确认清单与审核记录，未通过禁止批量。",
+        "release": "需先通过样片且已有渲染产物；通过后进入已交付。"
+      },
+      "decisions": {
+        "approved": "通过",
+        "rejected": "驳回",
+        "changes_requested": "要求修改"
+      },
+      "checklistKeys": {
+        "aspect_ratio": "画幅与像素",
+        "duration_shots": "单集时长与镜头数",
+        "language_voice": "语言与配音角色",
+        "delivery_bitrate": "交付码率",
+        "pricing": "报价与结算（null 表示未知，禁止当免费）",
+        "review_rounds": "审核轮次上限",
+        "production_mode": "制作方式"
+      }
     }
   }
 }
