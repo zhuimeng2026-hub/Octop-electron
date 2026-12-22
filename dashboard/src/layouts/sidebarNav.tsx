@@ -22,6 +22,7 @@ import {
   PanelsTopLeft,
   Wrench,
   Clapperboard,
+  Film,
   RefreshCw,
   ScanLine,
   Mic,
@@ -107,6 +108,7 @@ export const SIDEBAR_NAV_KEYS = [
   "workbench",
   "remote-desktop",
   "acp",
+  "micro-drama",
   "video-wizard",
   "video-rerender",
   "video-breakdown",
@@ -174,6 +176,7 @@ export const SIDEBAR_GROUPED_NAV_KEYS = [
   "workbench",
   "remote-desktop",
   "acp",
+  "micro-drama",
   "video-wizard",
   "video-rerender",
   "video-breakdown",
@@ -284,6 +287,12 @@ export function buildNavSections(
   // for account types without the paid-tier entitlement.
   const videoItems: NavItem[] = [];
   {
+    videoItems.push({
+      key: "micro-drama",
+      path: "/micro-drama",
+      icon: <Film size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.microDrama",
+    });
     videoItems.push({
       key: "video-wizard",
       path: isDesktop ? "/local-video-wizard" : "/product-library/video-wizard",

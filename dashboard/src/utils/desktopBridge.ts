@@ -715,8 +715,217 @@ export interface CapsuleShotInfo {
   videoPrompt: string;
 }
 
+/** Frozen T-008 v1 error codes (see docs/todo.md T-008 §0). */
+export type DramaErrorCode =
+  | "INVALID_CONTRACT"
+  | "FACT_UNVERIFIED"
+  | "REVIEW_REQUIRED"
+  | "ADAPTER_UNAVAILABLE"
+  | "QUEUE_BUSY"
+  | "DUPLICATE_CHARGE_GUARD"
+  | "RENDER_FAILED"
+  | "ASSET_LICENSE_REQUIRED"
+  | "DELIVERY_FAILED";
+
+export interface DramaError {
+  code: DramaErrorCode;
+  message: string;
+  retryable: boolean;
+  trace_id: string;
+}
+
+/** Every dramaV1 call resolves to the payload or a uniform error envelope. */
+export type DramaResponse<T> = T | { error: DramaError };
+
+export function isDramaError<T>(
+  value: DramaResponse<T>,
+): value is { error: DramaError } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "error" in value &&
+    typeof (value as { error?: unknown }).error === "object"
+  );
+}
+
+export type DramaKind = "episode" | "standalone";
+export type DramaAspectRatio = "9:16" | "16:9" | "1:1";
+
+export type DramaStatus =
+  | "draft"
+  | "fact_pending"
+  | "script_pending"
+  | "review_pending"
+  | "approved"
+  | "queued"
+  | "rendering"
+  | "rendered"
+  | "final_review"
+  | "delivered"
+  | "rejected"
+  | "cancelled"
+  | "failed";
+
+export type DramaReviewStage = "business" | "script" | "sample" | "release";
+export type DramaReviewDecision = "approved" | "rejected" | "changes_requested";
+export type DramaJobStatus =
+  | "queued"
+  | "rendering"
+  | "rendered"
+  | "cancelled"
+  | "failed";
+
+export interface DramaCharacter {
+  id: string;
+  name: string;
+  voice_id: string;
+  /** Optional A2 editor fields (additive to the frozen sample). */
+  reference_image?: string;
+  costume?: string;
+  locked?: {
+    reference_image?: boolean;
+    costume?: boolean;
+    voice_id?: boolean;
+  };
+}
+
+export interface DramaDialogueLine {
+  character_id: string;
+  text: string;
+}
+
+export interface DramaScene {
+  id: string;
+  duration_sec: number;
+  location: string;
+  dialogue: DramaDialogueLine[];
+  /** Optional A2 storyboard fields (additive to the frozen sample). */
+  action?: string;
+  camera?: string;
+  subtitle?: string;
+}
+
+export interface DramaPolicyFact {
+  id: string;
+  assertion: string;
+  source_url?: string;
+  source_fingerprint?: string;
+  quote: string;
+  scope: string;
+  effective_date: string;
+  status: "unverified" | "verified" | "rejected";
+  verified_by?: string;
+  verified_at?: string;
+}
+
+export interface DramaOutline {
+  source_question: string;
+  logline: string;
+  beats: string[];
+}
+
+export interface DramaReviewRecord {
+  id: string;
+  stage: DramaReviewStage;
+  decision: DramaReviewDecision;
+  revision: number;
+  round: number;
+  comment: string;
+  signed_by: string;
+  signed_at: string;
+  /** Set when a later revision makes this sign-off obsolete. */
+  stale?: boolean;
+  scene_ids?: string[];
+}
+
+export interface DramaChecklistItem {
+  key: string;
+  label: string;
+  value: string;
+  confirmed_by: string;
+  confirmed_at: string;
+  not_applicable?: boolean;
+}
+
+export interface DramaPackaging {
+  opening: string;
+  ending: string;
+  watermark: string;
+  subtitle_font: string;
+}
+
+export interface DramaRender {
+  provider: string;
+  job_id: string | null;
+  attempt: number;
+  status?: DramaJobStatus;
+  progress?: number;
+  output_id?: string | null;
+}
+
+export interface DramaCost {
+  currency: string;
+  /** null means unknown — never treat it as free. */
+  quoted: number | null;
+  actual: number | null;
+}
+
+export interface DramaProject {
+  project_id: string;
+  series_id: string;
+  episode_id: string;
+  kind: DramaKind;
+  title: string;
+  aspect_ratio: DramaAspectRatio;
+  duration_sec: number;
+  characters: DramaCharacter[];
+  scenes: DramaScene[];
+  status: DramaStatus;
+  render: DramaRender;
+  cost: DramaCost;
+  revision: number;
+  width: number;
+  height: number;
+  fps: number;
+  /** Optional local workflow fields (additive; B ignores unknown keys). */
+  policy_facts?: DramaPolicyFact[];
+  outline?: DramaOutline;
+  reviews?: DramaReviewRecord[];
+  confirmed_checklist?: DramaChecklistItem[];
+  rework_scene_ids?: string[];
+  packaging?: DramaPackaging;
+}
+
+export interface DramaJob {
+  job_id: string;
+  status: DramaJobStatus;
+  revision: number;
+  progress: number;
+  output_id: string | null;
+}
+
+export interface DramaLoadKey {
+  project_id: string;
+  episode_id: string;
+}
+
+export interface DramaJobKey {
+  job_id: string;
+}
+
+/** Frozen v1 desktop bridge name: window.octopDesktop.dramaV1. */
+export interface DramaV1Bridge {
+  save(project: DramaProject): Promise<DramaResponse<DramaProject>>;
+  load(key: DramaLoadKey): Promise<DramaResponse<DramaProject>>;
+  submit(project: DramaProject): Promise<DramaResponse<DramaJob>>;
+  getJob(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
+  cancel(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
+}
+
 export interface OctopDesktopBridge {
   session?: DesktopSessionBridge;
+  /** T-008 micro-drama production bridge, provided by the desktop shell. */
+  dramaV1?: DramaV1Bridge;
   externalApps?: ExternalAppsBridge;
   /**
    * The Capsule Cinema workspaces on this machine that can be re-rendered.
