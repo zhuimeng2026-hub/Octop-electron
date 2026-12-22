@@ -1,9 +1,14 @@
-import { useCallback, useState } from "react";
-import { Alert, Space, Tabs, Tag } from "antd";
+import { useCallback, useMemo, useState } from "react";
+import { Alert, Space, Tabs, Tag, message } from "antd";
 import { useTranslation } from "react-i18next";
 import PageShell from "../../layouts/PageShell";
-import type { DramaProject } from "../../utils/desktopBridge";
+import {
+  isDramaError,
+  type DramaProject,
+} from "../../utils/desktopBridge";
+import EditorPanel from "./EditorPanel";
 import ProjectPanel, { type CreateProjectInput } from "./ProjectPanel";
+import { resolveDramaBridge } from "./mockBridge";
 import { createProjectFromTemplate } from "./fixtures";
 import { loadWorkspace, saveWorkspace } from "./workspace";
 import type { DramaSeries, DramaSpecTemplate, DramaWorkspace } from "./types";
@@ -14,6 +19,7 @@ export default function MicroDramaPage() {
   const [workspace, setWorkspace] = useState<DramaWorkspace>(() =>
     loadWorkspace(),
   );
+  const { bridge, mode } = useMemo(() => resolveDramaBridge(), []);
   const activeProject = findProject(workspace.projects, workspace.activeKey);
 
   const commit = useCallback((next: DramaWorkspace) => {
@@ -21,11 +27,47 @@ export default function MicroDramaPage() {
     saveWorkspace(next);
   }, []);
 
+  const reportBridgeError = useCallback(
+    (result: { error: { code: string; message: string } }) => {
+      message.error(`${result.error.code}: ${result.error.message}`);
+    },
+    [],
+  );
+
+  const saveProjectToBridge = useCallback(
+    (project: DramaProject) => {
+      void bridge.save(project).then((result) => {
+        if (isDramaError(result)) reportBridgeError(result);
+      });
+    },
+    [bridge, reportBridgeError],
+  );
+
   const handleSelect = useCallback(
     (key: string) => {
+      const target = workspace.projects.find(
+        (item) => projectKey(item) === key,
+      );
       commit({ ...workspace, activeKey: key });
+      if (!target) return;
+      void bridge
+        .load({
+          project_id: target.project_id,
+          episode_id: target.episode_id,
+        })
+        .then((result) => {
+          if (isDramaError(result)) return;
+          setWorkspace((prev) => {
+            const projects = prev.projects.map((item) =>
+              projectKey(item) === key ? result : item,
+            );
+            const next = { ...prev, projects, activeKey: key };
+            saveWorkspace(next);
+            return next;
+          });
+        });
     },
-    [commit, workspace],
+    [bridge, commit, workspace],
   );
 
   const handleSaveTemplate = useCallback(
@@ -84,18 +126,45 @@ export default function MicroDramaPage() {
         projects: [...workspace.projects, project],
         activeKey: projectKey(project),
       });
+      saveProjectToBridge(project);
     },
-    [commit, workspace],
+    [commit, saveProjectToBridge, workspace],
+  );
+
+  const handleProjectChange = useCallback(
+    (next: DramaProject) => {
+      const key = projectKey(next);
+      const projects = workspace.projects.map((item) =>
+        projectKey(item) === key ? next : item,
+      );
+      commit({ ...workspace, projects });
+      saveProjectToBridge(next);
+    },
+    [commit, saveProjectToBridge, workspace],
   );
 
   return (
     <PageShell
       title={t("microDrama.title")}
       subtitle={t("microDrama.subtitle")}
-      actions={<Tag color="orange">{t("microDrama.mockModeTag")}</Tag>}
+      actions={
+        <Tag color={mode === "mock" ? "orange" : "green"}>
+          {mode === "mock"
+            ? t("microDrama.mockModeTag")
+            : t("microDrama.desktopModeTag")}
+        </Tag>
+      }
     >
       <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-        <Alert type="warning" showIcon message={t("microDrama.mockModeHint")} />
+        <Alert
+          type={mode === "mock" ? "warning" : "info"}
+          showIcon
+          message={
+            mode === "mock"
+              ? t("microDrama.mockModeHint")
+              : t("microDrama.desktopModeHint")
+          }
+        />
         <Tabs
           defaultActiveKey="project"
           items={[
@@ -115,13 +184,25 @@ export default function MicroDramaPage() {
                 />
               ),
             },
+            {
+              key: "editor",
+              label: t("microDrama.tabs.editor"),
+              children: activeProject ? (
+                <EditorPanel
+                  project={activeProject}
+                  template={workspace.template}
+                  onChange={handleProjectChange}
+                />
+              ) : (
+                <Alert
+                  type="info"
+                  showIcon
+                  message={t("microDrama.noProject")}
+                />
+              ),
+            },
           ]}
         />
-        {activeProject ? (
-          <Tag color="blue">
-            {activeProject.title} · {t(`microDrama.status.${activeProject.status}`)}
-          </Tag>
-        ) : null}
       </Space>
     </PageShell>
   );
