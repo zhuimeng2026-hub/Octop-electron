@@ -14,10 +14,11 @@
  * aggregation code is exercised, but the fake adapters never spend money.
  */
 
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../storage/atomic-write";
+import { redactErrorText, redactIdentifier, type DramaReconcileOutcome } from "./contract";
 
 /** One ledger entry, keyed by the stable dedup key. */
 export interface BillingEntry {
@@ -35,7 +36,12 @@ export interface BillingEntry {
   currency: string;
   /** Cached output id for an identical input. */
   outputId: string | null;
-  state: "reserved" | "confirmed" | "reconciling" | "failed";
+  state: "reserved" | "confirmed" | "reconciling" | "failed" | "unknown";
+  /** R2 B5: last reconciliation outcome, kept distinct from the state. */
+  reconcileOutcome?: DramaReconcileOutcome;
+  reconcileCount?: number;
+  /** Redacted error detail only — never a token, secret or raw response. */
+  lastError?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -93,34 +99,50 @@ export class BillingLedger {
   }
 
   /**
-   * Reserve a dedup key by writing it to disk BEFORE the caller sends anything.
-   * Returns the existing entry when the key was already reserved — the caller
-   * must then reconcile, not charge again.
+   * Atomically claim a dedup key with an exclusive file create (`wx`) BEFORE
+   * the caller sends anything. No check-then-async-write race: two concurrent
+   * callers can never both receive `fresh: true`. The loser receives the
+   * persisted entry and must reconcile, not charge again.
    */
   async reserve(entry: Omit<BillingEntry, "createdAt" | "updatedAt" | "state">): Promise<{
     entry: BillingEntry;
     fresh: boolean;
   }> {
-    const index = await this.index(entry.account);
-    const existing = index.get(entry.dedupKey);
-    if (existing) return { entry: existing, fresh: false };
+    await mkdir(this.accountDir(entry.account), { recursive: true });
+    const path = this.entryPath(entry.account, entry.dedupKey);
     const now = Date.now();
     const record: BillingEntry = { ...entry, state: "reserved", createdAt: now, updatedAt: now };
-    await mkdir(this.accountDir(entry.account), { recursive: true });
-    await writeFileAtomic(this.entryPath(entry.account, entry.dedupKey), JSON.stringify(record, null, 2));
-    index.set(entry.dedupKey, record);
+    let handle;
+    try {
+      handle = await open(path, "wx");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const existing = JSON.parse(await readFile(path, "utf8")) as BillingEntry;
+      const index = await this.index(entry.account);
+      index.set(existing.dedupKey, existing);
+      return { entry: existing, fresh: false };
+    }
+    try {
+      await handle.writeFile(JSON.stringify(record, null, 2), "utf8");
+    } finally {
+      await handle.close();
+    }
+    const index = await this.index(entry.account);
+    index.set(record.dedupKey, record);
     return { entry: record, fresh: true };
   }
 
-  /** Confirm a reservation after a successful (simulated) call. */
+  /** Confirm a reservation after a successful (simulated or relayed) call. */
   async confirm(account: string, dedupKey: string, supplierTaskId: string, amount: number | null, outputId: string): Promise<BillingEntry> {
     const index = await this.index(account);
     const entry = index.get(dedupKey);
     if (!entry) throw new Error(`billing entry ${dedupKey} not found`);
     entry.state = "confirmed";
-    entry.supplierTaskId = supplierTaskId;
+    entry.supplierTaskId = redactIdentifier(supplierTaskId);
     entry.amount = amount;
     entry.outputId = outputId;
+    entry.reconcileOutcome = "completed";
+    entry.lastError = undefined;
     entry.updatedAt = Date.now();
     await writeFileAtomic(this.entryPath(account, dedupKey), JSON.stringify(entry, null, 2));
     return entry;
@@ -135,9 +157,51 @@ export class BillingLedger {
     const entry = index.get(dedupKey);
     if (!entry) return;
     entry.state = "reconciling";
-    if (supplierTaskId) entry.supplierTaskId = supplierTaskId;
+    entry.reconcileOutcome = "unknown";
+    if (supplierTaskId) entry.supplierTaskId = redactIdentifier(supplierTaskId);
+    entry.reconcileCount = (entry.reconcileCount ?? 0) + 1;
     entry.updatedAt = Date.now();
     await writeFileAtomic(this.entryPath(account, dedupKey), JSON.stringify(entry, null, 2));
+  }
+
+  /**
+   * Record one of the four reconciliation outcomes on the same reservation.
+   * `unknown` keeps the state `reconciling` (no resend is permitted);
+   * `retryable` keeps the same dedup key so a retry cannot double charge.
+   */
+  async finishReconcile(params: {
+    account: string;
+    dedupKey: string;
+    outcome: DramaReconcileOutcome;
+    supplierTaskId?: string | null;
+    amount?: number | null;
+    outputId?: string | null;
+    error?: string;
+  }): Promise<BillingEntry | null> {
+    const index = await this.index(params.account);
+    const entry = index.get(params.dedupKey);
+    if (!entry) return null;
+    entry.reconcileOutcome = params.outcome;
+    entry.reconcileCount = (entry.reconcileCount ?? 0) + 1;
+    if (params.supplierTaskId) entry.supplierTaskId = redactIdentifier(params.supplierTaskId);
+    if (params.amount !== undefined) entry.amount = params.amount;
+    if (params.outputId !== undefined) entry.outputId = params.outputId;
+    entry.lastError = params.error ? redactErrorText(params.error) : undefined;
+    entry.state =
+      params.outcome === "completed" ? "confirmed" :
+      params.outcome === "failed" ? "failed" :
+      params.outcome === "retryable" ? "reserved" : "reconciling";
+    entry.updatedAt = Date.now();
+    await writeFileAtomic(this.entryPath(params.account, params.dedupKey), JSON.stringify(entry, null, 2));
+    return entry;
+  }
+
+  /** Entries whose charge state is still unresolved after a restart/timeout. */
+  async unresolved(account: string): Promise<BillingEntry[]> {
+    const index = await this.index(account);
+    return [...index.values()].filter(
+      (e) => e.state === "reserved" || e.state === "reconciling" || e.state === "unknown",
+    );
   }
 
   /** Cached output for an identical input, when a previous call succeeded. */

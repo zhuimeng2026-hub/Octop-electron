@@ -12,12 +12,18 @@
  */
 
 import { createHash, randomUUID } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../storage/atomic-write";
 
-import type { DramaProject, DramaStatus } from "./contract";
+import { dedupKey } from "./contract";
+import type {
+  DramaMode,
+  DramaProject,
+  DramaPurpose,
+  DramaStatus,
+} from "./contract";
 
 /** Hash a scope (account) into a directory name; the raw id never hits disk. */
 function accountHash(account: string): string {
@@ -44,6 +50,40 @@ export interface DramaAttempt {
   errorCode?: string;
 }
 
+/** One scene's persisted render asset — the durable checkpoint unit (B4/B7). */
+export interface DramaSceneAsset {
+  scene_id: string;
+  status: "pending" | "running" | "succeeded" | "failed";
+  output_id: string | null;
+  /** Redacted supplier task id, used for reconciliation. */
+  supplier_task_id: string | null;
+  voice_tracks: Array<{ character_id: string; voice_id: string; supplier_task_id: string | null }>;
+  duration_sec: number;
+  /** Input version hash of this scene; checked before reuse. */
+  version: string;
+  error_code?: string;
+  /** Redacted error detail only. */
+  error_detail?: string;
+  attempts: number;
+}
+
+/** Full-episode composite state; intermediates are kept on failure (B7). */
+export interface DramaCompositeState {
+  status: "pending" | "running" | "succeeded" | "failed";
+  output_id: string | null;
+  intermediates: string[];
+  error_code?: string;
+  error_detail?: string;
+  retryable: boolean;
+}
+
+/** Saved, resumable execution boundary for one job. */
+export interface DramaCheckpoint {
+  completed_scene_ids: string[];
+  assets: Record<string, DramaSceneAsset>;
+  composite: DramaCompositeState;
+}
+
 /** The persisted job record, account-scoped. */
 export interface DramaJobRecord {
   job_id: string;
@@ -64,6 +104,24 @@ export interface DramaJobRecord {
   updatedAt: number;
   /** True when recovery found this job mid-render and marked it resumable. */
   interrupted?: boolean;
+  /** R2: adapter mode that produced this job. */
+  mode: DramaMode;
+  /** R2: sample vs series production. */
+  purpose: DramaPurpose;
+  sample_job_id: string | null;
+  spec_version: string;
+  /** Atomic submit claim key; same-version resubmission resolves to this job. */
+  submit_key: string;
+  /** Durable checkpoint; pause resumes only from here. */
+  checkpoint: DramaCheckpoint;
+  /** R2 B4: required scenes that failed; non-empty always means episode failed. */
+  failed_scene_ids: string[];
+  /** Execution generation; bumped on cancel/pause to fence late callbacks. */
+  generation: number;
+  /** Read-only preview authorization token (never a raw filesystem path). */
+  playback_token?: string | null;
+  /** Delivery receipt, written only when QA and release sign-off pass. */
+  delivery?: unknown | null;
 }
 
 /** A stored project version. Versions are append-only; a rework adds a new one. */
@@ -102,6 +160,10 @@ export class DramaStore {
 
   private jobPath(account: string, jobId: string): string {
     return join(this.accountDir(account), "jobs", `${safeName(jobId)}.json`);
+  }
+
+  private claimPath(account: string, submitKey: string): string {
+    return join(this.accountDir(account), "claims", `${safeName(submitKey)}.json`);
   }
 
   /** Append a project version atomically. Re-saving the same revision overwrites the draft. */
@@ -178,29 +240,109 @@ export class DramaStore {
   }
 
   /**
-   * Recover jobs that were mid-render when the shell died.
+   * Atomically claim a submit key to its job id before any queue visibility.
    *
-   * A job in `queued`/`rendering` has no live worker after a restart, so it is
-   * marked `interrupted` + `failed` and its progress cleared. The failure is
-   * retryable: the caller can resubmit under the same dedup key and the
-   * provider reconciles by its own task id before any new charge.
+   * Two concurrent submissions of the same version race on `open(..., "wx")`;
+   * exactly one wins and the loser resolves to the winner's persisted job
+   * (no duplicate job, no double charge).
    */
-  async recover(account: string): Promise<number> {
+  async claimJob(
+    account: string,
+    submitKey: string,
+    factory: (jobId: string) => DramaJobRecord,
+  ): Promise<{ job: DramaJobRecord; fresh: boolean }> {
+    const dir = join(this.accountDir(account), "claims");
+    await mkdir(dir, { recursive: true });
+    const path = this.claimPath(account, submitKey);
+    const jobId = `drj_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    let handle;
+    try {
+      handle = await open(path, "wx");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const claim = JSON.parse(await readFile(path, "utf8")) as { job_id: string };
+      const existing = await this.loadJob(account, claim.job_id);
+      if (!existing) throw new Error(`claim ${submitKey} has no persisted job`);
+      return { job: existing, fresh: false };
+    }
+    try {
+      await handle.writeFile(JSON.stringify({ job_id: jobId, submit_key: submitKey, at: Date.now() }, null, 2), "utf8");
+    } finally {
+      await handle.close();
+    }
+    const job = factory(jobId);
+    await this.saveJob(job);
+    return { job, fresh: true };
+  }
+
+  /** Drop a claim whose job could never be created (caller's cleanup hook). */
+  async dropClaim(account: string, submitKey: string): Promise<void> {
+    try {
+      await unlink(this.claimPath(account, submitKey));
+    } catch {
+      // Already absent — idempotent.
+    }
+  }
+
+  /**
+   * Recover jobs by persisted job / attempt / event after a restart.
+   *
+   * - `paused` and `reconciling` are durable states and are never overwritten
+   *   with an in-memory default.
+   * - `queued` jobs survive the restart in the queue (no item is dropped).
+   * - `rendering` jobs with unresolved billing entries enter `reconciling`
+   *   (reconcile only, never blind resend); otherwise they enter retryable
+   *   `failed` while preserving the completed-scene checkpoint.
+   */
+  async recover(account: string, unresolvedBillingKeys: Set<string> = new Set()): Promise<number> {
     const jobs = await this.listJobs(account);
     let recovered = 0;
     for (const job of jobs) {
-      if (job.status !== "queued" && job.status !== "rendering") continue;
+      if (job.status === "paused" || job.status === "reconciling") {
+        recovered += 1;
+        continue;
+      }
+      if (job.status === "queued") {
+        job.interrupted = true;
+        job.updatedAt = Date.now();
+        this.pushEvent(job, "queued", "survived restart; queued for resume", "RECOVERY_RESTART");
+        await this.saveJob(job);
+        recovered += 1;
+        continue;
+      }
+      if (job.status !== "rendering") continue;
       job.interrupted = true;
-      job.status = "failed";
-      job.progress = 0;
       job.updatedAt = Date.now();
-      this.pushEvent(job, "failed", "interrupted by restart; retryable", "RECOVERY_RESTART");
       for (const attempt of job.attempts) {
         if (attempt.status === "running") {
           attempt.status = "failed";
           attempt.finishedAt = Date.now();
           attempt.errorCode = "RENDER_FAILED";
         }
+      }
+      for (const asset of Object.values(job.checkpoint?.assets ?? {})) {
+        if (asset.status === "running") asset.status = "failed";
+      }
+      const assets = Object.values(job.checkpoint?.assets ?? {});
+      const jobBillingKeys = [
+        job.submit_key,
+        ...assets.map((a) => dedupKey({
+          account: job.account,
+          projectId: job.project_id,
+          episodeId: job.episode_id,
+          sceneId: a.scene_id,
+          step: "imageToVideo",
+          inputVersion: a.version,
+        })),
+      ];
+      const billingUnknown = assets.some((a) => a.status === "running") ||
+        jobBillingKeys.some((k) => unresolvedBillingKeys.has(k));
+      if (billingUnknown) {
+        job.status = "reconciling";
+        this.pushEvent(job, "reconciling", "billing unknown after restart; reconcile only", "RECOVERY_RECONCILE");
+      } else {
+        job.status = "failed";
+        this.pushEvent(job, "failed", "interrupted by restart; retryable from checkpoint", "RECOVERY_RESTART");
       }
       await this.saveJob(job);
       recovered += 1;
@@ -213,15 +355,21 @@ export class DramaStore {
     job.events.push({ at: Date.now(), status, detail, trace_id: traceId });
   }
 
-  /** Create a fresh job record. */
+  /** Create a fresh job record, optionally with a pre-allocated job id. */
   newJob(params: {
     account: string;
     project: DramaProject;
     provider: string;
     dedupKey: string;
+    jobId?: string;
+    mode?: DramaMode;
+    purpose?: DramaPurpose;
+    sample_job_id?: string | null;
+    spec_version?: string;
+    submit_key?: string;
   }): DramaJobRecord {
     const now = Date.now();
-    const jobId = `drj_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const jobId = params.jobId ?? `drj_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const record: DramaJobRecord = {
       job_id: jobId,
       account: params.account,
@@ -245,6 +393,20 @@ export class DramaStore {
       project: clone(params.project),
       createdAt: now,
       updatedAt: now,
+      mode: params.mode ?? "mock",
+      purpose: params.purpose ?? params.project.purpose ?? "sample",
+      sample_job_id: params.sample_job_id ?? params.project.sample_job_id ?? null,
+      spec_version: params.spec_version ?? params.project.spec_version ?? "",
+      submit_key: params.submit_key ?? params.dedupKey,
+      checkpoint: {
+        completed_scene_ids: [],
+        assets: {},
+        composite: { status: "pending", output_id: null, intermediates: [], retryable: false },
+      },
+      failed_scene_ids: [],
+      generation: 0,
+      playback_token: null,
+      delivery: null,
     };
     this.pushEvent(record, "queued", "job created under dedup key");
     return record;
