@@ -31,6 +31,7 @@ import {
 import { BillingLedger } from "./billing";
 import { adapterFor, RateLimiter, type SceneRenderInput } from "./providers";
 import { DramaStore, type DramaJobRecord } from "./store";
+import { logDrama } from "./drama-log";
 
 /** Callback fired after a job's status changes; the bridge uses it to notify the page. */
 export type JobUpdated = (job: DramaJobRecord) => void;
@@ -69,11 +70,13 @@ export class DramaScheduler {
   /** Pause a queued job. A running job finishes its current scene then pauses. */
   pause(jobId: string): void {
     this.paused.add(jobId);
+    logDrama("info", "scheduler.pause_requested", undefined, { job_id: jobId });
   }
 
   /** Resume a paused job. */
   resume(jobId: string): void {
     this.paused.delete(jobId);
+    logDrama("info", "scheduler.resume_requested", undefined, { job_id: jobId });
     void this.drain();
   }
 
@@ -84,7 +87,10 @@ export class DramaScheduler {
   /** Cancel a job: release the slot if it held one, persist `cancelled`. */
   async cancel(jobId: string, reason = "cancelled by user"): Promise<DramaJobRecord> {
     const job = await this.deps.store.loadJob(this.deps.account, jobId);
-    if (!job) throw new DramaError("INVALID_CONTRACT", `job ${jobId} not found`, false);
+    if (!job) {
+      logDrama("error", "scheduler.cancel_not_found", undefined, { job_id: jobId });
+      throw new DramaError("INVALID_CONTRACT", `job ${jobId} not found`, false);
+    }
     const idx = this.queue.indexOf(jobId);
     if (idx >= 0) this.queue.splice(idx, 1);
     this.paused.delete(jobId);
@@ -99,6 +105,10 @@ export class DramaScheduler {
     }
     this.deps.store.pushEvent(job, "cancelled", reason);
     await this.deps.store.saveJob(job);
+    logDrama("info", "scheduler.cancelled", undefined, {
+      job_id: jobId,
+      reason,
+    });
     this.deps.onUpdated?.(job);
     return job;
   }
@@ -135,6 +145,11 @@ export class DramaScheduler {
           await this.renderScenes(job);
         } catch (error) {
           const e = error instanceof DramaError ? error : new DramaError("RENDER_FAILED", "render failed", true);
+          logDrama("error", "scheduler.job_failed", error, {
+            job_id: jobId,
+            code: e.code,
+            trace_id: e.trace_id,
+          });
           job.status = "failed";
           job.updatedAt = Date.now();
           const attempt = job.attempts[job.attempts.length - 1];
@@ -178,6 +193,12 @@ export class DramaScheduler {
         job.status = "queued";
         this.deps.store.pushEvent(job, "queued", "paused between scenes");
         await this.deps.store.saveJob(job);
+        logDrama("info", "scheduler.paused_between_scenes", undefined, {
+          job_id: job.job_id,
+          scene_id: scene.id,
+          succeeded,
+          total,
+        });
         this.deps.onUpdated?.(job);
         return;
       }
@@ -233,10 +254,25 @@ export class DramaScheduler {
         job.updatedAt = Date.now();
         this.deps.store.pushEvent(job, "rendering", `scene ${scene.id} -> ${outputId}`);
         await this.deps.store.saveJob(job);
+        logDrama("info", "scheduler.scene_rendered", undefined, {
+          job_id: job.job_id,
+          scene_id: scene.id,
+          provider: adapter.name,
+          cached: !fresh && Boolean(cached),
+          output_id: outputId,
+          progress: job.progress,
+        });
         this.deps.onUpdated?.(job);
       } catch (error) {
         // One scene's failure is logged and skipped; the episode continues.
         const e = error instanceof DramaError ? error : new DramaError("RENDER_FAILED", "scene render failed", true);
+        logDrama("error", "scheduler.scene_failed", error, {
+          job_id: job.job_id,
+          scene_id: scene.id,
+          provider: job.provider,
+          code: e.code,
+          trace_id: e.trace_id,
+        });
         await this.deps.billing.beginReconcile(this.deps.account, key, null);
         this.deps.store.pushEvent(job, "rendering", `scene ${scene.id} failed: ${e.code}`, e.trace_id);
         await this.deps.store.saveJob(job);
@@ -256,6 +292,14 @@ export class DramaScheduler {
     }
     this.deps.store.pushEvent(job, "rendered", `${succeeded}/${total} scenes rendered`);
     await this.deps.store.saveJob(job);
+    logDrama("info", "scheduler.job_rendered", undefined, {
+      job_id: job.job_id,
+      project_id: project.project_id,
+      episode_id: project.episode_id,
+      succeeded,
+      total,
+      output_id: job.output_id ?? "none",
+    });
     this.deps.onUpdated?.(job);
   }
 }

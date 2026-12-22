@@ -4,6 +4,7 @@ import {
   defaultTemplate,
   sampleCharacters,
 } from "./fixtures";
+import { logClientError } from "../../utils/clientLog";
 import type { DramaWorkspace } from "./types";
 import { projectKey } from "./types";
 
@@ -32,7 +33,14 @@ export function loadWorkspace(): DramaWorkspace {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return defaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<DramaWorkspace>;
-    if (!parsed || !Array.isArray(parsed.projects)) return defaultWorkspace();
+    if (!parsed || !Array.isArray(parsed.projects)) {
+      logClientError(
+        "micro-drama",
+        "workspace.invalid_snapshot",
+        "stored workspace has no projects array",
+      );
+      return defaultWorkspace();
+    }
     const fallback = defaultWorkspace();
     const template = { ...defaultTemplate(), ...(parsed.template ?? {}) };
     if (!template.signers) template.signers = defaultTemplate().signers;
@@ -55,7 +63,8 @@ export function loadWorkspace(): DramaWorkspace {
           ? parsed.series
           : fallback.series,
     };
-  } catch {
+  } catch (error) {
+    logClientError("micro-drama", "workspace.load_failed", error);
     return defaultWorkspace();
   }
 }
@@ -64,8 +73,9 @@ export function saveWorkspace(workspace: DramaWorkspace): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
-  } catch {
+  } catch (error) {
     // Storage can be unavailable (private mode); the page still works in memory.
+    logClientError("micro-drama", "workspace.save_failed", error);
   }
 }
 

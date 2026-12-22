@@ -1,4 +1,5 @@
 import type { SidebarNavLayout } from "./sidebarNavLayout";
+import { logClientError } from "../utils/clientLog";
 
 const STORAGE_PREFIX = "octop:sidebar-nav-layout:v1:";
 
@@ -30,8 +31,20 @@ export function loadSidebarNavLayout(
     if (raw === null) return undefined;
     const parsed: unknown = JSON.parse(raw);
     if (parsed === null) return null;
-    return isSidebarNavLayout(parsed) ? parsed : undefined;
-  } catch {
+    if (!isSidebarNavLayout(parsed)) {
+      logClientError(
+        "sidebar-nav",
+        "storage.invalid_layout",
+        "stored layout has no groups/items arrays",
+        { user_id: userId },
+      );
+      return undefined;
+    }
+    return parsed;
+  } catch (error) {
+    logClientError("sidebar-nav", "storage.load_failed", error, {
+      user_id: userId,
+    });
     return undefined;
   }
 }
@@ -43,7 +56,10 @@ export function saveSidebarNavLayout(
   try {
     localStorage.setItem(sidebarNavStorageKey(userId), JSON.stringify(layout));
     return true;
-  } catch {
+  } catch (error) {
+    logClientError("sidebar-nav", "storage.save_failed", error, {
+      user_id: userId,
+    });
     return false;
   }
 }

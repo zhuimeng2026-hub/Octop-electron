@@ -23,6 +23,7 @@ import {
   type DramaProject,
 } from "./contract";
 import type { DramaJobRecord } from "./store";
+import { logDrama } from "./drama-log";
 
 /** One deliverable file in the manifest. */
 export interface Deliverable {
@@ -137,13 +138,29 @@ export async function deliver(params: {
 }): Promise<DeliveryPackage> {
   const { job, outputDir, spec, licenses } = params;
   if (job.status !== "rendered") {
+    logDrama("error", "delivery.not_rendered", undefined, {
+      job_id: job.job_id,
+      status: job.status,
+    });
     throw new DramaError("DELIVERY_FAILED", "job is not rendered", true);
   }
   const qa = runQa(params.probe ?? simulatedProbe(job.project), spec, licenses);
   if (qa.licenseRequired.length > 0) {
+    logDrama("error", "delivery.license_required", undefined, {
+      job_id: job.job_id,
+      unlicensed: qa.licenseRequired.length,
+    });
     throw new DramaError("ASSET_LICENSE_REQUIRED", "used assets lack a licence", false);
   }
   if (!qa.ok) {
+    const failed = qa.checks
+      .filter((check) => !check.ok)
+      .map((check) => check.name)
+      .join(",");
+    logDrama("error", "delivery.qa_failed", undefined, {
+      job_id: job.job_id,
+      failed_checks: failed || "unknown",
+    });
     throw new DramaError("DELIVERY_FAILED", "QA gates failed", true);
   }
 
@@ -214,6 +231,11 @@ export function reworkScene(params: {
   const next = cloneProject(params.project);
   const scene = next.scenes.find((s) => s.id === params.sceneId);
   if (!scene) {
+    logDrama("error", "delivery.rework_scene_missing", undefined, {
+      project_id: params.project.project_id,
+      episode_id: params.project.episode_id,
+      scene_id: params.sceneId,
+    });
     throw new DramaError("INVALID_CONTRACT", `scene ${params.sceneId} not found`, false);
   }
   scene.dialogue = params.dialogue.map((d) => ({ character_id: d.character_id, text: d.text }));

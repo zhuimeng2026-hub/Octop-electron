@@ -18,6 +18,7 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../storage/atomic-write";
+import { logDrama } from "./drama-log";
 
 /** One ledger entry, keyed by the stable dedup key. */
 export interface BillingEntry {
@@ -51,6 +52,14 @@ function safeName(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 120) || "unnamed";
 }
 
+function isEnoent(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as NodeJS.ErrnoException).code === "ENOENT"
+  );
+}
+
 export class BillingLedger {
   private readonly root: string;
   /** In-memory cache of reserved keys per account, refreshed from disk on demand. */
@@ -75,7 +84,10 @@ export class BillingLedger {
     let names: string[];
     try {
       names = await readdir(this.accountDir(account));
-    } catch {
+    } catch (error) {
+      if (!isEnoent(error)) {
+        logDrama("error", "billing.ledger_dir_failed", error);
+      }
       this.loaded.set(account, map);
       return map;
     }
@@ -84,7 +96,8 @@ export class BillingLedger {
       try {
         const entry = JSON.parse(await readFile(join(this.accountDir(account), name), "utf8")) as BillingEntry;
         map.set(entry.dedupKey, entry);
-      } catch {
+      } catch (error) {
+        logDrama("error", "billing.ledger_entry_corrupt", error, { file: name });
         continue;
       }
     }
@@ -103,12 +116,27 @@ export class BillingLedger {
   }> {
     const index = await this.index(entry.account);
     const existing = index.get(entry.dedupKey);
-    if (existing) return { entry: existing, fresh: false };
+    if (existing) {
+      logDrama("info", "billing.reserve_hit", undefined, {
+        project_id: entry.projectId,
+        episode_id: entry.episodeId,
+        scene_id: entry.sceneId,
+        step: entry.step,
+        existing_state: existing.state,
+      });
+      return { entry: existing, fresh: false };
+    }
     const now = Date.now();
     const record: BillingEntry = { ...entry, state: "reserved", createdAt: now, updatedAt: now };
     await mkdir(this.accountDir(entry.account), { recursive: true });
     await writeFileAtomic(this.entryPath(entry.account, entry.dedupKey), JSON.stringify(record, null, 2));
     index.set(entry.dedupKey, record);
+    logDrama("info", "billing.reserved", undefined, {
+      project_id: entry.projectId,
+      episode_id: entry.episodeId,
+      scene_id: entry.sceneId,
+      step: entry.step,
+    });
     return { entry: record, fresh: true };
   }
 
@@ -116,7 +144,12 @@ export class BillingLedger {
   async confirm(account: string, dedupKey: string, supplierTaskId: string, amount: number | null, outputId: string): Promise<BillingEntry> {
     const index = await this.index(account);
     const entry = index.get(dedupKey);
-    if (!entry) throw new Error(`billing entry ${dedupKey} not found`);
+    if (!entry) {
+      logDrama("error", "billing.confirm_missing", undefined, {
+        dedup_key: dedupKey.slice(0, 16),
+      });
+      throw new Error(`billing entry ${dedupKey} not found`);
+    }
     entry.state = "confirmed";
     entry.supplierTaskId = supplierTaskId;
     entry.amount = amount;
@@ -133,11 +166,22 @@ export class BillingLedger {
   async beginReconcile(account: string, dedupKey: string, supplierTaskId: string | null): Promise<void> {
     const index = await this.index(account);
     const entry = index.get(dedupKey);
-    if (!entry) return;
+    if (!entry) {
+      logDrama("warn", "billing.reconcile_missing", undefined, {
+        dedup_key: dedupKey.slice(0, 16),
+      });
+      return;
+    }
     entry.state = "reconciling";
     if (supplierTaskId) entry.supplierTaskId = supplierTaskId;
     entry.updatedAt = Date.now();
     await writeFileAtomic(this.entryPath(account, dedupKey), JSON.stringify(entry, null, 2));
+    logDrama("warn", "billing.reconciling", undefined, {
+      project_id: entry.projectId,
+      episode_id: entry.episodeId,
+      scene_id: entry.sceneId,
+      supplier_task_id: supplierTaskId ?? "none",
+    });
   }
 
   /** Cached output for an identical input, when a previous call succeeded. */

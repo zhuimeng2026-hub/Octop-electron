@@ -23,6 +23,7 @@ import type {
 } from "../../utils/desktopBridge";
 import type { DramaSpecTemplate } from "./types";
 import { generateStoryFromQuestion } from "./story";
+import { logClientEvent } from "../../utils/clientLog";
 import { applyEditorSave } from "./workflow";
 import {
   areFactsVerified,
@@ -70,6 +71,17 @@ export default function EditorPanel({ project, template, onChange }: Props) {
     const next = applyEditorSave(project, draft);
     setDraft(next);
     onChange(next);
+    logClientEvent({
+      scope: "micro-drama",
+      step: "editor.saved",
+      data: {
+        project_id: next.project_id,
+        episode_id: next.episode_id,
+        revision: next.revision,
+        status: next.status,
+        contract_issue: contractIssue?.code ?? "none",
+      },
+    });
     message.success(t("microDrama.editor.saved"));
   };
 
@@ -128,10 +140,28 @@ export default function EditorPanel({ project, template, onChange }: Props) {
     };
     const issue = validateFact(candidate);
     if (issue) {
+      logClientEvent({
+        scope: "micro-drama",
+        step: "editor.fact_verify_rejected",
+        level: "error",
+        detail: `${issue.code}: ${issue.message}`,
+        data: {
+          project_id: project.project_id,
+          fact_id: fact.id,
+        },
+      });
       message.error(`${issue.code}: ${issue.message}`);
       return;
     }
     patchFact(index, candidate);
+    logClientEvent({
+      scope: "micro-drama",
+      step: "editor.fact_verified",
+      data: {
+        project_id: project.project_id,
+        fact_id: fact.id,
+      },
+    });
     message.success(t("microDrama.editor.verified"));
   };
 
@@ -169,6 +199,15 @@ export default function EditorPanel({ project, template, onChange }: Props) {
       scenes: result.scenes,
     };
     setDraft(applyEditorSave(project, baseNext));
+    logClientEvent({
+      scope: "micro-drama",
+      step: "editor.generated",
+      data: {
+        project_id: project.project_id,
+        episode_id: project.episode_id,
+        scenes: result.scenes.length,
+      },
+    });
     message.success(t("microDrama.editor.generated"));
   };
 

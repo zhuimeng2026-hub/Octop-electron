@@ -28,6 +28,7 @@ import {
   type SidebarNavLayout,
 } from "./sidebarNavLayout";
 import { saveSidebarNavLayout } from "./sidebarNavStorage";
+import { logClientEvent } from "../utils/clientLog";
 import styles from "./SidebarNavCustomizer.module.less";
 
 type DragPayload =
@@ -111,10 +112,22 @@ export default function SidebarNavCustomizer({
 
   const save = () => {
     if (!cleared && groupNameMissing(draft)) {
+      logClientEvent({
+        scope: "sidebar-nav",
+        step: "customizer.save_rejected",
+        level: "error",
+        detail: "group name missing",
+      });
       message.error(t("nav.groupNameRequired"));
       return;
     }
     if (userId === null) {
+      logClientEvent({
+        scope: "sidebar-nav",
+        step: "customizer.save_rejected",
+        level: "error",
+        detail: "no signed-in user",
+      });
       message.error(t("nav.saveFailed"));
       return;
     }
@@ -125,9 +138,21 @@ export default function SidebarNavCustomizer({
       JSON.stringify(next) === JSON.stringify(baseline);
     const payload = cleared || isDefault ? null : next;
     if (!saveSidebarNavLayout(userId, payload)) {
+      logClientEvent({
+        scope: "sidebar-nav",
+        step: "customizer.save_rejected",
+        level: "error",
+        detail: "local storage unavailable",
+        data: { user_id: userId },
+      });
       message.error(t("nav.saveFailed"));
       return;
     }
+    logClientEvent({
+      scope: "sidebar-nav",
+      step: "customizer.saved",
+      data: { user_id: userId, is_default: payload === null },
+    });
     onSaved(payload);
     onClose();
   };

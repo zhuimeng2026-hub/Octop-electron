@@ -9,6 +9,7 @@ import ReviewPanel from "./ReviewPanel";
 import { resolveDramaBridge } from "./mockBridge";
 import { createProjectFromTemplate } from "./fixtures";
 import { loadWorkspace, saveWorkspace } from "./workspace";
+import { logClientError, logClientEvent } from "../../utils/clientLog";
 import type { DramaSeries, DramaSpecTemplate, DramaWorkspace } from "./types";
 import { findProject, projectKey } from "./types";
 
@@ -30,7 +31,13 @@ export default function MicroDramaPage({
   }, []);
 
   const reportBridgeError = useCallback(
-    (result: { error: { code: string; message: string } }) => {
+    (step: string, result: { error: { code: string; message: string } }) => {
+      logClientEvent({
+        scope: "micro-drama",
+        step,
+        level: "error",
+        detail: `${result.error.code}: ${result.error.message}`,
+      });
       message.error(`${result.error.code}: ${result.error.message}`);
     },
     [],
@@ -38,9 +45,18 @@ export default function MicroDramaPage({
 
   const saveProjectToBridge = useCallback(
     (project: DramaProject) => {
-      void bridge.save(project).then((result) => {
-        if (isDramaError(result)) reportBridgeError(result);
-      });
+      void bridge
+        .save(project)
+        .then((result) => {
+          if (isDramaError(result))
+            reportBridgeError("bridge.save_failed", result);
+        })
+        .catch((error) => {
+          logClientError("micro-drama", "bridge.save_threw", error, {
+            project_id: project.project_id,
+            episode_id: project.episode_id,
+          });
+        });
     },
     [bridge, reportBridgeError],
   );
@@ -51,14 +67,34 @@ export default function MicroDramaPage({
         (item) => projectKey(item) === key,
       );
       commit({ ...workspace, activeKey: key });
-      if (!target) return;
+      if (!target) {
+        logClientEvent({
+          scope: "micro-drama",
+          step: "project.select_missing",
+          level: "error",
+          data: { key },
+        });
+        return;
+      }
       void bridge
         .load({
           project_id: target.project_id,
           episode_id: target.episode_id,
         })
         .then((result) => {
-          if (isDramaError(result)) return;
+          if (isDramaError(result)) {
+            logClientEvent({
+              scope: "micro-drama",
+              step: "bridge.load_failed",
+              level: "error",
+              detail: `${result.error.code}: ${result.error.message}`,
+              data: {
+                project_id: target.project_id,
+                episode_id: target.episode_id,
+              },
+            });
+            return;
+          }
           setWorkspace((prev) => {
             const projects = prev.projects.map((item) =>
               projectKey(item) === key ? result : item,
@@ -66,6 +102,12 @@ export default function MicroDramaPage({
             const next = { ...prev, projects, activeKey: key };
             saveWorkspace(next);
             return next;
+          });
+        })
+        .catch((error) => {
+          logClientError("micro-drama", "bridge.load_threw", error, {
+            project_id: target.project_id,
+            episode_id: target.episode_id,
           });
         });
     },
@@ -75,6 +117,14 @@ export default function MicroDramaPage({
   const handleSaveTemplate = useCallback(
     (template: DramaSpecTemplate) => {
       commit({ ...workspace, template });
+      logClientEvent({
+        scope: "micro-drama",
+        step: "template.saved",
+        data: {
+          duration_sec: template.duration_sec,
+          shot_count: template.shot_count,
+        },
+      });
     },
     [commit, workspace],
   );
@@ -90,6 +140,11 @@ export default function MicroDramaPage({
           )
         : [...workspace.series, nextSeries];
       commit({ ...workspace, series });
+      logClientEvent({
+        scope: "micro-drama",
+        step: "series.saved",
+        data: { series_id: nextSeries.series_id },
+      });
     },
     [commit, workspace],
   );
@@ -130,6 +185,15 @@ export default function MicroDramaPage({
         template: input.template,
         projects: [...workspace.projects, project],
         activeKey: projectKey(project),
+      });
+      logClientEvent({
+        scope: "micro-drama",
+        step: "project.created",
+        data: {
+          kind: project.kind,
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+        },
       });
       saveProjectToBridge(project);
     },

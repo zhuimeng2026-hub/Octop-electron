@@ -3076,9 +3076,15 @@ async function boot(): Promise<void> {
     outputDir: dramaOutputDir,
     deliverySpec: dramaDeliverySpec,
     licenseRegistry: defaultLicenseRegistry,
-    onUpdated: (job) => desktopLog().info(`drama job ${job.job_id} -> ${job.status} ${job.progress}`),
+    onUpdated: (job) =>
+      desktopLog().info(
+        `[micro-drama] job ${job.job_id} -> ${job.status} progress=${job.progress}`,
+      ),
   });
   registerDramaBridgeIpc(ipcMain, dramaBridge);
+  desktopLog().info(
+    `[micro-drama] dramaV1 bridge registered dataDir=${appDataDir} providers=simulated`,
+  );
 
   // Remote thin shell: full remote Dashboard, no local backend and no
   // octop:// protocol. API/WS traffic stays same-origin on the remote service;

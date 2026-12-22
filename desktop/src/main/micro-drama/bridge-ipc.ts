@@ -11,6 +11,7 @@
 import { IPC_CHANNELS } from "../../shared/ipc-contract";
 import { DramaBridge, type DramaV1Methods } from "./bridge";
 import { DramaError, type DramaResponse } from "./contract";
+import { logDrama } from "./drama-log";
 
 /** The slice of Electron's `ipcMain` this module needs. */
 export interface DramaIpcMain {
@@ -31,6 +32,9 @@ export function registerDramaBridgeIpc(ipc: DramaIpcMain, bridge: DramaBridge): 
         error: new DramaError(code, message, false).toBody(),
       });
       if (typeof method !== "string" || !METHODS.includes(method as DramaIpcMethod)) {
+        const shown =
+          typeof method === "string" ? method.slice(0, 60) : typeof method;
+        logDrama("error", "ipc.unknown_method", `unknown dramaV1 method ${shown}`);
         return fail("INVALID_CONTRACT", `unknown dramaV1 method ${String(method)}`);
       }
       const m = bridge.methods;
@@ -54,6 +58,11 @@ export function registerDramaBridgeIpc(ipc: DramaIpcMain, bridge: DramaBridge): 
         const drama = error instanceof DramaError
           ? error
           : new DramaError("RENDER_FAILED", "internal drama error", true);
+        logDrama("error", "ipc.dispatch_failed", error, {
+          method: String(method),
+          code: drama.code,
+          trace_id: drama.trace_id,
+        });
         return { error: drama.toBody() };
       }
       return fail("INVALID_CONTRACT", "unreachable");

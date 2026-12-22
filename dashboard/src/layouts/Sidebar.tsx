@@ -50,6 +50,7 @@ import {
   loadSidebarNavLayout,
   saveSidebarNavLayout,
 } from "./sidebarNavStorage";
+import { logClientError, logClientEvent } from "../utils/clientLog";
 import SidebarNavCustomizer from "./SidebarNavCustomizer";
 import OnboardingGuide from "../components/OnboardingGuide";
 import VideoReRenderModal from "../components/VideoReRenderModal";
@@ -340,7 +341,16 @@ export default function Sidebar({
         if (cancelled) return;
         if (localLayout === undefined) {
           const migrated = prefs.sidebar_nav ?? null;
-          saveSidebarNavLayout(user.id, migrated);
+          const saved = saveSidebarNavLayout(user.id, migrated);
+          logClientEvent({
+            scope: "sidebar-nav",
+            step: saved ? "layout.migrated" : "layout.migrate_failed",
+            level: saved ? "info" : "error",
+            data: {
+              user_id: user.id,
+              had_remote_layout: migrated !== null,
+            },
+          });
           setSavedLayout(migrated);
         }
         // Open the welcome guide once per session for users who have not
@@ -370,8 +380,11 @@ export default function Sidebar({
           setOnboardingOpen(true);
         });
       })
-      .catch(() => {
+      .catch((error) => {
         /* keep the local (or default) nav */
+        logClientError("sidebar-nav", "migration.prefs_failed", error, {
+          user_id: user.id,
+        });
       });
     return () => {
       cancelled = true;
