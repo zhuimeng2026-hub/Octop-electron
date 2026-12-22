@@ -391,6 +391,12 @@ const bridge = {
   // its local mock). Each method maps to one IPC method call; the shell
   // resolves the account internally and returns a DramaResponse envelope.
   dramaV1: {
+    capabilities(): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "capabilities");
+    },
+    generateStory(key: { project: unknown; question: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "generateStory", key);
+    },
     save(project: unknown): Promise<unknown> {
       return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "save", project);
     },
@@ -405,6 +411,18 @@ const bridge = {
     },
     cancel(key: { job_id: string }): Promise<unknown> {
       return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "cancel", key);
+    },
+    pause(key: { job_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "pause", key);
+    },
+    resume(key: { job_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "resume", key);
+    },
+    preview(key: { job_id: string; revision: number }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "preview", key);
+    },
+    deliver(key: { job_id: string; revision: number }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "deliver", key);
     },
   },
   // WeChat SSO (S7). This must be the ONLY exposeInMainWorld("octopDevSso")

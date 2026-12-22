@@ -17,7 +17,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -3056,12 +3056,13 @@ async function boot(): Promise<void> {
     },
   });
 
-  // T-008 政务微短剧 dramaV1 bridge (B group). Portable data lives under the
-  // application data directory; each account is isolated by a hash of the id
-  // resolved from the registered device session (never from the page — the
-  // dramaV1 methods carry no token). Simulated adapters only — no paid call.
-  // Delivery writes under the configured output root when set, otherwise the
-  // portable data directory.
+  // T-008 政务微短剧 dramaV1 bridge (B group / R2). Portable data lives under
+  // the application data directory; each account is isolated by a hash of the
+  // id resolved from the registered device session (never from the page — the
+  // dramaV1 methods carry no token). No supplier credentials, endpoint or
+  // authorized relay is configured in this client: mode stays `mock` so no
+  // paid call can happen accidentally. Delivery writes under the configured
+  // output root when set, otherwise the portable data directory.
   const dramaOutputDir = (): string => outputDirectoryStore.load().outputRoot || appDataDir;
   const dramaDeliverySpec = (): DeliverySpec => ({
     width: 1080,
@@ -3073,12 +3074,25 @@ async function boot(): Promise<void> {
     store: new DramaStore({ root: appDataDir }),
     billing: new BillingLedger(appDataDir),
     account: async () => dramaAccountId,
+    accountScope: async () => dramaAccountId === "local-offline"
+      ? ""
+      : createHash("sha256").update(dramaAccountId, "utf8").digest("hex").slice(0, 16),
     outputDir: dramaOutputDir,
     deliverySpec: dramaDeliverySpec,
     licenseRegistry: defaultLicenseRegistry,
-    onUpdated: (job) => desktopLog().info(`drama job ${job.job_id} -> ${job.status} ${job.progress}`),
+    runtimeVersion: () => appVersion,
+    mode: () => "mock",
+    onUpdated: (job) => desktopLog().info(
+      `drama job ${job.job_id} -> ${job.status} ${job.progress} failed_scenes=${job.failed_scene_ids.join(",") || "none"}`,
+    ),
   });
   registerDramaBridgeIpc(ipcMain, dramaBridge);
+  void dramaBridge.recover().then(
+    (count) => {
+      if (count > 0) desktopLog().info(`drama recovery: ${count} job(s) reconciled from persisted state`);
+    },
+    (error) => desktopLog().warn(`drama recovery failed: ${String(error)}`),
+  );
 
   // Remote thin shell: full remote Dashboard, no local backend and no
   // octop:// protocol. API/WS traffic stays same-origin on the remote service;

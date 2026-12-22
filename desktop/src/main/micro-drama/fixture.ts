@@ -6,7 +6,13 @@
  * records what it would have charged and returns a deterministic result.
  */
 
-import { cloneProject, type ConfirmedChecklist, type DramaProject } from "./contract";
+import {
+  cloneProject,
+  specVersion,
+  type ConfirmedChecklist,
+  type DramaProject,
+  type DramaReviewRecord,
+} from "./contract";
 
 /** The exact 12-second two-character sample frozen in `docs/todo.md`. */
 export const DUAL_12S_SAMPLE: DramaProject = {
@@ -41,10 +47,102 @@ export const DUAL_12S_SAMPLE: DramaProject = {
   fps: 25,
 };
 
-/** Approved copy of the 12s sample, with the confirmed checklist and review record. */
+/** Approved copy of the 12s sample, with script sign-off (sample purpose). */
 export function approvedDualSample(): DramaProject {
   const p = cloneProject(DUAL_12S_SAMPLE);
   p.status = "approved";
+  p.purpose = "sample";
+  p.spec_version = specVersion(p);
+  p.reviews = [scriptSignOff(p.revision)];
+  return p;
+}
+
+/** Script sign-off bound to a revision (R2 A4). */
+export function scriptSignOff(revision: number): DramaReviewRecord {
+  return {
+    id: `rev_script_r${revision}`,
+    stage: "script",
+    decision: "approved",
+    revision,
+    round: 1,
+    comment: "fixture script sign-off",
+    signed_by: "fixture-reviewer",
+    signed_at: "2026-12-22T00:00:00.000Z",
+    target_revision: revision,
+  };
+}
+
+/** Sample sign-off bound to a concrete sample job and its final output. */
+export function sampleSignOff(revision: number, sampleJobId: string, sampleOutputId: string): DramaReviewRecord {
+  return {
+    id: `rev_sample_r${revision}`,
+    stage: "sample",
+    decision: "approved",
+    revision,
+    round: 1,
+    comment: "fixture sample sign-off",
+    signed_by: "fixture-reviewer",
+    signed_at: "2026-12-22T00:00:00.000Z",
+    target_revision: revision,
+    sample_job_id: sampleJobId,
+    sample_output_id: sampleOutputId,
+  };
+}
+
+/** Release sign-off bound to the final sample and revision (R2 A4/B8). */
+export function releaseSignOff(revision: number, sampleJobId: string, sampleOutputId: string): DramaReviewRecord {
+  return {
+    id: `rev_release_r${revision}`,
+    stage: "release",
+    decision: "approved",
+    revision,
+    round: 1,
+    comment: "fixture release sign-off",
+    signed_by: "fixture-reviewer",
+    signed_at: "2026-12-22T00:00:00.000Z",
+    target_revision: revision,
+    sample_job_id: sampleJobId,
+    sample_output_id: sampleOutputId,
+    output_id: sampleOutputId,
+  };
+}
+
+/**
+ * R2 joint-contract case: the original 12s scene split into two distinct
+ * 6-second scenes so the second scene can fail independently.
+ */
+export function splitSecondSceneSample(): DramaProject {
+  const p = cloneProject(DUAL_12S_SAMPLE);
+  p.scenes = [
+    {
+      id: "s1",
+      duration_sec: 6,
+      location: "服务大厅",
+      dialogue: [{ character_id: "c1", text: "我想了解办理条件。" }],
+    },
+    {
+      id: "s2",
+      duration_sec: 6,
+      location: "咨询窗口",
+      dialogue: [{ character_id: "c2", text: "我们先核对一下材料。" }],
+    },
+  ];
+  p.status = "approved";
+  p.purpose = "sample";
+  p.spec_version = specVersion(p);
+  p.reviews = [scriptSignOff(p.revision)];
+  return p;
+}
+
+/** Same-series production project bound to a signed sample job. */
+export function productionSample(sampleJobId: string, sampleOutputId: string, revision = 1): DramaProject {
+  const p = approvedDualSample();
+  p.revision = revision;
+  p.episode_id = "ep_002";
+  p.status = "approved";
+  p.purpose = "production";
+  p.sample_job_id = sampleJobId;
+  p.reviews = [scriptSignOff(revision), sampleSignOff(revision, sampleJobId, sampleOutputId)];
   return p;
 }
 
