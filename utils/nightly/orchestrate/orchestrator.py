@@ -9,7 +9,7 @@ prs.json ──integration──▶ integration.json   （develop 集成提交�
                               │
                               ├─conflict──▶ conflict.jsonl（逐个 PR 的结局）
                               │
-                              └─gate──────▶ gate-<run_id>.json（四件套）
+                              └─gate──────▶ run-state.json（develop 那份门禁状态）
                                               │
                                               └─promote──▶ promote.json
 ```
@@ -23,11 +23,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -50,11 +51,11 @@ INTEGRATED_STATUSES = (MERGED, FIXED, NO_CONFLICT)
 
 
 def utc_stamp() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 def utc_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 @dataclass
@@ -131,7 +132,7 @@ class Orchestrator:
         log: Callable[[str], None] | None = None,
         open_promote_pr: Callable[[str, str, str], tuple[str, str]] | None = None,
         poll_pr_merged: Callable[[str, int], bool] | None = None,
-        test_runner: Callable[[OrchestratorConfig, str, Path], gate_mod.GateResult] | None = None,
+        test_runner: Callable[[OrchestratorConfig, str, Path], gate_mod.GateEvidence] | None = None,
     ) -> None:
         self.cfg = cfg
         self.source = source_git
@@ -208,7 +209,9 @@ class Orchestrator:
         cursor = base
         blocked: set[int] = set()
         for pr in p.queued:
-            rep = PRReport(number=pr.number, title=pr.title, head_sha=pr.head_sha, depends_on=pr.depends_on)
+            rep = PRReport(
+                number=pr.number, title=pr.title, head_sha=pr.head_sha, depends_on=pr.depends_on
+            )
             # 依赖已被跳过 → 连带跳过，不猜。
             hit = [d for d in pr.depends_on if d in blocked]
             if hit:
@@ -269,19 +272,13 @@ class Orchestrator:
                 head_sha=pr.head_sha,
             )
 
-            def _revalidate() -> str | None:
-                # 合并前重新校验原 PR 和 develop 的 SHA。
-                now_head = self.source.pr_head(pr.number)
-                if now_head and now_head != pr.head_sha:
-                    return f"PR HEAD 已从 {pr.head_sha[:8]} 变为 {now_head[:8]}"
-                live = self.source.ls_remote_sha(
-                    self.cfg.source_remote, f"refs/heads/{pr.head_ref}"
-                )
-                if live and live != pr.head_sha:
-                    return f"PR 分支 {pr.head_ref} 已推进到 {live[:8]}"
-                return None
+            # 合并前重新校验原 PR 和 develop 的 SHA。
+            # 刻意用**工厂函数**而不是就地定义闭包：就地定义会捕获循环变量 ``pr``
+            # （ruff B023），后一轮迭代里回调看到的是**最后一个** PR 的值——
+            # 校验的是别的 PR，冲突就会被当成「已复核」合进去。
+            revalidate = make_revalidator(self.source, self.cfg.source_remote, pr)
 
-            fix = fixer.fix(ctx, rebase_onto=cursor, revalidate=_revalidate)
+            fix = fixer.fix(ctx, rebase_onto=cursor, revalidate=revalidate)
             rep.attempts = fix.attempts
             rep.conflict_paths = fix.conflicted_paths
             if fix.ok:
@@ -302,25 +299,34 @@ class Orchestrator:
         return result
 
     # ── 第 3 段：全量测试 ───────────────────────────────────────────────────
-    def test(self, integrated_sha: str) -> gate_mod.GateResult:
+    def test(self, integrated_sha: str) -> gate_mod.GateEvidence:
         self.log(f"全量测试被测 SHA：{integrated_sha}")
-        result = self.test_runner(self.cfg, integrated_sha, self.run_dir)
-        self._write("gate.json", result.to_dict())
-        self.log(f"门禁结论：{result.conclusion}（scope={result.scope}，run_id={result.run_id}）")
-        return result
+        evidence = self.test_runner(self.cfg, integrated_sha, self.run_dir)
+        self._write("evidence.json", evidence.to_dict())
+        self.log(
+            f"门禁结论：{evidence.conclusion}（scope={evidence.scope}，run_id={evidence.run_id}）"
+        )
+        return evidence
 
     # ── 第 4 段：推进 ───────────────────────────────────────────────────────
-    def promote(self, gate_result: gate_mod.GateResult, integrated_sha: str) -> promote_mod.PromoteResult:
+    def promote(
+        self, evidence: gate_mod.GateEvidence, integrated_sha: str
+    ) -> promote_mod.PromoteResult:
         current_develop = self.source.ls_remote_sha(
             self.cfg.source_remote, f"refs/heads/{self.cfg.develop_branch}"
         )
         verdict = gate_mod.verify_promotable(
-            gate_result,
-            expect_run_id=self.run_id,
+            evidence,
             expect_sha=integrated_sha,
             current_develop_sha=current_develop or integrated_sha,
             require_full=True,
         )
+        reasons = list(verdict.reasons)
+        # 「这份证据属于本轮」靠**路径**说话：状态文件必须落在本轮自己建的报告
+        # 目录里。run_id 是测试脚本自己生成的，编排器事先不知道，也不需要知道。
+        if not self._evidence_is_ours(evidence):
+            reasons.append("门禁证据不在本轮的报告目录里，不采信")
+            verdict = gate_mod.GateVerdict(ok=False, reasons=reasons)
         if not verdict.ok:
             res = promote_mod.PromoteResult(
                 status=promote_mod.NO_GATE, sha=integrated_sha, reason=verdict.as_text()
@@ -333,7 +339,9 @@ class Orchestrator:
             self.cfg.source_remote, f"refs/heads/{self.cfg.main_branch}"
         )
         pre = gate_mod.promote_ancestor_ok(
-            gate_result.sha, main_sha, self.source.merge_base(main_sha, gate_result.sha) if main_sha else None
+            evidence.commit,
+            main_sha,
+            self.source.merge_base(main_sha, evidence.commit) if main_sha else None,
         )
         promoter = promote_mod.Promoter(
             self.source,
@@ -346,35 +354,48 @@ class Orchestrator:
             poll_pr_merged=self.poll_pr_merged,
             log=self.log,
         )
-        if not pre.ok:
+        if not pre.ok and "main 已在被测 SHA 上" not in pre.as_text():
             # 「main 已在被测 SHA 上」不是错误，交给 promoter 记成 already；
             # 其余（分叉 / 没有共同祖先 / 拿不到 main）一律停手并报告。
-            if "main 已在被测 SHA 上" not in pre.as_text():
-                res = promote_mod.PromoteResult(
-                    status=promote_mod.DIVERGED,
-                    sha=gate_result.sha,
-                    main_before=main_sha,
-                    main_after=main_sha,
-                    reason=pre.as_text(),
-                )
-                res.mirror, res.mirror_sha = promote_mod.mirror_status(
-                    self.source, self.cfg.mirror_remote, self.cfg.main_branch, gate_result.sha
-                )
-                self._write("promote.json", res.to_dict())
-                self.log(f"不推进 main：{res.reason}")
-                return res
+            res = promote_mod.PromoteResult(
+                status=promote_mod.DIVERGED,
+                sha=evidence.commit,
+                main_before=main_sha,
+                main_after=main_sha,
+                reason=pre.as_text(),
+            )
+            res.mirror, res.mirror_sha = promote_mod.mirror_status(
+                self.source, self.cfg.mirror_remote, self.cfg.main_branch, evidence.commit
+            )
+            self._write("promote.json", res.to_dict())
+            self.log(f"不推进 main：{res.reason}")
+            return res
 
-        res = promoter.promote(promote_mod.promotion_gate_sha(gate_result.sha, main_sha))
+        res = promoter.promote(promote_mod.promotion_gate_sha(evidence.commit, main_sha))
         self._write("promote.json", res.to_dict())
         self.log(f"main 推进：GitHub={res.status}，CNB 镜像={res.mirror}")
         return res
 
     # ── 报告 ────────────────────────────────────────────────────────────────
+    def _evidence_is_ours(self, evidence: gate_mod.GateEvidence) -> bool:
+        """这份门禁证据是不是本轮自己跑出来的。
+
+        判据是**路径**：状态文件必须落在本轮的报告目录（``<run_dir>/fulltest``）
+        里。那个目录由编排器在开跑前清空重建，所以里面出现的 ``run-state.json``
+        只可能出自本轮——比「相信 run_id」强。
+        """
+        if not evidence.source:
+            return False
+        try:
+            return Path(evidence.source).resolve().is_relative_to(self.run_dir.resolve())
+        except OSError:
+            return False
+
     def render_report(
         self,
         p: plan_mod.Plan,
         integ: IntegrationResult,
-        gate_result: gate_mod.GateResult,
+        evidence: gate_mod.GateEvidence,
         promo: promote_mod.PromoteResult,
         missing: Sequence[str],
     ) -> Path:
@@ -384,8 +405,8 @@ class Orchestrator:
             f"- 开始：{utc_iso()}",
             f"- 起点 develop：`{integ.base_sha}`",
             f"- 集成后 develop：`{integ.develop_sha}`",
-            f"- 被测 SHA：`{gate_result.sha}`",
-            f"- 门禁：`{gate_result.conclusion}`（scope=`{gate_result.scope}`，run_id=`{gate_result.run_id}`）",
+            f"- 被测 SHA：`{evidence.commit}`",
+            f"- 门禁：`{evidence.conclusion}`（scope=`{evidence.scope}`，run_id=`{evidence.run_id}`）",
             "",
             "## PR 处置",
             "",
@@ -400,7 +421,10 @@ class Orchestrator:
         if not integ.per_pr:
             lines.append("| — | — | — | — | 本轮没有入队 PR |")
         if integ.new_commits:
-            lines += ["", "入队后有新提交、留到下一轮：" + "、".join(f"#{n}" for n in integ.new_commits)]
+            lines += [
+                "",
+                "入队后有新提交、留到下一轮：" + "、".join(f"#{n}" for n in integ.new_commits),
+            ]
         if p.skipped:
             lines += ["", "## 未入队", "", "| PR | 原因 |", "|---|---|"]
             lines += [f"| #{s.number} | {s.reason} |" for s in p.skipped]
@@ -429,37 +453,83 @@ def conflict_checks(cfg: OrchestratorConfig) -> list[str]:
     ]
 
 
-def run_full_test(cfg: OrchestratorConfig, sha: str, run_dir: Path) -> gate_mod.GateResult:
-    """调现有测试脚本，读回它写的门禁文件。
+def make_revalidator(
+    source: Git, source_remote: str, pr: plan_mod.PullRequest
+) -> Callable[[], str | None]:
+    """构造「合并前重新校验」的回调。
 
-    被测 SHA 由编排器**显式**传给脚本（``PINNED_SHA`` + ``--full``），
-    不从 ``last-tested-rev`` 之类的共享指针推断。
+    做成**工厂函数**而不是在循环里就地定义闭包，是因为就地定义会捕获循环变量
+    ``pr``（ruff B023）：后续迭代里回调读到的是**最后一个** PR 的值，校验的是
+    别的 PR，冲突就会被当成「已复核」合进去。这里 ``pr`` 是本函数的参数，
+    每个 PR 各拿一份，互不串味。
     """
-    gate_path = run_dir / f"gate-{run_dir.name}.json"
+
+    def _revalidate() -> str | None:
+        now_head = source.pr_head(pr.number)
+        if now_head and now_head != pr.head_sha:
+            return f"PR HEAD 已从 {pr.head_sha[:8]} 变为 {now_head[:8]}"
+        live = source.ls_remote_sha(source_remote, f"refs/heads/{pr.head_ref}")
+        if live and live != pr.head_sha:
+            return f"PR 分支 {pr.head_ref} 已推进到 {live[:8]}"
+        return None
+
+    return _revalidate
+
+
+def run_full_test(cfg: OrchestratorConfig, sha: str, run_dir: Path) -> gate_mod.GateEvidence:
+    """调现有测试脚本，读回它写的 ``run-state.json``。
+
+    被测 SHA 由编排器**显式**传给脚本（``PINNED_SHA``），不从 ``last-tested-rev``
+    之类的共享指针推断。
+
+    门禁状态**只有一份**——就是 ``run-full-test.sh`` 自己写的那份
+    ``run-state.json``（字段见 ``gate.py``）。编排器不另造格式、不改写它，
+    只把它指到本轮自己的报告目录里再读回来：
+
+    - ``OCTOP_RUN_REPORT_DIR`` 让脚本把本轮的运行状态写到 ``<run_dir>/fulltest/``；
+      该目录由编排器**先清空再建**，所以里面出现的状态文件只可能出自本轮；
+    - 阶段实测结果读脚本自己写的 ``stages-<run_id>.tsv``（在 ``OCTOP_FULLTEST_HOME``
+      的 ``logs/`` 下），不另造台账。
+    """
+    report_dir = run_dir / "fulltest"
+    if report_dir.exists():
+        shutil.rmtree(report_dir)
+    report_dir.mkdir(parents=True, exist_ok=True)
+    state_path = report_dir / "run-state.json"
+
     script = cfg.anchor_repo / cfg.full_test_script
     if not script.exists():
         script = Path(cfg.full_test_script)
     env = dict(os.environ)
     env["PINNED_SHA"] = sha
     env["OCTOP_JOB_SHA"] = sha
-    cmd = [str(script), "--full", "--emit-gate", str(gate_path)]
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False, timeout=cfg.test_timeout_s)
-    (run_dir / "full-test.log").write_text((proc.stdout or "") + (proc.stderr or ""), encoding="utf-8")
-    if not gate_path.exists():
-        # 没有门禁文件 = 证据缺失。**不**用退出码顶替它。
+    env["OCTOP_REPO"] = str(cfg.anchor_repo)
+    env["OCTOP_FULLTEST_HOME"] = str(cfg.full_test_home)
+    env["OCTOP_RUN_REPORT_DIR"] = str(report_dir)
+    cmd = [str(script)]
+    proc = subprocess.run(
+        cmd, env=env, capture_output=True, text=True, check=False, timeout=cfg.test_timeout_s
+    )
+    (run_dir / "full-test.log").write_text(
+        (proc.stdout or "") + (proc.stderr or ""), encoding="utf-8"
+    )
+    if not state_path.exists():
+        # 没有运行状态 = 证据缺失（预检、被杀、阻塞都落不到终态）。
+        # **不**用退出码顶替它——退出码 0 也可能只是预检通过。
         raise gate_mod.GateError(
-            f"测试脚本没有写出门禁文件（exit={proc.returncode}）：{gate_path}"
+            f"测试脚本没有写出运行状态（exit={proc.returncode}）：{state_path}"
         )
-    result = gate_mod.GateResult.load(gate_path)
-    result.run_id = run_dir.name
-    return result
+    state = gate_mod.RunState.load(state_path)
+    stages = gate_mod.load_stage_tsv(cfg.full_test_home / "logs" / f"stages-{state.run_id}.tsv")
+    return gate_mod.GateEvidence(state=state, stages=stages, source=str(state_path))
 
 
-def dispatch_test(cfg: OrchestratorConfig, sha: str, run_dir: Path) -> gate_mod.GateResult:
+def dispatch_test(cfg: OrchestratorConfig, sha: str, run_dir: Path) -> gate_mod.GateEvidence:
     """调度用的假测试（``--simulate`` 演练）：读 ``run_dir/sim-test.tsv``。
 
-    演练时用它验证「门禁四件套」本身，而不是验证测试能不能跑——真正的测试
-    执行由维护者在服务器上启用后发生。
+    演练时用它验证「门禁核验」本身，而不是验证测试能不能跑——真正的测试
+    执行由维护者在服务器上启用后发生。产出的形状与真实路径**完全一致**
+    （同一份 ``run-state.json`` 结构 + 同一份阶段台账）。
     """
     spec = run_dir / "sim-test.tsv"
     if spec.exists():
@@ -470,8 +540,19 @@ def dispatch_test(cfg: OrchestratorConfig, sha: str, run_dir: Path) -> gate_mod.
                 stages.append(gate_mod.StageRecord(id=parts[0], rc=int(parts[1])))
     else:
         stages = [gate_mod.StageRecord(sid, 0) for sid in gate_mod.FULL_REQUIRED_STAGES]
-    return gate_mod.GateResult(
-        run_id=run_dir.name, sha=sha, scope=gate_mod.SCOPE_FULL, conclusion=gate_mod.CONCL_PASS, stages=stages
+    state = gate_mod.RunState(
+        run_id=run_dir.name,
+        scheduled_date=datetime.now(UTC).strftime("%Y-%m-%d"),
+        timezone="Asia/Shanghai",
+        commit=sha,
+        scope=gate_mod.SCOPE_FULL,
+        status=gate_mod.STATUS_PASS,
+        reason="演练：替身测试",
+    )
+    return gate_mod.GateEvidence(
+        state=state,
+        stages=stages,
+        source=str(run_dir / "fulltest" / "run-state.json"),
     )
 
 
@@ -482,7 +563,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="octop-nightly-orchestrator")
     parser.add_argument("--prs", required=True, help="gh pr list --json 落盘的清单")
     parser.add_argument("--simulate", action="store_true", help="用替身跑通流程，不碰真实凭据")
-    parser.add_argument("--dry-run", action="store_true", help="只读：列名单、算依赖，不合并不测试不推送")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="只读：列名单、算依赖，不合并不测试不推送"
+    )
     args = parser.parse_args(argv)
 
     if args.dry_run:
@@ -501,8 +584,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         integration_git=integration,
         runner=conflict_mod.resolve_runner(cfg.conflict_runner),
         test_runner=dispatch_test if args.simulate else run_full_test,
-        open_promote_pr=make_gh_pr_opener(cfg, source) if args.simulate is False and cfg.promote_mode == "auto" else None,
-        poll_pr_merged=make_gh_pr_poller() if args.simulate is False and cfg.promote_mode == "auto" else None,
+        open_promote_pr=make_gh_pr_opener(cfg, source)
+        if args.simulate is False and cfg.promote_mode == "auto"
+        else None,
+        poll_pr_merged=make_gh_pr_poller()
+        if args.simulate is False and cfg.promote_mode == "auto"
+        else None,
     )
     p = orch.build_plan(inventory)
     if args.dry_run:
@@ -512,16 +599,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     integ = orch.integrate(p)
     if integ.integrated_count == 0:
         orch.log("本轮没有合进任何 PR，跳过测试与推进")
+        skipped_state = gate_mod.RunState(
+            run_id=orch.run_id,
+            scheduled_date=datetime.now(UTC).strftime("%Y-%m-%d"),
+            timezone="Asia/Shanghai",
+            commit=integ.develop_sha,
+            scope=gate_mod.SCOPE_FULL,
+            status=gate_mod.STATUS_RUNNING,
+            reason="本轮无集成",
+        )
         report = orch.render_report(
             p,
             integ,
-            gate_mod.GateResult(
-                run_id=orch.run_id,
-                sha=integ.develop_sha,
-                scope=gate_mod.SCOPE_FULL,
-                conclusion=gate_mod.CONCL_SKIPPED,
+            gate_mod.GateEvidence(state=skipped_state, source=""),
+            promote_mod.PromoteResult(
+                status="not-needed", sha=integ.develop_sha, reason="本轮无集成"
             ),
-            promote_mod.PromoteResult(status="not-needed", sha=integ.develop_sha, reason="本轮无集成"),
             cfg.missing_for_live_run(),
         )
         print(f"报告：{report}")
@@ -533,14 +626,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         source.push_sha(cfg.source_remote, integ.develop_sha, cfg.develop_branch)
         orch.log(f"集成结果已回写 {cfg.develop_branch}={integ.develop_sha[:8]}")
 
-    gate_result = orch.test(integ.reached_sha())
-    promo = orch.promote(gate_result, integ.reached_sha())
-    report = orch.render_report(p, integ, gate_result, promo, cfg.missing_for_live_run())
+    try:
+        evidence = orch.test(integ.reached_sha())
+    except gate_mod.GateError as exc:
+        # 证据缺失（脚本被杀、预检没落终态、拿不到锁……）＝ 本轮不推进。
+        # 不拿退出码顶替，也不假装通过——记下来，退出码 2（运行阻塞）。
+        orch.log(f"测试证据缺失，本轮不推进：{exc}")
+        orch._write("evidence.json", {"error": str(exc)})
+        return 2
+    promo = orch.promote(evidence, integ.reached_sha())
+    report = orch.render_report(p, integ, evidence, promo, cfg.missing_for_live_run())
     print(f"报告：{report}")
-    return 0 if promo.status in (promote_mod.PROMOTED, promote_mod.ALREADY, promote_mod.DRY_RUN, promote_mod.PR_OPENED) else 1
+    return (
+        0
+        if promo.status
+        in (promote_mod.PROMOTED, promote_mod.ALREADY, promote_mod.DRY_RUN, promote_mod.PR_OPENED)
+        else 1
+    )
 
 
-def make_gh_pr_opener(cfg: OrchestratorConfig, git: Git) -> Callable[[str, str, str], tuple[str, str]]:
+def make_gh_pr_opener(
+    cfg: OrchestratorConfig, git: Git
+) -> Callable[[str, str, str], tuple[str, str]]:
     """用 ``gh`` 开一条 ``release/nightly-*`` → main 的 PR。
 
     仓库规则只接受本仓 ``release/*`` / ``hotfix/*`` 开向 main（见
@@ -550,7 +657,19 @@ def make_gh_pr_opener(cfg: OrchestratorConfig, git: Git) -> Callable[[str, str, 
     def _open(branch: str, title: str, body: str) -> tuple[str, str]:
         git.push_sha(cfg.source_remote, git.rev("HEAD"), branch)
         proc = subprocess.run(
-            ["gh", "pr", "create", "--base", cfg.main_branch, "--head", branch, "--title", title, "--body", body],
+            [
+                "gh",
+                "pr",
+                "create",
+                "--base",
+                cfg.main_branch,
+                "--head",
+                branch,
+                "--title",
+                title,
+                "--body",
+                body,
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -577,7 +696,11 @@ def make_gh_pr_poller() -> Callable[[str, int], bool]:
                 text=True,
                 check=False,
             )
-            if proc.returncode == 0 and '"mergedAt"' in proc.stdout and "null" not in proc.stdout.split('"mergedAt"')[1][:40]:
+            if (
+                proc.returncode == 0
+                and '"mergedAt"' in proc.stdout
+                and "null" not in proc.stdout.split('"mergedAt"')[1][:40]
+            ):
                 return True
             time.sleep(60)
         return False

@@ -19,7 +19,10 @@ def main(argv: list[str] | None = None) -> int:
 
     sys.stdin.read()
     if calls is not None:
-        calls.write_text((calls.read_text(encoding="utf-8") if calls.exists() else "") + "call\n", encoding="utf-8")
+        calls.write_text(
+            (calls.read_text(encoding="utf-8") if calls.exists() else "") + "call\n",
+            encoding="utf-8",
+        )
 
     if mode == "timeout":
         time.sleep(300)

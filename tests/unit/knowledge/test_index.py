@@ -5,7 +5,13 @@ from __future__ import annotations
 import gc
 import os
 
+import pytest
+
 from octop.infra.knowledge.index import KnowledgeIndex
+
+posix_only = pytest.mark.skipif(
+    os.name != "posix", reason="enumerates /proc/self/fd, which only exists on POSIX"
+)
 
 
 def test_index_replaces_document_chunks_and_returns_cosine_top_k(tmp_path, monkeypatch) -> None:
@@ -50,6 +56,7 @@ def _open_sqlite_fds() -> list[int]:
     return fds
 
 
+@posix_only
 def test_every_query_path_releases_its_connection(tmp_path, monkeypatch) -> None:
     """Each public method must close its SQLite connection, not leak it.
 

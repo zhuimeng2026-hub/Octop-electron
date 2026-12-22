@@ -94,6 +94,10 @@ class OrchestratorConfig:
     full_test_script: str = "utils/nightly/full-test/run-full-test.sh"
     test_timeout_s: int = 14400
 
+    full_test_home: Path = Path("/opt/octop-nightly")
+    """全量测试的运行根目录——和 ``run-full-test.sh`` 的 ``OCTOP_FULLTEST_HOME``
+    是同一个。阶段台账 ``stages-<run_id>.tsv`` 就在它下面的 ``logs/`` 里。"""
+
     # ── main 推进 ───────────────────────────────────────────────────────────
     # auto   = main 受保护需要 PR 时自动开 PR 并等合并结果
     # direct = 直接快进推送 main
@@ -120,14 +124,16 @@ class OrchestratorConfig:
     演练时指向本地裸库，连 remote 都不用配。"""
 
     @classmethod
-    def from_env(cls) -> "OrchestratorConfig":
+    def from_env(cls) -> OrchestratorConfig:
         cfg = cls(
             anchor_repo=Path(_env("OCTOP_NIGHTLY_REPO", "/opt/Octop-electron")),
             source_remote=_env("OCTOP_NIGHTLY_SOURCE_REMOTE", "origin"),
             mirror_remote=_env("OCTOP_NIGHTLY_MIRROR_REMOTE", "cnb"),
             develop_branch=_env("OCTOP_NIGHTLY_DEVELOP_BRANCH", "develop"),
             main_branch=_env("OCTOP_NIGHTLY_MAIN_BRANCH", "main"),
-            workspace=Path(_env("OCTOP_NIGHTLY_WORKSPACE", "/opt/octop-nightly/orchestrate/worktree")),
+            workspace=Path(
+                _env("OCTOP_NIGHTLY_WORKSPACE", "/opt/octop-nightly/orchestrate/worktree")
+            ),
             integration_branch=_env("OCTOP_NIGHTLY_INTEGRATION_BRANCH", "develop"),
             home=Path(_env("OCTOP_NIGHTLY_ORCH_HOME", "/opt/octop-nightly/orchestrate")),
             merge_label=_env("OCTOP_NIGHTLY_MERGE_LABEL", "nightly-merge"),
@@ -139,8 +145,11 @@ class OrchestratorConfig:
             conflict_timeout_s=_env_int("OCTOP_NIGHTLY_CONFLICT_TIMEOUT", 900),
             conflict_retries=_env_int("OCTOP_NIGHTLY_CONFLICT_RETRIES", 2),
             conflict_model=_env("OCTOP_NIGHTLY_CONFLICT_MODEL"),
-            full_test_script=_env("OCTOP_NIGHTLY_FULL_TEST", "utils/nightly/full-test/run-full-test.sh"),
+            full_test_script=_env(
+                "OCTOP_NIGHTLY_FULL_TEST", "utils/nightly/full-test/run-full-test.sh"
+            ),
             test_timeout_s=_env_int("OCTOP_NIGHTLY_TEST_TIMEOUT", 14400),
+            full_test_home=Path(_env("OCTOP_FULLTEST_HOME", "/opt/octop-nightly")),
             promote_mode=_env("OCTOP_NIGHTLY_PROMOTE_MODE", "never").lower(),
             promote_pr_base=_env("OCTOP_NIGHTLY_PROMOTE_PR_BASE", "main"),
             promote_pr_branch_prefix=_env("OCTOP_NIGHTLY_PROMOTE_PR_PREFIX", "nightly/promote-"),

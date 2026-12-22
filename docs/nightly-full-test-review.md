@@ -24,7 +24,9 @@
 
 三个组件通过后，真实微信登录、素材导入到本机渲染仍需跨端冒烟验证。Dashboard 生产构建和 Electron 安装包验收由各自的构建、发布流程覆盖。
 
-[旧 Octop 后端候选修复流程](./backend-nightly-repair.md)里的基线全量、失败复现与修复、候选全量有各自的触发条件。基线通过时即结束，只有形成新候选才重跑全量。它记录的是旧 `/opt/Octop` 的 02:10 systemd 方案。Octop-electron 的三组件作业现在是 00:30 编排的第 3 段（`run-full-test.sh --full --emit-gate`），不再单独排 crontab；服务器实际启用情况需要以现场配置为准。
+[旧 Octop 后端候选修复流程](./backend-nightly-repair.md)里的基线全量、失败复现与修复、候选全量有各自的触发条件。基线通过时即结束，只有形成新候选才重跑全量。它记录的是旧 `/opt/Octop` 的 02:10 systemd 方案。Octop-electron 的三组件作业目前仍按自己的 crontab 单独跑（`run-full-test.sh`）；服务器实际启用情况需要以现场配置为准。
+
+另有一条**尚未启用**的无人值守编排（`utils/nightly/orchestrate/`，见[夜间作业说明 §3.5](./nightly-jobs.md)）会把三组件检查当作第 3 段调用。它**不改变**这里的任何口径：跑的还是同一个 `run-full-test.sh`，门禁还是同一份 `run-state.json`，分组、退出码、报告口径都不变。
 
 ## 评估时发现的问题
 

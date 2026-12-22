@@ -8,7 +8,7 @@
 #   ② 冲突修复    撞了就开临时分支调 ACP runner（codebuddy / claude / luna）
 #                 解冲突；超时/不可用/要取舍 → 记原因、跳过该 PR 及其依赖项
 #   ③ 全量测试    把集成后 develop 的**完整 SHA**显式交给 run-full-test.sh
-#                --full --emit-gate，读回 gate-<run_id>.json 四件套
+#                （PINNED_SHA），读回它自己写的那份 run-state.json
 #   ④ 推进 main   只快进到本轮实际通过测试的 SHA；分叉或远端变动即停
 #
 # 与现有三条夜间作业的关系：本脚本是**额外的一层**，不改 01:15 巡检、02:30

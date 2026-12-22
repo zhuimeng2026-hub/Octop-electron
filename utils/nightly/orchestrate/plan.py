@@ -106,7 +106,11 @@ def from_api(raw: Mapping[str, Any]) -> PullRequest:
     return PullRequest(
         number=int(raw["number"]),
         title=str(raw.get("title") or ""),
-        author=str((raw.get("author") or {}).get("login", "") if isinstance(raw.get("author"), Mapping) else raw.get("author", "")),
+        author=str(
+            (raw.get("author") or {}).get("login", "")
+            if isinstance(raw.get("author"), Mapping)
+            else raw.get("author", "")
+        ),
         head_ref=str(raw.get("headRefName") or ""),
         head_repo=head_repo,
         head_sha=str(raw.get("headRefOid") or ""),
@@ -189,7 +193,9 @@ def build_plan(
             plan.skipped.append(Skip(pr.number, "草稿 PR"))
             continue
         if pr.base_ref != develop_branch:
-            plan.skipped.append(Skip(pr.number, f"目标是 {pr.base_ref or '?'}，不是 {develop_branch}"))
+            plan.skipped.append(
+                Skip(pr.number, f"目标是 {pr.base_ref or '?'}，不是 {develop_branch}")
+            )
             continue
         if repo_full_name and pr.head_repo and pr.head_repo != repo_full_name:
             plan.skipped.append(Skip(pr.number, f"来自 fork（{pr.head_repo}），夜间不推外部分支"))
