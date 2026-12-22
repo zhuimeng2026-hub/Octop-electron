@@ -80,6 +80,7 @@ describe("sidebarNavLayout", () => {
     ]);
     expect(applied[2]?.groupKey).toBe("nav.control");
     expect(applied[3]?.items.map((item) => item.key)).toEqual([
+      "micro-drama",
       "video-wizard",
       "video-rerender",
       "video-breakdown",
@@ -194,6 +195,7 @@ describe("newly added nav entries", () => {
     const editor = editorFromCatalog(sections, legacy);
     expect(editor.hidden).not.toContain("video-wizard");
     expect(editor.itemsByGroup.video).toEqual([
+      "micro-drama",
       "video-wizard",
       "video-rerender",
       "video-breakdown",
@@ -205,6 +207,7 @@ describe("newly added nav entries", () => {
     const applied = sectionsFromLayout(sections, legacy);
     const video = applied.find((section) => section.id === "video");
     expect(video?.items.map((item) => item.key)).toEqual([
+      "micro-drama",
       "video-wizard",
       "video-rerender",
       "video-breakdown",
