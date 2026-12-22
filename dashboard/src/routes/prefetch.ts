@@ -9,6 +9,7 @@ const ROUTE_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   "/skills": () => import("../pages/Agent/Personalization"),
   "/token-usage": () => import("../pages/Control/TokenUsage"),
   "/video-environment": () => import("../pages/VideoEnvironment"),
+  "/micro-drama": () => import("../pages/MicroDrama"),
   "/channels": () => import("../pages/Agent/Personalization"),
   "/workbench": () => import("../pages/Control/Workbench"),
   "/workbench/browser": () => import("../pages/Control/Workbench"),
