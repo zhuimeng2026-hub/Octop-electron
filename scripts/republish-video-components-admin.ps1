@@ -16,7 +16,7 @@
   日志：logs\republish-components-LATEST.log（覆盖）+ 带时间戳的历史留存。
 
   用法（管理员 PowerShell）：
-    powershell -NoProfile -ExecutionPolicy Bypass -File "D:\Octop-electron\utils\republish-video-components-admin.ps1"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "D:\Octop-electron\scripts\republish-video-components-admin.ps1"
 
   注意：脚本里对 publish 的调用用调用运算符 & + 数组变量，
   不能用 powershell -File（[string[]] 参数传不进去，会报「位置形式参数」）。

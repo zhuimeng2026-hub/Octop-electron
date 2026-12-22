@@ -6,7 +6,7 @@
     1. 打开文件资源管理器，进入 D:\Octop-electron\utils
     2. 右键 run-component-export-admin.ps1 -> "使用 PowerShell 运行"
        若右键菜单没有该项：先以管理员身份打开 PowerShell，再执行
-       powershell -NoProfile -ExecutionPolicy Bypass -File "D:\Octop-electron\utils\run-component-export-admin.ps1"
+       powershell -NoProfile -ExecutionPolicy Bypass -File "D:\Octop-electron\scripts\run-component-export-admin.ps1"
 
   日志固定写到：
     logs\component-export-admin-LATEST.log   （覆盖，便于监控）

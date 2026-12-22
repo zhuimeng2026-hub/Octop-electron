@@ -31,15 +31,15 @@
     只输出汇总，不打印逐条清单。
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\kill-octop.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\kill-octop.ps1
     只列出当前占用产物的进程，不做任何改动。
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\kill-octop.ps1 -Force
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\kill-octop.ps1 -Force
     直接终止这些进程。
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\kill-octop.ps1 -Force -IncludeBuildTools
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\kill-octop.ps1 -Force -IncludeBuildTools
     连上次构建残留的 makensis / 7za 一起清掉，然后再打包。
 #>
 [CmdletBinding()]
@@ -159,7 +159,7 @@ if ($targets.Count -eq 0) {
 if ($targets.Count -gt 0 -and -not $Force.IsPresent) {
     Write-Output '以上为只读清单，未终止任何进程。'
     Write-Output '确认无误后加 -Force 再执行：'
-    Write-Output '  powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\kill-octop.ps1 -Force'
+    Write-Output '  powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\kill-octop.ps1 -Force'
     exit 0
 }
 

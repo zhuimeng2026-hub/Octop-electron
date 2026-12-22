@@ -589,3 +589,35 @@ git -C /opt/Octop-electron show cnb/develop:utils/nightly/run-from-develop.sh \
 | [archive/port-upstream-1.0.3b8.md](./archive/port-upstream-1.0.3b8.md) | 已退役的老批次手册（历史证据，不是实现依据） |
 | [cnb-mirror.md](./cnb-mirror.md) | GitHub → CNB 单向镜像：为什么要分开记 GitHub 推进结果与 CNB 同步状态 |
 | `utils/nightly/` | 各作业的脚本（唯一出处） |
+
+## 8. 脚本目录规范：运维脚本统一到 `scripts/`
+
+> **变更日期**：2026-12-21。本节记录仓库脚本目录的一次规范调整，供运维与接手者查证。
+
+**规范**：`scripts/` 是仓库唯一的运维脚本目录。Windows 专用的构建 / 发行 / 启动 /
+环境自举脚本此前散在 `utils/`，与产品安装、发版、同步脚本分处两地；现统一收进
+`scripts/`。`utils/` 收缩为 Linux 侧自测工具、Win10 桌面端全量测试与夜间定时作业的所在地。
+
+**迁移范围**（用 `git mv` 保留历史，共 33 个文件）：
+
+| 去向 | 内容 | 数量 |
+|---|---|---|
+| `scripts/` | `utils/*.ps1`：打包 / 发行 / 环境工具链 / 运行时装配 / 启动调试 | 27 |
+| `scripts/` | `utils/*.cmd`：`build-green` / `dev-hot` / `start-green` / `start-bridge` / `start-qr` / `stop-green` | 6 |
+| 留在 `utils/` | `nightly/`（定时作业）、`windows-desktop/`、`linux_full_test_llm_review.py`、`release_preflight.py` | — |
+
+**为什么不改脚本的根目录推导**：所有 Windows 脚本用 `$repo = 脚本目录的上一级` 定位仓库根
+（`utils/` 与 `scripts/` 同为仓库根的一级子目录），迁移后该推导仍然成立。真正修改的是
+脚本内 `utils\xxx.ps1` 这类**字面量引用**（含相互调用与自检路径表），统一改为
+`scripts\xxx.ps1`；`scripts/check-video-component-locks.py` 的 `LOCK_SOURCES` 路径表同步更新。
+`publish-green-release.ps1` 的 `Resolve-Builder` 保留 `scripts\` / `utils\` / 仓库根三个候选，
+兼容尚未迁移的旧分支布局。两个 `start-*.cmd` 里 `%~dp0..\scripts\wechat-login\` 简化为
+`%~dp0wechat-login\`（同目录直接定位）。
+
+**唯一保留的 `utils\` 引用**：`build-exe.ps1` / `stage-capsule-runtime.ps1` 里的
+`utils\video-extras-wheels` —— 那是**本地离线 wheel 数据目录**（不在 git 内），不是脚本，
+迁移后仍按原地读取。
+
+**活文档索引**：迁走的 Windows 脚本手册见 [scripts/README-windows.md](../scripts/README-windows.md)；
+`scripts/` 目录总览见 [scripts/README.md](../scripts/README.md)；`utils/` 现状见
+[utils/README.md](../utils/README.md)。

@@ -13,14 +13,14 @@
     产物：desktop\src\release\Octop-desktop-windows-amd64-<version>.zip
 
     用法（仓库根目录）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-once.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-once.ps1
 
     看参数细节或改选项请直接调 build-exe.ps1。
 #>
 $ErrorActionPreference = "Stop"
-# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+# 脚本在 scripts\ 下，仓库根 = 脚本目录的上一级。
 $root = (Resolve-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))).Path
-$builder = Join-Path $root "utils\build-exe.ps1"
+$builder = Join-Path $root "scripts\build-exe.ps1"
 
 Write-Host "[pack-once] 走镜像打完整绿色包 zip ..." -ForegroundColor Cyan
 & $builder -Mirror

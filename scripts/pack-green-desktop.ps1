@@ -16,9 +16,9 @@
     插上就能继续用，不需要安装、不写注册表、不依赖系统 Python。
 
     用法（仓库根目录）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green-desktop.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green-desktop.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green-desktop.ps1 -SkipBuild
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-green-desktop.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-green-desktop.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-green-desktop.ps1 -SkipBuild
 #>
 [CmdletBinding()]
 param(
@@ -31,7 +31,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+# 脚本在 scripts\ 下，仓库根 = 脚本目录的上一级。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
@@ -63,7 +63,7 @@ foreach ($c in $checks) {
     if (-not $ok) { $bad = $true }
 }
 if ($bad) {
-    Fail "缺少免安装目录。先跑：powershell -File .\utils\build-exe.ps1 -DirOnly"
+    Fail "缺少免安装目录。先跑：powershell -File .\scripts\build-exe.ps1 -DirOnly"
 }
 if ($Check) {
     Good "check-only 通过：免安装目录齐全。"
@@ -73,7 +73,7 @@ if ($Check) {
 # ---------------- 2. 构建免安装目录 ----------------
 if (-not $SkipBuild) {
     Info "构建免安装目录（build-exe.ps1 -DirOnly）..."
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "utils\build-exe.ps1") -DirOnly
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\build-exe.ps1") -DirOnly
     if ($LASTEXITCODE -ne 0) { Fail "build-exe.ps1 -DirOnly 失败（exit $LASTEXITCODE）" }
 }
 

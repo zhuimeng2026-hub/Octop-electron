@@ -42,11 +42,11 @@
 
 .EXAMPLE
     # 直接清理（本地 dist + 远端 Release 附件）
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\cleanup-stale-video-components.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cleanup-stale-video-components.ps1
 
 .EXAMPLE
     # 只报告要删什么，不实际删除
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\cleanup-stale-video-components.ps1 -WhatIfOnly
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cleanup-stale-video-components.ps1 -WhatIfOnly
 
 .NOTES
     需要管理员权限（远端走 API，本地要删大文件）。

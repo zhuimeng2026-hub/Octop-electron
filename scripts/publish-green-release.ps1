@@ -28,14 +28,14 @@
     发布目标（默认 $Repo = mengxa.com/ZHIYINGJIANG）是**公开发布仓库**：
     任何人都能匿名下载 Release 附件。
     注意：桌面端受管组件（rea-video / capsule-cinema 的 ZIP）走**另一个私有仓库**
-    （mengxa.com/octop-electron-deploy），由 utils\publish-video-components.ps1 发布，
+    （mengxa.com/octop-electron-deploy），由 scripts\publish-video-components.ps1 发布，
     只在桌面端内部下载、不对外公开 —— 两者不要混。
 
     用法（在仓库根目录，直接跑，不需要任何参数）：
-      .\utils\publish-green-release.ps1              # 拉最新 main → 构建 → 发布，一条命令到底
-      .\utils\publish-green-release.ps1 -DryRun      # 只预演，不构建、不发请求
-      .\utils\publish-green-release.ps1 -SkipBuild   # 复用已有的同版本 exe，只补发布
-      .\utils\publish-green-release.ps1 -CheckToken  # 只读验证 CNB 令牌是否可用
+      .\scripts\publish-green-release.ps1              # 拉最新 main → 构建 → 发布，一条命令到底
+      .\scripts\publish-green-release.ps1 -DryRun      # 只预演，不构建、不发请求
+      .\scripts\publish-green-release.ps1 -SkipBuild   # 复用已有的同版本 exe，只补发布
+      .\scripts\publish-green-release.ps1 -CheckToken  # 只读验证 CNB 令牌是否可用
 
     不需要再套 `powershell -NoProfile -ExecutionPolicy Bypass -File`：
     本机 CurrentUser 执行策略为 RemoteSigned，仓库内本地脚本可直接执行；
@@ -94,9 +94,9 @@ $pyproject   = Join-Path $repoRoot "pyproject.toml"
 # 底层打包脚本的位置**随分支而变**，所以必须在切分支之后才解析（见 Resolve-Builder）。
 #
 #   main（生产分支）：build-exe.ps1 在**仓库根目录**
-#   develop（开发分支）：build-exe.ps1 迁到了 utils\ 下
+#   develop（开发分支）：build-exe.ps1 迁到了 scripts\ 下
 #
-# 早期版本把路径写死成 utils\build-exe.ps1，脚本切到 main 后就找不到脚本，
+# 早期版本把路径写死成 固定位置，脚本切到 main 后就找不到脚本，
 # 报「找不到底层打包脚本」——文件明明在，只是换了位置。
 $builder = $null
 
@@ -158,7 +158,7 @@ function Read-ProjectVersion {
 #
 # 打包脚本在两个分支里的位置不一样：
 #   main（生产分支）    → <仓库根>\build-exe.ps1
-#   develop（开发分支） → <仓库根>\utils\build-exe.ps1
+#   develop（开发分支） → <仓库根>\scripts\build-exe.ps1
 #
 # 发布流程会切分支，所以解析必须发生在切分支之后，否则切到 main 就会
 # 拿着 develop 的路径去找脚本，报「找不到底层打包脚本」。
@@ -167,8 +167,9 @@ function Read-ProjectVersion {
 # 当前分支名一起打出来——这类问题多半是分支布局变了，不是文件丢了。
 function Resolve-Builder {
     $candidates = @(
-        (Join-Path $repoRoot "build-exe.ps1"),
-        (Join-Path $repoRoot "utils\build-exe.ps1")
+        (Join-Path $repoRoot "scripts\build-exe.ps1"),
+        (Join-Path $repoRoot "utils\build-exe.ps1"),
+        (Join-Path $repoRoot "build-exe.ps1")
     )
     foreach ($c in $candidates) {
         if (Test-Path -LiteralPath $c) { return $c }
@@ -527,7 +528,7 @@ try {
 
     # ---------------------------------------------------------------- 2. 构建 zip + portable exe
     if (-not $SkipBuild) {
-        # 打包脚本的位置随分支而变（main 在根目录、develop 在 utils\），
+        # 打包脚本的位置随分支而变（main 在根目录、develop 在 scripts\），
         # 所以到这里——切分支已经完成——才解析路径。
         $builder = Resolve-Builder
         Info "打包脚本 = $builder"

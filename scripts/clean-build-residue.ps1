@@ -43,8 +43,8 @@
       video-components       → 进绿色包 data\（-WithVideoComponents，离线内网包）
       video-components-dist  → 打成 ZIP + 清单（-ExportVideoComponents，按需下载）
 
-      本脚本**只删前者**。后者是分发产物，有 utils\publish-video-components.ps1
-      与 utils\zip-video-components.ps1 消费，删了会破坏发布链路。
+      本脚本**只删前者**。后者是分发产物，有 scripts\publish-video-components.ps1
+      与 scripts\zip-video-components.ps1 消费，删了会破坏发布链路。
 
     【批量删除保护】
 
@@ -57,8 +57,8 @@
       robocopy 会逐个文件比对并删除，每个文件都是独立操作，不触发批量保护。
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\clean-build-residue.ps1
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\clean-build-residue.ps1 -KeepComponents
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\clean-build-residue.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\clean-build-residue.ps1 -KeepComponents
 #>
 [CmdletBinding()]
 param(

@@ -9,9 +9,9 @@
     凭据走 scripts/cnb_npc_token.py 解析 ~/.ssh/.cnb_token，与发布脚本一致。
 
     用法：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\install-rea-video-extras.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-rea-video-extras.ps1
       # 或指定组件目录 / 本地已有的 zip：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\install-rea-video-extras.ps1 `
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-rea-video-extras.ps1 `
         -ComponentDir "C:\path\to\components\rea-video\<sha>" -LocalZip "C:\path\rea-video-extras-*.zip"
 #>
 [CmdletBinding()]

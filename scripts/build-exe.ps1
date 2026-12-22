@@ -24,16 +24,16 @@
     中间产物全部落在项目内，不写 ~/.octop。
 
     用法（仓库根目录打开 PowerShell）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Target zip   # 只要 zip
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Target exe   # 只要单文件 exe
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -DirOnly
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -Mirror
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1 -ZipCompressionLevel 3  # 更快的 zip 压缩（体积大 ~5%）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -Target zip   # 只要 zip
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -Target exe   # 只要单文件 exe
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -DirOnly
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -Mirror
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -NodePath "D:\nodejs\node.exe"
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -NoKill  # 跳过进程清理（默认会强杀残留 Octop 进程）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -ExportVideoComponents  # 导出可分发的视频组件包（不进安装包）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-exe.ps1 -ZipCompressionLevel 3  # 更快的 zip 压缩（体积大 ~5%）
 
     -ExportVideoComponents：把两个视频组件（rea-video 拆解 / capsule-cinema 重新渲染）
     连同各自的 Python 运行时打成 ZIP，并生成一份分发清单。
@@ -73,7 +73,7 @@
            留着，而配置用 existsSync 判断要不要把组件树塞进包里——判的是「目录在不
            在」，不是「这次构建有没有产出组件」。上次残留会被每次默认构建打进包。
 
-      清理由 utils\clean-build-residue.ps1 执行（独立脚本，可单独运行）。
+      清理由 scripts\clean-build-residue.ps1 执行（独立脚本，可单独运行）。
       -WithVideoComponents 模式下组件暂存树是本次产物，脚本会跳过它。
 
     压缩档位（-ZipCompressionLevel，默认 5）：
@@ -115,7 +115,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+# 脚本在 scripts\ 下，仓库根 = 脚本目录的上一级。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 $tools = Join-Path $repo ".tools"
@@ -307,7 +307,7 @@ if ($Check) {
 }
 
 # ---------------------------------------------------------------- 2.1 构建前强杀残留进程
-# 绿色版默认「打完直接启动」（utils\build-green.ps1），上次启动的 Octop.exe 仍持有
+# 绿色版默认「打完直接启动」（scripts\build-green.ps1），上次启动的 Octop.exe 仍持有
 # win-unpacked 下的文件锁，electron-builder 覆盖时会失败。调试期统一先杀干净再构建。
 # 只匹配 Octop* 或本仓库内的 electron dev 壳，不误伤其他程序；-Check 只读不走这里。
 if ($NoKill) {
@@ -404,7 +404,7 @@ if (Test-Path -LiteralPath $staleSidecar) {
 # 会把本次刚装配好的组件树又删掉。
 #
 # -WithVideoComponents 模式下组件暂存树是本次构建的产物，不能删——跳过它。
-$cleanArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repo "utils\clean-build-residue.ps1"))
+$cleanArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $repo "scripts\clean-build-residue.ps1"))
 if ($WithVideoComponents) {
     $cleanArgs += "-KeepComponents"
 }
@@ -1088,7 +1088,7 @@ if (Test-Path -LiteralPath (Join-Path $localElectronDist "electron.exe")) {
 # build dies with a misleading "Timeout awaiting 'request'". Prefetch that
 # toolchain from the GitHub release into electron-builder's cache instead —
 # once cached the builder never reaches for the mirror.
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "utils\prefetch-builder-tools.ps1")
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo "scripts\prefetch-builder-tools.ps1")
 if ($LASTEXITCODE -ne 0) { Fail "预置 electron-builder 工具链失败（exit $LASTEXITCODE）" }
 [Environment]::SetEnvironmentVariable('ELECTRON_RUN_AS_NODE', $null)
 

@@ -13,7 +13,7 @@
          Electron 以纯 Node 模式运行，应用静默不启动、日志不写（见
          docs/desktop-external-apps-mcp.md §5.5）。
       2. 检查 external-apps.json 与两套运行时是否就位，缺了就提示先跑
-         utils\fix-green-capsule-cinema.ps1，而不是让用户对着「入口在但用不了」猜。
+         scripts\fix-green-capsule-cinema.ps1，而不是让用户对着「入口在但用不了」猜。
       3. 可选地跟随日志，确认首屏与登录守卫真的起来了。
 
     本脚本不重新构建、不安装组件、不修改任何配置。
@@ -30,10 +30,10 @@
     -Tail 时最多等待多少秒出现首屏再停止跟随（默认 120）。
 
 .EXAMPLE
-    powershell -NoProfile -File utils\start-green.ps1
+    powershell -NoProfile -File scripts\start-green.ps1
 
 .EXAMPLE
-    powershell -NoProfile -File utils\start-green.ps1 -Tail
+    powershell -NoProfile -File scripts\start-green.ps1 -Tail
 #>
 param(
     [string]$GreenRoot = "",
@@ -118,7 +118,7 @@ if ($env:ELECTRON_RUN_AS_NODE) {
 # --------------------------------------------------------------------------
 $externalApps = Join-Path $dataDir "external-apps.json"
 if (-not (Test-Path -LiteralPath $externalApps -PathType Leaf)) {
-    Fail "缺少 $externalApps。先运行：powershell -NoProfile -File utils\fix-green-capsule-cinema.ps1 -SkipBuild -NoRun"
+    Fail "缺少 $externalApps。先运行：powershell -NoProfile -File scripts\fix-green-capsule-cinema.ps1 -SkipBuild -NoRun"
 }
 
 $reaVideoPython = Join-Path $dataDir "runtime\python-rea-video\Scripts\python.exe"
@@ -129,7 +129,7 @@ if (-not (Test-Path -LiteralPath $capsulePython -PathType Leaf)) { $missing += "
 if ($missing.Count -gt 0) {
     Warn "视频组件运行时缺失："
     foreach ($m in $missing) { Write-Host "    - $m" -ForegroundColor Yellow }
-    Warn "应用仍可启动，但对应外部应用会报「MCP 服务启动失败」。补齐：powershell -NoProfile -File utils\fix-green-capsule-cinema.ps1 -SkipBuild -NoRun"
+    Warn "应用仍可启动，但对应外部应用会报「MCP 服务启动失败」。补齐：powershell -NoProfile -File scripts\fix-green-capsule-cinema.ps1 -SkipBuild -NoRun"
 } else {
     Good "两套 Python 运行时就位（rea-video / capsule-cinema）"
 }
@@ -139,7 +139,7 @@ if ($missing.Count -gt 0) {
 # --------------------------------------------------------------------------
 $running = @(Get-Process Octop -ErrorAction SilentlyContinue)
 if ($running.Count -gt 0) {
-    Info "已有 $($running.Count) 个 Octop 进程在运行；如需重启先执行 utils\kill-octop.ps1 -Force"
+    Info "已有 $($running.Count) 个 Octop 进程在运行；如需重启先执行 scripts\kill-octop.ps1 -Force"
 }
 
 $exe = Join-Path $greenRoot "Octop.exe"

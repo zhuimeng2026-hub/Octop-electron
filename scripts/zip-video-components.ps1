@@ -18,7 +18,7 @@
       SHA256SUMS.txt
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\zip-video-components.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\zip-video-components.ps1
 #>
 
 [CmdletBinding()]

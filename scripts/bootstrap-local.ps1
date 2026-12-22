@@ -16,13 +16,13 @@
     Electron 壳构建），最后用 build-green.ps1 -Check 验证产物就绪。
 
     用法（在仓库根目录打开 PowerShell）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -NoBuild
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -UseSystemNode
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\bootstrap-local.ps1 -ForceNode
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap-local.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap-local.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap-local.ps1 -NoBuild
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap-local.ps1 -UseSystemNode
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\bootstrap-local.ps1 -ForceNode
 
-    注意：脚本只准备依赖，不打包、不启动应用。打包请用 utils\build-green.ps1。
+    注意：脚本只准备依赖，不打包、不启动应用。打包请用 scripts\build-green.ps1。
 #>
 [CmdletBinding()]
 param(
@@ -271,7 +271,7 @@ if ($PrepareOnly) {
 $savedNodeOptions = $env:NODE_OPTIONS
 Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
 try {
-    $setup = Join-Path $repo "utils\setup-local-deps.ps1"
+    $setup = Join-Path $repo "scripts\setup-local-deps.ps1"
     if (-not (Test-Path -LiteralPath $setup)) { Fail "missing $setup" }
     $setupArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $setup,
         "-NodePath", $nodeExe)
@@ -293,5 +293,5 @@ if ($LASTEXITCODE -ne 0) { Fail "build-green.ps1 -Check failed - dependencies no
 Show-Status
 Write-Host ""
 Write-Host "=== 依赖已就绪（全部在应用目录内）===" -ForegroundColor Green
-Write-Host "  打包: powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1"
+Write-Host "  打包: powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1"
 Info "done."

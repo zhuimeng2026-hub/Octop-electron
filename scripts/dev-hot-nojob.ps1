@@ -26,10 +26,10 @@
       ELECTRON_RUN_AS_NODE     = 清除（否则 Electron 退化成 node）
 
     用法（仓库根目录）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -SyncBackend -RebuildShell
-      或直接双击 utils\dev-hot.cmd
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev-hot.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev-hot.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev-hot.ps1 -SyncBackend -RebuildShell
+      或直接双击 scripts\dev-hot.cmd
 
     脚本路径按自身位置推导（$repo = 脚本目录的上一级），不依赖当前工作目录。
 
@@ -59,7 +59,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# 脚本住在 utils/ 下，仓库根是它的上一级（与 utils/bootstrap-local.ps1 同一约定）。
+# 脚本住在 scripts/ 下，仓库根是它的上一级（与 scripts/bootstrap-local.ps1 同一约定）。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 

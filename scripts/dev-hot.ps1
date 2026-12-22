@@ -9,9 +9,9 @@
     configured external backend and does not start local Python.
 
     Usage from any working directory:
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1
-      .\utils\dev-hot.cmd
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev-hot.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\dev-hot.ps1
+      .\scripts\dev-hot.cmd
 
     Options:
       -Port 5174       Dashboard Vite port (default 5173)

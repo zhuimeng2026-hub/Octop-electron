@@ -23,7 +23,7 @@
 
     本脚本按「构建 → 安装 → 启动」跑完整流程：
 
-      1. **构建**纯绿色目录版（复用 utils\build-green.ps1，不另起打包逻辑）；
+      1. **构建**纯绿色目录版（复用 scripts\build-green.ps1，不另起打包逻辑）；
       2. 把当前仓库目录里的 <repo>\rea-video 与 <repo>\capsule-cinema
          安装到 <应用目录>\data\components\<id>\<版本>\；
       3. 把便携 Python 装到 <应用目录>\data\runtime\python\，
@@ -78,10 +78,10 @@
     已就位也强制重新安装（重新拷贝组件与运行时）。
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\fix-green-capsule-cinema.ps1 -Check
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\fix-green-capsule-cinema.ps1 -Check
 
 .EXAMPLE
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\fix-green-capsule-cinema.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\fix-green-capsule-cinema.ps1
 #>
 [CmdletBinding()]
 param(
@@ -97,7 +97,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# 本脚本住在 utils\ 下，仓库根是它的上一级（与 dev-hot.ps1 一致）。
+# 本脚本住在 scripts\ 下，仓库根是它的上一级（与 dev-hot.ps1 一致）。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
@@ -508,7 +508,7 @@ if ($Check) {
     Write-Host ""
     Info "检查模式（不会修改任何文件）。将要执行："
     if (-not $SkipBuild) {
-        Write-Host "    1. 构建纯绿色目录版（utils\build-green.ps1）"
+        Write-Host "    1. 构建纯绿色目录版（scripts\build-green.ps1）"
     } else {
         Write-Host "    1. 跳过构建（-SkipBuild）"
     }
@@ -532,7 +532,7 @@ if ($Check) {
 # 4. 构建纯绿色目录版
 # --------------------------------------------------------------------------
 # 构建必须在安装之前：组件要装进绿色目录自己的 data\ 里。
-# 复用 utils\build-green.ps1（仓库唯一的绿色版打包入口），不另起打包逻辑。
+# 复用 scripts\build-green.ps1（仓库唯一的绿色版打包入口），不另起打包逻辑。
 if (-not $SkipBuild) {
     $buildScript = Join-Path $scriptDir "build-green.ps1"
     if (-not (Test-Path -LiteralPath $buildScript -PathType Leaf)) {

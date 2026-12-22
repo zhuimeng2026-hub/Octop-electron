@@ -17,8 +17,8 @@
     never touches the network for it.
 
     Usage (repo root):
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\prefetch-builder-tools.ps1
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\prefetch-builder-tools.ps1 -Force
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\prefetch-builder-tools.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\prefetch-builder-tools.ps1 -Force
 #>
 [CmdletBinding()]
 param(
@@ -26,7 +26,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+# 脚本在 scripts\ 下，仓库根 = 脚本目录的上一级。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 $toolsRoot = Join-Path $repo ".tools"

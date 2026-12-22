@@ -30,14 +30,14 @@
         属服务端部署范畴，不是本脚本的桌面客户端产物。
 
     用法（仓库根目录）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1
         # ↑ 默认：镜像 + 打完直接启动（推荐，一步到位）
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Check       # 只查前置
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Verify      # 只验收现有产物（只读，不启动）
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoRun       # 打完不启动
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoMirror    # 不走镜像
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -Full        # 加打可分发的绿色包 zip
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-green.ps1 -NoKill      # 跳过进程清理（默认强杀残留 Octop 进程）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -Check       # 只查前置
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -Verify      # 只验收现有产物（只读，不启动）
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -NoRun       # 打完不启动
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -NoMirror    # 不走镜像
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -Full        # 加打可分发的绿色包 zip
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -NoKill      # 跳过进程清理（默认强杀残留 Octop 进程）
       （-Run / -Mirror 仍兼容，等价于不写这两个开关）
 
     构建前会强杀仍在运行的 Octop 进程：本脚本默认「打完直接启动」，上次启动的实例
@@ -70,10 +70,10 @@ $doMirror = -not $NoMirror
 
 $ErrorActionPreference = "Stop"
 
-# 脚本在 utils/，仓库根在上一级；所有路径都从仓库根解析，避免 CWD 依赖。
+# 脚本在 scripts/，仓库根在上一级；所有路径都从仓库根解析，避免 CWD 依赖。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo      = Split-Path -Parent $scriptDir
-$builder   = Join-Path $repo "utils\build-exe.ps1"
+$builder   = Join-Path $repo "scripts\build-exe.ps1"
 $shellDir  = Join-Path $repo "desktop\src"
 $release   = Join-Path $shellDir "release"
 $dirExe    = Join-Path $release "win-unpacked\Octop.exe"
@@ -88,7 +88,7 @@ function Good([string]$m) { Write-Host "[green] $m" -ForegroundColor Green }
 function Warn([string]$m) { Write-Host "[green] WARN: $m" -ForegroundColor Yellow }
 function Fail([string]$m) { Write-Host "[green] ERROR: $m" -ForegroundColor Red; exit 1 }
 
-Info "唯一绿色入口：utils\build-green.ps1"
+Info "唯一绿色入口：scripts\build-green.ps1"
 Info "仓库根   = $repo"
 Info "后台地址 = $BackendUrl"
 Info "形态     = $(if ($Full) { '免安装目录版 + 可分发绿色包 zip' } else { '免安装目录版（绿色直接运行）' })"
@@ -121,7 +121,7 @@ if ($preflightExit -ne 0 -and $Bootstrap -and -not $Check -and -not $Verify) {
     if ($LASTEXITCODE -ne 0) { Fail "桌面构建依赖准备失败（exit $LASTEXITCODE）。" }
     $preflightExit = Invoke-Preflight
 }
-if ($preflightExit -ne 0) { Fail "前置检查失败（exit $preflightExit）。先跑 utils\setup-local-deps.ps1，或加 -Bootstrap。" }
+if ($preflightExit -ne 0) { Fail "前置检查失败（exit $preflightExit）。先跑 scripts\setup-local-deps.ps1，或加 -Bootstrap。" }
 Good "前置检查通过"
 
 if ($Check) { Good "check-only 完成：工具链与产物就绪，未执行构建。"; exit 0 }

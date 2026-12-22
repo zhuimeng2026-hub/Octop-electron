@@ -19,8 +19,8 @@
     -RuntimeSource <path>。
 
     用法（仓库根目录）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green.ps1 -Check
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\pack-green.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-green.ps1 -Check
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\pack-green.ps1
 #>
 [CmdletBinding()]
 param(
@@ -32,7 +32,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+# 脚本在 scripts\ 下，仓库根 = 脚本目录的上一级。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 

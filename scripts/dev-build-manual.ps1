@@ -13,7 +13,7 @@
 # process tree, and the script also strips the injections explicitly so the
 # behaviour is the same either way.
 #
-#   pwsh -File utils/dev-build-manual.ps1
+#   pwsh -File scripts/dev-build-manual.ps1
 #
 # Options:
 #   -Port <n>        dashboard dev server port (default 5173)

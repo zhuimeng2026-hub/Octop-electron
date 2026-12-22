@@ -7,7 +7,7 @@
     工具与缓存使用 .tools，Python 项目环境使用 .venv。应用开发数据位于 .octop。
 
     用法：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\setup-local-deps.ps1
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-local-deps.ps1
 
     可选参数：
       -WithBrowser    将 Playwright Chromium 装进仓库
@@ -27,7 +27,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-# 脚本在 utils\ 下，仓库根 = 脚本目录的上一级。
+# 脚本在 scripts\ 下，仓库根 = 脚本目录的上一级。
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
@@ -201,7 +201,7 @@ $env:TMP = $env:OCTOP_LOCAL_TEMP
 $uvExe = Join-Path $tools "uv\uv.exe"
 $projectNode = Join-Path $tools "node\node.exe"
 if ($InstallNode24 -or $NodePath -or (-not $DesktopOnly -and -not (Test-Path -LiteralPath $uvExe)) -or -not (Test-Path -LiteralPath $projectNode)) {
-    $bootstrap = Join-Path $repo "utils\bootstrap-local.ps1"
+    $bootstrap = Join-Path $repo "scripts\bootstrap-local.ps1"
     if (-not (Test-Path -LiteralPath $bootstrap)) { Fail "missing toolchain bootstrap: $bootstrap" }
     Info "preparing project-local Node/uv toolchain"
     $bootstrapArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $bootstrap, "-PrepareOnly")
@@ -409,10 +409,10 @@ foreach ($c in $checks) {
 Write-Host ""
 Write-Host "=== 启动方式（新终端）===" -ForegroundColor Green
 Write-Host "推荐：绿色启动器（自动设置 OCTOP_HOME 等全部变量，Web / Electron 二选一）:"
-Write-Host ('  powershell -NoProfile -ExecutionPolicy Bypass -File ' + [char]39 + (Join-Path $repo 'utils\start-local.ps1') + [char]39)
+Write-Host ('  powershell -NoProfile -ExecutionPolicy Bypass -File ' + [char]39 + (Join-Path $repo 'scripts\start-local.ps1') + [char]39)
 Write-Host ('    -Mode web        # 默认，浏览器打开 http://127.0.0.1:8088')
 Write-Host ('    -Mode electron   # Electron 桌面壳')
 Write-Host ("  日志: $octopHome\logs\octop.log" )
 Write-Host ""
-Write-Host "Dashboard 热更新请运行 utils\dev-hot.cmd。"
+Write-Host "Dashboard 热更新请运行 scripts\dev-hot.cmd。"
 Info "done."

@@ -9,7 +9,7 @@
     不再读 ~/.cnb_token，避免手写文本混入换行/中文导致 URL 非法。
 
     用法（仓库根目录）：
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\publish-video-components.ps1 `
+      powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish-video-components.ps1 `
         -Slug mengxa.com/octop-electron-deploy -Tag components-v2 `
         -Files "desktop\src\release\video-components-dist\rea-video-<sha>.zip"
 #>
