@@ -95,6 +95,47 @@ export interface DramaProject {
   confirmed_checklist?: DramaChecklistItem[];
   rework_scene_ids?: string[];
   packaging?: DramaPackaging;
+  /** R2: sample (single approved episode) vs production (series batch). */
+  purpose?: DramaPurpose;
+  /** R2: signed sample job required for same-series production. */
+  sample_job_id?: string | null;
+  /** R2: runtime version this project was authored against; checked on submit. */
+  runtime_version?: string;
+  /** Spec version computed by B when saving a signed sample. */
+  spec_version?: string;
+}
+
+/** R2 capability mode. `live` means an authorized real adapter is configured. */
+export type DramaMode = "live" | "mock" | "unavailable";
+
+/** R2 submission purpose. Older clients omit `purpose` and may only make samples. */
+export type DramaPurpose = "sample" | "production";
+
+/** R2 reconciliation outcome — the four states must stay distinguishable. */
+export type DramaReconcileOutcome = "unknown" | "failed" | "completed" | "retryable";
+
+/** R2 `capabilities()` result: connection mode and real abilities, separately. */
+export interface DramaCapabilities {
+  mode: DramaMode;
+  /** Stable identifier without credentials; empty when unauthenticated. */
+  account_scope: string;
+  story: boolean;
+  video: boolean;
+  tts: boolean;
+  compose: boolean;
+  probe: boolean;
+}
+
+/** One story scene with linked policy fact ids (R2 `generateStory`). */
+export interface DramaStoryScene extends DramaScene {
+  fact_ids: string[];
+}
+
+/** R2 `generateStory` response. */
+export interface DramaStoryDraft {
+  revision: number;
+  outline: DramaOutline;
+  scenes: DramaStoryScene[];
 }
 
 /** Optional policy-fact card from A2 (source/provenance carried through). */
@@ -130,6 +171,11 @@ export interface DramaReviewRecord {
   signed_at: string;
   stale?: boolean;
   scene_ids?: string[];
+  /** R2 A4: the sample job / final output this sign-off is bound to. */
+  sample_job_id?: string;
+  sample_output_id?: string;
+  output_id?: string;
+  target_revision?: number;
 }
 
 /** Optional P0/P1 confirmed-checklist item from A3. */
@@ -162,6 +208,8 @@ export type DramaStatus =
   | "approved"
   | "queued"
   | "rendering"
+  | "paused"
+  | "reconciling"
   | "rendered"
   | "final_review"
   | "delivered"
@@ -189,7 +237,7 @@ export type DramaErrorCode =
 /** The subset of {@link DramaStatus} a render job may report to the page. */
 export type DramaJobStatus = Extract<
   DramaStatus,
-  "queued" | "rendering" | "rendered" | "cancelled" | "failed"
+  "queued" | "rendering" | "paused" | "reconciling" | "rendered" | "cancelled" | "failed"
 >;
 
 /** Success payload or a uniform error envelope (the A-owned `DramaResponse<T>`). */
@@ -224,6 +272,10 @@ export interface DramaJobResult {
   revision: number;
   progress: number;
   output_id: string | null;
+  /** R2: which adapter mode produced this job. */
+  mode: DramaMode;
+  /** R2: scene ids whose render failed (episode fails if non-empty). */
+  failed_scene_ids: string[];
 }
 
 /** Error thrown inside the module; carried to the page as {@link DramaErrorBody}. */
@@ -253,11 +305,17 @@ export function newTraceId(): string {
 
 /** Actions the `dramaV1` desktop bridge exposes. */
 export type DramaV1Action =
+  | "capabilities"
+  | "generateStory"
   | "save"
   | "load"
   | "submit"
   | "getJob"
   | "cancel"
+  | "pause"
+  | "resume"
+  | "preview"
+  | "deliver"
   | "rework"
   | "delivery";
 
@@ -350,4 +408,132 @@ export function validateProject(project: DramaProject): string[] {
 /** Clone a project so callers cannot mutate the stored copy through a reference. */
 export function cloneProject(project: DramaProject): DramaProject {
   return JSON.parse(JSON.stringify(project)) as DramaProject;
+}
+
+/** FNV-1a hex hash; shared by spec/dedup helpers (stable across processes). */
+export function fnv1a(raw: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i += 1) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16);
+}
+
+/**
+ * Version of the render specification that a signed sample is bound to.
+ * Same-series production must use the identical spec version as the sample.
+ */
+export function specVersion(project: DramaProject): string {
+  const voices = [...project.characters]
+    .map((c) => [c.id, c.voice_id] as const)
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  return fnv1a(JSON.stringify({
+    a: project.aspect_ratio,
+    w: project.width,
+    h: project.height,
+    f: project.fps,
+    d: project.duration_sec,
+    v: voices,
+  }));
+}
+
+/** Voice ids referenced by one scene, in character order. */
+export function sceneVoiceIds(scene: DramaScene, project: DramaProject): string[] {
+  const voices = new Map(project.characters.map((c) => [c.id, c.voice_id]));
+  return scene.dialogue.map((d) => voices.get(d.character_id) ?? "").filter(Boolean);
+}
+
+/** Find a valid, non-stale sign-off for the requested stage and revision. */
+export function findSignOff(
+  project: DramaProject,
+  stage: DramaReviewRecord["stage"],
+  revision: number,
+  expect?: { sample_job_id?: string; sample_output_id?: string; output_id?: string },
+): DramaReviewRecord | undefined {
+  return project.reviews?.find((r) =>
+    r.stage === stage &&
+    r.decision === "approved" &&
+    !r.stale &&
+    (r.target_revision ?? r.revision) === revision &&
+    (!expect?.sample_job_id || r.sample_job_id === expect.sample_job_id) &&
+    (!expect?.sample_output_id || r.sample_output_id === expect.sample_output_id) &&
+    (!expect?.output_id || (r.output_id ?? r.sample_output_id) === expect.output_id),
+  );
+}
+
+/**
+ * Production-entry approval chain check (R2 A4 + common gates).
+ *
+ * - sample: script sign-off for the current revision is required; a legacy
+ *   client without `purpose` may only submit a sample.
+ * - production: requires a signed sample job in the same series with the same
+ *   spec version, plus a sample sign-off bound to that job and its output.
+ * - release: requires a release sign-off bound to the final sample + revision.
+ */
+export function validateApprovalChain(params: {
+  project: DramaProject;
+  purpose: DramaPurpose;
+  sample?: { job_id: string; output_id: string | null; revision: number; series_id: string; spec_version: string } | null;
+  stage?: "sample" | "release";
+  /** Final sample output for a standalone sample release sign-off. */
+  finalOutputId?: string | null;
+}): string[] {
+  const { project, purpose, sample } = params;
+  const problems: string[] = [];
+  if (project.status !== "approved") problems.push("project is not approved");
+  if (project.policy_facts?.some((f) => f.status !== "verified")) {
+    problems.push("a policy fact is not verified");
+  }
+  if (!findSignOff(project, "script", project.revision)) {
+    problems.push("script sign-off is missing for this revision");
+  }
+  if (purpose === "production") {
+    if (!sample) problems.push("signed sample_job_id is required for production");
+    else {
+      if (sample.series_id !== project.series_id) problems.push("sample belongs to a different series");
+      if (sample.spec_version !== specVersion(project)) problems.push("sample spec version differs");
+      if (!sample.output_id) problems.push("sample has no rendered output");
+      if (!project.sample_job_id || project.sample_job_id !== sample.job_id) {
+        problems.push("project.sample_job_id does not match the signed sample");
+      }
+      if (!findSignOff(project, "sample", sample.revision, {
+        sample_job_id: sample.job_id,
+        sample_output_id: sample.output_id ?? undefined,
+      })) {
+        problems.push("sample sign-off does not bind to the final sample output");
+      }
+    }
+  }
+  if (params.stage === "release") {
+    const finalOutput = sample?.output_id ?? params.finalOutputId;
+    if (!finalOutput) problems.push("final sample output is required for release");
+    else if (!findSignOff(project, "release", project.revision, {
+      ...(sample ? { sample_job_id: sample.job_id, sample_output_id: finalOutput } : {}),
+      output_id: finalOutput,
+    })) {
+      problems.push("release sign-off does not bind to the final sample and revision");
+    }
+  }
+  return problems;
+}
+
+/**
+ * Redact a supplier task / job identifier before logging or persisting.
+ * Credentials, URLs, query strings and raw response bodies are never kept.
+ */
+export function redactIdentifier(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const cleaned = value.replace(/[^\w.:-]/g, "_").slice(0, 64);
+  return cleaned || null;
+}
+
+/** Strip anything that looks like a token, secret, URL or key from error text. */
+export function redactErrorText(text: string): string {
+  return text
+    .replace(/(sk-[A-Za-z0-9_-]{8,})/g, "[redacted]")
+    .replace(/(Bearer\s+)[^\s,;]+/gi, "$1[redacted]")
+    .replace(/((?:token|secret|api[_-]?key|password)\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
+    .replace(/https?:\/\/[^\s"']+/g, "[url]")
+    .slice(0, 240);
 }

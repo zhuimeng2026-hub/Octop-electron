@@ -1,11 +1,11 @@
 /**
  * IPC wiring for the `dramaV1` desktop bridge.
  *
- * The page calls `window.octopDesktop.dramaV1.save(project)` etc. The preload
- * maps each method to `IPC_CHANNELS.dramaV1Request` with a method name and a
- * single argument. The shell dispatches to the matching method, resolves the
- * account internally, and returns the `DramaResponse<T>` envelope directly —
- * it never throws, so the page's `isDramaError()` check works unchanged.
+ * The page calls `window.octopDesktop.dramaV1.<method>(...)`. The preload maps
+ * each method to `IPC_CHANNELS.dramaV1Request` with a method name and a single
+ * argument. The shell dispatches to the matching method, resolves the account
+ * internally, and returns the `DramaResponse<T>` envelope directly — it never
+ * throws, so the page's `isDramaError()` check works unchanged.
  */
 
 import { IPC_CHANNELS } from "../../shared/ipc-contract";
@@ -17,10 +17,22 @@ export interface DramaIpcMain {
   handle(channel: string, listener: (...args: unknown[]) => unknown): void;
 }
 
-/** Method names reachable from the page (A's five-method bridge). */
+/** Method names reachable from the page (legacy five + R2 six). */
 export type DramaIpcMethod = keyof DramaV1Methods;
 
-const METHODS: readonly DramaIpcMethod[] = ["save", "load", "submit", "getJob", "cancel"];
+const METHODS: readonly DramaIpcMethod[] = [
+  "capabilities",
+  "generateStory",
+  "save",
+  "load",
+  "submit",
+  "getJob",
+  "cancel",
+  "pause",
+  "resume",
+  "preview",
+  "deliver",
+];
 
 /** Register the dramaV1 request channel. */
 export function registerDramaBridgeIpc(ipc: DramaIpcMain, bridge: DramaBridge): void {
@@ -37,6 +49,10 @@ export function registerDramaBridgeIpc(ipc: DramaIpcMain, bridge: DramaBridge): 
       const payload = arg && typeof arg === "object" ? (arg as Record<string, unknown>) : {};
       try {
         switch (method as DramaIpcMethod) {
+          case "capabilities":
+            return await m.capabilities();
+          case "generateStory":
+            return await m.generateStory(payload as never);
           case "save":
             return await m.save(payload as never);
           case "load":
@@ -47,6 +63,14 @@ export function registerDramaBridgeIpc(ipc: DramaIpcMain, bridge: DramaBridge): 
             return await m.getJob(payload as never);
           case "cancel":
             return await m.cancel(payload as never);
+          case "pause":
+            return await m.pause(payload as never);
+          case "resume":
+            return await m.resume(payload as never);
+          case "preview":
+            return await m.preview(payload as never);
+          case "deliver":
+            return await m.deliver(payload as never);
         }
       } catch (error) {
         // The bridge methods themselves never reject; this is a last-resort
