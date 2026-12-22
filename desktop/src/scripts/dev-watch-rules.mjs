@@ -1,5 +1,5 @@
 /**
- * Restart rules for the Windows dev launcher (`utils/dev-hot.ps1`).
+ * Restart rules for the Windows dev launcher (`scripts/dev-hot.ps1`).
  *
  * The shell runs straight from `desktop/src` in unpackaged dev mode. The
  * Dashboard has its own Vite HMR, but main / preload / shared / renderer do

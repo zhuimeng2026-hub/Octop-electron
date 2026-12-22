@@ -7,11 +7,18 @@
  * (local backend vs remote service) never share a namespace.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../storage/atomic-write";
+import {
+  legacyVideoJobsRoot,
+  migrateLegacyIfPresent,
+  migrationManifestPath,
+  opaqueUserId,
+  userVideoJobsRoot,
+} from "../storage/user-data-root";
 
 import type { VideoJob, VideoJobRecord } from "./job-types";
 
@@ -20,24 +27,49 @@ export function randomToken(): string {
   return randomBytes(16).toString("hex");
 }
 
-/** Hash a scope (server or owner) into a directory name. */
-function scopeHash(scope: string): string {
-  return createHash("sha256").update(scope, "utf8").digest("hex");
-}
-
 export class VideoJobStore {
-  private readonly root: string;
+  private readonly octopHome: string;
+  private readonly serverScope: string;
+  private readonly migrated = new Set<string>();
+  private readonly migrating = new Map<string, Promise<void>>();
 
   constructor(
     octopHome: string,
     /** Identifies the server the jobs belong to. */
     serverScope: string,
   ) {
-    this.root = join(octopHome, "desktop-video-jobs", scopeHash(serverScope));
+    this.octopHome = octopHome;
+    this.serverScope = serverScope;
   }
 
+  // One opaque per-user root: users/<hash>/video-jobs/<server hash>.
   private ownerDir(ownerId: string): string {
-    return join(this.root, scopeHash(ownerId));
+    return userVideoJobsRoot(this.octopHome, ownerId, this.serverScope);
+  }
+
+  /** Copy a legacy owner directory into the user root once, without overwriting. */
+  private async migrate(ownerId: string): Promise<void> {
+    if (this.migrated.has(ownerId)) return;
+    const pending = this.migrating.get(ownerId);
+    if (pending) return pending;
+    const run = (async () => {
+      await migrateLegacyIfPresent({
+        legacyDir: legacyVideoJobsRoot(this.octopHome, this.serverScope, ownerId),
+        targetDir: this.ownerDir(ownerId),
+        manifestPath: migrationManifestPath(this.octopHome, ownerId, "video-jobs", this.serverScope),
+        kind: "video-jobs",
+        userDir: opaqueUserId(ownerId),
+        targetPopulated: async (dir) => {
+          const entries = await readdir(dir).catch(() => [] as string[]);
+          return entries.length > 0;
+        },
+      });
+      this.migrated.add(ownerId);
+    })().finally(() => {
+      this.migrating.delete(ownerId);
+    });
+    this.migrating.set(ownerId, run);
+    return run;
   }
 
   private jobPath(ownerId: string, jobId: string): string {
@@ -46,6 +78,7 @@ export class VideoJobStore {
 
   /** Write a job record atomically, so a crash never leaves a half file. */
   async persist(record: VideoJobRecord): Promise<void> {
+    await this.migrate(record.job.ownerId);
     const target = this.jobPath(record.job.ownerId, record.job.id);
     // The atomic write retries the rename, so the dashboard polling this job
     // while the shell writes it does not fail the write over a transient lock.
@@ -59,6 +92,7 @@ export class VideoJobStore {
    * `interrupted`, which the dashboard treats as retryable.
    */
   async load(ownerId: string): Promise<VideoJobRecord[]> {
+    await this.migrate(ownerId);
     const dir = this.ownerDir(ownerId);
     let names: string[];
     try {

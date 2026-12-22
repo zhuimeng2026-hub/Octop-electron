@@ -26,11 +26,16 @@ const snapshot: CapsuleSnapshot = {
   voices: [{ id: "windows/Xiaoxiao", language: "zh" }],
 };
 
-function reply(content: string): Response {
-  return new Response(
-    JSON.stringify({ choices: [{ message: { content } }] }),
-    { status: 200, headers: { "Content-Type": "application/json" } },
-  );
+function credentialsFor(content: string) {
+  return {
+    model: "m-1",
+    complete: async () => ({
+      ok: true as const,
+      content,
+      finishReason: "stop",
+      billingStatus: "settled",
+    }),
+  };
 }
 
 test("the JSON object is pulled out of prose and code fences", () => {
@@ -105,20 +110,16 @@ test("the prompt tells the model what is already confirmed", () => {
 
 test("a model reply becomes a proposal the studio can execute", async () => {
   const result = await planCapsuleEditWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    credentialsFor(
+      JSON.stringify({
+        kind: "image_region",
+        shot_id: "shot_003",
+        prompt: "修复角色变形",
+        rect: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
+        rationale: "第三镜的角色手部变形，需要重绘。",
+      }),
+    ),
     { intent: "把第三个镜头的角色变形修一下", snapshot },
-    {
-      fetchImpl: async () =>
-        reply(
-          JSON.stringify({
-            kind: "image_region",
-            shot_id: "shot_003",
-            prompt: "修复角色变形",
-            rect: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
-            rationale: "第三镜的角色手部变形，需要重绘。",
-          }),
-        ) as never,
-    },
   );
 
   assert.ok(result);
@@ -183,59 +184,57 @@ test("a voice edit needs a voice the workspace actually has", () => {
 
 test("an unreachable model yields no plan, so the rules can take over", async () => {
   const result = await planCapsuleEditWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
-    { intent: "修一下第三个镜头", snapshot },
     {
-      fetchImpl: async () => {
-        throw new Error("network down");
-      },
+      model: "m-1",
+      complete: async () => ({ ok: false as const, code: "NETWORK_ERROR", message: "network down" }),
     },
+    { intent: "修一下第三个镜头", snapshot },
   );
   assert.equal(result, null);
 });
 
 test("a reply the studio could not execute yields no plan", async () => {
   const result = await planCapsuleEditWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    credentialsFor("I am not sure what you mean."),
     { intent: "修一下第三个镜头", snapshot },
-    {
-      fetchImpl: async () => reply("I am not sure what you mean.") as never,
-    },
   );
   assert.equal(result, null);
 });
 
-test("the request carries the model, the token and the prompt", async () => {
-  // A holder object rather than a plain variable: the assignment happens in a
-  // callback, and TypeScript narrows a plain `let` to `null` after the
-  // declaration, which makes every later read a type error.
+test("the planner sends messages through the main completer, never a credential", async () => {
   const seen: {
-    value: { url: string; auth: string | null; body: Record<string, unknown> } | null;
+    value: { model: string; purpose?: string; maxTokens?: number; messages: Array<{ role: string; content: unknown }> } | null;
   } = { value: null };
-  await planCapsuleEditWithModel(
-    { baseUrl: "https://relay.example/v1/", apiKey: "sk-secret", model: "m-1" },
-    { intent: "换一下第二个镜头的运镜", snapshot },
+  const result = await planCapsuleEditWithModel(
     {
-      fetchImpl: async (url: string | URL | Request, init?: RequestInit) => {
+      model: "m-1",
+      complete: async (request) => {
         seen.value = {
-          url: String(url),
-          auth: new Headers(init?.headers).get("Authorization"),
-          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+          model: "m-1",
+          purpose: request.purpose,
+          maxTokens: request.maxTokens,
+          messages: request.messages.map((message) => ({ role: message.role, content: message.content })),
         };
-        return reply(
-          JSON.stringify({
+        return {
+          ok: true,
+          content: JSON.stringify({
             kind: "video",
             shot_id: "shot_002",
             prompt: "环绕运镜",
             mode: "text",
             rationale: "换成环绕运镜。",
           }),
-        ) as never;
+          finishReason: "stop",
+          billingStatus: "settled",
+        };
       },
     },
+    { intent: "换一下第二个镜头的运镜", snapshot },
   );
   assert.ok(seen.value);
-  assert.equal(seen.value.url, "https://relay.example/v1/chat/completions");
-  assert.equal(seen.value.auth, "Bearer sk-secret");
-  assert.equal(seen.value.body.model, "m-1");
+  assert.equal(seen.value.model, "m-1");
+  assert.equal(seen.value.purpose, "capsule-plan");
+  assert.equal(seen.value.maxTokens, 2048);
+  assert.ok(seen.value.messages.some((message) => typeof message.content === "string" && message.content.includes("换一下第二个镜头的运镜")));
+  assert.equal(result?.data?.source, "model");
 });

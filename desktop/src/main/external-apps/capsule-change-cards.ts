@@ -16,6 +16,7 @@
  * wording cannot make the card lie about it.
  */
 
+import type { LlmMessage } from "../../shared/billing-contract";
 import { extractJsonObject, type CapsuleLlmCredentials } from "./capsule-agent-llm";
 import {
   defaultVoice,
@@ -425,6 +426,14 @@ function readNote(raw: unknown): string {
   return clampText(record?.note, MAX_RATIONALE);
 }
 
+/** The exact messages quoted and sent for one change-card plan. */
+export function buildChangeCardsMessages(input: CapsuleChangeCardsInput): LlmMessage[] {
+  return [
+    { role: "system", content: "You answer with one JSON object and nothing else." },
+    { role: "user", content: buildChangeCardsPrompt(input) },
+  ];
+}
+
 /**
  * Ask the model to plan the change cards.
  *
@@ -435,43 +444,27 @@ export async function planChangeCardsWithModel(
   credentials: CapsuleLlmCredentials,
   input: CapsuleChangeCardsInput,
   options: {
-    fetchImpl?: typeof fetch;
     timeoutMs?: number;
     /** Told why the model could not plan, so the caller can say so. */
     onFailure?: (reason: CapsuleChangeCardsModelFailure) => void;
   } = {},
 ): Promise<CapsuleChangeCardsResult | null> {
-  const fetchImpl = options.fetchImpl ?? fetch;
   const fail = (reason: CapsuleChangeCardsModelFailure): null => {
     options.onFailure?.(reason);
     return null;
   };
-  const endpoint = `${credentials.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   let content: string;
   try {
-    const response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${credentials.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: credentials.model,
-        messages: [
-          { role: "system", content: "You answer with one JSON object and nothing else." },
-          { role: "user", content: buildChangeCardsPrompt(input) },
-        ],
-        temperature: 0.2,
-        max_tokens: 2048,
-      }),
-      signal: AbortSignal.timeout(options.timeoutMs ?? PLAN_TIMEOUT_MS),
+    const result = await credentials.complete({
+      messages: buildChangeCardsMessages(input),
+      maxTokens: 2048,
+      timeoutMs: options.timeoutMs ?? PLAN_TIMEOUT_MS,
+      purpose: "capsule-change-cards",
     });
-    if (!response.ok) return fail("bad_response");
-    const body = (await response.json()) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-    };
-    const raw = body.choices?.[0]?.message?.content;
-    content = typeof raw === "string" ? raw : "";
+    if (!result.ok) {
+      return fail(result.code === "NETWORK_ERROR" || result.code === "TIMEOUT" ? "unreachable" : "bad_response");
+    }
+    content = result.content;
     if (!content.trim()) return fail("unreadable_answer");
   } catch {
     return fail("unreachable");

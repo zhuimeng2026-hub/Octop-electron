@@ -12,12 +12,17 @@ import {
 import { useTranslation } from "react-i18next";
 
 import {
+  getBillingBridge,
   getDesktopBridge,
   type CapsuleAgentPlanResult,
+  type CapsuleBillingAck,
   type CapsuleChangeCardsResult,
 } from "../utils/desktopBridge";
 import { getAuthToken } from "../api/request";
 import type { CapsuleEditDraft } from "./CapsuleEditDialog";
+import BillingPanel from "./BillingPanel";
+import BillingQuoteConfirm from "./BillingQuoteConfirm";
+import BillingStatus from "./BillingStatus";
 import CapsuleChangeCardList from "./CapsuleChangeCardList";
 
 type Props = {
@@ -96,6 +101,13 @@ export default function CapsuleAgentPanel({
   const [cards, setCards] = useState<CapsuleChangeCardsResult | null>(null);
   const [cardsBusy, setCardsBusy] = useState(false);
   const [cardsError, setCardsError] = useState("");
+  const [billingOpen, setBillingOpen] = useState(false);
+  const [activeCall, setActiveCall] = useState<{
+    kind: "plan" | "cards";
+    taskId: string;
+    callId: string;
+  } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const planCall = getDesktopBridge()?.externalApps?.capsuleAgentPlan;
   const cardsCall = getDesktopBridge()?.externalApps?.capsuleAgentChangeCards;
@@ -126,24 +138,47 @@ export default function CapsuleAgentPanel({
   }, [appId, workspaceDir, loadProject]);
 
   const runPlan = useCallback(
-    async (shotId?: string) => {
+    async (shotId?: string, billingAck?: CapsuleBillingAck) => {
       if (!planCall || !intent.trim()) return;
       setBusy(true);
       setError("");
+      if (billingAck)
+        setActiveCall({
+          kind: "plan",
+          taskId: billingAck.taskId,
+          callId: billingAck.callId,
+        });
       try {
-        const answer = await planCall(
-          appId,
-          workspaceDir,
-          intent.trim(),
-          shotId || undefined,
-          getAuthToken() || undefined,
-        );
+        const intentText = intent.trim();
+        const token = getAuthToken() || undefined;
+        // Without a fresh acknowledgement the main process only quotes; the
+        // confirmed call passes the exact task/call/quote ids back. Passing
+        // only five arguments when unconfirmed keeps older shells compatible.
+        const answer = billingAck
+          ? await planCall(
+              appId,
+              workspaceDir,
+              intentText,
+              shotId || undefined,
+              token,
+              billingAck,
+            )
+          : await planCall(
+              appId,
+              workspaceDir,
+              intentText,
+              shotId || undefined,
+              token,
+            );
         setPlan(answer);
       } catch (err) {
         setPlan(null);
         setError(err instanceof Error ? err.message : String(err));
       } finally {
         setBusy(false);
+        setActiveCall((current) =>
+          billingAck && current?.callId === billingAck.callId ? null : current,
+        );
       }
     },
     [appId, intent, planCall, workspaceDir],
@@ -153,25 +188,57 @@ export default function CapsuleAgentPanel({
   // what does each shot say now, and what would it say after. Planning them
   // never touches the project either — the cards are read-only until the
   // user adopts one.
-  const runCards = useCallback(async () => {
-    if (!cardsCall || !intent.trim()) return;
-    setCardsBusy(true);
-    setCardsError("");
-    setCards(null);
+  const runCards = useCallback(
+    async (billingAck?: CapsuleBillingAck) => {
+      if (!cardsCall || !intent.trim()) return;
+      setCardsBusy(true);
+      setCardsError("");
+      if (!billingAck) setCards(null);
+      if (billingAck)
+        setActiveCall({
+          kind: "cards",
+          taskId: billingAck.taskId,
+          callId: billingAck.callId,
+        });
+      try {
+        const intentText = intent.trim();
+        const token = getAuthToken() || undefined;
+        const answer = billingAck
+          ? await cardsCall(appId, workspaceDir, intentText, token, billingAck)
+          : await cardsCall(appId, workspaceDir, intentText, token);
+        setCards(answer);
+      } catch (err) {
+        setCardsError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setCardsBusy(false);
+        setActiveCall((current) =>
+          billingAck && current?.callId === billingAck.callId ? null : current,
+        );
+      }
+    },
+    [appId, cardsCall, intent, workspaceDir],
+  );
+
+  // Cancel an already confirmed planner call through the same billing
+  // channel. The main process aborts the in-flight request; the call keeps
+  // its original id so billing stays reconcilable.
+  const cancelActiveCall = useCallback(async () => {
+    if (!activeCall) return;
+    const billingBridge = getBillingBridge();
+    const token = getAuthToken();
+    if (!billingBridge || !token) return;
+    setCancelling(true);
     try {
-      const answer = await cardsCall(
-        appId,
-        workspaceDir,
-        intent.trim(),
-        getAuthToken() || undefined,
-      );
-      setCards(answer);
-    } catch (err) {
-      setCardsError(err instanceof Error ? err.message : String(err));
+      await billingBridge.complete(token, {
+        taskId: activeCall.taskId,
+        callId: activeCall.callId,
+        messages: [],
+        cancel: true,
+      });
     } finally {
-      setCardsBusy(false);
+      setCancelling(false);
     }
-  }, [appId, cardsCall, intent, workspaceDir]);
+  }, [activeCall]);
 
   // Switching the context shot recomputes the plan, but never on its own
   // generates a preview or spends money.
@@ -291,33 +358,73 @@ export default function CapsuleAgentPanel({
             {t("capsuleAgent.planCards", "生成改动卡（只读）")}
           </Button>
         )}
+        <Button size="small" type="link" onClick={() => setBillingOpen(true)}>
+          {t("billing.open", "余额与用量")}
+        </Button>
         {error && <Alert type="error" showIcon message={error} />}
         {cardsError && <Alert type="error" showIcon message={cardsError} />}
-        {cards && (
+        {cards &&
+          (cards.status === "payment_required" && cards.billing ? (
+            <BillingQuoteConfirm
+              billing={cards.billing}
+              busy={cardsBusy}
+              cancelling={cancelling}
+              onConfirm={(ack) => void runCards(ack)}
+              onDismiss={() => setCards(null)}
+              onCancelCall={() => void cancelActiveCall()}
+            />
+          ) : (
+            <>
+              {cards.issues.length > 0 && (
+                <Alert
+                  type={
+                    cards.status === "needs_disambiguation" ? "warning" : "error"
+                  }
+                  showIcon
+                  message={cards.issues.join("；")}
+                />
+              )}
+              {cards.billing && (
+                <BillingStatus
+                  billing={cards.billing}
+                  onOpenPanel={() => setBillingOpen(true)}
+                />
+              )}
+              <CapsuleChangeCardList
+                cards={cards.cards ?? []}
+                source={cards.source}
+                disabled={disabled}
+                onAdopt={(draft) => onAdopt?.(draft)}
+              />
+            </>
+          ))}
+        {plan && plan.status === "payment_required" && plan.billing ? (
+          <BillingQuoteConfirm
+            billing={plan.billing}
+            busy={busy}
+            cancelling={cancelling}
+            onConfirm={(ack) => void runPlan(selectedShotId, ack)}
+            onDismiss={() => setPlan(null)}
+            onCancelCall={() => void cancelActiveCall()}
+          />
+        ) : (
           <>
-            {cards.issues.length > 0 && (
+            {plan && plan.issues.length > 0 && (
               <Alert
                 type={
-                  cards.status === "needs_disambiguation" ? "warning" : "error"
+                  plan.status === "needs_disambiguation" ? "warning" : "error"
                 }
                 showIcon
-                message={cards.issues.join("；")}
+                message={plan.issues.join("；")}
               />
             )}
-            <CapsuleChangeCardList
-              cards={cards.cards ?? []}
-              source={cards.source}
-              disabled={disabled}
-              onAdopt={(draft) => onAdopt?.(draft)}
-            />
+            {plan?.billing && (
+              <BillingStatus
+                billing={plan.billing}
+                onOpenPanel={() => setBillingOpen(true)}
+              />
+            )}
           </>
-        )}
-        {plan && plan.issues.length > 0 && (
-          <Alert
-            type={plan.status === "needs_disambiguation" ? "warning" : "error"}
-            showIcon
-            message={plan.issues.join("；")}
-          />
         )}
         {plan?.status === "needs_disambiguation" && (
           <div aria-label={t("capsuleAgent.disambiguation", "消歧候选")}>
@@ -407,6 +514,10 @@ export default function CapsuleAgentPanel({
             image={Empty.PRESENTED_IMAGE_SIMPLE}
           />
         )}
+        <BillingPanel
+          open={billingOpen}
+          onClose={() => setBillingOpen(false)}
+        />
       </Space>
     </Card>
   );

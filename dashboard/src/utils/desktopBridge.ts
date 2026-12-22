@@ -284,6 +284,7 @@ export interface ExternalAppsBridge {
     intent: string,
     selectedShotId?: string,
     token?: string,
+    billing?: CapsuleBillingAck,
   ): Promise<CapsuleAgentPlanResult>;
   /**
    * Read-only multi-shot change-card planning.
@@ -296,6 +297,7 @@ export interface ExternalAppsBridge {
     workspaceDir: string,
     intent: string,
     token?: string,
+    billing?: CapsuleBillingAck,
   ): Promise<CapsuleChangeCardsResult>;
   /** What the studio can do on this machine; read-only and free. */
   capsuleStudioProfile?(appId: string): Promise<CapsuleStudioProfile>;
@@ -446,6 +448,8 @@ export interface CapsuleAgentPlanResult {
     source?: "model" | "rules";
   };
   issues: string[];
+  /** Billing outcome of the planner call, independent from the plan itself. */
+  billing?: BillingCallInfo;
 }
 
 /**
@@ -513,6 +517,8 @@ export interface CapsuleChangeCardsResult {
    * not the rules' doing.
    */
   source?: "model" | "rules";
+  /** Billing outcome of the planner call, independent from the cards. */
+  billing?: BillingCallInfo;
 }
 
 /** One recipe the studio can run. */
@@ -812,6 +818,7 @@ export interface OctopDesktopBridge {
       outDir: string,
       request: LocalRemakeEditorAction,
       capsuleAppId?: string,
+      billing?: CapsuleBillingAck,
     ): Promise<LocalRemakeEditorResult>;
     open(
       appId: string,
@@ -913,6 +920,12 @@ export interface OctopDesktopBridge {
 declare global {
   interface Window {
     octopDesktop?: OctopDesktopBridge;
+    /**
+     * Versioned OCTOP-APP-1 billing bridge (preload exposes version 1).
+     * Absent in a browser and on shells before this bridge existed, so every
+     * call is feature-detected.
+     */
+    octopDesktopBilling?: OctopDesktopBillingBridge;
   }
 }
 
@@ -936,6 +949,13 @@ export function isLinuxDesktopShell(
 
 export function getDesktopBridge(): OctopDesktopBridge | null {
   return isDesktopShell() ? window.octopDesktop! : null;
+}
+
+/** The billing bridge when the shell exposes version 1; null otherwise. */
+export function getBillingBridge(): OctopDesktopBillingBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = window.octopDesktopBilling;
+  return bridge && bridge.version === 1 ? bridge : null;
 }
 export interface LocalRemakeDraft {
   aspect: "9:16" | "16:9" | "1:1";
@@ -1070,6 +1090,8 @@ export type LocalRemakeEditorResult =
       state: LocalRemakeEditorState;
       picked?: true;
       plan?: LocalRemakeEditPlan;
+      /** Billing outcome of the planner call, independent from the plan. */
+      planBilling?: BillingCallInfo;
     }
   | {
       status:
@@ -1089,3 +1111,227 @@ export type LocalRemakeEditorResult =
        */
       detail?: string;
     };
+
+
+/* --------------------------------------------------------------------------
+ * OCTOP-APP-1 billing types exposed to the renderer.
+ *
+ * These mirror the shared contract in desktop/src/shared/billing-contract.ts
+ * in the dashboard bridge shape. The renderer never sees the app ticket, the
+ * relay URL or any upstream credential: it submits its own JWT to the main
+ * process and renders the structured answer.
+ * ------------------------------------------------------------------------- */
+
+/** Budget acknowledgement fields a user confirms before a paid model call. */
+export interface CapsuleBillingAck {
+  taskId: string;
+  callId: string;
+  quoteId: string;
+  pricingVersion: number;
+  ackQuota: number;
+}
+
+/** Structured failure shared by every billing IPC method. */
+export interface BillingFailure {
+  ok: false;
+  code: string;
+  status: number | null;
+  message: string;
+  retryable: boolean;
+  /** Present on completion failures when the call may have reached billing. */
+  billingUncertain?: boolean;
+  taskId?: string;
+  callId?: string;
+  budget?: Record<string, unknown>;
+  local?: BillingPendingCall | null;
+}
+
+export type BillingResponse<T extends object> = ({ ok: true } & T) | BillingFailure;
+
+/** Read-only budget quote (POST /api/credits/budget/quote). */
+export interface BillingBudgetQuote {
+  control: string;
+  status: string;
+  quoteId: string;
+  model: string;
+  effectiveMaxTokens: number | null;
+  pricingVersion: number | null;
+  quotaPerCredit: number | null;
+  estimatedQuota: number | null;
+  estimatedCredits: string | null;
+  availableQuota: number | null;
+  availableCredits: string | null;
+  walletCredits: string | null;
+  appLimitRemainingCredits: string | null;
+  heldCredits: string | null;
+  shortfallQuota: number | null;
+  shortfallCredits: string | null;
+  shortfallScope: string | null;
+  sufficient: boolean;
+  asOf: string | null;
+  submittable: boolean;
+}
+
+/** Paired metadata attached to business results for the UI billing row. */
+export interface BillingCallInfo {
+  taskId: string | null;
+  callId: string | null;
+  status: string;
+  code?: string;
+  message?: string;
+  quote?: BillingBudgetQuote | null;
+  netCredits?: string | null;
+  finishReason?: string | null;
+  truncated?: boolean;
+  billingUncertain?: boolean;
+}
+
+/** Wallet and application credit snapshot (GET /api/credits/balance). */
+export interface BillingCreditsBalance {
+  checkId: string;
+  reason: string;
+  mode: string;
+  status: string;
+  walletCredits: string | null;
+  appLimitRemaining: string | null;
+  availableCredits: string | null;
+  gatewayAvailableCredits: string | null;
+  heldCredits: string | null;
+  shadowAvailableCredits: string | null;
+  asOf: string | null;
+}
+
+/** Minimal pending tuple persisted by main (no prompt, path, token or key). */
+export interface BillingPendingCall {
+  userId: string | null;
+  appId: string;
+  taskId: string;
+  callId: string;
+  startedAt: number;
+  lastStatus: string;
+}
+
+export interface BillingBalanceResult {
+  balance: BillingCreditsBalance;
+  capabilities: string[];
+  /** Reconcile-only pending tuples restored after a restart or left unresolved. */
+  pending: BillingPendingCall[];
+}
+
+/** One entry of the usage page (GET /api/credits/usage). */
+export interface BillingUsageItem {
+  appId: string;
+  taskId: string;
+  callId: string;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  netCredits: string | null;
+  status: string;
+  budgetState: string | null;
+  reservedCredits: string | null;
+  createdAt: string;
+}
+
+export interface BillingUsagePage {
+  items: BillingUsageItem[];
+  nextCursor: string | null;
+}
+
+/** Read-only call lookup (GET /api/credits/calls/{call_id}). */
+export interface BillingCallRecord {
+  taskId: string;
+  callId: string;
+  status: string;
+  netCredits: string | null;
+}
+
+export interface BillingCallStatusResult {
+  call: BillingCallRecord;
+  local: BillingPendingCall | null;
+}
+
+export interface BillingCompleteRequest {
+  taskId: string;
+  callId: string;
+  model?: string;
+  messages: Array<{ role: "system" | "developer" | "user" | "assistant"; content: unknown }>;
+  maxTokens?: number;
+  stream?: boolean;
+  reasoningEffort?: string;
+  budget?: { quoteId: string; pricingVersion: number; ackQuota: number };
+  /** Abort an in-flight completion with this callId (same channel, no charge). */
+  cancel?: boolean;
+}
+
+export interface BillingCompleteResult {
+  outcome:
+    | {
+        kind: "result";
+        taskId: string;
+        callId: string;
+        content: string;
+        thinking: string;
+        finishReason: string | null;
+        billingStatus: string;
+        usage: Record<string, unknown> | null;
+      }
+    | { kind: "status"; taskId: string; callId: string; billingStatus: string }
+    | {
+        kind: "unknown";
+        taskId: string;
+        callId: string;
+        reason: "stream_eof" | "network" | "timeout" | "aborted";
+        billingStatus: string | null;
+      };
+}
+
+/** The versioned billing bridge exposed as window.octopDesktopBilling. */
+export interface OctopDesktopBillingBridge {
+  version: 1;
+  getLlmConfig(token: string): Promise<
+    BillingResponse<{ config: unknown; capabilities: string[]; reserveCapable: boolean }>
+  >;
+  getBalance(token: string): Promise<BillingResponse<BillingBalanceResult>>;
+  quote(
+    token: string,
+    request: {
+      taskId?: string;
+      callId?: string;
+      model?: string;
+      maxTokens?: number;
+      messages: Array<{ role: "system" | "developer" | "user" | "assistant"; content: unknown }>;
+    },
+  ): Promise<BillingResponse<{ quote: BillingBudgetQuote; taskId: string; callId: string; model: string }>>;
+  complete(token: string, request: BillingCompleteRequest): Promise<BillingResponse<BillingCompleteResult>>;
+  getCallStatus(token: string, callId: string): Promise<BillingResponse<BillingCallStatusResult>>;
+  listUsage(
+    token: string,
+    request?: { cursor?: string; limit?: number },
+  ): Promise<BillingResponse<BillingUsagePage>>;
+  reportActivity(
+    token: string,
+    event: { eventId: string; eventType: string; taskId?: string; occurredAt?: string },
+  ): Promise<BillingResponse<{ accepted: true }>>;
+}
+
+/**
+ * Turn a payment_required billing record into the acknowledgement the main
+ * process expects. Returns null unless the quote is submittable, so a card
+ * can never confirm an incomplete or insufficient quote.
+ */
+export function billingAckFromInfo(
+  billing: BillingCallInfo | null | undefined,
+): CapsuleBillingAck | null {
+  const quote = billing?.quote;
+  if (!billing?.taskId || !billing.callId) return null;
+  if (!quote || !quote.submittable) return null;
+  if (quote.estimatedQuota === null || quote.pricingVersion === null || !quote.quoteId) return null;
+  return {
+    taskId: billing.taskId,
+    callId: billing.callId,
+    quoteId: quote.quoteId,
+    pricingVersion: quote.pricingVersion,
+    ackQuota: quote.estimatedQuota,
+  };
+}

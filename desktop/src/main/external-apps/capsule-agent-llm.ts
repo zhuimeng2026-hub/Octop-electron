@@ -18,6 +18,7 @@
  * they get the rules instead, and the UI says which one produced it.
  */
 
+import type { LlmMessage } from "../../shared/billing-contract";
 import {
   editCapability,
   estimateCost,
@@ -26,16 +27,13 @@ import {
   type CapsuleEditProposal,
   type CapsuleSnapshot,
 } from "./capsule-agent";
+import type { LlmCallCredentials } from "./llm-completion";
 
-/** The coordinates of the model that writes the plan. */
-export interface CapsuleLlmCredentials {
-  /** OpenAI-compatible base URL, without a trailing slash. */
-  baseUrl: string;
-  /** The token for that endpoint. */
-  apiKey: string;
-  /** The model id to request. */
-  model: string;
-}
+/**
+ * The model that writes the plan: a config-validated model id plus the main
+ * process completer. No base URL or provider key is ever held here.
+ */
+export type CapsuleLlmCredentials = LlmCallCredentials;
 
 /** What the planner needs to know about the workspace being edited. */
 export interface CapsuleLlmPlanInput {
@@ -49,10 +47,10 @@ export interface CapsuleLlmPlanInput {
 
 /** How the planner reaches the model. */
 export interface CapsuleLlmPlanOptions {
-  /** The HTTP client to use; the real one by default. */
-  fetchImpl?: typeof fetch;
   /** How long the model may take. */
   timeoutMs?: number;
+  /** Told the stable failure code when the model could not answer. */
+  onFailure?: (code: string) => void;
 }
 
 /**
@@ -216,6 +214,14 @@ export function buildPlanPrompt(input: CapsuleLlmPlanInput): string {
   ].join("\n");
 }
 
+/** The exact messages quoted and sent for one single-shot edit plan. */
+export function buildCapsulePlanMessages(input: CapsuleLlmPlanInput): LlmMessage[] {
+  return [
+    { role: "system", content: "You answer with one JSON object and nothing else." },
+    { role: "user", content: buildPlanPrompt(input) },
+  ];
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -377,36 +383,25 @@ export async function planCapsuleEditWithModel(
   input: CapsuleLlmPlanInput,
   options: CapsuleLlmPlanOptions = {},
 ): Promise<CapsuleAgentPlanResult | null> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const timeoutMs = options.timeoutMs ?? PLAN_TIMEOUT_MS;
-  const endpoint = `${credentials.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   let content: string;
   try {
-    const response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${credentials.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: credentials.model,
-        messages: [
-          { role: "system", content: "You answer with one JSON object and nothing else." },
-          { role: "user", content: buildPlanPrompt(input) },
-        ],
-        temperature: 0.2,
-        max_tokens: 2048,
-      }),
-      signal: AbortSignal.timeout(timeoutMs),
+    const result = await credentials.complete({
+      messages: buildCapsulePlanMessages(input),
+      maxTokens: 2048,
+      timeoutMs: options.timeoutMs ?? PLAN_TIMEOUT_MS,
+      purpose: "capsule-plan",
     });
-    if (!response.ok) return null;
-    const body = (await response.json()) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-    };
-    const raw = body.choices?.[0]?.message?.content;
-    content = typeof raw === "string" ? raw : "";
-    if (!content.trim()) return null;
+    if (!result.ok) {
+      options.onFailure?.(result.code);
+      return null;
+    }
+    content = result.content;
+    if (!content.trim()) {
+      options.onFailure?.("empty_answer");
+      return null;
+    }
   } catch {
+    options.onFailure?.("unreachable");
     return null;
   }
 

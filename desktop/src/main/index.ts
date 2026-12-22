@@ -17,7 +17,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -61,14 +61,15 @@ import { ExternalAppManager } from "./external-apps/manager";
 import { ComponentInstaller, readCnbToken } from "./external-apps/component-installer";
 import { capsuleRemakeProject, findCapsuleRemakeRunner, findCapsuleRemakeWorkspaceJob } from "./external-apps/capsule-remake-project";
 import { applyLocalRemakeProduct, applyLocalRemakeProductToAll, importLocalRemakeAsset, LocalRemakeError, localRemakeOutput, localRemakeVersionOutput, nextLocalRemakeVersion, readLocalRemake, renderLocalRemake, saveLocalRemake } from "./external-apps/local-remake";
-import { planRemakeEditsWithModel, planRemakeEditsWithRules, summaryFromDraft } from "./external-apps/remake-edit-planner";
+import { buildRemakeEditMessages, planRemakeEditsWithModel, planRemakeEditsWithRules, summaryFromDraft } from "./external-apps/remake-edit-planner";
 import { planCapsuleEdit, type CapsuleSnapshot } from "./external-apps/capsule-agent";
-import { planCapsuleEditWithModel, type CapsuleLlmCredentials } from "./external-apps/capsule-agent-llm";
 import {
+  buildChangeCardsMessages,
   changeShotsFromSnapshot,
   describeModelFailure,
   planChangeCardsWithModel,
   planChangeCardsWithRules,
+  type CapsuleChangeCardsInput,
   type CapsuleChangeCardsModelFailure,
 } from "./external-apps/capsule-change-cards";
 import { readCapsuleStudioProfile } from "./external-apps/capsule-profile";
@@ -85,12 +86,28 @@ import { isReaVideoApp, reaVideoEntries } from "./external-apps/rea-video-entrie
 import { fetchComponentDownloadConfig } from "./external-apps/component-download";
 import { installReaVideoExtras } from "./external-apps/rea-video-extras";
 import {
-  fetchRuntimeModelInfo,
   isCapsuleCinemaEntry,
   isReaVideoEntry,
-  reaVideoVlmEnv,
-  studioGatewayEnv,
+  planToolModel,
 } from "./external-apps/runtime-model";
+import { BillingService, safeLogId } from "./billing/service";
+import { LoopbackAdaptorManager } from "./billing/loopback-adaptor";
+import { registerBillingIpc } from "./billing/billing-ipc";
+import { loadOrCreateInstallationId } from "./billing/installation";
+import {
+  OCTOP_ERROR_CODES,
+  messagesFingerprint,
+  normalizeTaskBudgetAck,
+  type BillingCallInfo,
+  type BudgetQuote,
+  type LlmMessage,
+} from "../shared/billing-contract";
+import {
+  buildCapsulePlanMessages,
+  planCapsuleEditWithModel,
+  type CapsuleLlmCredentials,
+} from "./external-apps/capsule-agent-llm";
+import type { LlmCompleter } from "./external-apps/llm-completion";
 import { ExternalAppStore, defaultExternalAppsPath } from "./external-apps/store";
 import { validatePath } from "./external-apps/validate";
 import { readLoginShellEnv, resolveOctopHome } from "./supervisor/shell-env";
@@ -207,6 +224,18 @@ declare const REMOTION_COMPONENTS_URL: string;
 declare const RUNTIME_MANIFEST_URL: string;
 
 const UPDATE_ENDPOINT = "https://octop.cloud/api/downloads";
+/**
+ * Update channel of the video client.
+ *
+ * The Blender Octop app shares the same downloads host, so the video shell
+ * names its own channel and never adopts an Octop release built for Blender.
+ */
+const UPDATE_CHANNEL = "octop-video";
+
+function updateManifestUrl(): string {
+  const separator = UPDATE_ENDPOINT.includes("?") ? "&" : "?";
+  return UPDATE_ENDPOINT + separator + "channel=" + encodeURIComponent(UPDATE_CHANNEL);
+}
 // Packaged renderer origin. Local dev replaces this with the Vite origin before
 // the relay starts, and the relay accepts upgrades only from that origin (§5.2).
 const WINDOW_ORIGIN = "octop://app";
@@ -276,6 +305,10 @@ let tray: Tray | null = null;
 let trayIcon: NativeImage | null = null;
 // Set once the Dashboard has opened, so a later Dock click can open it again.
 let dashboardOrigin: string | null = null;
+
+/** OCTOP-APP-1 billing coordinator and task-scoped tool adaptors (main only). */
+let billingService: BillingService | null = null;
+let billingAdaptors: LoopbackAdaptorManager | null = null;
 // S7: the shell hosts no backend of its own. `backendBase` is the external
 // service every API/WS call goes to — read per request (not captured), so a
 // configuration change takes effect without a relaunch.
@@ -633,7 +666,7 @@ function registerProtocol(staticRootDir: string): void {
 
 async function fetchUpdateManifest(): Promise<{ manifest: DownloadManifest; stableOnly: boolean }> {
   const settings = settingsStore.load();
-  const res = await net.fetch(UPDATE_ENDPOINT, { cache: "no-store" });
+  const res = await net.fetch(updateManifestUrl(), { cache: "no-store" });
   if (!res.ok) throw new Error(`downloads endpoint returned ${res.status}`);
   return {
     manifest: manifestFromDownloadsResponse(await res.json()),
@@ -658,6 +691,22 @@ function errorMessageOf(err: unknown): string {
 /** A JWT the shell will forward: non-empty, bounded, nothing else assumed. */
 function isUsableAccessToken(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 4096;
+}
+
+/**
+ * Only the main frame of the configured dashboard origin may call the
+ * billing channels. A sub-frame, another window or a remote page is refused.
+ */
+function isTrustedIpcSender(event: Electron.IpcMainInvokeEvent): boolean {
+  const origin = dashboardOrigin;
+  if (!origin || event.senderFrame !== event.sender.mainFrame) return false;
+  try {
+    const actual = new URL(event.senderFrame.url);
+    const expected = new URL(origin);
+    return actual.protocol === expected.protocol && actual.host === expected.host;
+  } catch {
+    return false;
+  }
 }
 
 async function showShellMessage(
@@ -869,37 +918,55 @@ function registerExternalAppsIpc(): void {
       const read = await readCapsuleProjectSnapshot(appId, workspaceDir);
       if (!read.ok) return fail(read.status, ...read.issues);
       const snapshot = read.snapshot;
-      // The agent plan is written by the model the user configured, so the
-      // natural-language intent ("fix the character in the third shot") is
-      // read by a model rather than guessed by a keyword table. The rules stay
-      // as the fallback: a machine without an active model, or a gateway that
-      // answers with something unusable, still gets a plan.
-      const credentials = await resolveAgentCredentials(
-        typeof input.token === "string" ? input.token : "",
+      const token = typeof input.token === "string" ? input.token : "";
+      const billingAck = parsePlannerBillingAck(input.billing);
+      const planInput = { intent, selectedShotId, snapshot };
+      const fallback = () => planCapsuleEdit(planInput);
+      const prep = await preparePlannerBilling({
+        token,
+        messages: buildCapsulePlanMessages(planInput),
+        maxTokens: 2048,
+        billing: billingAck,
+      });
+      if (prep.state === "quote_required") {
+        return {
+          ok: false,
+          status: "payment_required",
+          data: { revision: snapshot.revision ?? "" },
+          issues: [prep.billing.message ?? "调用模型会消耗积分，请确认预估费用。"],
+          billing: prep.billing,
+        };
+      }
+      if (prep.state === "fallback") {
+        const plan = fallback();
+        desktopLog().warn(`[capsule-agent] plan fell back to the local rules: ${prep.billing.code ?? "unavailable"}`);
+        return {
+          ok: plan.ok,
+          status: plan.status,
+          data: { ...(plan.data ?? {}), source: "rules" as const },
+          issues: [prep.reason, ...plan.issues],
+          billing: prep.billing,
+        };
+      }
+      let failureCode = "";
+      const modelPlan = await planCapsuleEditWithModel(
+        { model: prep.model, complete: prep.complete },
+        planInput,
+        { onFailure: (code) => { failureCode = code; } },
       );
-      const modelPlan = credentials
-        ? await planCapsuleEditWithModel(credentials, { intent, selectedShotId, snapshot })
-        : null;
-      const plan = modelPlan ?? planCapsuleEdit({ intent, selectedShotId, snapshot });
-      const source = modelPlan ? "model" : "rules";
-      if (!modelPlan) {
-        desktopLog().warn(
-          `[capsule-agent] plan fell back to the local rules: ${credentials ? "no usable plan" : "no active model"}`,
-        );
+      const billing = prep.finalBilling();
+      if (modelPlan) {
+        return { ok: modelPlan.ok, status: modelPlan.status, data: modelPlan.data, issues: modelPlan.issues, billing };
       }
-      const issues = [...plan.issues];
-      if (!modelPlan) {
-        issues.unshift(
-          credentials
-            ? "模型没能给出可用提案，已回落到本地规则。"
-            : "本机没有可用的模型（未配置或未激活模型供应商），已回落到本地规则。",
-        );
-      }
+      const plan = fallback();
+      const reason = billing.code ?? (failureCode || "unavailable");
+      desktopLog().warn(`[capsule-agent] plan fell back to the local rules: ${reason}`);
       return {
         ok: plan.ok,
         status: plan.status,
-        data: { ...(plan.data ?? {}), source },
-        issues,
+        data: { ...(plan.data ?? {}), source: "rules" as const },
+        issues: [`模型规划不可用（${reason}），已回落到本地规则。`, ...plan.issues],
+        billing,
       };
     } catch (error) {
       desktopLog().warn(`[capsule-agent] plan failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -928,51 +995,56 @@ function registerExternalAppsIpc(): void {
       // Only the shot summary leaves the machine: the cards are planned from
       // the wording the studio already holds, never from a file path.
       const shots = changeShotsFromSnapshot(snapshot);
-      const credentials = await resolveAgentCredentials(
-        typeof input.token === "string" ? input.token : "",
-      );
-      // Why the model could not plan, when it could not. A machine with no
-      // active model and a model that answered with something unusable are
-      // different problems, and the user has to hear which one it is.
-      const modelFailure: { value: CapsuleChangeCardsModelFailure | null } = {
-        value: credentials ? null : "no_credentials",
+      const token = typeof input.token === "string" ? input.token : "";
+      const billingAck = parsePlannerBillingAck(input.billing);
+      const cardsInput: CapsuleChangeCardsInput = {
+        intent,
+        shots,
+        voices: snapshot.voices,
+        capabilities: snapshot.capabilities,
+        candidates: snapshot.candidates,
       };
-      const modelPlan = credentials
-        ? await planChangeCardsWithModel(
-            credentials,
-            {
-              intent,
-              shots,
-              voices: snapshot.voices,
-              capabilities: snapshot.capabilities,
-              candidates: snapshot.candidates,
-            },
-            {
-              onFailure: (reason) => {
-                modelFailure.value = reason;
-              },
-            },
-          )
-        : null;
-      const plan =
-        modelPlan ??
-        planChangeCardsWithRules({
-          intent,
-          shots,
-          voices: snapshot.voices,
-          capabilities: snapshot.capabilities,
-          candidates: snapshot.candidates,
-        });
+      const prep = await preparePlannerBilling({
+        token,
+        messages: buildChangeCardsMessages(cardsInput),
+        maxTokens: 2048,
+        billing: billingAck,
+      });
+      if (prep.state === "quote_required") {
+        return {
+          ok: false,
+          status: "payment_required",
+          cards: [],
+          issues: [prep.billing.message ?? "调用模型会消耗积分，请确认预估费用。"],
+          billing: prep.billing,
+        };
+      }
+      if (prep.state === "fallback") {
+        const plan = planChangeCardsWithRules(cardsInput);
+        desktopLog().warn(`[capsule-agent] change cards fell back to the local rules: ${prep.billing.code ?? "unavailable"}`);
+        return {
+          ok: plan.ok,
+          status: plan.status ?? (plan.ok ? "ready" : "needs_disambiguation"),
+          cards: plan.cards,
+          issues: [prep.reason, ...plan.issues],
+          source: plan.source,
+          billing: prep.billing,
+        };
+      }
+      const modelFailure: { value: CapsuleChangeCardsModelFailure | null } = { value: null };
+      const modelPlan = await planChangeCardsWithModel(
+        { model: prep.model, complete: prep.complete },
+        cardsInput,
+        { onFailure: (reason) => { modelFailure.value = reason; } },
+      );
+      const billing = prep.finalBilling();
+      const plan = modelPlan ?? planChangeCardsWithRules(cardsInput);
       if (modelFailure.value) {
-        desktopLog().warn(
-          `[capsule-agent] change cards fell back to the local rules: ${modelFailure.value}`,
-        );
+        desktopLog().warn(`[capsule-agent] change cards fell back to the local rules: ${modelFailure.value}`);
       }
       const issues = [...plan.issues];
       if (!modelPlan && modelFailure.value) {
-        issues.unshift(
-          `模型规划不可用（${describeModelFailure(modelFailure.value)}），已回落到本地规则。`,
-        );
+        issues.unshift(`模型规划不可用（${describeModelFailure(modelFailure.value)}），已回落到本地规则。`);
       }
       return {
         ok: plan.ok,
@@ -980,6 +1052,7 @@ function registerExternalAppsIpc(): void {
         cards: plan.cards,
         issues,
         source: plan.source,
+        billing,
       };
     } catch (error) {
       desktopLog().warn(`[capsule-agent] change cards failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -1072,9 +1145,15 @@ function registerExternalAppsIpc(): void {
             payload?: unknown;
             timeoutMs?: unknown;
             token?: unknown;
+            taskBudget?: unknown;
           })
         : {};
       const tool = typeof options.tool === "string" ? options.tool : undefined;
+      // V-R2: a paid tool only gets the loopback model adaptor when the renderer
+      // carries an explicit, well-formed task budget confirmation. Invalid or
+      // missing confirmations are dropped here (the tool then runs with model
+      // calls disabled) instead of being trusted.
+      const taskBudget = normalizeTaskBudgetAck(options.taskBudget) ?? undefined;
       const timeoutMs =
         typeof options.timeoutMs === "number" && options.timeoutMs > 0
           ? options.timeoutMs
@@ -1100,13 +1179,16 @@ function registerExternalAppsIpc(): void {
       // An external app is a separate process: it can fail to start, hang, or
       // exit with a code of its own, and none of that reaches the shell's log
       // unless it is written here.
-      desktopLog().info(`[external-apps] invoke id=${id} tool=${tool ?? "-"} timeoutMs=${timeoutMs ?? "-"}`);
+      desktopLog().info(
+        `[external-apps] invoke id=${id} tool=${tool ?? "-"} timeoutMs=${timeoutMs ?? "-"} taskBudget=${taskBudget ? "confirmed" : "none"}`,
+      );
       try {
         const result = await externalApps.invoke(id, {
           tool,
           payload,
           timeoutMs,
           token: typeof options.token === "string" ? options.token : undefined,
+          ...(taskBudget ? { taskBudget } : {}),
         });
         desktopLog().info(
           `[external-apps] invoke done id=${id} tool=${tool ?? "-"} ok=${result?.ok ?? "?"}`,
@@ -1350,14 +1432,31 @@ function registerExternalAppsIpc(): void {
         const intent = typeof request.intent === "string" ? request.intent.trim() : "";
         if (!intent) return { status: "invalidDraft" };
         const summary = summaryFromDraft(state.draft);
-        const credentials = await resolveAgentCredentials(
-          typeof request.token === "string" ? request.token : "",
+        const planInput = { intent, shots: summary };
+        const prep = await preparePlannerBilling({
+          token: typeof request.token === "string" ? request.token : "",
+          messages: buildRemakeEditMessages(planInput),
+          maxTokens: 2048,
+          billing: parsePlannerBillingAck(input.billing),
+        });
+        if (prep.state === "quote_required") {
+          return { status: "ready", state, picked, planBilling: prep.billing };
+        }
+        if (prep.state === "fallback") {
+          return { status: "ready", state, picked, plan: planRemakeEditsWithRules(planInput), planBilling: prep.billing };
+        }
+        let failureCode = "";
+        const plan = await planRemakeEditsWithModel(
+          { model: prep.model, complete: prep.complete },
+          planInput,
+          { onFailure: (code) => { failureCode = code; } },
         );
-        const plan = credentials
-          ? await planRemakeEditsWithModel(credentials, { intent, shots: summary })
-          : null;
-        const resolved = plan ?? planRemakeEditsWithRules({ intent, shots: summary });
-        return { status: "ready", state, picked, plan: resolved };
+        const planBilling = prep.finalBilling();
+        const resolved = plan ?? planRemakeEditsWithRules(planInput);
+        if (!plan) {
+          desktopLog().warn(`[rea-video] remake plan fell back to the local rules: ${planBilling.code ?? failureCode ?? "unavailable"}`);
+        }
+        return { status: "ready", state, picked, plan: resolved, planBilling };
       }
       // The version a render lands in. A retry reuses the number it was
       // given, so a failed take does not burn a version.
@@ -1722,22 +1821,187 @@ async function capsuleOutputRoot(appId: string): Promise<string | null> {
   return fs.realpath(join(entry.path, "output")).catch(() => null);
 }
 
+interface PlannerBillingAck {
+  taskId: string;
+  callId: string;
+  quoteId: string;
+  pricingVersion: number;
+  ackQuota: number;
+}
+
+function parsePlannerBillingAck(raw: unknown): PlannerBillingAck | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = raw as Record<string, unknown>;
+  if (typeof value.taskId !== "string" || typeof value.callId !== "string" || typeof value.quoteId !== "string") return null;
+  if (typeof value.pricingVersion !== "number" || !Number.isInteger(value.pricingVersion) || value.pricingVersion < 1) return null;
+  if (typeof value.ackQuota !== "number" || !Number.isInteger(value.ackQuota) || value.ackQuota < 0) return null;
+  return {
+    taskId: value.taskId,
+    callId: value.callId,
+    quoteId: value.quoteId,
+    pricingVersion: value.pricingVersion,
+    ackQuota: value.ackQuota,
+  };
+}
+
+function plannerCallInfo(input: {
+  taskId: string | null;
+  callId: string | null;
+  status: string;
+  code?: string;
+  message?: string;
+  quote?: BudgetQuote | null;
+  billingUncertain?: boolean;
+  finishReason?: string | null;
+  truncated?: boolean;
+  netCredits?: string | null;
+}): BillingCallInfo {
+  return {
+    taskId: input.taskId,
+    callId: input.callId,
+    status: input.status,
+    ...(input.code ? { code: input.code } : {}),
+    ...(input.message ? { message: input.message } : {}),
+    ...(input.quote ? { quote: input.quote } : {}),
+    ...(input.billingUncertain !== undefined ? { billingUncertain: input.billingUncertain } : {}),
+    ...(input.finishReason !== undefined ? { finishReason: input.finishReason } : {}),
+    ...(input.truncated !== undefined ? { truncated: input.truncated } : {}),
+    ...(input.netCredits !== undefined ? { netCredits: input.netCredits } : {}),
+  };
+}
+
+type PlannerBillingPrep =
+  | { state: "ready"; model: string; complete: LlmCompleter; finalBilling: () => BillingCallInfo }
+  | { state: "quote_required"; billing: BillingCallInfo }
+  | { state: "fallback"; billing: BillingCallInfo; reason: string };
+
 /**
- * The credentials the agent planner writes its plan with.
+ * Run the config/balance -> quote -> confirm -> completion preparation for a
+ * planner model call through the main-process billing relay.
  *
- * They are the active model's, which is exactly what the shell injects into
- * the studio as `CREW_*` and into rea-video as `REA_VLM_*`. Using the same
- * source is what makes the plan come from the same relay the studio would
- * have used, so the plan and the studio's own reasoning agree.
- *
- * Returns null when the caller has no token or the server has no active
- * model. The caller then falls back to the rule-based planner.
+ * Without a user acknowledgement only a read-only quote is requested; the
+ * caller returns it to the UI and no model call is made. Capability or credit
+ * failures return a fallback record so the planner keeps its free rules path.
  */
-async function resolveAgentCredentials(token: string): Promise<CapsuleLlmCredentials | null> {
-  if (!token || !backendBase) return null;
-  const info = await fetchRuntimeModelInfo(backendBase, token);
-  if (!info) return null;
-  return { baseUrl: info.base_url, apiKey: info.api_key, model: info.model };
+async function preparePlannerBilling(input: {
+  token: string;
+  messages: LlmMessage[];
+  maxTokens: number;
+  billing: PlannerBillingAck | null;
+}): Promise<PlannerBillingPrep> {
+  const service = billingService;
+  if (!service || !backendBase) {
+    return {
+      state: "fallback",
+      reason: "积分计费服务未就绪，已回落到本地规则。",
+      billing: plannerCallInfo({ taskId: input.billing?.taskId ?? null, callId: input.billing?.callId ?? null, status: "unavailable", code: OCTOP_ERROR_CODES.billingUnavailable }),
+    };
+  }
+  if (!input.token) {
+    return {
+      state: "fallback",
+      reason: "本机没有可用的登录状态，已回落到本地规则。",
+      billing: plannerCallInfo({ taskId: input.billing?.taskId ?? null, callId: input.billing?.callId ?? null, status: "unavailable", code: OCTOP_ERROR_CODES.authRequired }),
+    };
+  }
+  const configResult = await service.getConfig(input.token);
+  if (!configResult.ok) {
+    const code = configResult.code;
+    const reason =
+      code === OCTOP_ERROR_CODES.accessExpired ? "本应用的授权已到期，已回落到本地规则。"
+        : code === OCTOP_ERROR_CODES.accessDenied ? "当前账号没有使用本应用的权限，已回落到本地规则。"
+          : code === OCTOP_ERROR_CODES.upgradeRequired ? "当前客户端版本过旧，已回落到本地规则。"
+            : "模型计费配置不可用，已回落到本地规则。";
+    return {
+      state: "fallback",
+      reason,
+      billing: plannerCallInfo({ taskId: input.billing?.taskId ?? null, callId: input.billing?.callId ?? null, status: "unavailable", code, message: configResult.message }),
+    };
+  }
+  const model = configResult.config.model;
+  const ack = input.billing;
+  const quoteMaxTokens = configResult.config.maxTokens !== null ? Math.min(input.maxTokens, configResult.config.maxTokens) : input.maxTokens;
+  if (!ack) {
+    const quoted = await service.quote(input.token, { messages: input.messages, maxTokens: quoteMaxTokens });
+    if (!quoted.ok) {
+      return {
+        state: "fallback",
+        reason: `计费报价不可用（${quoted.code}），已回落到本地规则。`,
+        billing: plannerCallInfo({ taskId: null, callId: null, status: "unavailable", code: quoted.code, message: quoted.message }),
+      };
+    }
+    const quote = quoted.quote;
+    if (quote.submittable) {
+      return {
+        state: "quote_required",
+        billing: plannerCallInfo({ taskId: quoted.taskId, callId: quoted.callId, status: "payment_required", message: "调用模型会消耗积分，请确认预估费用。", quote }),
+      };
+    }
+    if (quote.status === "insufficient" || quote.sufficient === false) {
+      const shortfall = quote.shortfallCredits ? `（还差 ${quote.shortfallCredits} 积分）` : "";
+      return {
+        state: "fallback",
+        reason: `积分不足${shortfall}，已回落到本地规则。`,
+        billing: plannerCallInfo({ taskId: quoted.taskId, callId: quoted.callId, status: "insufficient", code: OCTOP_ERROR_CODES.creditInsufficient, quote }),
+      };
+    }
+    return {
+      state: "fallback",
+      reason: "当前应用未启用积分计费，已回落到本地规则。",
+      billing: plannerCallInfo({ taskId: quoted.taskId, callId: quoted.callId, status: "unavailable", code: OCTOP_ERROR_CODES.billingUnavailable, quote }),
+    };
+  }
+  let finalBilling: BillingCallInfo | null = null;
+  const expected = messagesFingerprint(input.messages);
+  const complete: LlmCompleter = async (request) => {
+    if (messagesFingerprint(request.messages) !== expected) {
+      const message = "报价对应的输入已变化，请重新确认。";
+      finalBilling = plannerCallInfo({ taskId: ack.taskId, callId: ack.callId, status: "payment_required", code: OCTOP_ERROR_CODES.budgetReconfirm, message });
+      return { ok: false, code: OCTOP_ERROR_CODES.budgetReconfirm, message, billingUncertain: false };
+    }
+    const result = await service.complete(input.token, {
+      taskId: ack.taskId,
+      callId: ack.callId,
+      model,
+      messages: request.messages,
+      stream: false,
+      budget: { quoteId: ack.quoteId, pricingVersion: ack.pricingVersion, ackQuota: ack.ackQuota },
+    });
+    if (!result.ok) {
+      finalBilling = plannerCallInfo({
+        taskId: ack.taskId,
+        callId: ack.callId,
+        status: result.billingUncertain ? "pending" : "failed",
+        code: result.code,
+        message: result.message,
+        billingUncertain: result.billingUncertain,
+      });
+      return { ok: false, code: result.code, message: result.message, billingUncertain: result.billingUncertain };
+    }
+    const outcome = result.outcome;
+    if (outcome.kind === "result") {
+      const truncated = (outcome.finishReason ?? "").toLowerCase() === "length";
+      finalBilling = plannerCallInfo({
+        taskId: outcome.taskId,
+        callId: outcome.callId,
+        status: outcome.billingStatus || "unknown",
+        finishReason: outcome.finishReason,
+        truncated,
+      });
+      return { ok: true, content: outcome.content, finishReason: outcome.finishReason, billingStatus: outcome.billingStatus };
+    }
+    const status = outcome.kind === "status" ? outcome.billingStatus || "processing" : `unknown_${outcome.reason}`;
+    const code = outcome.kind === "status" ? "BILLING_PENDING" : OCTOP_ERROR_CODES.network;
+    const message = "模型调用结果待核对，请按任务 ID 查询账单。";
+    finalBilling = plannerCallInfo({ taskId: outcome.taskId, callId: outcome.callId, status, code, message, billingUncertain: true });
+    return { ok: false, code, message, billingUncertain: true };
+  };
+  return {
+    state: "ready",
+    model,
+    complete,
+    finalBilling: () => finalBilling ?? plannerCallInfo({ taskId: ack.taskId, callId: ack.callId, status: "unknown" }),
+  };
 }
 
 /**
@@ -2141,10 +2405,32 @@ function registerIpcHandlers(): void {
     return deviceSession?.renew() ?? Promise.resolve(null);
   });
 
-  ipcMain.handle(IPC_CHANNELS.sessionRevoke, (_event, accessToken: unknown): Promise<boolean> => {
-    if (!isUsableAccessToken(accessToken)) return Promise.resolve(false);
-    return deviceSession?.revoke(accessToken) ?? Promise.resolve(false);
+  ipcMain.handle(IPC_CHANNELS.sessionRevoke, async (_event, accessToken: unknown): Promise<boolean> => {
+    if (!isUsableAccessToken(accessToken)) return false;
+    try {
+      return (await deviceSession?.revoke(accessToken)) ?? false;
+    } finally {
+      // Logging out drops the app ticket, issued quotes, in-flight requests
+      // and every tool adaptor tied to this account immediately.
+      billingService?.clearSession(accessToken);
+      await billingAdaptors?.closeByToken(accessToken).catch(() => undefined);
+    }
   });
+
+  if (billingService) {
+    registerBillingIpc(ipcMain, {
+      service: billingService,
+      channels: IPC_CHANNELS,
+      isTrustedSender: (event) => isTrustedIpcSender(event),
+      verifyUser: async (token) => {
+        try {
+          return await verifiedLibraryOwner(token, backendBase);
+        } catch {
+          return null;
+        }
+      },
+    });
+  }
 
   // WeChat SSO (S7): the shell owns the OAuth window and returns only the
   // one-time exchange code. The renderer then calls /auth/oidc/exchange itself;
@@ -2772,6 +3058,42 @@ async function boot(): Promise<void> {
   // service; it is read once here so every bridge below closes over the same
   // value. The remote branch returns before the bridges are wired.
   backendBase = resolveBackendUrl(process.env, app.isPackaged);
+  // OCTOP-APP-1 billing lives entirely in the main process: it owns the app
+  // ticket, quote bindings, pending tuples and the task-scoped loopback
+  // adaptors that local tools receive instead of an upstream credential.
+  const billing = new BillingService({
+    baseUrl: () => backendBase,
+    clientVersion: () => appVersion || "0.0.0",
+    installationId: () => loadOrCreateInstallationId(join(appDataDir, "billing", "installation-id")),
+    pendingFilePath: join(appDataDir, "billing", "pending-calls.json"),
+    logger: {
+      info: (line) => desktopLog().info(line),
+      warn: (line) => desktopLog().warn(line),
+    },
+    resolveUserId: async (token) => {
+      try {
+        return await verifiedLibraryOwner(token, backendBase);
+      } catch {
+        return null;
+      }
+    },
+    onSessionCleared: () => {
+      void billingAdaptors?.closeAll();
+    },
+  });
+  billingService = billing;
+  billingAdaptors = new LoopbackAdaptorManager({
+    service: billing,
+    logger: {
+      info: (line) => desktopLog().info(line),
+      warn: (line) => desktopLog().warn(line),
+    },
+  });
+  void billing.init().catch((err) => {
+    desktopLog().warn(
+      `[billing] pending store restore failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  });
   if (backendBase && !remoteUrl && (app.isPackaged || process.env.OCTOP_WECHAT_LOGIN_BENCHMARK !== "qr")) {
     preloadedWebView2Sso = preloadWebView2Sso(backendBase, {
       appPath: app.getAppPath(),
@@ -2827,38 +3149,68 @@ async function boot(): Promise<void> {
       CAPSULE_CINEMA_COMPONENT_MANIFEST,
     ], readManagedComponentDeveloperOverrides(process.env, app.isPackaged)),
     strictGreenRoot: strictGreen?.root,
-    // The studio and rea-video both call the model themselves. Each reads a
-    // different set of variables, so the shell resolves the server's model
-    // once and injects only the variables that entry understands.
-    envForEntry: async (entry, token) => {
+    // A closed MCP session revokes the task-scoped loopback adaptor that was
+    // opened for it, so the tool cannot keep calling the relay afterwards.
+    onSessionClosed: (entryId) => {
+      void billingAdaptors?.closeByOwner(entryId);
+    },
+    // The studio and rea-video read their model coordinates from a
+    // task-scoped loopback adaptor. No upstream provider key ever enters the
+    // child environment: the name it reads carries the adaptor's random
+    // per-task ticket, and only for the lifetime of the session.
+    envForEntry: async (entry, token, taskBudget) => {
       const isStudio = isCapsuleCinemaEntry(entry);
       const isReaVideo = !isStudio && isReaVideoEntry(entry);
       if (!isStudio && !isReaVideo) return undefined;
-      const info = await fetchRuntimeModelInfo(backendBase, token);
-      if (!info) {
+      const service = billingService;
+      const adaptors = billingAdaptors;
+      if (!service || !adaptors) return undefined;
+      if (!isUsableAccessToken(token)) {
+        desktopLog().info(`desktop ${appVersion} no user session for ${entry.id}; model calls disabled`);
+        return undefined;
+      }
+      // V-R2: without an explicit user-confirmed cumulative task budget the
+      // paid tool is closed (no loopback token, no model calls).
+      if (!taskBudget) {
         desktopLog().info(
-          `desktop ${appVersion} no runtime model for ${entry.id}; the tool keeps its own configuration`,
+          `desktop ${appVersion} no confirmed task budget for ${entry.id}; model calls disabled`,
         );
         return undefined;
       }
-      if (isReaVideo) {
-        const vlm = reaVideoVlmEnv(info);
-        if (!vlm) {
-          desktopLog().info(
-            `desktop ${appVersion} no vision model for ${entry.id}; rea-video keeps VLM disabled`,
-          );
-          return undefined;
-        }
-        desktopLog().info(
-          `desktop ${appVersion} runtime VLM for ${entry.id}: ${vlm.REA_VLM_MODEL}`,
+      const configResult = await service.getConfig(token);
+      if (!configResult.ok) {
+        desktopLog().warn(
+          `desktop ${appVersion} llm config unavailable for ${entry.id}: ${configResult.code}`,
         );
-        return vlm;
+        return undefined;
       }
-      const studio = studioGatewayEnv(info);
-      desktopLog().info(
-        `desktop ${appVersion} gateway env for ${entry.id}`,
-      );
-      return studio;
+      const purpose = isReaVideo ? ("rea-video" as const) : ("capsule" as const);
+      const plan = planToolModel(purpose, configResult.config);
+      if (!plan) {
+        desktopLog().info(
+          `desktop ${appVersion} ${purpose} model unavailable for ${entry.id}; paid calls disabled`,
+        );
+        return undefined;
+      }
+      try {
+        const adaptor = await adaptors.openForEntry(entry.id, {
+          token,
+          model: plan.model,
+          maxTokens: plan.maxTokens,
+          purpose,
+          taskId: taskBudget.taskId,
+          budget: taskBudget,
+        });
+        desktopLog().info(
+          `desktop ${appVersion} loopback adaptor ready for ${entry.id} purpose=${purpose} task=${safeLogId(taskBudget.taskId)}`,
+        );
+        return adaptor.env;
+      } catch (err) {
+        desktopLog().warn(
+          `desktop ${appVersion} loopback adaptor unavailable for ${entry.id}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return undefined;
+      }
     },
   });
   // Report the managed components at boot. Their state decides whether the
@@ -3263,6 +3615,8 @@ app.on("before-quit", (event) => {
   videoEnvironment?.shutdown();
   // Close the MCP sessions so no server process outlives the shell.
   externalApps?.dispose();
+  billingService?.dispose();
+  void billingAdaptors?.closeAll();
   // Wait for the development server to release its port before quitting.
   event.preventDefault();
   quitting = true;
@@ -3318,6 +3672,8 @@ async function shutdownFromSignal(signal: NodeJS.Signals): Promise<void> {
   try {
     await stopDashboardDevServer();
     videoEnvironment?.shutdown();
+    billingService?.dispose();
+    await billingAdaptors?.closeAll();
     await wsRelay?.stop();
   } catch (err) {
     desktopLog().error(
