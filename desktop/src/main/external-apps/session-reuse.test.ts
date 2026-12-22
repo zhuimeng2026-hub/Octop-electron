@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ExternalAppManager } from "./manager";
+import { ExternalAppManager, type ExternalAppManagerOptions } from "./manager";
 import { ExternalAppStore } from "./store";
 
 /**
@@ -20,7 +20,7 @@ import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 try {
-  appendFileSync(process.env.MCP_COUNTER_FILE, "start\\n");
+  appendFileSync(process.argv[2], "start\\n");
 } catch {
   // The counter is a test aid, not a requirement.
 }
@@ -60,7 +60,7 @@ rl.on("line", (line) => {
 `;
 
 /** A manager wired to the fixture server, plus its counter file. */
-async function makeManager(): Promise<{
+async function makeManager(options: Pick<ExternalAppManagerOptions, "envForEntry"> = {}): Promise<{
   manager: ExternalAppManager;
   dir: string;
   counter: string;
@@ -69,10 +69,9 @@ async function makeManager(): Promise<{
   const serverPath = join(dir, "server.mjs");
   await writeFile(serverPath, SERVER, "utf8");
   const counter = join(dir, "starts.txt");
-  process.env.MCP_COUNTER_FILE = counter;
-
   const manager = new ExternalAppManager({
     store: new ExternalAppStore(join(dir, "external-apps.json")),
+    ...options,
   });
   await manager.save({
     id: "ext_mcp",
@@ -80,7 +79,7 @@ async function makeManager(): Promise<{
     kind: "mcp",
     path: dir,
     command: process.execPath,
-    args: [serverPath],
+    args: [serverPath, counter],
     cwd: dir,
     description: null,
     enabled: true,
@@ -195,6 +194,51 @@ test("closing one entry's session makes the next call start the server again", a
     // Closing an entry that has no session is a no-op, not an error.
     manager.closeSession("ext_mcp");
     assert.equal(manager.closeSession("ext_unknown"), false);
+  } finally {
+    manager.dispose();
+    await removeDir(dir);
+  }
+});
+
+test("a no-budget call cannot reuse a session opened with a paid task budget", async () => {
+  const seenBudgets: Array<unknown> = [];
+  const { manager, dir, counter } = await makeManager({
+    envForEntry: async (_entry, _token, taskBudget) => {
+      seenBudgets.push(taskBudget ?? null);
+      return taskBudget ? { OCTOP_LLM_RELAY_TOKEN: "task-scoped" } : undefined;
+    },
+  });
+  try {
+    const first = await manager.invoke("ext_mcp", {
+      token: "jwt-a",
+      taskBudget: { taskId: "task-a", maxCredits: "5", confirmed: true },
+      tool: "ping",
+      payload: {},
+    });
+    assert.equal(first.ok, true);
+    assert.equal(await startCount(counter), 1);
+
+    const free = await manager.invoke("ext_mcp", { token: "jwt-a", tool: "ping", payload: {} });
+    assert.equal(free.ok, true);
+    assert.equal(await startCount(counter), 2);
+    assert.equal(seenBudgets.length, 2);
+    assert.equal((seenBudgets[0] as { taskId: string }).taskId, "task-a");
+    assert.equal(seenBudgets[1], null);
+  } finally {
+    manager.dispose();
+    await removeDir(dir);
+  }
+});
+
+test("the same user and task budget can reuse its session", async () => {
+  const { manager, dir, counter } = await makeManager();
+  const budget = { taskId: "task-same", maxCredits: "5", confirmed: true as const };
+  try {
+    const first = await manager.invoke("ext_mcp", { token: "jwt-a", taskBudget: budget, tool: "ping", payload: {} });
+    const second = await manager.invoke("ext_mcp", { token: "jwt-a", taskBudget: budget, tool: "ping", payload: {} });
+    assert.equal(first.ok, true);
+    assert.equal(second.ok, true);
+    assert.equal(await startCount(counter), 1);
   } finally {
     manager.dispose();
     await removeDir(dir);

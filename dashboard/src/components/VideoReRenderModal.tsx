@@ -29,6 +29,7 @@ import {
 import { message } from "../utils/antdMessage";
 import {
   getDesktopBridge,
+  type CapsuleBillingAck,
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
 import { report as reportRendererError } from "../utils/rendererErrorReporter";
@@ -457,12 +458,14 @@ export default function VideoReRenderModal({
   }, [open, entry, workspace, shell, remakeAvailable]);
 
   const requestLocalRemake = useCallback(
-    async (request: LocalRemakeEditorAction) => {
+    async (request: LocalRemakeEditorAction, billing?: CapsuleBillingAck) => {
       const bridge = shell?.reaVideoResult;
       if (!editorTarget || !bridge?.localRemake)
         return { status: "missingProject" } as const;
       const { appId, jobId, outDir, capsuleAppId } = editorTarget;
-      return bridge.localRemake(appId, jobId, outDir, request, capsuleAppId);
+      return billing
+        ? bridge.localRemake(appId, jobId, outDir, request, capsuleAppId, billing)
+        : bridge.localRemake(appId, jobId, outDir, request, capsuleAppId);
     },
     [editorTarget, shell],
   );

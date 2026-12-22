@@ -40,6 +40,7 @@ import {
 import { message } from "../utils/antdMessage";
 import {
   getDesktopBridge,
+  type CapsuleBillingAck,
   type CapsuleSceneInfo,
   type LocalRemakeEditorAction,
 } from "../utils/desktopBridge";
@@ -899,16 +900,25 @@ export default function VideoBreakdownModal({
   };
 
   const requestLocalRemake = useCallback(
-    async (request: LocalRemakeEditorAction) => {
+    async (request: LocalRemakeEditorAction, billing?: CapsuleBillingAck) => {
       const bridge = shell?.reaVideoResult;
       if (!saved || !bridge?.localRemake)
         return { status: "missingProject" } as const;
-      return bridge.localRemake(
-        saved.entry.id,
-        saved.job.id,
-        saved.job.outDir,
-        request,
-      );
+      return billing
+        ? bridge.localRemake(
+            saved.entry.id,
+            saved.job.id,
+            saved.job.outDir,
+            request,
+            undefined,
+            billing,
+          )
+        : bridge.localRemake(
+            saved.entry.id,
+            saved.job.id,
+            saved.job.outDir,
+            request,
+          );
     },
     [saved, shell],
   );
