@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -15,17 +15,24 @@ import {
   message,
 } from "antd";
 import { useTranslation } from "react-i18next";
-import type {
-  DramaCharacter,
-  DramaPolicyFact,
-  DramaProject,
-  DramaScene,
+import {
+  isDramaError,
+  type DramaCapabilityMode,
+  type DramaCharacter,
+  type DramaPolicyFact,
+  type DramaProject,
+  type DramaScene,
+  type DramaV1Bridge,
 } from "../../utils/desktopBridge";
 import type { DramaSpecTemplate } from "./types";
+import { projectKey } from "./types";
+import { isStaleDramaResponse } from "./account";
 import { generateStoryFromQuestion } from "./story";
 import { applyEditorSave } from "./workflow";
 import {
   areFactsVerified,
+  buildStoryGeneration,
+  CURRENT_POLICY_VERSION,
   storyboardMissingFields,
   validateContract,
   validateFact,
@@ -37,21 +44,45 @@ const { Text } = Typography;
 interface Props {
   project: DramaProject;
   template: DramaSpecTemplate;
-  onChange: (next: DramaProject) => void;
+  bridge: DramaV1Bridge;
+  mode: "desktop" | "mock";
+  capabilityMode: DramaCapabilityMode;
+  accountKey: string;
+  onChange: (next: DramaProject, baseRevision?: number) => void;
 }
 
-export default function EditorPanel({ project, template, onChange }: Props) {
+export default function EditorPanel({
+  project,
+  template,
+  bridge,
+  mode,
+  capabilityMode,
+  accountKey,
+  onChange,
+}: Props) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<DramaProject>(project);
   const [question, setQuestion] = useState(
     project.outline?.source_question ?? "",
   );
   const [reviewerName, setReviewerName] = useState("本地核验人");
+  const [generating, setGenerating] = useState(false);
+  const projectRef = useRef(project);
+  const mountedRef = useRef(true);
+  const generateSeqRef = useRef(0);
 
   useEffect(() => {
+    projectRef.current = project;
     setDraft(project);
     setQuestion(project.outline?.source_question ?? "");
   }, [project]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const facts = draft.policy_facts ?? [];
   const characters = draft.characters;
@@ -69,7 +100,7 @@ export default function EditorPanel({ project, template, onChange }: Props) {
   const saveDraft = () => {
     const next = applyEditorSave(project, draft);
     setDraft(next);
-    onChange(next);
+    onChange(next, project.revision);
     message.success(t("microDrama.editor.saved"));
   };
 
@@ -156,20 +187,110 @@ export default function EditorPanel({ project, template, onChange }: Props) {
     });
   };
 
-  const generate = () => {
-    const result = generateStoryFromQuestion(
-      question,
-      facts,
-      characters,
-      template,
-    );
-    const baseNext: DramaProject = {
-      ...draft,
-      outline: result.outline,
-      scenes: result.scenes,
+  const generate = async () => {
+    if (generating) return;
+    const baseProject = projectRef.current;
+    const captured = {
+      accountKey,
+      projectKey: projectKey(baseProject),
+      revision: baseProject.revision,
     };
-    setDraft(applyEditorSave(project, baseNext));
-    message.success(t("microDrama.editor.generated"));
+    const requestSeq = ++generateSeqRef.current;
+    setGenerating(true);
+    try {
+      let outline: DramaProject["outline"];
+      let scenes: DramaProject["scenes"];
+      if (bridge.generateStory) {
+        const saved = await bridge.save(draft);
+        if (!mountedRef.current || requestSeq !== generateSeqRef.current) {
+          return;
+        }
+        if (isDramaError(saved)) {
+          message.error(`${saved.error.code}: ${saved.error.message}`);
+          return;
+        }
+        const result = await bridge.generateStory({
+          project: draft,
+          question,
+        });
+        if (!mountedRef.current || requestSeq !== generateSeqRef.current) {
+          return;
+        }
+        const current = projectRef.current;
+        if (
+          isStaleDramaResponse(captured, {
+            accountKey,
+            projectKey: projectKey(current),
+            revision: current.revision,
+          })
+        ) {
+          message.info(t("microDrama.editor.staleDiscarded"));
+          return;
+        }
+        if (isDramaError(result)) {
+          message.error(`${result.error.code}: ${result.error.message}`);
+          return;
+        }
+        if (result.revision !== baseProject.revision) {
+          message.warning(t("microDrama.editor.staleDiscarded"));
+          return;
+        }
+        outline = result.outline;
+        scenes = result.scenes;
+      } else if (mode === "mock") {
+        const result = generateStoryFromQuestion(
+          question,
+          facts,
+          characters,
+          template,
+        );
+        outline = result.outline;
+        scenes = result.scenes;
+      } else {
+        message.error(t("microDrama.editor.generateUnavailable"));
+        return;
+      }
+      const current = projectRef.current;
+      if (
+        isStaleDramaResponse(captured, {
+          accountKey,
+          projectKey: projectKey(current),
+          revision: current.revision,
+        })
+      ) {
+        message.info(t("microDrama.editor.staleDiscarded"));
+        return;
+      }
+      const baseNext: DramaProject = {
+        ...draft,
+        outline,
+        scenes,
+      };
+      const generation = buildStoryGeneration(
+        baseNext,
+        facts,
+        capabilityMode,
+        new Date().toISOString(),
+      );
+      const withProvenance: DramaProject = {
+        ...baseNext,
+        story_generation: generation,
+      };
+      const next = applyEditorSave(current, withProvenance);
+      setDraft(next);
+      onChange(next, current.revision);
+      if (generation.validation_result === "valid") {
+        message.success(t("microDrama.editor.generated"));
+      } else {
+        message.warning(
+          t("microDrama.editor.generatedFactPending", {
+            reason: generation.validation_reason ?? "",
+          }),
+        );
+      }
+    } finally {
+      if (mountedRef.current) setGenerating(false);
+    }
   };
 
   return (
@@ -229,7 +350,12 @@ export default function EditorPanel({ project, template, onChange }: Props) {
             placeholder={t("microDrama.editor.questionPlaceholder")}
             onChange={(event) => setQuestion(event.target.value)}
           />
-          <Button type="primary" onClick={generate}>
+          <Button
+            type="primary"
+            loading={generating}
+            disabled={generating}
+            onClick={() => void generate()}
+          >
             {t("microDrama.editor.generate")}
           </Button>
           {draft.outline ? (
@@ -250,6 +376,55 @@ export default function EditorPanel({ project, template, onChange }: Props) {
           ) : null}
         </Space>
       </Card>
+
+      {draft.story_generation ? (
+        <Card size="small" title={t("microDrama.editor.provenanceTitle")}>
+          <Space direction="vertical" size={4} style={{ width: "100%" }}>
+            <Text>
+              {t("microDrama.editor.provenanceMode")}：
+              {draft.story_generation.mode}
+            </Text>
+            <Text>
+              {t("microDrama.editor.provenanceGeneratedAt")}：
+              {draft.story_generation.generated_at}
+            </Text>
+            <Text>
+              {t("microDrama.editor.provenanceSource")}：
+              {draft.story_generation.source_url ||
+                draft.story_generation.source_fingerprint ||
+                "-"}
+            </Text>
+            <Text>
+              {t("microDrama.editor.provenanceVersion")}：
+              {draft.story_generation.source_version || "-"} /{" "}
+              {CURRENT_POLICY_VERSION}
+            </Text>
+            <Tag
+              color={
+                draft.story_generation.validation_result === "valid"
+                  ? "green"
+                  : "red"
+              }
+            >
+              {t("microDrama.editor.provenanceResult")}：
+              {draft.story_generation.validation_result}
+            </Tag>
+            {draft.story_generation.validation_reason ? (
+              <Alert
+                type="warning"
+                showIcon
+                message={draft.story_generation.validation_reason}
+              />
+            ) : null}
+          </Space>
+        </Card>
+      ) : (
+        <Alert
+          type="info"
+          showIcon
+          message={t("microDrama.editor.provenanceMissing")}
+        />
+      )}
 
       <Card
         title={t("microDrama.editor.factsTitle")}
@@ -334,6 +509,18 @@ export default function EditorPanel({ project, template, onChange }: Props) {
                     onChange={(event) =>
                       patchFact(index, {
                         source_fingerprint: event.target.value,
+                      })
+                    }
+                  />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Text>{t("microDrama.editor.sourceVersion")}</Text>
+                  <Input
+                    value={fact.source_version ?? ""}
+                    placeholder={CURRENT_POLICY_VERSION}
+                    onChange={(event) =>
+                      patchFact(index, {
+                        source_version: event.target.value,
                       })
                     }
                   />

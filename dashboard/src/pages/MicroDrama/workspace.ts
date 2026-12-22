@@ -1,4 +1,9 @@
 import {
+  dramaStorageKey,
+  DRAMA_WORKSPACE_STORAGE_BASE,
+  ANONYMOUS_ACCOUNT_KEY,
+} from "./account";
+import {
   createProjectFromTemplate,
   defaultSeries,
   defaultTemplate,
@@ -7,7 +12,9 @@ import {
 import type { DramaWorkspace } from "./types";
 import { projectKey } from "./types";
 
-const STORAGE_KEY = "octop.microDrama.workspace.v1";
+export function workspaceStorageKey(accountKey: string): string {
+  return dramaStorageKey(DRAMA_WORKSPACE_STORAGE_BASE, accountKey);
+}
 
 export function defaultWorkspace(): DramaWorkspace {
   const template = defaultTemplate();
@@ -26,10 +33,12 @@ export function defaultWorkspace(): DramaWorkspace {
   };
 }
 
-export function loadWorkspace(): DramaWorkspace {
+export function loadWorkspace(
+  accountKey: string = ANONYMOUS_ACCOUNT_KEY,
+): DramaWorkspace {
   if (typeof window === "undefined") return defaultWorkspace();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(workspaceStorageKey(accountKey));
     if (!raw) return defaultWorkspace();
     const parsed = JSON.parse(raw) as Partial<DramaWorkspace>;
     if (!parsed || !Array.isArray(parsed.projects)) return defaultWorkspace();
@@ -60,10 +69,16 @@ export function loadWorkspace(): DramaWorkspace {
   }
 }
 
-export function saveWorkspace(workspace: DramaWorkspace): void {
+export function saveWorkspace(
+  workspace: DramaWorkspace,
+  accountKey: string = ANONYMOUS_ACCOUNT_KEY,
+): void {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(workspace));
+    window.localStorage.setItem(
+      workspaceStorageKey(accountKey),
+      JSON.stringify(workspace),
+    );
   } catch {
     // Storage can be unavailable (private mode); the page still works in memory.
   }

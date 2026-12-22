@@ -1,10 +1,15 @@
 import type {
+  DramaCapabilityMode,
   DramaCharacter,
   DramaError,
   DramaErrorCode,
   DramaPolicyFact,
   DramaProject,
+  DramaStoryGeneration,
 } from "../../utils/desktopBridge";
+
+/** The single policy version this build can validate against (R2/A6). */
+export const CURRENT_POLICY_VERSION = "service-guide-2026-01";
 
 export function makeDramaError(
   code: DramaErrorCode,
@@ -28,7 +33,7 @@ function compact(value: string): string {
   return value.replace(/\s+/g, "");
 }
 
-/** Validate one policy fact; verified facts must be fully sourced. */
+/** Validate one policy fact; verified facts must be fully sourced and versioned. */
 export function validateFact(fact: DramaPolicyFact): DramaError | null {
   if (!fact.assertion.trim()) {
     return makeDramaError("FACT_UNVERIFIED", "Policy assertion is empty").error;
@@ -53,6 +58,18 @@ export function validateFact(fact: DramaPolicyFact): DramaError | null {
     return makeDramaError(
       "FACT_UNVERIFIED",
       "Policy fact needs a source URL or file fingerprint",
+    ).error;
+  }
+  if (!fact.source_version?.trim()) {
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      "Policy fact needs a source version",
+    ).error;
+  }
+  if (fact.source_version.trim() !== CURRENT_POLICY_VERSION) {
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      `Policy fact source version ${fact.source_version} does not match current ${CURRENT_POLICY_VERSION}`,
     ).error;
   }
   if (fact.status !== "verified") {
@@ -94,6 +111,169 @@ export function validatePolicyFacts(project: DramaProject): DramaError | null {
 
 export function areFactsVerified(project: DramaProject): boolean {
   return validatePolicyFacts(project) === null;
+}
+
+/** Record the provenance of one policy-script generation (R2/A6). */
+export function buildStoryGeneration(
+  project: DramaProject,
+  facts: DramaPolicyFact[],
+  mode: DramaCapabilityMode,
+  generatedAt: string = new Date().toISOString(),
+): DramaStoryGeneration {
+  const sourceFacts = facts.filter(
+    (fact) => fact.source_url?.trim() || fact.source_fingerprint?.trim(),
+  );
+  const primary = sourceFacts[0];
+  const versions = Array.from(
+    new Set(
+      facts
+        .map((fact) => fact.source_version?.trim() ?? "")
+        .filter((value) => value.length > 0),
+    ),
+  );
+  const sourceVersion =
+    versions.length === 1 ? versions[0] : primary?.source_version?.trim() ?? "";
+  const candidate: DramaProject = { ...project, policy_facts: facts };
+  const factIssue = validatePolicyFacts(candidate);
+  let validationResult: DramaStoryGeneration["validation_result"] = "valid";
+  let reason: string | undefined;
+  if (!primary) {
+    validationResult = "invalid";
+    reason = "Policy source URL or fingerprint is missing";
+  } else if (factIssue) {
+    validationResult = "invalid";
+    reason = `${factIssue.code}: ${factIssue.message}`;
+  } else if (!sourceVersion || sourceVersion !== CURRENT_POLICY_VERSION) {
+    validationResult = "invalid";
+    reason = `Story source version ${
+      sourceVersion || "missing"
+    } does not match current ${CURRENT_POLICY_VERSION}`;
+  }
+  return {
+    mode,
+    generated_at: generatedAt,
+    source_url: primary?.source_url?.trim() || undefined,
+    source_fingerprint: primary?.source_fingerprint?.trim() || undefined,
+    source_version: sourceVersion,
+    validation_result: validationResult,
+    validation_reason: reason,
+  };
+}
+
+/**
+ * A policy script may enter review or rendering only with valid provenance:
+ * source URL/fingerprint, generation time, current source version, valid result
+ * and policy fact ids that exist in the project.
+ */
+export function validateStoryProvenance(
+  project: DramaProject,
+): DramaError | null {
+  const generation = project.story_generation;
+  if (!generation) {
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      "Story generation provenance is missing",
+    ).error;
+  }
+  if (!generation.generated_at?.trim()) {
+    return makeDramaError("FACT_UNVERIFIED", "Story generation time is missing")
+      .error;
+  }
+  if (
+    !generation.source_url?.trim() &&
+    !generation.source_fingerprint?.trim()
+  ) {
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      "Story generation source URL or fingerprint is missing",
+    ).error;
+  }
+  if (!generation.source_version?.trim()) {
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      "Story generation source version is missing",
+    ).error;
+  }
+  if (generation.source_version.trim() !== CURRENT_POLICY_VERSION) {
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      `Story source version ${generation.source_version} does not match current ${CURRENT_POLICY_VERSION}`,
+    ).error;
+  }
+  if (generation.validation_result !== "valid") {
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      generation.validation_reason || "Story generation validation failed",
+    ).error;
+  }
+  const factIssue = validatePolicyFacts(project);
+  if (factIssue) return factIssue;
+  const facts = project.policy_facts ?? [];
+  const sourceMatches = facts.some(
+    (fact) =>
+      (Boolean(generation.source_url?.trim()) &&
+        fact.source_url?.trim() === generation.source_url?.trim()) ||
+      (Boolean(generation.source_fingerprint?.trim()) &&
+        fact.source_fingerprint?.trim() ===
+          generation.source_fingerprint?.trim()),
+  );
+  if (!sourceMatches) {
+    return makeDramaError(
+      "FACT_UNVERIFIED",
+      "Story generation source does not match the current policy facts",
+    ).error;
+  }
+  const factIds = new Set(facts.map((fact) => fact.id));
+  for (const scene of project.scenes ?? []) {
+    for (const factId of scene.fact_ids ?? []) {
+      if (!factIds.has(factId)) {
+        return makeDramaError(
+          "FACT_UNVERIFIED",
+          `Scene ${scene.id} references unknown policy fact ${factId}`,
+        ).error;
+      }
+    }
+  }
+  return null;
+}
+
+/** Both policy facts and script provenance must pass before review/render. */
+export function validatePolicyContent(
+  project: DramaProject,
+): DramaError | null {
+  const factIssue = validatePolicyFacts(project);
+  if (factIssue) return factIssue;
+  return validateStoryProvenance(project);
+}
+
+export function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return `{${entries
+    .map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`)
+    .join(",")}}`;
+}
+
+/** Deterministic sync digest for local delivery receipts (not a file hash). */
+export function hashString(value: string): string {
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    first ^= code;
+    first = Math.imul(first, 0x01000193);
+    second ^= code + index;
+    second = Math.imul(second, 0x85ebca6b);
+  }
+  const hex = (input: number) => (input >>> 0).toString(16).padStart(8, "0");
+  return `fnv1a-${hex(first)}${hex(second)}`;
 }
 
 export function validateContract(project: DramaProject): DramaError | null {

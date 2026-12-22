@@ -9914,7 +9914,8 @@
     "tabs": {
       "project": "项目与规格",
       "editor": "内容编辑",
-      "review": "审核签核"
+      "review": "审核签核",
+      "batch": "批量操作"
     },
     "kind": {
       "standalone": "独立短片",
@@ -10027,7 +10028,7 @@
       "storyboardMissing": "分镜缺少字段：{{fields}}",
       "durationMismatch": "镜头时长合计 {{total}} 秒，必须等于总时长 {{expected}} 秒",
       "generateTitle": "从群众问题写故事",
-      "generateHint": "仅使用群众问题与政策原文生成提纲、对白和镜头，不自行补充金额或期限。",
+      "generateHint": "仅使用群众问题与政策原文生成提纲、对白和镜头，不自行补充金额或期限；生成结果会记录来源、时间、版本与校验结果。",
       "questionLabel": "群众问题",
       "questionPlaceholder": "例如：我想了解办理条件。",
       "generate": "生成提纲与分镜",
@@ -10037,7 +10038,7 @@
       "logline": "故事梗概",
       "beats": "节拍",
       "factsTitle": "政策事实卡",
-      "factsHint": "每条政策断言必须关联来源 URL 或文件指纹、原文引用片段、适用范围、生效日期及核验人/时间。",
+      "factsHint": "每条政策断言必须关联来源 URL 或文件指纹、原文引用片段、适用范围、生效日期、来源版本及核验人/时间；来源缺失、不可验证或与当前政策版本不符时只能停留在事实待核验。",
       "assertion": "政策断言",
       "sourceUrl": "来源 URL",
       "sourceFingerprint": "文件指纹",
@@ -10079,7 +10080,18 @@
       "subtitle": "字幕",
       "dialogue": "对白",
       "lineText": "台词",
-      "totalDuration": "镜头合计：{{total}} / {{expected}} 秒"
+      "totalDuration": "镜头合计：{{total}} / {{expected}} 秒",
+      "staleDiscarded": "旧账号或旧版本响应已丢弃",
+      "generateUnavailable": "当前桌面桥未提供 generateStory，无法生成真实剧本",
+      "generatedFactPending": "已生成提纲与分镜，但政策来源校验未通过，只能停留在事实待核验：{{reason}}",
+      "provenanceTitle": "剧本生成来源与校验",
+      "provenanceMode": "生成模式",
+      "provenanceGeneratedAt": "生成时间",
+      "provenanceSource": "来源 URL / 文件指纹",
+      "provenanceVersion": "来源版本 / 当前政策版本",
+      "provenanceResult": "校验结果",
+      "provenanceMissing": "尚未记录剧本生成来源；请先核验政策事实并生成提纲与分镜，来源与版本校验通过前只能停留在事实待核验。",
+      "sourceVersion": "来源版本"
     },
     "review": {
       "statusTitle": "流程与渲染任务",
@@ -10134,8 +10146,8 @@
       "stageHints": {
         "business": "政策事实全部核验后签核业务口径。",
         "script": "需先通过业务口径；角色参考图/服装/音色须锁定，分镜字段完整。",
-        "sample": "需先通过剧本分镜与事实核验；通过后写回已确认清单与审核记录，未通过禁止批量。",
-        "release": "需先通过样片且已有渲染产物；通过后进入已交付。"
+        "sample": "需先通过剧本分镜与事实核验；必须先生成样片并为当前 revision 渲染完成，签审绑定样片版本、revision、审核人和时间。",
+        "release": "需先通过样片签审并完成量产渲染；通过后进入发布版终审，需生成交付凭证后才可交付。"
       },
       "decisions": {
         "approved": "通过",
@@ -10150,7 +10162,109 @@
         "pricing": "报价与结算（null 表示未知，禁止当免费）",
         "review_rounds": "审核轮次上限",
         "production_mode": "制作方式"
-      }
+      },
+      "sampleVersionLabel": "样片版本",
+      "capabilityLabel": "能力状态",
+      "sampleBinding": "已渲染样片：{{job}} · r{{revision}} · v{{sampleVersion}} · {{output}}",
+      "productionBinding": "量产关联样片：{{job}} · v{{sampleVersion}} · r{{revision}} · {{output}}",
+      "submitSample": "生成样片",
+      "submitProduction": "提交量产渲染",
+      "resumeRender": "恢复渲染",
+      "pauseRender": "暂停渲染",
+      "deliver": "生成交付凭证并交付",
+      "submitHints": {
+        "none": "脚本签核 {{script}} · 样片签核 {{sample}}；须先生成并签审样片，再提交量产",
+        "sample": "脚本签核 {{script}} · 样片签核 {{sample}}；重新生成样片会使旧样片/发布签核失效",
+        "production": "脚本签核 {{script}} · 样片签核 {{sample}}；量产绑定已签样片与当前 revision"
+      },
+      "policyBlocked": "政策事实或剧本来源校验未通过，只能停留在事实待核验：{{message}}",
+      "failedScenes": "失败镜头：{{scenes}}",
+      "deliveryReceiptTitle": "交付凭证（可追溯）",
+      "receiptManifest": "清单 ID",
+      "receiptFiles": "交付文件",
+      "receiptJob": "最终任务 / 输出",
+      "receiptVersion": "版本与样片版本",
+      "receiptSample": "最终样片",
+      "receiptReviews": "有效审核记录",
+      "receiptDeliveredAt": "交付时间",
+      "receiptHash": "凭证摘要",
+      "previewTitle": "真实输出预览",
+      "previewLoading": "正在读取当前输出预览…",
+      "previewMeta": "输出 {{output}} · r{{revision}} · {{duration}}s · {{aspect}} · {{status}} · {{mode}}",
+      "previewUnavailable": "当前没有已渲染输出；不会使用占位图或成功文本冒充预览",
+      "renderFailed": "渲染失败",
+      "renderFailedDetail": "失败镜头：{{scenes}} · 任务：{{job}}",
+      "renderCancelled": "渲染已取消",
+      "renderPaused": "渲染已暂停（检查点可恢复）",
+      "renderReconciling": "任务对账中，暂不可预览或重发",
+      "auditTitle": "任务与输出审计",
+      "noOutputs": "暂无任务/输出记录",
+      "purposeLabel": "用途",
+      "colFailure": "失败原因",
+      "colUpdatedAt": "更新时间",
+      "expiredOutput": "已过期（非当前版本）",
+      "colBinding": "绑定样片/输出",
+      "sampleRequired": "必须先为当前 revision 生成并渲染样片，才能签审样片",
+      "releaseRequiresProduction": "必须先通过样片签审并完成当前 revision 的量产渲染，才能签审发布版",
+      "delivered": "已生成交付凭证并置为已交付"
+    },
+    "accountTag": "账号：{{account}}",
+    "capabilityModeTag": "能力模式：{{mode}}",
+    "capabilitiesLine": "账号范围：{{scope}} · 剧本 {{story}} · 视频 {{video}} · 配音 {{tts}} · 合成 {{compose}} · 探测 {{probe}}",
+    "jobStatus": {
+      "queued": "已排队",
+      "rendering": "渲染中",
+      "paused": "已暂停",
+      "reconciling": "对账中",
+      "rendered": "已渲染",
+      "cancelled": "已取消",
+      "failed": "失败"
+    },
+    "batch": {
+      "mockHint": "批量操作使用开发模拟桥逐项执行；每项独立返回结果，部分失败不会汇总为全部成功。",
+      "desktopHint": "批量操作通过桌面桥逐项提交/取消，并逐项返回项目、集数、revision、状态与可重试原因。",
+      "projectsTitle": "选择要批量操作的账号内项目",
+      "operationTitle": "批量操作与逐项结果",
+      "operation": "操作类型",
+      "operations": {
+        "submit": "批量提交",
+        "review": "批量审核",
+        "rework": "批量改版",
+        "cancel": "批量取消",
+        "export": "批量导出"
+      },
+      "purpose": "提交用途",
+      "purposes": {
+        "sample": "样片",
+        "production": "量产"
+      },
+      "decision": "审核结论",
+      "run": "执行批量操作",
+      "selectedCount": "已选择 {{count}} 项",
+      "operationHints": {
+        "submit": "逐项校验样片/量产门禁并提交，已成功项按幂等键记录，重复点击返回幂等结果。",
+        "review": "逐项执行当前阶段签核；样片签审要求当前 revision 已渲染样片。",
+        "rework": "逐项新建 revision 并使旧签核、样片绑定和交付凭证立即失效。",
+        "cancel": "逐项取消当前账号内的活动渲染任务，不使用其他账号或版本的任务。",
+        "export": "逐项导出当前账号与 revision 的内容/审核/输出审计包，不等同于真实 MP4 交付。"
+      },
+      "summary": "共 {{total}} 项：成功 {{succeeded}}，失败 {{failed}}，跳过 {{skipped}}",
+      "summaryAllOk": "全部 {{count}} 项成功",
+      "summaryPartial": "部分成功：成功 {{succeeded}}，失败 {{failed}}，跳过 {{skipped}}",
+      "summaryFailed": "批量执行失败：失败 {{failed}}，跳过 {{skipped}}",
+      "downloadExports": "下载导出文件",
+      "downloadResult": "下载逐项结果 JSON",
+      "colProject": "项目 / 集",
+      "colItemStatus": "逐项结果",
+      "itemStatus": {
+        "succeeded": "成功",
+        "failed": "失败",
+        "skipped": "跳过"
+      },
+      "colRetryable": "可重试原因",
+      "retryableYes": "可重试",
+      "retryableNo": "不可重试",
+      "idempotentReplay": "幂等重放"
     }
   }
 }
