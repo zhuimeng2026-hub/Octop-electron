@@ -9914,7 +9914,8 @@
     "tabs": {
       "project": "Project & spec",
       "editor": "Content editor",
-      "review": "Review & sign-off"
+      "review": "Review & sign-off",
+      "batch": "Batch operations"
     },
     "kind": {
       "standalone": "Standalone short",
@@ -10027,7 +10028,7 @@
       "storyboardMissing": "Storyboard fields missing: {{fields}}",
       "durationMismatch": "Shot durations sum to {{total}}s; expected {{expected}}s",
       "generateTitle": "Write story from public question",
-      "generateHint": "Only the public question and policy quotes are reused to draft outline, dialogue and shots; amounts or deadlines are never invented.",
+      "generateHint": "Generate outline, dialogue and scenes only from the public question and policy quotes without inventing amounts or deadlines; each generation records source, time, version and validation result.",
       "questionLabel": "Public question",
       "questionPlaceholder": "e.g. I want to know the requirements.",
       "generate": "Generate outline & storyboard",
@@ -10037,7 +10038,7 @@
       "logline": "Logline",
       "beats": "Beats",
       "factsTitle": "Policy fact cards",
-      "factsHint": "Every policy assertion must link to a source URL or file fingerprint, quote, scope, effective date, verifier and time.",
+      "factsHint": "Every policy assertion needs a source URL or file fingerprint, quote, scope, effective date, source version and verifier/time; missing, unverifiable or version-mismatched sources keep the project in fact_pending.",
       "assertion": "Assertion",
       "sourceUrl": "Source URL",
       "sourceFingerprint": "File fingerprint",
@@ -10079,7 +10080,18 @@
       "subtitle": "Subtitle",
       "dialogue": "Dialogue",
       "lineText": "Line",
-      "totalDuration": "Shots total: {{total}} / {{expected}}s"
+      "totalDuration": "Shots total: {{total}} / {{expected}}s",
+      "staleDiscarded": "Stale account or revision response discarded",
+      "generateUnavailable": "The desktop bridge does not provide generateStory; real story generation is unavailable",
+      "generatedFactPending": "Outline and scenes generated, but policy source validation failed; the project stays fact_pending: {{reason}}",
+      "provenanceTitle": "Story generation source and validation",
+      "provenanceMode": "Generation mode",
+      "provenanceGeneratedAt": "Generated at",
+      "provenanceSource": "Source URL / file fingerprint",
+      "provenanceVersion": "Source version / current policy version",
+      "provenanceResult": "Validation result",
+      "provenanceMissing": "No story generation provenance recorded yet. Verify policy facts and generate the outline and scenes; until source and version validation passes the project stays fact_pending.",
+      "sourceVersion": "Source version"
     },
     "review": {
       "statusTitle": "Workflow & render job",
@@ -10134,8 +10146,8 @@
       "stageHints": {
         "business": "Sign off business scope after all policy facts are verified.",
         "script": "Business sign-off first; character reference image/costume/voice must be locked and storyboard fields complete.",
-        "sample": "Script sign-off and verified facts required; approval writes the confirmed checklist and blocks batch until passed.",
-        "release": "Sample sign-off and rendered output required; approval moves the project to delivered."
+        "sample": "Requires script sign-off and verified policy facts. A rendered sample of the current revision must exist first; sign-off binds sample version, revision, signer and time.",
+        "release": "Requires sample sign-off and a production render. Approval moves to final review; delivery requires a delivery receipt."
       },
       "decisions": {
         "approved": "Approved",
@@ -10150,7 +10162,109 @@
         "pricing": "Quotes & settlement (null is unknown, never free)",
         "review_rounds": "Review round limit",
         "production_mode": "Production mode"
-      }
+      },
+      "sampleVersionLabel": "Sample version",
+      "capabilityLabel": "Capabilities",
+      "sampleBinding": "Rendered sample: {{job}} · r{{revision}} · v{{sampleVersion}} · {{output}}",
+      "productionBinding": "Production linked sample: {{job}} · v{{sampleVersion}} · r{{revision}} · {{output}}",
+      "submitSample": "Generate sample",
+      "submitProduction": "Submit production render",
+      "resumeRender": "Resume render",
+      "pauseRender": "Pause render",
+      "deliver": "Issue delivery receipt",
+      "submitHints": {
+        "none": "Script sign-off {{script}} · sample sign-off {{sample}}; generate and sign a sample before production",
+        "sample": "Script sign-off {{script}} · sample sign-off {{sample}}; regenerating a sample invalidates old sample/release sign-offs",
+        "production": "Script sign-off {{script}} · sample sign-off {{sample}}; production links the signed sample and current revision"
+      },
+      "policyBlocked": "Policy facts or story provenance validation failed; the project stays fact_pending: {{message}}",
+      "failedScenes": "Failed scenes: {{scenes}}",
+      "deliveryReceiptTitle": "Delivery receipt (traceable)",
+      "receiptManifest": "Manifest ID",
+      "receiptFiles": "Delivery files",
+      "receiptJob": "Final job / output",
+      "receiptVersion": "Revision and sample version",
+      "receiptSample": "Final sample",
+      "receiptReviews": "Active review records",
+      "receiptDeliveredAt": "Delivered at",
+      "receiptHash": "Receipt digest",
+      "previewTitle": "Real output preview",
+      "previewLoading": "Loading preview for the current output…",
+      "previewMeta": "Output {{output}} · r{{revision}} · {{duration}}s · {{aspect}} · {{status}} · {{mode}}",
+      "previewUnavailable": "No rendered output is available; placeholders or success text are never shown as a preview",
+      "renderFailed": "Render failed",
+      "renderFailedDetail": "Failed scenes: {{scenes}} · Job: {{job}}",
+      "renderCancelled": "Render cancelled",
+      "renderPaused": "Render paused (resumable from checkpoint)",
+      "renderReconciling": "Job is reconciling; preview and resubmission are blocked",
+      "auditTitle": "Job and output audit",
+      "noOutputs": "No job/output records yet",
+      "purposeLabel": "Purpose",
+      "colFailure": "Failure reason",
+      "colUpdatedAt": "Updated at",
+      "expiredOutput": "Expired (not current revision)",
+      "colBinding": "Sample/output binding",
+      "sampleRequired": "Generate and render a sample for the current revision before sample sign-off",
+      "releaseRequiresProduction": "Pass sample sign-off and finish a production render for the current revision before release sign-off",
+      "delivered": "Delivery receipt issued and marked delivered"
+    },
+    "accountTag": "Account: {{account}}",
+    "capabilityModeTag": "Capability mode: {{mode}}",
+    "capabilitiesLine": "Account scope: {{scope}} · story {{story}} · video {{video}} · tts {{tts}} · compose {{compose}} · probe {{probe}}",
+    "jobStatus": {
+      "queued": "Queued",
+      "rendering": "Rendering",
+      "paused": "Paused",
+      "reconciling": "Reconciling",
+      "rendered": "Rendered",
+      "cancelled": "Cancelled",
+      "failed": "Failed"
+    },
+    "batch": {
+      "mockHint": "Batch operations use the development mock bridge item by item; each item returns its own result and partial failure is never summarized as success.",
+      "desktopHint": "Batch operations submit/cancel item by item through the desktop bridge and return project, episode, revision, state and retryable reason per item.",
+      "projectsTitle": "Select account projects for batch operations",
+      "operationTitle": "Batch operation and per-item results",
+      "operation": "Operation",
+      "operations": {
+        "submit": "Batch submit",
+        "review": "Batch review",
+        "rework": "Batch revise",
+        "cancel": "Batch cancel",
+        "export": "Batch export"
+      },
+      "purpose": "Submission purpose",
+      "purposes": {
+        "sample": "Sample",
+        "production": "Production"
+      },
+      "decision": "Review decision",
+      "run": "Run batch operation",
+      "selectedCount": "{{count}} selected",
+      "operationHints": {
+        "submit": "Validate and submit each item; successful items are recorded by idempotency key so repeated clicks replay idempotently.",
+        "review": "Apply the selected review stage item by item; sample sign-off requires a rendered sample for the current revision.",
+        "rework": "Create a new revision per item and immediately invalidate old sign-offs, sample bindings and delivery receipts.",
+        "cancel": "Cancel active render jobs item by item within the current account only; other accounts or revisions are never touched.",
+        "export": "Export content/review/output audit packages for each current account and revision item; this is not a real MP4 delivery."
+      },
+      "summary": "{{total}} items: {{succeeded}} succeeded, {{failed}} failed, {{skipped}} skipped",
+      "summaryAllOk": "All {{count}} items succeeded",
+      "summaryPartial": "Partial success: {{succeeded}} succeeded, {{failed}} failed, {{skipped}} skipped",
+      "summaryFailed": "Batch failed: {{failed}} failed, {{skipped}} skipped",
+      "downloadExports": "Download exported files",
+      "downloadResult": "Download per-item results JSON",
+      "colProject": "Project / episode",
+      "colItemStatus": "Item result",
+      "itemStatus": {
+        "succeeded": "Succeeded",
+        "failed": "Failed",
+        "skipped": "Skipped"
+      },
+      "colRetryable": "Retryable reason",
+      "retryableYes": "Retryable",
+      "retryableNo": "Not retryable",
+      "idempotentReplay": "Idempotent replay"
     }
   }
 }

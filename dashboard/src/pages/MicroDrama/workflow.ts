@@ -1,7 +1,13 @@
 import type {
   DramaChecklistItem,
+  DramaDeliverResult,
+  DramaDeliveryReceipt,
   DramaError,
+  DramaJob,
+  DramaJobStatus,
+  DramaOutputRecord,
   DramaProject,
+  DramaPurpose,
   DramaReviewDecision,
   DramaReviewRecord,
   DramaReviewStage,
@@ -9,10 +15,13 @@ import type {
 import type { DramaSpecTemplate } from "./types";
 import {
   areFactsVerified,
+  hashString,
   makeDramaError,
+  stableStringify,
   storyboardMissingFields,
   unlockedCharacters,
   validateContract,
+  validatePolicyContent,
 } from "./validation";
 
 const REVISION_SENSITIVE_STATUSES = new Set([
@@ -24,6 +33,15 @@ const REVISION_SENSITIVE_STATUSES = new Set([
   "final_review",
   "delivered",
   "rejected",
+  "cancelled",
+  "failed",
+]);
+
+const ACTIVE_JOB_STATUSES = new Set<DramaJobStatus>([
+  "queued",
+  "rendering",
+  "paused",
+  "reconciling",
 ]);
 
 export const REVIEW_STAGE_ORDER: DramaReviewStage[] = [
@@ -32,6 +50,12 @@ export const REVIEW_STAGE_ORDER: DramaReviewStage[] = [
   "sample",
   "release",
 ];
+
+export function isJobActive(
+  status: DramaJobStatus | undefined | null,
+): boolean {
+  return Boolean(status && ACTIVE_JOB_STATUSES.has(status));
+}
 
 export function hasRevisionSensitiveState(project: DramaProject): boolean {
   if (REVISION_SENSITIVE_STATUSES.has(project.status)) return true;
@@ -49,24 +73,43 @@ function contentFingerprint(project: DramaProject): string {
   ]);
 }
 
+function resetRender(project: DramaProject): DramaProject["render"] {
+  return {
+    ...project.render,
+    job_id: null,
+    status: undefined,
+    progress: 0,
+    output_id: null,
+    failed_scene_ids: undefined,
+  };
+}
+
+function isContentReady(project: DramaProject): boolean {
+  return validatePolicyContent(project) === null;
+}
+
 /**
  * Apply an editor save. A content change after any sign-off bumps revision and
- * marks old review records stale so the old approval can never be reused.
+ * marks old review records stale so the old approval/sample can never be reused.
+ * Policy facts or story provenance that fail validation keep the project in
+ * fact_pending.
  */
 export function applyEditorSave(
   original: DramaProject,
   edited: DramaProject,
 ): DramaProject {
-  const factsVerified = areFactsVerified(edited);
+  const ready = isContentReady(edited);
   const contentChanged =
     contentFingerprint(original) !== contentFingerprint(edited);
   let next: DramaProject = {
     ...edited,
-    status: factsVerified ? edited.status : "fact_pending",
+    status: ready ? edited.status : "fact_pending",
   };
   if (
-    factsVerified &&
-    (next.status === "fact_pending" || next.status === "draft")
+    ready &&
+    (next.status === "fact_pending" ||
+      next.status === "draft" ||
+      next.status === "script_pending")
   ) {
     next = { ...next, status: "script_pending" };
   }
@@ -75,22 +118,59 @@ export function applyEditorSave(
     next = {
       ...next,
       revision,
-      status: factsVerified ? "script_pending" : "fact_pending",
+      status: ready ? "script_pending" : "fact_pending",
       reviews: (original.reviews ?? []).map((record) => ({
         ...record,
         stale: true,
       })),
       confirmed_checklist: undefined,
+      render: resetRender(original),
+      outputs: original.outputs ?? edited.outputs ?? [],
+      last_sample: undefined,
+      sample_job_id: undefined,
+      sample_revision: undefined,
+      sample_output_id: undefined,
+      delivery_receipt: undefined,
+      purpose: undefined,
+      rework_scene_ids: undefined,
     };
   }
   return next;
+}
+
+/** Latest rendered sample matching the current script revision and sample version. */
+export function hasRenderedSample(project: DramaProject): boolean {
+  const sample = project.last_sample;
+  if (!sample) return false;
+  if (sample.revision !== project.revision) return false;
+  if (
+    project.sample_version === undefined ||
+    sample.sample_version !== project.sample_version
+  ) {
+    return false;
+  }
+  return Boolean(sample.job_id && sample.output_id);
 }
 
 export function isReviewActive(
   record: DramaReviewRecord,
   project: DramaProject,
 ): boolean {
-  return !record.stale && record.revision === project.revision;
+  if (record.stale || record.revision !== project.revision) return false;
+  if (record.stage === "sample" || record.stage === "release") {
+    const sample = project.last_sample;
+    if (!sample) return false;
+    if (
+      record.sample_version === undefined ||
+      record.sample_version !== project.sample_version ||
+      record.sample_version !== sample.sample_version
+    ) {
+      return false;
+    }
+    if (record.sample_job_id !== sample.job_id) return false;
+    if (record.sample_output_id !== sample.output_id) return false;
+  }
+  return true;
 }
 
 function stageReviews(
@@ -127,8 +207,9 @@ export function nextRound(
   return stageReviews(project, stage).length + 1;
 }
 
+/** Sample sign-off is only valid for a rendered sample of the current revision. */
 export function sampleApproved(project: DramaProject): boolean {
-  return hasStageApproval(project, "sample");
+  return hasRenderedSample(project) && hasStageApproval(project, "sample");
 }
 
 /** Sample approval gates batch production for the current revision. */
@@ -228,9 +309,11 @@ export type ReviewActionResult =
   | { error: DramaError };
 
 /**
- * Apply one staged sign-off. Rejecting or requesting changes records the
- * decision; partial rework always returns to script_pending, bumps revision
- * and marks earlier sign-offs stale.
+ * Apply one staged sign-off. Sample sign-off requires a rendered sample of the
+ * current revision, and every sign-off binds revision, sample version, signer
+ * and time. Rejecting or requesting changes records the decision; partial
+ * rework always returns to script_pending, bumps revision and marks earlier
+ * sign-offs stale.
  */
 export function applyReviewAction(
   project: DramaProject,
@@ -250,6 +333,8 @@ export function applyReviewAction(
     );
   }
   if (decision === "approved") {
+    const policyIssue = validatePolicyContent(project);
+    if (policyIssue) return { error: policyIssue };
     if (hasStageApproval(project, stage)) {
       return makeDramaError(
         "REVIEW_REQUIRED",
@@ -257,12 +342,21 @@ export function applyReviewAction(
         false,
       );
     }
-    if (stage === "business" && !areFactsVerified(project)) {
-      return makeDramaError(
-        "FACT_UNVERIFIED",
-        "Policy facts must be verified before business sign-off",
-        false,
-      );
+    if (stage === "business") {
+      if (["fact_pending", "draft"].includes(project.status)) {
+        return makeDramaError(
+          "FACT_UNVERIFIED",
+          "Policy facts and story provenance must be valid before business sign-off",
+          false,
+        );
+      }
+      if (!areFactsVerified(project)) {
+        return makeDramaError(
+          "FACT_UNVERIFIED",
+          "Policy facts must be verified before business sign-off",
+          false,
+        );
+      }
     }
     if (stage === "script") {
       if (!hasStageApproval(project, "business")) {
@@ -298,10 +392,10 @@ export function applyReviewAction(
           false,
         );
       }
-      if (!areFactsVerified(project)) {
+      if (!hasRenderedSample(project)) {
         return makeDramaError(
-          "FACT_UNVERIFIED",
-          "Policy facts must stay verified for sample sign-off",
+          "REVIEW_REQUIRED",
+          "A rendered sample for the current revision is required before sample sign-off",
           false,
         );
       }
@@ -309,10 +403,10 @@ export function applyReviewAction(
       if (contractIssue) return { error: contractIssue };
     }
     if (stage === "release") {
-      if (!hasStageApproval(project, "sample")) {
+      if (!sampleApproved(project)) {
         return makeDramaError(
           "REVIEW_REQUIRED",
-          "Sample sign-off is required before release sign-off",
+          "A signed rendered sample is required before release sign-off",
           false,
         );
       }
@@ -320,6 +414,19 @@ export function applyReviewAction(
         return makeDramaError(
           "REVIEW_REQUIRED",
           "A rendered output is required before release sign-off",
+          false,
+        );
+      }
+      if (
+        project.purpose !== "production" ||
+        project.render.status !== "rendered" ||
+        !project.render.output_id ||
+        !project.render.job_id ||
+        project.render.job_id === project.last_sample?.job_id
+      ) {
+        return makeDramaError(
+          "REVIEW_REQUIRED",
+          "A production render of the current revision is required before release sign-off",
           false,
         );
       }
@@ -347,6 +454,7 @@ export function applyReviewAction(
   }
 
   const now = new Date().toISOString();
+  const sample = project.last_sample;
   const record: DramaReviewRecord = {
     id: `rev_${Date.now().toString(36)}${Math.floor(Math.random() * 46656)
       .toString(36)
@@ -363,7 +471,22 @@ export function applyReviewAction(
         ? input.scene_ids
         : undefined,
   };
-  const reviews = [...(project.reviews ?? []), record];
+  if ((stage === "sample" || stage === "release") && sample) {
+    record.sample_version = project.sample_version ?? sample.sample_version;
+    record.sample_job_id = sample.job_id;
+    record.sample_output_id = sample.output_id;
+  }
+  if (stage === "release") {
+    record.output_id = project.render.output_id ?? undefined;
+  }
+  const reviews = [
+    ...(project.reviews ?? []).map((item) =>
+      item.stage === stage && isReviewActive(item, project)
+        ? { ...item, stale: true }
+        : item,
+    ),
+    record,
+  ];
   const next: DramaProject = { ...project, reviews };
 
   if (decision === "approved") {
@@ -388,7 +511,7 @@ export function applyReviewAction(
         },
       };
     }
-    return { project: { ...next, status: "delivered" } };
+    return { project: { ...next, status: "final_review" } };
   }
 
   if (decision === "rejected") {
@@ -405,17 +528,364 @@ export function applyReviewAction(
     project: {
       ...next,
       revision,
-      status: "script_pending",
+      status: isContentReady(project) ? "script_pending" : "fact_pending",
       rework_scene_ids: sceneIds,
       reviews: reviews.map((item) => ({ ...item, stale: true })),
       confirmed_checklist: undefined,
-      render: {
-        ...project.render,
-        job_id: null,
-        status: undefined,
-        progress: 0,
-        output_id: null,
-      },
+      render: resetRender(project),
+      last_sample: undefined,
+      sample_job_id: undefined,
+      sample_revision: undefined,
+      sample_output_id: undefined,
+      delivery_receipt: undefined,
+      purpose: undefined,
     },
   };
+}
+
+export type PrepareSubmitResult =
+  | { project: DramaProject }
+  | { error: DramaError };
+
+/**
+ * Validate and prepare a submission. Sample submission requires script
+ * sign-off; production requires a signed rendered sample and links its
+ * sample_job_id/sample_version. Regenerating either purpose invalidates the
+ * old sign-offs that depended on the previous output.
+ */
+export function prepareSubmitProject(
+  project: DramaProject,
+  purpose: DramaPurpose,
+): PrepareSubmitResult {
+  const contractIssue = validateContract(project);
+  if (contractIssue) return { error: contractIssue };
+  const policyIssue = validatePolicyContent(project);
+  if (policyIssue) return { error: policyIssue };
+  if (
+    isJobActive(project.render.status) ||
+    project.status === "queued" ||
+    project.status === "rendering"
+  ) {
+    return makeDramaError(
+      "REVIEW_REQUIRED",
+      "A render job is already active for this revision",
+      false,
+    );
+  }
+  if (purpose === "sample") {
+    if (!hasStageApproval(project, "script")) {
+      return makeDramaError(
+        "REVIEW_REQUIRED",
+        "Script sign-off is required before sample generation",
+        false,
+      );
+    }
+    const sampleVersion =
+      Math.max(
+        project.sample_version ?? 0,
+        project.last_sample?.sample_version ?? 0,
+      ) + 1;
+    return {
+      project: {
+        ...project,
+        purpose: "sample",
+        status: "review_pending",
+        sample_version: sampleVersion,
+        last_sample: undefined,
+        sample_job_id: undefined,
+        sample_revision: undefined,
+        sample_output_id: undefined,
+        confirmed_checklist: undefined,
+        delivery_receipt: undefined,
+        render: resetRender(project),
+        reviews: (project.reviews ?? []).map((record) =>
+          record.stage === "sample" || record.stage === "release"
+            ? { ...record, stale: true }
+            : record,
+        ),
+      },
+    };
+  }
+  if (!hasRenderedSample(project)) {
+    return makeDramaError(
+      "REVIEW_REQUIRED",
+      "Generate and pass a rendered sample before production",
+      false,
+    );
+  }
+  if (!sampleApproved(project)) {
+    return makeDramaError(
+      "REVIEW_REQUIRED",
+      "Sample sign-off is required before production",
+      false,
+    );
+  }
+  const sample = project.last_sample!;
+  return {
+    project: {
+      ...project,
+      purpose: "production",
+      status: "approved",
+      sample_job_id: sample.job_id,
+      sample_version: sample.sample_version,
+      sample_revision: project.revision,
+      sample_output_id: sample.output_id,
+      delivery_receipt: undefined,
+      render: resetRender(project),
+      reviews: (project.reviews ?? []).map((record) =>
+        record.stage === "release" ? { ...record, stale: true } : record,
+      ),
+    },
+  };
+}
+
+/**
+ * Create a new revision (batch revise/edit cycle) and invalidate every prior
+ * sign-off, sample binding and delivery receipt while keeping output audit.
+ */
+export function applyRevisionBump(
+  project: DramaProject,
+  sceneIds?: string[],
+): PrepareSubmitResult {
+  if (
+    isJobActive(project.render.status) ||
+    ["queued", "rendering"].includes(project.status)
+  ) {
+    return makeDramaError(
+      "REVIEW_REQUIRED",
+      "Cancel the active render before creating a new revision",
+      true,
+    );
+  }
+  const ready = isContentReady(project);
+  return {
+    project: {
+      ...project,
+      revision: project.revision + 1,
+      status: ready ? "script_pending" : "fact_pending",
+      reviews: (project.reviews ?? []).map((record) => ({
+        ...record,
+        stale: true,
+      })),
+      confirmed_checklist: undefined,
+      render: resetRender(project),
+      rework_scene_ids: sceneIds,
+      last_sample: undefined,
+      sample_job_id: undefined,
+      sample_revision: undefined,
+      sample_output_id: undefined,
+      delivery_receipt: undefined,
+      purpose: undefined,
+    },
+  };
+}
+
+/** Late job callbacks for another job or revision must never overwrite state. */
+export function isJobResultForProject(
+  project: DramaProject,
+  job: DramaJob,
+): boolean {
+  if (!project.render.job_id || project.render.job_id !== job.job_id) {
+    return false;
+  }
+  return job.revision === project.revision;
+}
+
+/** Apply a job snapshot to its matching project, keeping job/output audit. */
+export function applyJobResult(
+  project: DramaProject,
+  job: DramaJob,
+  now: string = new Date().toISOString(),
+): DramaProject {
+  if (!isJobResultForProject(project, job)) return project;
+  const purpose: DramaPurpose = job.purpose ?? project.purpose ?? "sample";
+  let status: DramaProject["status"] = project.status;
+  if (job.status === "queued") status = "queued";
+  else if (
+    job.status === "rendering" ||
+    job.status === "paused" ||
+    job.status === "reconciling"
+  ) {
+    status = "rendering";
+  } else if (job.status === "rendered") status = "rendered";
+  else if (job.status === "failed") status = "failed";
+  else if (job.status === "cancelled") status = "cancelled";
+
+  let next: DramaProject = {
+    ...project,
+    status,
+    render: {
+      ...project.render,
+      status: job.status,
+      progress: job.progress,
+      output_id: job.output_id,
+      failed_scene_ids: job.failed_scene_ids,
+      mode: job.mode,
+    },
+  };
+
+  if (
+    job.status === "rendered" &&
+    job.output_id &&
+    purpose === "sample" &&
+    job.revision === project.revision
+  ) {
+    const sampleVersion = job.sample_version ?? project.sample_version ?? 1;
+    next = {
+      ...next,
+      sample_version: sampleVersion,
+      last_sample: {
+        job_id: job.job_id,
+        revision: job.revision,
+        sample_version: sampleVersion,
+        output_id: job.output_id,
+        produced_at: now,
+      },
+      sample_revision: job.revision,
+      sample_output_id: job.output_id,
+    };
+  }
+
+  if (
+    job.status === "rendered" ||
+    job.status === "failed" ||
+    job.status === "cancelled"
+  ) {
+    const existing = (project.outputs ?? []).find(
+      (record) => record.job_id === job.job_id,
+    );
+    const record: DramaOutputRecord = {
+      job_id: job.job_id,
+      output_id: job.output_id,
+      revision: job.revision,
+      purpose,
+      sample_version: job.sample_version ?? project.sample_version,
+      status: job.status,
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+      failed_scene_ids: job.failed_scene_ids,
+      error:
+        job.status === "failed"
+          ? job.failed_scene_ids && job.failed_scene_ids.length > 0
+            ? `failed scenes: ${job.failed_scene_ids.join(", ")}`
+            : "render failed"
+          : undefined,
+    };
+    const outputs = [
+      ...(project.outputs ?? []).filter((item) => item.job_id !== job.job_id),
+      record,
+    ];
+    next = { ...next, outputs };
+  }
+
+  return next;
+}
+
+export function createDeliveryReceipt(
+  project: DramaProject,
+  deliverResult: DramaDeliverResult,
+  jobId: string,
+  revision: number,
+  now: string = new Date().toISOString(),
+): { receipt: DramaDeliveryReceipt } | { error: DramaError } {
+  if (revision !== project.revision) {
+    return makeDramaError(
+      "DELIVERY_FAILED",
+      "Delivery revision is stale",
+      false,
+    );
+  }
+  if (project.render.job_id !== jobId) {
+    return makeDramaError(
+      "DELIVERY_FAILED",
+      "Delivery job does not match the current render",
+      false,
+    );
+  }
+  if (project.render.status !== "rendered" || !project.render.output_id) {
+    return makeDramaError(
+      "DELIVERY_FAILED",
+      "A rendered output is required before delivery",
+      false,
+    );
+  }
+  if (!hasRenderedSample(project)) {
+    return makeDramaError(
+      "DELIVERY_FAILED",
+      "No rendered sample is bound to this revision",
+      false,
+    );
+  }
+  if (!hasStageApproval(project, "release")) {
+    return makeDramaError(
+      "REVIEW_REQUIRED",
+      "Release sign-off is required before delivery",
+      false,
+    );
+  }
+  if (!sampleApproved(project)) {
+    return makeDramaError(
+      "REVIEW_REQUIRED",
+      "Active sample sign-off is required before delivery",
+      false,
+    );
+  }
+  const files = (deliverResult.files ?? []).filter(
+    (file) => file.trim().length > 0,
+  );
+  if (!deliverResult.manifest_id?.trim()) {
+    return makeDramaError(
+      "DELIVERY_FAILED",
+      "Delivery manifest id is missing",
+      false,
+    );
+  }
+  if (files.length === 0) {
+    return makeDramaError(
+      "DELIVERY_FAILED",
+      "Delivery manifest returned no files",
+      false,
+    );
+  }
+  const activeApproved = (project.reviews ?? []).filter(
+    (record) =>
+      isReviewActive(record, project) && record.decision === "approved",
+  );
+  const stages = new Set(activeApproved.map((record) => record.stage));
+  const missing = REVIEW_STAGE_ORDER.filter((stage) => !stages.has(stage));
+  if (missing.length > 0) {
+    return makeDramaError(
+      "REVIEW_REQUIRED",
+      `Active sign-offs missing for delivery: ${missing.join(", ")}`,
+      false,
+    );
+  }
+  const sample = project.last_sample!;
+  const outputId = project.render.output_id;
+  const reviewRecordIds = activeApproved.map((record) => record.id);
+  const payload = {
+    manifest_id: deliverResult.manifest_id,
+    files,
+    job_id: jobId,
+    output_id: outputId,
+    revision,
+    sample_job_id: sample.job_id,
+    sample_version: sample.sample_version,
+    sample_output_id: sample.output_id,
+    review_record_ids: reviewRecordIds,
+  };
+  return {
+    receipt: {
+      ...payload,
+      delivered_at: now,
+      receipt_hash: hashString(stableStringify(payload)),
+    },
+  };
+}
+
+export function applyDelivered(
+  project: DramaProject,
+  receipt: DramaDeliveryReceipt,
+): DramaProject {
+  return { ...project, delivery_receipt: receipt, status: "delivered" };
 }

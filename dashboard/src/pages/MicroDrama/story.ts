@@ -6,6 +6,8 @@ import type {
 } from "../../utils/desktopBridge";
 import type { DramaSpecTemplate } from "./types";
 
+type StorySpec = Pick<DramaSpecTemplate, "duration_sec" | "shot_count">;
+
 const CAMERA_MOVES = [
   "全景缓推",
   "中景跟随",
@@ -35,7 +37,7 @@ export function generateStoryFromQuestion(
   question: string,
   facts: DramaPolicyFact[],
   characters: DramaCharacter[],
-  template: DramaSpecTemplate,
+  template: StorySpec,
 ): { outline: DramaOutline; scenes: DramaScene[] } {
   const sourceQuestion =
     question.trim() || "群众想了解政务服务事项的办理条件与材料。";
@@ -90,6 +92,7 @@ export function generateStoryFromQuestion(
           : "工作人员指向服务指南并说明流程",
       camera: CAMERA_MOVES[index % CAMERA_MOVES.length],
       subtitle: index % 2 === 0 ? firstLine : secondLine,
+      fact_ids: fact ? [fact.id] : [],
     };
   });
   return {

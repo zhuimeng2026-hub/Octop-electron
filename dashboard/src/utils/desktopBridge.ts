@@ -771,9 +771,14 @@ export type DramaReviewDecision = "approved" | "rejected" | "changes_requested";
 export type DramaJobStatus =
   | "queued"
   | "rendering"
+  | "paused"
+  | "reconciling"
   | "rendered"
   | "cancelled"
   | "failed";
+
+export type DramaCapabilityMode = "live" | "mock" | "unavailable";
+export type DramaPurpose = "sample" | "production";
 
 export interface DramaCharacter {
   id: string;
@@ -803,6 +808,8 @@ export interface DramaScene {
   action?: string;
   camera?: string;
   subtitle?: string;
+  /** R2: policy fact ids backing this scene, returned by generateStory. */
+  fact_ids?: string[];
 }
 
 export interface DramaPolicyFact {
@@ -810,6 +817,8 @@ export interface DramaPolicyFact {
   assertion: string;
   source_url?: string;
   source_fingerprint?: string;
+  /** R2/A6: policy version the source belongs to. */
+  source_version?: string;
   quote: string;
   scope: string;
   effective_date: string;
@@ -836,6 +845,12 @@ export interface DramaReviewRecord {
   /** Set when a later revision makes this sign-off obsolete. */
   stale?: boolean;
   scene_ids?: string[];
+  /** R2/A4: sample version and rendered output the sign-off is bound to. */
+  sample_version?: number;
+  sample_job_id?: string;
+  sample_output_id?: string;
+  /** R2/A4: production output bound to a release sign-off. */
+  output_id?: string;
 }
 
 export interface DramaChecklistItem {
@@ -861,6 +876,8 @@ export interface DramaRender {
   status?: DramaJobStatus;
   progress?: number;
   output_id?: string | null;
+  failed_scene_ids?: string[];
+  mode?: DramaCapabilityMode;
 }
 
 export interface DramaCost {
@@ -868,6 +885,99 @@ export interface DramaCost {
   /** null means unknown — never treat it as free. */
   quoted: number | null;
   actual: number | null;
+}
+
+export interface DramaCapabilities {
+  mode: DramaCapabilityMode;
+  /** Stable non-credential account identifier; empty when unauthenticated. */
+  account_scope: string;
+  story: boolean;
+  video: boolean;
+  tts: boolean;
+  compose: boolean;
+  probe: boolean;
+}
+
+export interface DramaGenerateStoryInput {
+  project: DramaProject;
+  question: string;
+}
+
+export interface DramaGenerateStoryResult {
+  revision: number;
+  outline: DramaOutline;
+  scenes: DramaScene[];
+}
+
+export type DramaStoryValidationResult = "valid" | "invalid";
+
+/** R2/A6: provenance recorded for every generated policy script. */
+export interface DramaStoryGeneration {
+  mode: DramaCapabilityMode;
+  generated_at: string;
+  source_url?: string;
+  source_fingerprint?: string;
+  source_version: string;
+  validation_result: DramaStoryValidationResult;
+  validation_reason?: string;
+}
+
+/** R2/A4: rendered sample binding for the current script revision. */
+export interface DramaSampleRecord {
+  job_id: string;
+  revision: number;
+  sample_version: number;
+  output_id: string;
+  produced_at: string;
+}
+
+/** R2/A7: auditable job/output history for preview and failure states. */
+export interface DramaOutputRecord {
+  job_id: string;
+  output_id: string | null;
+  revision: number;
+  purpose: DramaPurpose;
+  sample_version?: number;
+  status: DramaJobStatus;
+  created_at: string;
+  updated_at?: string;
+  failed_scene_ids?: string[];
+  error?: string;
+}
+
+/** R2/A4: traceable delivery credential back to sample, reviews and version. */
+export interface DramaDeliveryReceipt {
+  manifest_id: string;
+  files: string[];
+  job_id: string;
+  output_id: string;
+  revision: number;
+  sample_job_id: string;
+  sample_version: number;
+  sample_output_id: string;
+  review_record_ids: string[];
+  delivered_at: string;
+  receipt_hash: string;
+}
+
+export interface DramaPreviewKey {
+  job_id: string;
+  revision: number;
+}
+
+export interface DramaPreview {
+  playback_url: string;
+  output_id: string;
+}
+
+export interface DramaDeliverKey {
+  job_id: string;
+  revision: number;
+}
+
+export interface DramaDeliverResult {
+  manifest_id: string;
+  files: string[];
 }
 
 export interface DramaProject {
@@ -894,6 +1004,21 @@ export interface DramaProject {
   confirmed_checklist?: DramaChecklistItem[];
   rework_scene_ids?: string[];
   packaging?: DramaPackaging;
+  /** R2: sample or production submission purpose. */
+  purpose?: DramaPurpose;
+  /** R2/A4: sample generation version and rendered sample binding. */
+  sample_version?: number;
+  last_sample?: DramaSampleRecord;
+  /** R2/A4: approved sample linked by a production submission. */
+  sample_job_id?: string;
+  sample_revision?: number;
+  sample_output_id?: string;
+  /** R2/A6: generated story provenance. */
+  story_generation?: DramaStoryGeneration;
+  /** R2/A7: job/output audit records. */
+  outputs?: DramaOutputRecord[];
+  /** R2/A4: final delivery credential. */
+  delivery_receipt?: DramaDeliveryReceipt;
 }
 
 export interface DramaJob {
@@ -902,6 +1027,11 @@ export interface DramaJob {
   revision: number;
   progress: number;
   output_id: string | null;
+  /** R2: live/mock capability mode and failed scene ids. */
+  mode?: DramaCapabilityMode;
+  failed_scene_ids?: string[];
+  purpose?: DramaPurpose;
+  sample_version?: number;
 }
 
 export interface DramaLoadKey {
@@ -920,6 +1050,15 @@ export interface DramaV1Bridge {
   submit(project: DramaProject): Promise<DramaResponse<DramaJob>>;
   getJob(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
   cancel(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
+  /** R2 contract additions (optional for older shells; mock implements all). */
+  capabilities?(): Promise<DramaResponse<DramaCapabilities>>;
+  generateStory?(
+    input: DramaGenerateStoryInput,
+  ): Promise<DramaResponse<DramaGenerateStoryResult>>;
+  pause?(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
+  resume?(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
+  preview?(key: DramaPreviewKey): Promise<DramaResponse<DramaPreview>>;
+  deliver?(key: DramaDeliverKey): Promise<DramaResponse<DramaDeliverResult>>;
 }
 
 export interface OctopDesktopBridge {
