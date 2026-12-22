@@ -14,7 +14,7 @@
  * aggregation code is exercised, but the fake adapters never spend money.
  */
 
-import { mkdir, open, readdir, readFile } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { writeFileAtomic } from "../storage/atomic-write";
@@ -194,6 +194,19 @@ export class BillingLedger {
     entry.updatedAt = Date.now();
     await writeFileAtomic(this.entryPath(params.account, params.dedupKey), JSON.stringify(entry, null, 2));
     return entry;
+  }
+
+  /**
+   * Release a reservation that was aborted before any supplier call.
+   * Only an untouched `reserved` entry with no supplier task id can be removed;
+   * anything already sent to a supplier stays for reconciliation.
+   */
+  async releaseReservation(account: string, dedupKey: string): Promise<void> {
+    const index = await this.index(account);
+    const entry = index.get(dedupKey);
+    if (!entry || entry.state !== "reserved" || entry.supplierTaskId) return;
+    await unlink(this.entryPath(account, dedupKey)).catch(() => undefined);
+    index.delete(dedupKey);
   }
 
   /** Entries whose charge state is still unresolved after a restart/timeout. */

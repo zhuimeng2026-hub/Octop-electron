@@ -89,6 +89,8 @@ export interface ProviderAdapter {
   handoff(input: SceneRenderInput): Promise<{ storyboardRef: string; composite: boolean }>;
   /** Query a supplier task by its redacted id without issuing a new charge. */
   reconcile(supplierTaskId: string): Promise<ReconcileResult>;
+  /** Deterministic task id for an aborted in-flight call, when knowable. */
+  taskIdFor?(input: SceneRenderInput): string | null;
 }
 
 export interface FirstFrameInput {
@@ -198,6 +200,10 @@ abstract class FakeAdapter implements ProviderAdapter {
     return { storyboardRef: "", composite: false };
   }
 
+  taskIdFor(input: SceneRenderInput): string | null {
+    return `task_${hashScene(input).slice(0, 16)}`;
+  }
+
   /** Deterministic reconciliation for the four contract outcomes. */
   async reconcile(supplierTaskId: string): Promise<ReconcileResult> {
     const id = redactIdentifier(supplierTaskId) ?? "";
@@ -234,10 +240,13 @@ export class FakeCapsuleAdapter extends FakeAdapter {
  */
 export class LiveRelayAdapter implements ProviderAdapter {
   readonly mode: DramaMode = "live";
-  constructor(
-    readonly name: DramaProvider,
-    private readonly relay: ProviderRelay,
-  ) {}
+  readonly name: DramaProvider;
+  private readonly relay: ProviderRelay;
+
+  constructor(name: DramaProvider, relay: ProviderRelay) {
+    this.name = name;
+    this.relay = relay;
+  }
 
   checkFirstFrame(input: FirstFrameInput): void {
     checkAspectRatio(input);

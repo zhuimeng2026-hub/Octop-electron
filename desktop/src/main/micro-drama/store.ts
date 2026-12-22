@@ -261,7 +261,13 @@ export class DramaStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       const claim = JSON.parse(await readFile(path, "utf8")) as { job_id: string };
-      const existing = await this.loadJob(account, claim.job_id);
+      // The winner writes the claim before its atomic job file; wait briefly
+      // for that write to land instead of failing on an in-flight race.
+      let existing = await this.loadJob(account, claim.job_id);
+      for (let i = 0; !existing && i < 10; i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+        existing = await this.loadJob(account, claim.job_id);
+      }
       if (!existing) throw new Error(`claim ${submitKey} has no persisted job`);
       return { job: existing, fresh: false };
     }

@@ -96,7 +96,7 @@ export function validateComposeMaterials(
       problems.push(`scene ${scene.id}: missing material`);
       continue;
     }
-    const expectedVersion = `${project.revision}:${sceneInputVersion(scene, Object.values(voiceMap))}`;
+    const expectedVersion = `${project.revision}:${sceneInputVersion(scene, [...voiceMap.values()])}`;
     const storedVersion = m.version.includes(":") ? m.version : `${project.revision}:${m.version}`;
     if (m.revision !== project.revision || storedVersion !== expectedVersion) {
       problems.push(`scene ${scene.id}: material version/revision mismatch`);
@@ -224,7 +224,11 @@ export class FakeComposeAdapter implements ComposeAdapter {
 /** Composite through the authorized main-process relay (no credentials here). */
 export class LiveRelayComposeAdapter implements ComposeAdapter {
   readonly mode: DramaMode = "live";
-  constructor(private readonly relay: ProviderRelay) {}
+  private readonly relay: ProviderRelay;
+
+  constructor(relay: ProviderRelay) {
+    this.relay = relay;
+  }
 
   validate(project: DramaProject, materials: ComposeMaterial[], licenses: Set<string>): ComposeValidation {
     return validateComposeMaterials(project, materials, licenses);

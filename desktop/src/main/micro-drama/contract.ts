@@ -449,7 +449,7 @@ export function findSignOff(
   project: DramaProject,
   stage: DramaReviewRecord["stage"],
   revision: number,
-  expect?: { sample_job_id?: string; sample_output_id?: string },
+  expect?: { sample_job_id?: string; sample_output_id?: string; output_id?: string },
 ): DramaReviewRecord | undefined {
   return project.reviews?.find((r) =>
     r.stage === stage &&
@@ -457,7 +457,8 @@ export function findSignOff(
     !r.stale &&
     (r.target_revision ?? r.revision) === revision &&
     (!expect?.sample_job_id || r.sample_job_id === expect.sample_job_id) &&
-    (!expect?.sample_output_id || r.sample_output_id === expect.sample_output_id),
+    (!expect?.sample_output_id || r.sample_output_id === expect.sample_output_id) &&
+    (!expect?.output_id || (r.output_id ?? r.sample_output_id) === expect.output_id),
   );
 }
 
@@ -475,6 +476,8 @@ export function validateApprovalChain(params: {
   purpose: DramaPurpose;
   sample?: { job_id: string; output_id: string | null; revision: number; series_id: string; spec_version: string } | null;
   stage?: "sample" | "release";
+  /** Final sample output for a standalone sample release sign-off. */
+  finalOutputId?: string | null;
 }): string[] {
   const { project, purpose, sample } = params;
   const problems: string[] = [];
@@ -503,10 +506,11 @@ export function validateApprovalChain(params: {
     }
   }
   if (params.stage === "release") {
-    if (!sample?.output_id) problems.push("final sample output is required for release");
+    const finalOutput = sample?.output_id ?? params.finalOutputId;
+    if (!finalOutput) problems.push("final sample output is required for release");
     else if (!findSignOff(project, "release", project.revision, {
-      sample_job_id: sample.job_id,
-      sample_output_id: sample.output_id,
+      ...(sample ? { sample_job_id: sample.job_id, sample_output_id: finalOutput } : {}),
+      output_id: finalOutput,
     })) {
       problems.push("release sign-off does not bind to the final sample and revision");
     }

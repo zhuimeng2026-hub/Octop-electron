@@ -265,11 +265,13 @@ export class DramaBridge {
     if (project.runtime_version && runtime && project.runtime_version !== runtime) {
       throw new DramaError("INVALID_CONTRACT", "project runtime version does not match this shell", false);
     }
-
     // Authoritative copy is what was saved; a stale/missing revision is refused.
     const saved = await this.deps.store.loadProject(account, project.project_id, project.episode_id);
     if (!saved || saved.revision !== project.revision) {
       throw new DramaError("REVIEW_REQUIRED", "Submit must match the saved approved revision", false);
+    }
+    if (saved.spec_version && saved.spec_version !== specVersion(saved)) {
+      throw new DramaError("INVALID_CONTRACT", "project spec_version does not match its content", false);
     }
     const purpose = project.purpose ?? "sample"; // legacy client: sample only
     if (saved.policy_facts?.some((f) => f.status !== "verified")) {
@@ -283,7 +285,10 @@ export class DramaBridge {
         throw new DramaError("REVIEW_REQUIRED", "signed sample_job_id is required for production", false);
       }
       const sampleJob = await this.deps.store.loadJob(account, saved.sample_job_id);
-      if (!sampleJob || sampleJob.account !== account ||
+      if (!sampleJob) {
+        throw new DramaError("REVIEW_REQUIRED", "signed sample_job_id is required for production", false);
+      }
+      if (sampleJob.account !== account ||
           sampleJob.project_id !== saved.project_id ||
           sampleJob.project.series_id !== saved.series_id) {
         throw new DramaError("INVALID_CONTRACT", "sample_job_id is outside this account/project/series", false);
@@ -410,7 +415,9 @@ export class DramaBridge {
     if (mode === "live") {
       const sample = job.sample_job_id ? await this.deps.store.loadJob(job.account, job.sample_job_id) : null;
       const approvalProblems = validateApprovalChain({
-        project: job.project,
+        // The submitted snapshot's status is `queued`; validate the approval
+        // recorded for its source version, not the current runtime status.
+        project: { ...job.project, status: "approved" },
         purpose: job.purpose,
         sample: sample ? {
           job_id: sample.job_id,
@@ -420,6 +427,7 @@ export class DramaBridge {
           spec_version: sample.spec_version || specVersion(sample.project),
         } : null,
         stage: "release",
+        finalOutputId: job.output_id,
       });
       if (approvalProblems.length) {
         throw new DramaError("REVIEW_REQUIRED", approvalProblems.join("; "), false);
@@ -470,6 +478,11 @@ export class DramaBridge {
     if (!jobId) throw new DramaError("INVALID_CONTRACT", "job_id required", false);
     const job = await this.scopedJob(jobId);
     return this.deliverJob(job, await this.resolveMode());
+  }
+
+  /** Wait for all schedulers to become idle (deterministic test helper). */
+  async waitForIdle(): Promise<void> {
+    for (const scheduler of this.schedulers.values()) await scheduler.waitForIdle();
   }
 
   /** Recover interrupted jobs for the current account at startup. */

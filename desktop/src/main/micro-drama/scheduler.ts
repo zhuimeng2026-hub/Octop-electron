@@ -139,40 +139,26 @@ export class DramaScheduler {
   async resume(jobId: string): Promise<DramaJobRecord> {
     const job = await this.deps.store.loadJob(this.deps.account, jobId);
     if (!job) throw new DramaError("INVALID_CONTRACT", `job ${jobId} not found`, false);
-    if (job.status === "reconciling") {
-      throw new DramaError("DUPLICATE_CHARGE_GUARD", "reconciliation unresolved; resend forbidden", true);
-    }
     if (job.status === "cancelled") {
       throw new DramaError("INVALID_CONTRACT", "cancelled job cannot be resumed; submit a new revision", false);
     }
     if (job.status === "rendered" || job.status === "delivered") return job;
-    if (job.status === "failed") {
-      // Reconcile any unknown charge before resuming; never blindly resend.
-      await this.reconcile(jobId);
-      const fresh = await this.deps.store.loadJob(this.deps.account, jobId);
-      if (!fresh) throw new DramaError("INVALID_CONTRACT", `job ${jobId} not found`, false);
-      if (fresh.status === "reconciling") {
-        throw new DramaError("DUPLICATE_CHARGE_GUARD", "reconciliation unresolved; resend forbidden", true);
-      }
-      if (fresh.status === "failed" && fresh.failed_scene_ids.length === 0) {
-        // Interrupted before any scene failed: retry from checkpoint.
-        fresh.status = "queued";
-        fresh.interrupted = false;
-        fresh.updatedAt = Date.now();
-        this.deps.store.pushEvent(fresh, "queued", "resumed from checkpoint after restart");
-        await this.deps.store.saveJob(fresh);
-        this.deps.onUpdated?.(fresh);
-      } else if (fresh.status === "failed") {
-        throw new DramaError("RENDER_FAILED", `required scene(s) failed: ${fresh.failed_scene_ids.join(", ")}`, true);
-      }
-    } else if (job.status === "paused") {
-      this.paused.delete(jobId);
-      job.status = "queued";
-      job.updatedAt = Date.now();
-      this.deps.store.pushEvent(job, "queued", "resumed from checkpoint");
-      await this.deps.store.saveJob(job);
-      this.deps.onUpdated?.(job);
+    // Reconcile by supplier task id first; never blindly resend a charge.
+    await this.reconcile(jobId);
+    const fresh = await this.deps.store.loadJob(this.deps.account, jobId);
+    if (!fresh) throw new DramaError("INVALID_CONTRACT", `job ${jobId} not found`, false);
+    if (fresh.status === "reconciling") {
+      throw new DramaError("DUPLICATE_CHARGE_GUARD", "reconciliation unresolved; resend forbidden", true);
     }
+    if (fresh.status === "failed" && fresh.failed_scene_ids.length > 0) {
+      throw new DramaError("RENDER_FAILED", `required scene(s) failed: ${fresh.failed_scene_ids.join(", ")}`, true);
+    }
+    this.paused.delete(jobId);
+    fresh.status = "queued";
+    fresh.updatedAt = Date.now();
+    this.deps.store.pushEvent(fresh, "queued", "resumed from checkpoint");
+    await this.deps.store.saveJob(fresh);
+    this.deps.onUpdated?.(fresh);
     if (!this.queue.includes(jobId) && !this.active.has(jobId)) this.queue.push(jobId);
     void this.drain();
     return (await this.deps.store.loadJob(this.deps.account, jobId)) ?? job;
@@ -180,6 +166,15 @@ export class DramaScheduler {
 
   isPaused(jobId: string): boolean {
     return this.paused.has(jobId);
+  }
+
+  /** Resolve when no job is executing or draining (deterministic test helper). */
+  async waitForIdle(timeoutMs = 10_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.draining || this.active.size > 0) {
+      if (Date.now() > deadline) throw new Error("scheduler did not become idle");
+      await new Promise((r) => setTimeout(r, 10));
+    }
   }
 
   /** Cancel a job idempotently. A late in-flight callback cannot undo it. */
@@ -669,6 +664,20 @@ export class DramaScheduler {
       await this.persistIfCurrent(job, generation);
       return "ok";
     } catch (error) {
+      if (error instanceof ExecutionAborted) {
+        if (fresh && !supplierCalled) {
+          // Aborted before any supplier call: drop the unused reservation so
+          // resume can re-claim the same key without reconciling.
+          await this.deps.billing.releaseReservation(this.deps.account, key);
+        } else if (fresh && supplierCalled) {
+          // A supplier call was in flight when cancelled/paused: record its
+          // task id (when knowable) for reconciliation, never blind-resend.
+          const taskId = redactIdentifier(adapter.taskIdFor?.(input) ?? null);
+          if (taskId) asset.supplier_task_id = taskId;
+          await this.deps.billing.beginReconcile(this.deps.account, key, taskId);
+        }
+        throw error;
+      }
       this.ensureCurrent(job, generation);
       const e = error instanceof DramaError ? error : new DramaError("RENDER_FAILED", "scene render failed", true);
       const timeout = e.code === "RENDER_FAILED" && e.message.includes("timeout");
