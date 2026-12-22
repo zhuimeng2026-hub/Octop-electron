@@ -513,7 +513,7 @@ uv run pytest tests/unit -k bridge -q                                # 契约相
 
 **`5db6ac86` 那轮的补充判断**：失败的是**另一条用例**——`renderLocal renders every target of a batch…`（`render.test.ts:306`），断言 `state === "completed"` 实得 `"failed"`。它与 `saveLocal` 那条**同源**，不是独立问题：`settled()` 把 `failed` 也当结束条件（见线索 2），所以 job 在 Windows 上落到 `failed` 终态时，两条用例都会以不同的表象红掉——一条红在 `LIBRARY_NOT_FOUND`（错误码误导），一条红在 `state` 断言（直白）。**同一条根因，两种表象**。修 `settled()` 应同时让这两条转绿；只修一条，另一条会在下一轮 CI 又红。
 
-**本机不处理**：本机（Linux）无 Windows 环境，无法复现也无法验证「是否真的修好」。按 2026-12-02 的约定，**Windows-only 红点由 Windows 侧单独处理**，本条目在 Windows 侧接手前只做「登记 + 取证」，不在本机强行修。Linux 全量测试（`utils/nightly/full-test/run-full-test.sh`）**不覆盖 Windows**，desktop 段全绿不能用来否定本条。
+**本机不处理**：本机（Linux）无 Windows 环境，无法复现也无法验证「是否真的修好」。按 2026-12-02 的约定，**Windows-only 红点由 Windows 侧单独处理**，本条目在 Windows 侧接手前只做「登记 + 取证」，不在本机强行修。Linux 全量测试（`scripts/nightly/full-test/run-full-test.sh`）**不覆盖 Windows**，desktop 段全绿不能用来否定本条。
 
 **已知线索**：
 
@@ -530,7 +530,7 @@ uv run pytest tests/unit -k bridge -q                                # 契约相
 **不在范围**：
 - 不改渲染产物格式、manifest、`render-slot` 互斥语义；
 - 不改 `desktop/src/main/video/*`（G1 视频桥）与 Go 时代语义；
-- 不改 nightly 作业脚本或 `utils/nightly/**`；
+- 不改 nightly 作业脚本或 `scripts/nightly/**`；
 - 不顺手修同轮的 MCP 会话 EBUSY（临时目录 rmdir 占用）与 `Invalid URL`——那两条是**另一起** Windows 特有问题（见下方「相邻问题」），需要各自成条。
 
 **相邻问题**（不属本条，仅记录证据）：
@@ -570,7 +570,7 @@ cd desktop/src && npm run typecheck
 **完成后回写**：
 - 本条目状态 → 已完成，记录 commit 与 CI run 链接；
 - `docs/design/desktop-video-bridge-contract.md` §4：若新增/拆分错误码，同轮更新；
-- 若确认 nightly 也要覆盖 Windows，另立条目改 `utils/nightly/full-test/`，**不在本条内顺手做**。
+- 若确认 nightly 也要覆盖 Windows，另立条目改 `scripts/nightly/full-test/`，**不在本条内顺手做**。
 ---
 
 ### B-010 · 「改文案 → 只回灌 audio」的重新配音链路（new-api 契约收口 + 端到端验收）
@@ -745,11 +745,11 @@ cd desktop/src && pnpm run typecheck && pnpm run test
 ### B-013 · 绿色版组件内置化：受管组件随包分发，替换「拷进 data\ 目录」的临时做法
 
 **状态**：待实施（登记日期：2026-12-05）
-**优先级**：P2 常规 —— 功能链路已由 `utils/fix-green-capsule-cinema.ps1` 调通，本条只做「临时做法 → 正式分发」的形态收敛，不阻塞功能
+**优先级**：P2 常规 —— 功能链路已由 `scripts/fix-green-capsule-cinema.ps1` 调通，本条只做「临时做法 → 正式分发」的形态收敛，不阻塞功能
 **语义来源**：[portable-video-components/PRD.md §4 部署原则](./design/portable-video-components/PRD.md) —— 「优先采用 Octop 启动目录内的可移动目录，不写系统目录、不依赖全局 PATH」；[§5 组件封装决策](./design/portable-video-components/PRD.md) 同节要求组件封装边界稳定后再定单文件形态
 **可无人值守执行**：**是**——步骤与验收命令可机械判定，不依赖人工拍板
 
-**背景**：2026-12-05 排查绿色版弹窗报 `Capsule Cinema is not available` 时，根因是受管组件只有清单没有安装器（`data\components\**` 与 `data\runtime\python\python.exe` 从未落盘）。当时用 `utils/fix-green-capsule-cinema.ps1` 把 capsule 组件与便携 Python **拷进** `data\` 目录来调通功能 —— 这解决了「功能不可用」，但形态上有三个问题：
+**背景**：2026-12-05 排查绿色版弹窗报 `Capsule Cinema is not available` 时，根因是受管组件只有清单没有安装器（`data\components\**` 与 `data\runtime\python\python.exe` 从未落盘）。当时用 `scripts/fix-green-capsule-cinema.ps1` 把 capsule 组件与便携 Python **拷进** `data\` 目录来调通功能 —— 这解决了「功能不可用」，但形态上有三个问题：
 
 1. **绿色版不再自包含**。拷贝源是开发机的 `C:\capsule-cinema` 与仓库的 `.octop\portable\packages`，换一台机器、或者只把绿色目录拷走，`data\` 里的副本仍在，但**来源不可追溯、版本不可校验**，与「绿色目录插上即用」的承诺有落差。
 2. **体积失控**。实测绿色版 `data\components\capsule-cinema\<version>\` 达 **1543.8 MB**，其中 `.venv` 1168.7 MB（已被便携 Python 取代，属冗余）、`output\` 343.2 MB（用户产物，不该进包）、`capsules\` 28.2 MB（配方本身）。
@@ -763,7 +763,7 @@ cd desktop/src && pnpm run typecheck && pnpm run test
 - `desktop/src/main/index.ts`（受管组件注册处的构造参数）
 - `desktop/src/electron-builder.config.ts`（把组件与运行时纳入 `extraResources`）
 - `pack-green-desktop.ps1`（绿色目录组装：随包分发组件与运行时）
-- `utils/fix-green-capsule-cinema.ps1`（改为「检测 + 引导安装」，或标记为仅开发机用）
+- `scripts/fix-green-capsule-cinema.ps1`（改为「检测 + 引导安装」，或标记为仅开发机用）
 - 新增：`desktop/src/main/external-apps/managed-component-distribution.ts`（分发清单与校验）
 - 测试：`desktop/src/main/external-apps/managed-registry.test.ts`、`managed-component-distribution.test.ts`
 - 回写：`docs/design/portable-video-components/PRD.md`（§4 目录规范与 §7 组件清单字段）、本条目（状态/commit）
@@ -786,7 +786,7 @@ cd desktop/src && pnpm run typecheck && pnpm run test
 1. **定形态**：组件源码与便携 Python 运行时随绿色包分发到应用目录内（`components\<id>\<version>\` 与 `runtime\python\`），由 `electron-builder` 的 `extraResources` 携带，落地位置与 `managed-components.ts` 的解析规则对齐。**打包时排除** `.venv`、`output\`、`__pycache__`、`*.pyc`。
 2. **定版本绑定**：分发清单里记录组件版本与来源，运行时校验其与 `managed-registry.ts` 里的 pinned SHA/版本一致；不一致时该组件报 `invalid` 并说明原因，**不得静默降级**。
 3. **对齐受管入口**：受管清单的 `entry` 从仅支持直接重渲的 `scripts/run_concat.py`（CLI）调整为支持编辑的 `scripts/mcp_server.py`（MCP stdio 服务），同步更新 `managed-registry.ts` 里 `isCapsuleCinema` 的入口白名单判断。
-4. **改写分发逻辑**：`pack-green-desktop.ps1` 组装绿色目录时随包带上组件与运行时；`utils/fix-green-capsule-cinema.ps1` 降级为「检测是否已随包分发 + 缺失时给出指引」，不再承担拷贝职责。
+4. **改写分发逻辑**：`pack-green-desktop.ps1` 组装绿色目录时随包带上组件与运行时；`scripts/fix-green-capsule-cinema.ps1` 降级为「检测是否已随包分发 + 缺失时给出指引」，不再承担拷贝职责。
 5. **补测试**：受管组件在「已随包分发」时状态为 `ready`；版本不匹配时为 `invalid`；缺文件时为 `missing` 且列出缺失路径。
 
 **验收命令**：
@@ -808,7 +808,7 @@ cd desktop/src && npm run typecheck
 - 本条目状态 → 已完成，记录 commit；
 - `docs/design/portable-video-components/PRD.md` §4：把最终目录规范（含排除项）写实；§7：把组件清单新增字段写实；
 - `docs/desktop-external-apps-mcp.md` §3：若受管入口语义有变，同轮更新「配置在哪」的口径；
-- `utils/README.md`：若 `fix-green-capsule-cinema.ps1` 的职责变化，同轮更新说明。
+- `scripts/README-ops.md`：若 `fix-green-capsule-cinema.ps1` 的职责变化，同轮更新说明。
 
 ---
 

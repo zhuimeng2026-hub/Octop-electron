@@ -44,7 +44,7 @@ env -u OCTOP_JOB_SHA \
   OCTOP_REPO="$PWD" \
   OCTOP_FULLTEST_HOME="/opt/octop-nightly/candidates/pr-$PR_NUMBER" \
   PINNED_SHA="$CANDIDATE_SHA" \
-  utils/nightly/full-test/run-full-test.sh
+  scripts/nightly/full-test/run-full-test.sh
 ```
 
 该候选命令可在白天按需执行。测试后重新获取上述三个 ref，并与测试前保存的 `BASE_SHA`、`PR_HEAD_SHA` 和 `CANDIDATE_SHA` 比较。任一值变化就重新生成 PR 合并结果并全量测试。只有候选全量通过且三个 ref 与测试前一致，才可合并 PR。PR merge ref 提供了可复现的实际合并结果。
@@ -61,7 +61,7 @@ env -u OCTOP_JOB_SHA \
 
 | 环境 | 默认跑什么 | 角色 |
 |---|---|---|
-| **夜间机器**（`utils/nightly/`） | 全量三件套（后端 + Dashboard + 桌面壳） | **唯一权威**。签发机器可读的门禁证据（`run_id` / 被测 SHA / `scope=full` / `conclusion=pass`）。推进 `main` 只认这份证据（`orchestrate/promote.py`：没有证据 / 不是完整范围 / 不是 pass → 不推），发版预检（`utils/release_preflight.py`）也只认它 |
+| **夜间机器**（`scripts/nightly/`） | 全量三件套（后端 + Dashboard + 桌面壳） | **唯一权威**。签发机器可读的门禁证据（`run_id` / 被测 SHA / `scope=full` / `conclusion=pass`）。推进 `main` 只认这份证据（`orchestrate/promote.py`：没有证据 / 不是完整范围 / 不是 pass → 不推），发版预检（`scripts/release_preflight.py`）也只认它 |
 | **GitHub CI**（`.github/workflows/ci.yml`） | 快速档：`make test-fast`（`not live and not slow`） | 日间快速反馈 |
 | **CNB**（`.cnb.yml`） | 快速档：`scripts/ci-run-pytest.sh` | 同上；`main` 的推送在这里过一遍 |
 

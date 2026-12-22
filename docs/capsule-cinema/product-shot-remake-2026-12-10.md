@@ -279,7 +279,7 @@ state.product.shots = [2,3]
 
 **`build-exe.ps1 -ExportVideoComponents` 会中途失败**，原因与商品图无关：远端提交 `519be27b` 给 rea-video 加了「OCR/ASR 随包预装」，要求 `utils/video-extras-wheels`（本地保留的离线 wheel 目录，不在仓库里、也不在远端 Release 上）。缺它整条构建在装 rea-video 运行时时就中止，**capsule-cinema 连代码都没机会装完**。
 
-所以新增 `utils/stage-capsule-runtime.ps1`，只做 capsule-cinema 这一半：
+所以新增 `scripts/stage-capsule-runtime.ps1`，只做 capsule-cinema 这一半：
 
 1. base python 取组件 `.venv/pyvenv.cfg` 的 `home`（版本必然匹配）；
 2. 合入组件 `.venv/Lib/site-packages`；
@@ -300,7 +300,7 @@ state.product.shots = [2,3]
 
 ## 9. 还没做的
 
-- **绿色版（`build-green.ps1`）没重打**：本轮只重打了「按需下载」的组件包。用户如果用绿色版，还要跑一次 `utils/fix-green-capsule-cinema.ps1` 把组件装进 `<应用目录>\data\components\`。
+- **绿色版（`build-green.ps1`）没重打**：本轮只重打了「按需下载」的组件包。用户如果用绿色版，还要跑一次 `scripts/fix-green-capsule-cinema.ps1` 把组件装进 `<应用目录>\data\components\`。
 - **桌面端安装包没重打**：版本钉已改，但用户手上的 Octop.exe 还是旧的壳（它带着旧版本钉去下载）。要让「一键安装」自动拉到新组件，需要重打桌面端安装包。
 - R3 capsule 生成路线商品图仍进不了成片；R1 只能整镜替换。
 - `selling_points` 仍未被字幕/配音文案消费。

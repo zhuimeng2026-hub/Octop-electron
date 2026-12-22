@@ -314,7 +314,7 @@ asr: OK via sherpa_onnx
 
 | # | 成因 | 症状 | 修在哪 |
 |---|---|---|---|
-| C1 | `utils/fix-green-capsule-cinema.ps1` 自己写死了**旧版本号**（rea-video 是 `7a623e9`）→ 本脚本装进 `data\components` 的就是旧组件 | 旧组件 19 个工具，**没有** `install_extras` | 版本号已同步为 `f3665d0` / `55bf4b8`；自检脚本见 §9.2 |
+| C1 | `scripts/fix-green-capsule-cinema.ps1` 自己写死了**旧版本号**（rea-video 是 `7a623e9`）→ 本脚本装进 `data\components` 的就是旧组件 | 旧组件 19 个工具，**没有** `install_extras` | 版本号已同步为 `f3665d0` / `55bf4b8`；自检脚本见 §9.2 |
 | C2 | 组件 zip **不带** OCR/ASR 依赖（§7.3 / §7.5：绿色包不含组件，组件依赖靠联网 `pip install`） | 升级到 `f3665d0` 之后仍要真跑一次安装 | 「一键安装」走 `install_extras`，前端在组件过旧时会**自动升级再重试** |
 
 C1 是最阴的一条：**没有任何代码路径会让这台机器装到版本锁里的那一版**，
@@ -324,7 +324,7 @@ C1 是最阴的一条：**没有任何代码路径会让这台机器装到版本
 `ocr:false / asr:false`；只装依赖不升级，旧组件根本没有这个工具。
 
 **代码合并不会升级用户机器上的组件**：合并 + 发版之后，还得重跑一次
-`utils/fix-green-capsule-cinema.ps1`（或重新下载组件），本机 `data/components`
+`scripts/fix-green-capsule-cinema.ps1`（或重新下载组件），本机 `data/components`
 里才会真的换成新版本。发版说明里必须写清这一步。
 
 **组件升级后必须让 MCP 会话失效**：壳会复用存活的 stdio 会话
@@ -372,7 +372,7 @@ python3 scripts/verify-managed-components.py --root <appData>
 
 ## 8. 下次发布要改什么
 
-1. **组件 ZIP 变了** → 走 `utils/build-exe.ps1 -ExportVideoComponents` 重打包，
+1. **组件 ZIP 变了** → 走 `scripts/build-exe.ps1 -ExportVideoComponents` 重打包，
    然后 `publish-dist-release.py --publish`。
    ⚠️ 打包前必须确认「组件工作区 HEAD == 版本锁 SHA」，否则新代码会打进旧版本号的包（见 §9）。
 2. **换 Release tag** → 三处（settings / 构建期兜底 / 清单 urls）一起换。
@@ -400,8 +400,8 @@ python3 scripts/verify-managed-components.py --root <appData>
 
 **根因**：同一个 commit 号写了好几处 ——
 `desktop/src/main/external-apps/managed-registry.ts`（壳的锁）、
-`utils/build-exe.ps1`（打包）、
-`utils/fix-green-capsule-cinema.ps1`（开发机装组件）、
+`scripts/build-exe.ps1`（打包）、
+`scripts/fix-green-capsule-cinema.ps1`（开发机装组件）、
 以及分发清单 `<staging>/manifest.json`。前两处一致，**第三处停在旧版本**，
 于是开发机装出来的是旧组件。
 
