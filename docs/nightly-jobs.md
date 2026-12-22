@@ -13,15 +13,15 @@
 
 | 时间 | 作业 | 脚本（仓库内） | 做什么 | 产物 |
 |---|---|---|---|---|
-| **00:30**（待启用） | 无人值守编排 | `utils/nightly/orchestrate/run-orchestrator.sh` | 集成已批准 PR → 解冲突 → 全量测试 → 通过后推进 `main`（见 §3.5） | `<ORCH_HOME>/runs/<run_id>/` |
-| **01:15** | 上游增量巡检 | `utils/nightly/upstream-scan/run-scan.sh` | 上游相对二开**还差什么、接进来撞什么**——只查不改 | `/opt/octop-scan-reports/<run_id>/` |
-| — | Octop-electron 三组件检查 | `utils/nightly/full-test/run-full-test.sh` | 在同一 `develop` 提交上检查 Python 后端、Dashboard 和 Electron 桌面壳，按需附加模型诊断 | `/opt/octop-nightly/reports/` |
-| **02:30** | PyPI 镜像预热 | `utils/nightly/pypi-mirror-sync/sync-daily.sh` | 把 lock 里锁定的构件 GET 一遍，落进本机镜像缓存并校验 sha256 | nginx `proxy_cache`（`/var/cache/nginx/pypi`） |
+| **00:30**（待启用） | 无人值守编排 | `scripts/nightly/orchestrate/run-orchestrator.sh` | 集成已批准 PR → 解冲突 → 全量测试 → 通过后推进 `main`（见 §3.5） | `<ORCH_HOME>/runs/<run_id>/` |
+| **01:15** | 上游增量巡检 | `scripts/nightly/upstream-scan/run-scan.sh` | 上游相对二开**还差什么、接进来撞什么**——只查不改 | `/opt/octop-scan-reports/<run_id>/` |
+| — | Octop-electron 三组件检查 | `scripts/nightly/full-test/run-full-test.sh` | 在同一 `develop` 提交上检查 Python 后端、Dashboard 和 Electron 桌面壳，按需附加模型诊断 | `/opt/octop-nightly/reports/` |
+| **02:30** | PyPI 镜像预热 | `scripts/nightly/pypi-mirror-sync/sync-daily.sh` | 把 lock 里锁定的构件 GET 一遍，落进本机镜像缓存并校验 sha256 | nginx `proxy_cache`（`/var/cache/nginx/pypi`） |
 
 现行 crond 作业**互不重叠**：01:15 面向**上游**（差多少），02:30 面向**依赖缓存**
 （装得快不快），三组件检查面向**二开自己绿不绿**。
 
-**编排尚未启用。** 代码在 `utils/nightly/orchestrate/`，默认配置是「只演练、不写
+**编排尚未启用。** 代码在 `scripts/nightly/orchestrate/`，默认配置是「只演练、不写
 远端」，crontab 一行未动——启用前现行全量测试仍按自己的 crontab 各跑一条。启用后
 三组件检查会成为编排的第 3 段、不再单独排 crond：两者都要写
 `/opt/octop-nightly/fulltest-worktree`，各排一条必然撞车；而且「测哪个 SHA」只能
@@ -46,9 +46,9 @@ Claude 退出即消失、7 天自动过期；`run_in_background` + `sleep` 轮�
 主机上 00:30 那行还没换成编排，全量测试仍按自己的一条单独跑（见 §5.6）：
 
 ```
-30 0 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch     utils/nightly/orchestrate/run-orchestrator.sh >> /opt/octop-nightly/logs/orchestrator.log 2>&1
-15 1 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    utils/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
-30 2 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   utils/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
+30 0 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch     scripts/nightly/orchestrate/run-orchestrator.sh >> /opt/octop-nightly/logs/orchestrator.log 2>&1
+15 1 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan    scripts/nightly/upstream-scan/run-scan.sh      >> /opt/octop-scan/logs/nightly.log 2>&1
+30 2 * * * OCTOP_JOB_REMOTE=origin OCTOP_JOB_REF=origin/develop /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror   scripts/nightly/pypi-mirror-sync/sync-daily.sh >> /opt/scripts/pypi-mirror-sync/logs/cron.log 2>&1
 ```
 
 三条**都显式指到 `origin/develop`**：GitHub 是 `develop`/`main` 的合并入口，
@@ -73,7 +73,7 @@ CNB 只是它的镜像，读镜像等于读一份可能滞后的副本。启动�
 | 层 | 位置 | 职责 |
 |---|---|---|
 | 启动器 | `/opt/octop-nightly/run-from-develop.sh`（**仓库外**，约 40 行） | 只做 git 铺工作树 + `exec`；不含任何作业逻辑 |
-| 作业脚本 | 仓库内 `utils/nightly/<作业>/` | 全部业务逻辑，唯一出处 |
+| 作业脚本 | 仓库内 `scripts/nightly/<作业>/` | 全部业务逻辑，唯一出处 |
 
 启动器按每条作业配置的远端与 ref，把目标分支最新 SHA 铺到一个**专用工作树**，再从那里 `exec` 作业脚本。默认远端与 ref 是 `origin/develop`（GitHub 是合并入口，CNB 只是它的镜像），三条作业都显式指到 `origin/develop`；启动器还会把**解析后**的远端与 ref 导出给作业脚本（`OCTOP_JOB_REMOTE` / `OCTOP_JOB_REF`），作业脚本据此决定「被巡检的代码从哪来」。
 
@@ -88,7 +88,7 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 - 启动器在工作树检出、重置和清理前先取得该作业工作树锁，并持锁直到作业退出；目标提交取本次 fetch 更新的专用 ref；
 - 作业逻辑只有一份（在仓库里），改一处就够，没有影子副本。
 
-启动器的**源**也在仓库里（`utils/nightly/run-from-develop.sh`）；
+启动器的**源**也在仓库里（`scripts/nightly/run-from-develop.sh`）；
 运行时安装副本在 `/opt/octop-nightly/run-from-develop.sh`。它极少改动
 （只做 git 铺工作树），改了要按 §5 重装。
 
@@ -111,7 +111,7 @@ run-from-develop.sh <工作树目录> <仓库内相对路径> [参数…]
 
 「已接 / 待接」这个结论建立在 patch-id、标题、文件内容三道证据上。
 如果判定逻辑是旧的、代码是新的，结论就没有意义。
-所以 01:15 的判定逻辑（`utils/nightly/upstream-scan/upstream_increment_scan.py`）
+所以 01:15 的判定逻辑（`scripts/nightly/upstream-scan/upstream_increment_scan.py`）
 与被巡检代码取自**同一个 SHA**——同一个远端、同一个 ref（`origin/develop`）。
 
 这一点是**硬耦合**，不只是版本洁癖：01:15 要用基线 SHA 去 `select_gate_state` 里查
@@ -231,13 +231,13 @@ prs.json ──①集成──▶ integration.json      本轮 develop 的集成
 集成完成后，把**集成后 develop 的完整 SHA** 显式交给现有脚本：
 
 ```bash
-PINNED_SHA=<完整SHA> utils/nightly/full-test/run-full-test.sh
+PINNED_SHA=<完整SHA> scripts/nightly/full-test/run-full-test.sh
 ```
 
 **编排器不另立门禁格式。** 判据就是 `run-full-test.sh` 自己写的那份
 `run-state.json`（字段：`run_id` / `scheduled_date` / `timezone` / `commit` /
 `scope` / `status` / `reason`）——那是仓库里**唯一**的门禁状态格式，巡检、汇总
-报告都按它读（`utils/nightly/upstream-scan/gate_context.py`）。编排器做的是
+报告都按它读（`scripts/nightly/upstream-scan/gate_context.py`）。编排器做的是
 **只读它**，并在核验时逐项检查：
 
 1. `commit` 恰好等于本轮要推进的**完整 40 位 SHA**（不靠 `last-tested-rev` 之类的
@@ -267,7 +267,7 @@ PINNED_SHA=<完整SHA> utils/nightly/full-test/run-full-test.sh
 「这份证据属于本轮」靠**路径**说话，不靠相信 `run_id`。脚本因此多支持了一个
 环境变量，**格式没有第二套**。
 
-核验口径只在 `utils/nightly/orchestrate/gate.py` 一处实现，编排器与
+核验口径只在 `scripts/nightly/orchestrate/gate.py` 一处实现，编排器与
 `python -m gate verify` 命令行共用。
 
 `last-tested-rev` 指针的收紧（完整范围 + 全通过才写）是 develop 上已有的修正，
@@ -309,7 +309,7 @@ PINNED_SHA=<完整SHA> utils/nightly/full-test/run-full-test.sh
 
 ### 3.6 编排用到的 git 动作都过一层门面
 
-`utils/nightly/orchestrate/gitops.py` 把编排用到的每个 git 动作集中一处：
+`scripts/nightly/orchestrate/gitops.py` 把编排用到的每个 git 动作集中一处：
 
 - 推送只用 `git push <remote> <sha>:refs/heads/<branch>`，**不用** `git push origin`
   ——本仓 `origin` 挂两个 pushurl，多 pushurl 会污染远程追踪引用（见
@@ -347,9 +347,9 @@ PINNED_SHA=<完整SHA> utils/nightly/full-test/run-full-test.sh
 
 ```bash
 # 1. 启动器：仓库里的源装到仓库外
-#    ⚠ 主工作区当前分支未必含 utils/nightly/（本机常年停在 hotfix 分支），
+#    ⚠ 主工作区当前分支未必含 scripts/nightly/（本机常年停在 hotfix 分支），
 #    所以直接从 origin/develop 取，别依赖主工作区的工作树。
-git -C /opt/Octop-electron show origin/develop:utils/nightly/run-from-develop.sh \
+git -C /opt/Octop-electron show origin/develop:scripts/nightly/run-from-develop.sh \
     > /opt/octop-nightly/run-from-develop.sh
 chmod 755 /opt/octop-nightly/run-from-develop.sh
 
@@ -362,11 +362,16 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 #    共享层 /opt/envctl/shared.d/minimax.conf —— 全量测试的 LLM 复核会 source
 ```
 
+> **`utils/` → `scripts/` 迁移（2026-12-22）**：作业脚本目录从 `utils/nightly/` 并入
+> `scripts/nightly/`。仓库内的引用已随迁移提交改完，但**crontab 与运行时启动器在仓库外**，
+> 必须按 [nightly-utils-to-scripts-cutover.md](./nightly-utils-to-scripts-cutover.md) 单独切换。
+> 要点：先合入远端再改 crontab；`/opt/octop_blender` 尚未迁移，它那条 crontab 行不能动。
+
 ### 5.2 改动作业脚本之后
 
-只改仓库里的 `utils/nightly/<作业>/`（那一份就是唯一出处），**不需要**重装任何东西——
+只改仓库里的 `scripts/nightly/<作业>/`（那一份就是唯一出处），**不需要**重装任何东西——
 下一轮 crond 触发时，启动器会把新代码铺进工作树。
-只有改了 `utils/nightly/run-from-develop.sh` 本身（启动器）才要按 §5.1 重装：
+只有改了 `scripts/nightly/run-from-develop.sh` 本身（启动器）才要按 §5.1 重装：
 2026-12-02 把它的默认远端/ref 从 `cnb/develop` 改成 `origin/develop`，
 并新增导出 `OCTOP_JOB_REMOTE` / `OCTOP_JOB_REF`，**那次改了就得重装**。
 
@@ -382,19 +387,19 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 ```bash
 # 00:30 编排（四段）
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch \
-    utils/nightly/orchestrate/run-orchestrator.sh [--dry-run|--simulate] [--prs <json>]
+    scripts/nightly/orchestrate/run-orchestrator.sh [--dry-run|--simulate] [--prs <json>]
 
 # 01:15 巡检
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-scan \
-    utils/nightly/upstream-scan/run-scan.sh [--dry-run]
+    scripts/nightly/upstream-scan/run-scan.sh [--dry-run]
 
 # 02:30 镜像预热
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-mirror \
-    utils/nightly/pypi-mirror-sync/sync-daily.sh
+    scripts/nightly/pypi-mirror-sync/sync-daily.sh
 
 # 三组件检查单独跑（排查用；发布判定要走上面的编排）
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-fulltest \
-    utils/nightly/full-test/run-full-test.sh [--full] [--dry-run|--backend-only|--js-only] [--emit-gate <path>]
+    scripts/nightly/full-test/run-full-test.sh [--full] [--dry-run|--backend-only|--js-only] [--emit-gate <path>]
 ```
 
 `--dry-run` 只做预检。`--backend-only` / `--js-only` 是排查用法，**不能**当发布依据：
@@ -415,7 +420,7 @@ chmod 755 /opt/octop-nightly/run-from-develop.sh
 冲突的 PR，runner 与测试都是替身。六种情形逐个走一遍（当前 39 个用例）：
 
 ```bash
-cd utils/nightly/orchestrate
+cd scripts/nightly/orchestrate
 python3 -m unittest discover -s tests -t . -v
 ```
 
@@ -483,19 +488,19 @@ LLM 复核提供归因建议，后端报告会先于复核写出，模型凭据�
 
 ```bash
 # 1. 启动器多装一个专用工作树（与 01:15 / 02:30 各一份，互不干扰）
-git -C /opt/Octop-electron show origin/develop:utils/nightly/run-from-develop.sh \
+git -C /opt/Octop-electron show origin/develop:scripts/nightly/run-from-develop.sh \
     > /opt/octop-nightly/run-from-develop.sh && chmod 755 /opt/octop-nightly/run-from-develop.sh
 
 # 2. crontab 把 00:30 那一行换掉（先备份 crontab）
 #    30 0 * * * /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch \
-#      utils/nightly/orchestrate/run-orchestrator.sh >> /opt/octop-nightly/logs/orchestrator.log 2>&1
+#      scripts/nightly/orchestrate/run-orchestrator.sh >> /opt/octop-nightly/logs/orchestrator.log 2>&1
 
 # 3. 本机专用配置（不进仓库；权限 600）
 #    /opt/octop-nightly/orchestrate.env
 
 # 4. 先演练一轮，确认名单与门禁都正常
 /opt/octop-nightly/run-from-develop.sh /opt/octop-nightly/launcher-orch \
-    utils/nightly/orchestrate/run-orchestrator.sh --dry-run
+    scripts/nightly/orchestrate/run-orchestrator.sh --dry-run
 ```
 
 #### 必须由维护者提供（代码无法从仓库确认）
@@ -532,7 +537,7 @@ git -C /opt/Octop-electron show origin/develop:utils/nightly/run-from-develop.sh
 | `OCTOP_NIGHTLY_CONFLICT_RETRIES` | `2` | 解冲突重试次数 |
 | `OCTOP_NIGHTLY_CONFLICT_CHECKS` | 空 | 解冲突后要跑的检查命令；空 = 用内置的 `git diff --check` + 冲突标记扫描 |
 | `OCTOP_NIGHTLY_TEST_TIMEOUT` | `14400` | 全量测试超时（秒） |
-| `OCTOP_NIGHTLY_FULL_TEST` | `utils/nightly/full-test/run-full-test.sh` | 测试入口（相对锚定仓库） |
+| `OCTOP_NIGHTLY_FULL_TEST` | `scripts/nightly/full-test/run-full-test.sh` | 测试入口（相对锚定仓库） |
 | `OCTOP_NIGHTLY_PROMOTE_PR_PREFIX` | `nightly/promote-` | `PROMOTE_MODE=auto` 时的候选分支前缀（实际推成 `release/nightly-<sha>`） |
 | `OCTOP_NIGHTLY_PROMOTE_PR_TIMEOUT` | `1800` | 等 PR 合并的窗口（秒） |
 | `OCTOP_NIGHTLY_MAX_PRS` | `0` | 单轮最多处理几个（0 = 不限），用于短窗口演练 |
@@ -579,6 +584,13 @@ git -C /opt/Octop-electron show origin/develop:utils/nightly/run-from-develop.sh
 - **前端构建不在本机做**：本机是后端环境，`npm run build` 会 OOM。
   00:30 那条只做 `npx tsc -b` 与前端测试，不产出 `src/octop/dashboard/` 制品
   （见 [deployment-boundary.md](./deployment-boundary.md)）。
+- **crontab 里的脚本相对路径必须与远端内容一致**：启动器是
+  `TARGET="$WT/$REL"`，完全按 crontab 传的相对路径取文件，不做新旧兼容。
+  `utils/nightly/` → `scripts/nightly/` 迁移时，crontab 必须与远端合入**同时或之后**改；
+  先改 crontab 会 `exit 2`。切换步骤见
+  [nightly-utils-to-scripts-cutover.md](./nightly-utils-to-scripts-cutover.md)。
+  同一份启动器也被 `/opt/octop_blender` 使用（该仓库仍是 `utils/nightly/`），
+  所以锁判定同时匹配两种前缀，别把它收紧成只认 `scripts/`。
 - **拆两路并行跑时，必须给每路不同的 `OCTOP_FULLTEST_HOME`**：工作树
   `WORKTREE="$FULLTEST_HOME/fulltest-worktree"` 与锁文件都是从 `FULLTEST_HOME`
   派生的，两路共用会互相 checkout/reset 同一个工作树。
@@ -611,5 +623,5 @@ git -C /opt/Octop-electron show origin/develop:utils/nightly/run-from-develop.sh
 | [upstream-sync.md](./upstream-sync.md) | **人**去接上游的固定流程（接的动作在这里定义） |
 | [archive/port-upstream-1.0.3b8.md](./archive/port-upstream-1.0.3b8.md) | 已退役的老批次手册（历史证据，不是实现依据） |
 | [cnb-mirror.md](./cnb-mirror.md) | GitHub → CNB 单向镜像：为什么要分开记 GitHub 推进结果与 CNB 同步状态 |
-| `utils/nightly/` | 各作业的脚本（唯一出处） |
-| `utils/nightly/orchestrate/` | 00:30 编排（**待启用**）的实现；各模块的 docstring 是细节手册 |
+| `scripts/nightly/` | 各作业的脚本（唯一出处） |
+| `scripts/nightly/orchestrate/` | 00:30 编排（**待启用**）的实现；各模块的 docstring 是细节手册 |

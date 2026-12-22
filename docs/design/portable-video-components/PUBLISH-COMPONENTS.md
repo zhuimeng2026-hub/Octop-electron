@@ -121,7 +121,7 @@ Authorization: Bearer <token>
 ## 5. 完整工作流（可复现）
 
 > ⚠️ **当前口径是「三类产品汇总到一个 Release」**，用 `scripts/publish-dist-release.py`。
-> 下面的 `utils/publish-video-components.ps1` 是**只发组件**的旧脚本，
+> 下面的 `scripts/publish-video-components.ps1` 是**只发组件**的旧脚本，
 > 仍可用于「只更新组件、不动其它两类」，但**不要**用它发 `components-v2` 之类的旧 tag。
 
 ```powershell

@@ -8,7 +8,7 @@ import json
 import sys
 from pathlib import Path
 
-_SCRIPT = Path(__file__).resolve().parents[2] / "utils" / "linux_full_test_llm_review.py"
+_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "linux_full_test_llm_review.py"
 
 
 def _load_runner():
@@ -85,7 +85,7 @@ def test_timeout_is_blocked_not_test_failure():
 
 
 def test_shell_publishes_terminal_state_before_bounded_optional_reviews():
-    script = _SCRIPT.parents[1] / "utils" / "nightly" / "full-test" / "run-full-test.sh"
+    script = _SCRIPT.parents[1] / "scripts" / "nightly" / "full-test" / "run-full-test.sh"
     text = script.read_text(encoding="utf-8")
 
     published = text.index('write_run_state "$FINAL_STATUS"')
@@ -96,9 +96,9 @@ def test_shell_publishes_terminal_state_before_bounded_optional_reviews():
 
 
 def _full_test_script_text() -> str:
-    return (_SCRIPT.parents[1] / "utils" / "nightly" / "full-test" / "run-full-test.sh").read_text(
-        encoding="utf-8"
-    )
+    return (
+        _SCRIPT.parents[1] / "scripts" / "nightly" / "full-test" / "run-full-test.sh"
+    ).read_text(encoding="utf-8")
 
 
 def test_dry_run_reaches_emit_gate_with_everything_it_needs():

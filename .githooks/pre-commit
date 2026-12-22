@@ -99,7 +99,7 @@ elif [[ "$FRONTEND_CHANGED" == "1" ]]; then
     # times out on the built asset tree). Strip that shim for the build and
     # keep only the heap cap — the guard protects the agent's own file
     # operations, not vite's output directory. Same treatment as
-    # utils/build-exe.ps1 does for electron-builder.
+    # scripts/build-exe.ps1 does for electron-builder.
     BUILD_NODE_OPTIONS="--max-old-space-size=4096"
     if [[ -n "${NODE_OPTIONS:-}" ]]; then
       # Keep whatever the host set, minus the injected --require shim.

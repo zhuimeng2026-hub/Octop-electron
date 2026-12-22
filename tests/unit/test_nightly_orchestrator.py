@@ -1,8 +1,8 @@
-"""夜间编排（``utils/nightly/orchestrate/``）的仓内回归入口。
+"""夜间编排（``scripts/nightly/orchestrate/``）的仓内回归入口。
 
 两件事：
 
-1. **跑编排自带的端到端演练**——它在 ``utils/nightly/orchestrate/tests/`` 下，
+1. **跑编排自带的端到端演练**——它在 ``scripts/nightly/orchestrate/tests/`` 下，
    是 unittest 套件，pytest 默认不收（``testpaths = ["tests"]``）。这里用子进程
    把它拉起来，这样 CI 上编排器不会变成「没人跑」的死代码。
 2. **守住门禁 schema**——编排器只读 ``run-full-test.sh`` 写出的
@@ -25,8 +25,8 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-ORCH_DIR = REPO_ROOT / "utils" / "nightly" / "orchestrate"
-SCRIPT = REPO_ROOT / "utils" / "nightly" / "full-test" / "run-full-test.sh"
+ORCH_DIR = REPO_ROOT / "scripts" / "nightly" / "orchestrate"
+SCRIPT = REPO_ROOT / "scripts" / "nightly" / "full-test" / "run-full-test.sh"
 
 sys.path.insert(0, str(ORCH_DIR))
 

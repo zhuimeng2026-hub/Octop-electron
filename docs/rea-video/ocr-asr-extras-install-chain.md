@@ -21,7 +21,7 @@ pip install -e ".[ocr,asr]"
 |---|---|
 | 走公网 PyPI，与自建分发点无关 | `pip config list` 为空 → 默认源 `pypi.org`；extras 安装完全绕开 CNB 私有仓 |
 | PEP 668 拒绝安装 | 打包内嵌的 uv Python 带 `EXTERNALLY-MANAGED` 标记，pip 报 `externally-managed-environment`，命令里**没有** `--break-system-packages` |
-| 从设计上就没进打包范围 | `utils/build-exe.ps1` 无任何 `[ocr]`/`[asr]` 安装步骤；组件自检只验 `requiredModules`（numpy/cv2/onnxruntime…），OCR/ASR 属 `capabilities`，不验 → 自检报 `DEPS_OK` 但 capabilities 依然 false |
+| 从设计上就没进打包范围 | `scripts/build-exe.ps1` 无任何 `[ocr]`/`[asr]` 安装步骤；组件自检只验 `requiredModules`（numpy/cv2/onnxruntime…），OCR/ASR 属 `capabilities`，不验 → 自检报 `DEPS_OK` 但 capabilities 依然 false |
 
 **结论**：`capabilities` 报 `ocr:false / asr:false` 是**如实反映**，不是残留 bug。
 
@@ -102,7 +102,7 @@ pyclipper              + pyclipper-1.4.0.dist-info
 |---|---|
 | `desktop/src/main/external-apps/rea-video-extras.ts` | 核心实现：坐标获取、URL 派生、下载、sha256 校验、安全解压 |
 | `desktop/src/main/external-apps/rea-video-extras.test.ts` | 单元测试：URL 派生、路径穿越防护、解压写入 |
-| `utils/install-rea-video-extras.ps1` | 独立 PowerShell 安装脚本（不走服务端时给运维/客户用，凭据读 `~/.ssh/.cnb_token`） |
+| `scripts/install-rea-video-extras.ps1` | 独立 PowerShell 安装脚本（不走服务端时给运维/客户用，凭据读 `~/.ssh/.cnb_token`） |
 
 ### 4.2 修改文件
 
@@ -371,7 +371,7 @@ foreach ($M in @(
 
 ## 10. 附：相关脚本
 
-### 10.1 `utils/install-rea-video-extras.ps1`（独立安装路径）
+### 10.1 `scripts/install-rea-video-extras.ps1`（独立安装路径）
 
 不走服务端、直接从 CNB 下载归档并解压。适合运维批量处理或无 GUI 场景。
 
@@ -420,9 +420,9 @@ dashboard/src/components/VideoBreakdownModal.tsx            ← 按钮接线
 src/octop/api/routers/providers.py                           ← /api/providers/component-download
 
 # 打包与发布
-utils/build-exe.ps1                                          ← 随包预装 OCR/ASR
-utils/publish-video-components.ps1                           ← 发布 + 凭据
-utils/install-rea-video-extras.ps1                          ← 独立安装脚本
+scripts/build-exe.ps1                                          ← 随包预装 OCR/ASR
+scripts/publish-video-components.ps1                           ← 发布 + 凭据
+scripts/install-rea-video-extras.ps1                          ← 独立安装脚本
 scripts/cnb_npc_token.py                                     ← 令牌解析
 ```
 

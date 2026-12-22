@@ -1,6 +1,7 @@
 import {
   AppstoreOutlined,
   PictureOutlined,
+  PlayCircleOutlined,
   ReloadOutlined,
   SettingOutlined,
   VideoCameraAddOutlined,
@@ -11,6 +12,7 @@ import type { CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import AvatarDropdown from "../../components/AvatarDropdown";
 import { useCurrentUser, useSetCurrentUser } from "../../hooks/useCurrentUser";
+import { normalizeDesktopMinimalPath } from "../../hooks/useDesktopMinimalMode";
 
 const navStyle: CSSProperties = {
   width: 200,
@@ -81,6 +83,11 @@ export default function DesktopMinimalNav({
       icon: <VideoCameraOutlined />,
     },
     {
+      path: "/micro-drama",
+      label: "nav.microDrama",
+      icon: <PlayCircleOutlined />,
+    },
+    {
       path: "/local-library",
       label: "nav.localLibrary",
       icon: <PictureOutlined />,
@@ -94,13 +101,18 @@ export default function DesktopMinimalNav({
     },
   ];
 
+  const normalizedPath = normalizeDesktopMinimalPath(currentPath);
+  const isActivePath = (path: string) =>
+    normalizedPath === path || normalizedPath.startsWith(`${path}/`);
+
   const renderRoute = ({ path, label, icon }: (typeof startRoutes)[number]) => {
-    const active = currentPath === path;
+    const active = isActivePath(path);
     return (
       <Button
         key={path}
         type="text"
         icon={icon}
+        aria-label={t(label)}
         aria-current={active ? "page" : undefined}
         onClick={() => onNavigate(path)}
         style={active ? activeEntryStyle : entryStyle}
