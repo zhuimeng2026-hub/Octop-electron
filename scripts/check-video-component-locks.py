@@ -38,14 +38,14 @@ MANIFEST_NAMES = {
 # or option name the file uses, so a mismatch names the exact declaration.
 LOCK_SOURCES = [
     (
-        "utils/fix-green-capsule-cinema.ps1",
+        "scripts/fix-green-capsule-cinema.ps1",
         {
             "rea-video": r"^\$ReaVideoVersion\s*=\s*\"([0-9a-f]{40})\"",
             "capsule-cinema": r"^\$CapsuleVersion\s*=\s*\"([0-9a-f]{40})\"",
         },
     ),
     (
-        "utils/build-exe.ps1",
+        "scripts/build-exe.ps1",
         {
             "rea-video": (
                 r'id\s*=\s*"rea-video"(?:(?!id\s*=\s*")[\s\S]){0,400}?'

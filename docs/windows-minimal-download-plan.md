@@ -28,7 +28,7 @@
 
 ### P0 · Windows 体积基准与首启回归
 
-1. 在 Windows x64 构建机用本分支候选 SHA 走现有 `utils/build-green.ps1 -Full -NoRun` 和固定版本的 Electron/pnpm。记录 SHA、Electron 版本、原始 ZIP 字节数、包内文件清单，以及 Electron 文件、Dashboard 静态资源和 `app.asar` 的体积分布。按构建入口原有前置准备 Dashboard。检查发行 CI 是否暂存了本地后台运行时，避免把 CI 的构建中间件混入绿色产物。
+1. 在 Windows x64 构建机用本分支候选 SHA 走现有 `scripts/build-green.ps1 -Full -NoRun` 和固定版本的 Electron/pnpm。记录 SHA、Electron 版本、原始 ZIP 字节数、包内文件清单，以及 Electron 文件、Dashboard 静态资源和 `app.asar` 的体积分布。按构建入口原有前置准备 Dashboard。检查发行 CI 是否暂存了本地后台运行时，避免把 CI 的构建中间件混入绿色产物。
 2. 只清理确认无需运行的残留，例如旧 sidecar、旧 ZIP、调试映射和未被消费的重复静态资源。对比清理前后包的字节数与功能。保留 Electron 原有运行依赖、Dashboard 首屏和完整 preload，保留 `octop://app` 与远程 HTTPS 后端。
 3. 在可写的新目录解压并启动 `Octop.exe`，以从未安装渲染组件的 Windows 用户收集网络与进程证据。安装前登录并真实验证一次聊天、素材导入/AI 识别、分镜生成；在视频页面直到点击下载前确认没有对渲染 CDN 的 manifest 或 part 请求。将成品 SHA256 与测试结果绑定，按 95,000,000 字节门槛决定 Gitee 入口。
 

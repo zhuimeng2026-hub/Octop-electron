@@ -24,7 +24,7 @@ const artifactName = process.env.OCTOP_PLATFORM
 const productName = "Octop";
 
 // Windows artifact set. `zip` stays the default so CI and other callers that
-// load this config directly keep producing exactly one artifact. utils/build-exe.ps1
+// load this config directly keep producing exactly one artifact. scripts/build-exe.ps1
 // sets OCTOP_WIN_TARGETS from -Target so a single build can emit both the green
 // zip and the single-file portable exe (no installer wizard, no registry writes).
 const winTargets = (process.env.OCTOP_WIN_TARGETS ?? "zip")

@@ -89,7 +89,6 @@ _PATH_ROOTS = (
     "desktop/src/",
     "dashboard/src/",
     "scripts/",
-    "utils/",
     "remotion/",
 )
 

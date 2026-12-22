@@ -23,7 +23,7 @@ import { validateEntry } from "./validate";
  *   already carry the mcp 1.x the studio was verified against.
  * - `runtime/python-rea-video/` is a virtual environment, so its interpreter
  *   lives under `Scripts/` (`bin/` on POSIX). rea-video needs the mcp 2.x that
- *   only this environment provides; `utils/fix-green-capsule-cinema.ps1`
+ *   only this environment provides; `scripts/fix-green-capsule-cinema.ps1`
  *   builds it.
  */
 export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
