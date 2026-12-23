@@ -28,7 +28,7 @@ import pytest
 
 _SCRIPT = (
     Path(__file__).resolve().parents[2]
-    / "utils"
+    / "scripts"
     / "nightly"
     / "upstream-scan"
     / "upstream_increment_scan.py"
