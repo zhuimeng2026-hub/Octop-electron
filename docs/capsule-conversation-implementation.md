@@ -277,3 +277,60 @@ produce_video(
 | 报价/授权/幂等/未知不重付 | 口径已定·实现待做；受远端能力阻塞 |
 | rea-video 拆解交接 | 口径已定·实现待做；外部服务 schema 待核实 |
 | 真实端到端 | 未验证，不得宣称已实现 |
+
+## 12. 双机执行单 · 2026-12-24
+
+本节锁定首轮接口，优先于第 3 节的远期示意。共同基线为包含本节的 develop 提交。仅 A 开始执行，B 由华为笔记本认领。两台机器各用独立工作树，不复制未提交文件，不提交生成目录。两条线各提 PR 到 develop，先核对契约再合并，不自动发布。
+
+| 负责人及分支 | 只写这些路径 | 禁止跨线修改 |
+|---|---|---|
+| 台式机 Luna A · `feature/capsule-dialog-a` | `desktop/src/shared/capsule-conversation.ts`、`desktop/src/main/video/capsule-conversation*.ts`、`desktop/src/main/index.ts`、`desktop/src/preload/index.ts`、`docs/progress/capsule-dialog-a.md` | 不动 dashboard、旧计费开关和供应商配置 |
+| 华为笔记本 B · `feature/capsule-dialog-b` | `dashboard/src/pages/CapsuleConversation/**`、`dashboard/src/utils/desktopBridge.ts`、`dashboard/src/locales/{zh,en}.json`、本机视频向导入口组件和必要的路由、`docs/progress/capsule-dialog-b.md` | 不动 desktop、旧编辑助手、微短剧或默认首页 |
+
+### 12.1 首轮 v1 接口
+
+A 新增独立、最小 preload 桥 `window.octopCapsuleConversation.invoke(request)`。B 只在 dashboard 的 bridge adapter 中读取可选桥，按以下结构本地声明类型，不跨构建单元导入源码。A 注册固定 IPC 通道 `octop:capsule-conversation:v1`。首轮只做显式模拟预览，不发网络请求、不消耗积分、不写生产工作区。B 缺桥时仅开发模式可加载相同样例，正式版显示不可用并可返回原向导。
+
+```ts
+type Shot = { id: string; seconds: number; description: string };
+type Draft = { revision: number; brief: string; aspectRatio: "9:16" | "16:9"; shots: Shot[] };
+type RequestV1 =
+  | { op: "draft"; brief: string; aspectRatio: Draft["aspectRatio"] }
+  | { op: "edit"; draft: Draft; expectedRevision: number; sceneId: string; text: string };
+type ReplyV1 =
+  | { ok: true; simulation: true; draft: Draft }
+  | { ok: false; code: "INVALID_INPUT" | "STALE_REVISION" | "SCENE_NOT_FOUND" };
+// invoke(request: RequestV1): Promise<ReplyV1>
+```
+
+首轮 A 是无状态草稿转换。输入“城市通勤短片”及 9:16，返回 revision=1、s1/s2/s3 各 5 秒。B 在缺画幅时先追问，保留原始简报；点击 s2 发送“改成雨天”，A 仅把 s2 的描述替换为该文本并返回 revision=2。旧快照保持不变。无效参数、错版、未知镜头按上表返回。A 校验输入，B 以当前会话、请求序号、基准版本三者拦截迟到结果，切换项目后清空选择，修改后撤销旧确认。首轮仅当前会话内保留版本，重启恢复属于 A3。模拟分镜不表示 LLM 已理解指令。
+
+### 12.2 阶段和交付依赖
+
+| 阶段 | A 台式机 | B 华为笔记本 | 合流验收 |
+|---|---|---|---|
+| 0 认领 | 记录基线、分支、依赖和现有类型错误 | 独立记录相同信息，按 v1 写开发样例 | 各自进度文件可从远端取回 |
+| 1 并行首窗 | A1 共享类型、纯转换及异常用例，A2 注册 IPC 和 preload，执行 desktop/src 下 tsc --noEmit | B1 向导内可选对话入口、双栏、追问、模拟标识，B2 镜头点选、前后版本和错误提示，执行 dashboard 下 npx tsc -b | 两边可独立编译，合并后按 §8.1 验证，禁用付费和导出 |
+| 2 真实规划 | A3 服务与用户隔离的会话存储、重启恢复、受限 LLM 意图、能力探测和规划报价，另定 v2 契约 | B3 用冻结后的 v2 接线，区分真实规划、模拟、缺能力和预算确认 | 核对真实分镜文件、费用和版本，缺条件记录阻塞 |
+| 3 生产 | A4 锁定分镜、预算、幂等对账、局部重做及重新合成 | B4 确认、任务状态、失败恢复、播放导出 | 打包版预算和真实产物通过后才能开放 |
+| 4 素材 | A5 参考图透传与 rea-video 交接，跨仓缺口独立登记 | B5 上传与用途、来源标记、缺素材引导 | 按 §9 三条路径分别留证，不能用模拟验收 |
+
+首轮只实施 0、1。后续每轮先由 A 在进度文件提出向后兼容的接口，B 确认后再换版本。B 无需等待 A 的代码即可开始首窗。合流由台式机负责，不能将单边类型检查等同于双机联调。
+
+### 12.3 断点、提交和恢复
+
+每条线在自己的分支创建上表指定进度文件。认领、每个子任务结束、阻塞或切换机器前均提交并推送。只暂存本线清单。记录代码 SHA 时引用上一笔实现提交，当前进度提交由 git log 定位。保留历次记录，不写令牌、用户素材或敏感路径。
+
+```md
+### 日期时间（北京时间） / A1 或 B1 / 进行中、已完成、受阻
+- 负责人、分支、基线 SHA、最后已推送代码 SHA
+- 已改文件、完成项、接口版本
+- 验证命令、结果、未验证项
+- 阻塞、下一步第一条操作、待另一线配合事项
+```
+
+恢复先 fetch origin，核对同名远端分支和最后两笔提交，读本线最后一条记录，检查 git status。已有分支直接续接，禁止重开覆盖。没有分支才从含本节的 develop 建分支。推送失败保留本地断点并注明未同步。两条线均不改本方案和对方进度文件。
+
+### 12.4 华为笔记本启动提示词
+
+> 在 zhuimeng2026-hub/Octop-electron 只认领 B 线。先读取 develop 的 docs/capsule-conversation-implementation.md 第 12 节，检查 origin/feature/capsule-dialog-b 是否已存在，按 §12.3 建立或恢复独立工作树。立即推送 B0 认领，再按 v1 独立完成 B1、B2，每段保存 docs/progress/capsule-dialog-b.md 并推送本分支。保留默认向导和微短剧，不改 desktop，不接真实付费。仅执行 dashboard 的 npx tsc -b，记录结果和未验项。提交 PR 到 develop 待审，不自行合并。
