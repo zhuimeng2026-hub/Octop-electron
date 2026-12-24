@@ -1265,6 +1265,60 @@ export interface OctopDesktopBridge {
   installUpdate(): Promise<void>;
 }
 
+/* --------------------------------------------------------------------------
+ * Capsule conversation v1 bridge (window.octopCapsuleConversation).
+ *
+ * The desktop build owns its own copy of this contract; the Dashboard
+ * declares the shapes locally and never imports across build units. The
+ * bridge is optional: older shells and browsers do not expose it, so every
+ * call is feature-detected.
+ * ------------------------------------------------------------------------- */
+
+export type CapsuleConversationAspectRatio = "9:16" | "16:9";
+
+export type CapsuleConversationShot = {
+  id: string;
+  seconds: number;
+  description: string;
+};
+
+export type CapsuleConversationDraft = {
+  revision: number;
+  brief: string;
+  aspectRatio: CapsuleConversationAspectRatio;
+  shots: CapsuleConversationShot[];
+};
+
+export type CapsuleConversationRequestV1 =
+  | {
+      op: "draft";
+      brief: string;
+      aspectRatio: CapsuleConversationAspectRatio;
+    }
+  | {
+      op: "edit";
+      draft: CapsuleConversationDraft;
+      expectedRevision: number;
+      sceneId: string;
+      text: string;
+    };
+
+export type CapsuleConversationErrorCode =
+  | "INVALID_INPUT"
+  | "STALE_REVISION"
+  | "SCENE_NOT_FOUND";
+
+export type CapsuleConversationReplyV1 =
+  | { ok: true; simulation: true; draft: CapsuleConversationDraft }
+  | { ok: false; code: CapsuleConversationErrorCode };
+
+/** The minimal v1 preload bridge registered on the fixed IPC channel. */
+export interface CapsuleConversationBridge {
+  invoke(
+    request: CapsuleConversationRequestV1,
+  ): Promise<CapsuleConversationReplyV1>;
+}
+
 declare global {
   interface Window {
     octopDesktop?: OctopDesktopBridge;
@@ -1274,6 +1328,11 @@ declare global {
      * call is feature-detected.
      */
     octopDesktopBilling?: OctopDesktopBillingBridge;
+    /**
+     * Capsule conversation v1 bridge (preload exposes `invoke`).
+     * Absent in a browser and on older shells: feature-detected.
+     */
+    octopCapsuleConversation?: CapsuleConversationBridge;
   }
 }
 
@@ -1304,6 +1363,19 @@ export function getBillingBridge(): OctopDesktopBillingBridge | null {
   if (typeof window === "undefined") return null;
   const bridge = window.octopDesktopBilling;
   return bridge && bridge.version === 1 ? bridge : null;
+}
+
+/**
+ * The capsule conversation bridge when the shell exposes v1; null otherwise.
+ *
+ * The renderer never talks to the fixed IPC channel directly: it only calls
+ * this optional preload surface, and the page supplies a dev-only sample
+ * when the bridge is missing outside production.
+ */
+export function getCapsuleConversationBridge(): CapsuleConversationBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = window.octopCapsuleConversation;
+  return bridge && typeof bridge.invoke === "function" ? bridge : null;
 }
 export interface LocalRemakeDraft {
   aspect: "9:16" | "16:9" | "1:1";
@@ -1460,7 +1532,6 @@ export type LocalRemakeEditorResult =
       detail?: string;
     };
 
-
 /* --------------------------------------------------------------------------
  * OCTOP-APP-1 billing types exposed to the renderer.
  *
@@ -1494,7 +1565,9 @@ export interface BillingFailure {
   local?: BillingPendingCall | null;
 }
 
-export type BillingResponse<T extends object> = ({ ok: true } & T) | BillingFailure;
+export type BillingResponse<T extends object> =
+  | ({ ok: true } & T)
+  | BillingFailure;
 
 /** Read-only budget quote (POST /api/credits/budget/quote). */
 export interface BillingBudgetQuote {
@@ -1603,7 +1676,10 @@ export interface BillingCompleteRequest {
   taskId: string;
   callId: string;
   model?: string;
-  messages: Array<{ role: "system" | "developer" | "user" | "assistant"; content: unknown }>;
+  messages: Array<{
+    role: "system" | "developer" | "user" | "assistant";
+    content: unknown;
+  }>;
   maxTokens?: number;
   stream?: boolean;
   reasoningEffort?: string;
@@ -1638,7 +1714,11 @@ export interface BillingCompleteResult {
 export interface OctopDesktopBillingBridge {
   version: 1;
   getLlmConfig(token: string): Promise<
-    BillingResponse<{ config: unknown; capabilities: string[]; reserveCapable: boolean }>
+    BillingResponse<{
+      config: unknown;
+      capabilities: string[];
+      reserveCapable: boolean;
+    }>
   >;
   getBalance(token: string): Promise<BillingResponse<BillingBalanceResult>>;
   quote(
@@ -1648,18 +1728,39 @@ export interface OctopDesktopBillingBridge {
       callId?: string;
       model?: string;
       maxTokens?: number;
-      messages: Array<{ role: "system" | "developer" | "user" | "assistant"; content: unknown }>;
+      messages: Array<{
+        role: "system" | "developer" | "user" | "assistant";
+        content: unknown;
+      }>;
     },
-  ): Promise<BillingResponse<{ quote: BillingBudgetQuote; taskId: string; callId: string; model: string }>>;
-  complete(token: string, request: BillingCompleteRequest): Promise<BillingResponse<BillingCompleteResult>>;
-  getCallStatus(token: string, callId: string): Promise<BillingResponse<BillingCallStatusResult>>;
+  ): Promise<
+    BillingResponse<{
+      quote: BillingBudgetQuote;
+      taskId: string;
+      callId: string;
+      model: string;
+    }>
+  >;
+  complete(
+    token: string,
+    request: BillingCompleteRequest,
+  ): Promise<BillingResponse<BillingCompleteResult>>;
+  getCallStatus(
+    token: string,
+    callId: string,
+  ): Promise<BillingResponse<BillingCallStatusResult>>;
   listUsage(
     token: string,
     request?: { cursor?: string; limit?: number },
   ): Promise<BillingResponse<BillingUsagePage>>;
   reportActivity(
     token: string,
-    event: { eventId: string; eventType: string; taskId?: string; occurredAt?: string },
+    event: {
+      eventId: string;
+      eventType: string;
+      taskId?: string;
+      occurredAt?: string;
+    },
   ): Promise<BillingResponse<{ accepted: true }>>;
 }
 
@@ -1674,7 +1775,12 @@ export function billingAckFromInfo(
   const quote = billing?.quote;
   if (!billing?.taskId || !billing.callId) return null;
   if (!quote || !quote.submittable) return null;
-  if (quote.estimatedQuota === null || quote.pricingVersion === null || !quote.quoteId) return null;
+  if (
+    quote.estimatedQuota === null ||
+    quote.pricingVersion === null ||
+    !quote.quoteId
+  )
+    return null;
   return {
     taskId: billing.taskId,
     callId: billing.callId,

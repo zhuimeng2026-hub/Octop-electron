@@ -23,6 +23,7 @@ import { encodeVideoBrief, joinPlatforms } from "../ProductVideoWizard/brief";
 import type { PlatformKey } from "../ProductVideoWizard/platforms";
 import PageShell from "../../layouts/PageShell";
 import VideoEnvironmentPage from "../VideoEnvironment";
+import CapsuleConversation from "../CapsuleConversation";
 import { useDesktopVideoJobs } from "../../context/DesktopVideoJobsContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { message } from "../../utils/antdMessage";
@@ -196,6 +197,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     stepHeadingRef.current?.focus();
   }, [step]);
   const [showEnvironment, setShowEnvironment] = useState(false);
+  const [showConversation, setShowConversation] = useState(false);
   const [plan, setPlan] = useState<LocalPlanResult | null>(draft?.plan || null);
   const [job, setJob] = useState<Job | null>(draft?.job || null);
   const [batchHistory, setBatchHistory] = useState<Job[]>(
@@ -877,10 +879,27 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
         }}
       />
     );
+  if (showConversation)
+    return (
+      <PageShell
+        title={t("capsuleConversation.pageTitle")}
+        subtitle={t("capsuleConversation.pageSubtitle")}
+      >
+        <CapsuleConversation
+          projectKey={`${draftId}:${productId || "inbox"}`}
+          onExit={() => setShowConversation(false)}
+        />
+      </PageShell>
+    );
   return (
     <PageShell
       title={t("localVideoWizard.title")}
       subtitle={t("localVideoWizard.subtitle")}
+      actions={
+        <Button onClick={() => setShowConversation(true)}>
+          {t("capsuleConversation.entry")}
+        </Button>
+      }
     >
       <Space direction="vertical" size="large" style={{ width: "100%" }}>
         <Steps
