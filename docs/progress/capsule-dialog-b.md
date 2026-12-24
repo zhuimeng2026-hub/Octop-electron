@@ -25,7 +25,7 @@
 - 阻塞、下一步第一条操作、待另一线配合事项：无阻塞。下一步：A 线在独立集成工作树组合 `feature/capsule-dialog-a` 与本分支，按 §8.1 验证追问、s2 修改、旧版不变、过期响应和缺桥提示。待 A 确认契约一致；本线不自行合并。
 - 更新时间：2026-12-24 22:26 +08:00
 
-### 2026-12-25 06:25（北京时间） / §14.1 B 线原创入口对接 / 已完成代码与本地聚焦测试（未提交、未真机联调）
+### 2026-12-25 06:25（北京时间） / §14.1 B 线原创入口对接 / 已完成代码、本地聚焦测试并提交推送，PR #96 待审（未真机联调）
 
 - 负责人：本机 B 线续作；分支 `feature/capsule-dialog-b`；基线 SHA `5203fa6f47a0bedbd9d07982b5586d4198e948fc`（origin/develop，含 PR #92–#95 与 A3–A5 PR #94）；工作树 `C:/workspace/Octop-capsule-b`。
 - 已改文件：`dashboard/src/utils/desktopBridge.ts`（新增 `CapsuleCreateBridge` / `window.octopCapsuleCreate` 类型与 `getCapsuleCreateBridge`，独立于 v1 模拟桥与复刻入口）、`dashboard/src/pages/CapsuleCreate/{index.tsx,validation.ts,index.test.tsx,validation.test.ts}`（新增原创视频工作台与校验/测试）、`dashboard/src/pages/LocalVideoWizard/index.tsx`（原工作台新增「原创视频（真实规划）」入口，保留「对话式制作（模拟）」）、`dashboard/src/locales/{zh,en}.json`（新增 `capsuleCreate.*` 双语 111 键，键数 111/111 对齐）。
@@ -41,9 +41,9 @@
   - `cd dashboard && node node_modules/vitest/vitest.mjs run src/pages/LocalVideoWizard/index.test.tsx` → 11 项通过（原有向导回归）。
   - ESLint 改动文件 0 error（LocalVideoWizard 仅保留 5 条既有 hooks warning）。
 - 未验证项 / 阻塞：
-  - 未提交、未推送、未提 PR（工作树改动待负责人确认）。
+  - 实现提交 `f4231eef` 已推送至 `origin/feature/capsule-dialog-b`；PR #96（https://github.com/zhuimeng2026-hub/Octop-electron/pull/96）待审，未合并。
   - 未在 Electron 真机/真实账号/真实计费联调；未发起真实付费调用；打包版累计预算合约仍阻断真实生产（A 端返回 `TASK_BUDGET_UNAVAILABLE`）。
   - §13.5 的 B-L1/B-L2（旧模拟对话页接入 `localLibrary.capsuleDraft` 与选品 UI）本轮未改；本轮选品 UI 仅服务 §14.1 原创入口。
   - 未运行 dashboard 全量 vitest 或构建产物；本机仅执行上述聚焦检查。
-- 下一步第一条操作：负责人复核工作树 `C:/workspace/Octop-capsule-b` 后决定是否提交并推送 `feature/capsule-dialog-b` 提 PR；随后在真实桌面端做原创入口报价/确认/恢复冒烟。
+- 下一步第一条操作：等待 PR #96 审核；随后在真实桌面端做原创入口报价/确认/恢复冒烟。
 - 更新时间：2026-12-25 06:25 +08:00
