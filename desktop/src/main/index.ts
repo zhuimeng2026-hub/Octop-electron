@@ -158,6 +158,7 @@ import type { DeliverySpec } from "./micro-drama/delivery";
 import { defaultLicenseRegistry } from "./micro-drama/delivery";
 import { checkRerenderWorkspace, isPathInside, resolveRerenderResult } from "./video/rerender-result";
 import {
+  isCreationWorkspace,
   isCapsuleWorkspace,
   listCapsuleWorkspaces,
 } from "./video/capsule-workspaces";
@@ -165,6 +166,10 @@ import { readCapsuleStoryboard } from "./video/storyboard";
 import { resolveSceneMedia } from "./video/scene-media";
 import { listCapsuleShots } from "./video/capsule-shots";
 import { verifiedLibraryOwner } from "./library/owner-cache";
+import { creationProducer } from "./video/capsule-create-production";
+import { creationRequest } from "./video/capsule-create";
+import { resolveCreationLibrary } from "./video/capsule-conversation-library";
+import { userVideoJobsRoot } from "./storage/user-data-root";
 import { LocalLibraryStore } from "./library/store";
 import {
   jobStatus as libraryJobStatus,
@@ -839,7 +844,7 @@ function registerExternalAppsIpc(): void {
     if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
     const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
     const workspace = await fs.realpath(workspaceDir).catch(() => null);
-    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
+    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || await isCreationWorkspace(workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
     if (input.sourceBinding && typeof input.sourceBinding === "object") {
       const binding = input.sourceBinding as Record<string, unknown>;
       try {
@@ -1178,6 +1183,10 @@ function registerExternalAppsIpc(): void {
       // The output directory is checked here, before the tool is started.
       // The tool would otherwise spawn, fail on its first write and leave the
       // user with a job that dies for a reason the page cannot explain.
+      if (typeof payload.workspace_dir === "string" && isAbsolute(payload.workspace_dir) &&
+          await isCreationWorkspace(payload.workspace_dir)) {
+        throw new Error("INVALID_WORKSPACE");
+      }
       const outputDirProblem = checkPayloadOutputDir(payload);
       if (outputDirProblem) {
         desktopLog().warn(
@@ -1798,7 +1807,7 @@ async function readCapsuleProjectSnapshot(
   if (entry.kind !== "mcp") return { ok: false, status: "update-required", issues: ["This Capsule Cinema installation needs an MCP editing companion"] };
   const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
   const workspace = await fs.realpath(workspaceDir).catch(() => null);
-  if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return { ok: false, status: "invalid_workspace", issues: ["Workspace is outside the registered Capsule output directory"] };
+  if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || await isCreationWorkspace(workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return { ok: false, status: "invalid_workspace", issues: ["Workspace is outside the registered Capsule output directory"] };
   const tools = await externalApps.listTools(appId);
   if (!tools.some((item) => item.name === "read_editable_project")) return { ok: false, status: "update-required", issues: ["Capsule Cinema does not expose read_editable_project"] };
   const invoked = await externalApps.invoke(appId, { tool: "read_editable_project", payload: { workspace_dir: workspace }, timeoutMs: 120_000 });
@@ -3340,6 +3349,44 @@ async function boot(): Promise<void> {
   // Resolve the owner from the token, never from the page's claim.
   const libraryOwner = (token: string): Promise<string> =>
     verifiedLibraryOwner(token, backendBase);
+  ipcMain.handle("octop:capsule-create:v2", async (event, token: unknown, request: unknown) => {
+    const base = backendBase;
+    if (!base || !isTrustedIpcSender(event) || !isUsableAccessToken(token)) {
+      return { ok: false, code: "AUTH_REQUIRED" };
+    }
+    const owner = await libraryOwner(token).catch(() => null);
+    if (!owner || base !== backendBase) return { ok: false, code: "AUTH_REQUIRED" };
+    const root = join(userVideoJobsRoot(octopHome, owner, base), "capsule-create");
+    const store = new LocalLibraryStore(base, owner, octopHome);
+    return creationRequest({
+      root,
+      library: async selection => {
+        await store.init();
+        const result = await resolveCreationLibrary(store, selection);
+        return result.ok ? result.context : null;
+      },
+      prepare: (messages, billing) => preparePlannerBilling({ token, messages, billing, maxTokens: 4096 }),
+      produce: creationProducer({
+        root, token, store, studio: externalApps, packaged: app.isPackaged,
+        output: () => capsuleOutputRoot("managed-capsule-cinema"),
+      }),
+      exportVideo: async job => {
+        const output = await capsuleOutputRoot("managed-capsule-cinema");
+        if (!output || !job.workspace || !job.video) return false;
+        const source = await fs.realpath(job.video);
+        const workspace = await fs.realpath(job.workspace);
+        if (!isPathInside(output, workspace) || !isPathInside(workspace, source) ||
+            !source.toLowerCase().endsWith(".mp4")) return false;
+        const dest = await dialog.showSaveDialog({
+          defaultPath: "creation-" + job.revision + ".mp4",
+          filters: [{ name: "MP4", extensions: ["mp4"] }],
+        });
+        if (dest.canceled || !dest.filePath || !dest.filePath.toLowerCase().endsWith(".mp4")) return false;
+        await fs.copyFile(source, dest.filePath);
+        return true;
+      },
+    }, request);
+  });
   registerLibraryBridgeIpc(ipcMain, {
     owner: libraryOwner,
     onStore: (owner, store) => {

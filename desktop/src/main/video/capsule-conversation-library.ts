@@ -103,6 +103,28 @@ export async function runCapsuleConversationLibrary(
   const validated = runCapsuleConversation(request);
   if (!validated.ok) return { ok: false, code: validated.code };
 
+  const resolved = await resolveCreationLibrary(store, input);
+  if (!resolved.ok) return resolved;
+  const context = resolved.context;
+  if (request.op === "draft" && validated.ok) {
+    const summary = contextSummary(context);
+    const draft: Draft = {
+      ...validated.draft,
+      shots: validated.draft.shots.map((shot, index) =>
+        index === 0
+          ? { ...shot, description: `${summary}；${shot.description}`.slice(0, 2_000) }
+          : { ...shot },
+      ),
+    };
+    return attachContext({ ok: true, simulation: true, draft }, context);
+  }
+  return attachContext(validated, context);
+}
+
+export async function resolveCreationLibrary(
+  store: LibraryReader,
+  input: Pick<CapsuleLibraryRequest, "productId" | "assetIds">,
+): Promise<{ ok: true; context: CapsuleLibraryContext } | Extract<LibraryReplyV1, {ok:false}>> {
   let product: LocalProductWithCount | undefined;
   try {
     product = (await store.listProducts()).find((item) => item.id === input.productId);
@@ -133,17 +155,5 @@ export async function runCapsuleConversationLibrary(
     product: projectProduct(product),
     assets: selected.map(projectAsset),
   };
-  if (request.op === "draft" && validated.ok) {
-    const summary = contextSummary(context);
-    const draft: Draft = {
-      ...validated.draft,
-      shots: validated.draft.shots.map((shot, index) =>
-        index === 0
-          ? { ...shot, description: `${summary}；${shot.description}`.slice(0, 2_000) }
-          : { ...shot },
-      ),
-    };
-    return attachContext({ ok: true, simulation: true, draft }, context);
-  }
-  return attachContext(validated, context);
+  return {ok:true, context};
 }
