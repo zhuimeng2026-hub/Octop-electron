@@ -5,7 +5,7 @@
 
 - 负责人：Luna A（台式机）
 - 分支：feature/capsule-dialog-a
-- 基线：develop，包含实施单 §12 的提交 6d4313dcb4b9ccbb31c6aff180570225cb2b47e1
+- 基线：develop，包含实施单 §12 的提交 4ca25fd7f2baa565e248947c62d6f998a6a2dfdc
 - A0 认领提交：240e4de29ccffd156ef856ec3fe17df3105f2d24
 - A1 共享契约提交：ffd7ea1f47212888c589f020d88e5ca0010f1a72
 - A1 纯函数实现提交：b99ccac1f6a3d64561de4336fd9b83b9f69fa5e4
