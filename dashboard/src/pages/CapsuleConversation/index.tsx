@@ -258,7 +258,6 @@ export default function CapsuleConversation({
     setBusy(true);
     setErrorText("");
     setStaleNotice("");
-    setEditInput("");
     appendMessage({
       role: "user",
       text: t("capsuleConversation.userEditMessage", { id: sceneId, text }),
@@ -646,14 +645,14 @@ export default function CapsuleConversation({
                             <div>
                               {t("capsuleConversation.compareBefore", {
                                 revision: previous.revision,
+                                description: before?.description ?? "—",
                               })}
-                              ：{before?.description ?? "—"}
                             </div>
                             <div>
                               {t("capsuleConversation.compareAfter", {
                                 revision: draft.revision,
+                                description: shot.description,
                               })}
-                              ：{shot.description}
                             </div>
                           </div>
                         );
@@ -687,8 +686,11 @@ export default function CapsuleConversation({
                           </Typography.Text>
                           {version.shots.map((shot) => (
                             <div key={shot.id}>
-                              #{shot.id} · {shot.seconds}s：
-                              {shot.description}
+                              {t("capsuleConversation.historyShot", {
+                                id: shot.id,
+                                seconds: shot.seconds,
+                                description: shot.description,
+                              })}
                             </div>
                           ))}
                         </div>
