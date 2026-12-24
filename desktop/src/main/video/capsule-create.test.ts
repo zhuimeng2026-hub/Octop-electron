@@ -65,3 +65,45 @@ test("creation rejects remake data, restores revisions and never replays a confi
   assert.equal((await creationRequest(deps, run)).ok, true);
   assert.equal(renders, 1);
 });
+
+test("unsettled planning survives restart and blocks a second charge", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-unknown-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const billing = {
+    taskId: "t",
+    callId: "c",
+    status: "payment_required",
+    quote: { quoteId: "q", pricingVersion: 1, estimatedQuota: 1, submittable: true } as BudgetQuote,
+  };
+  let attempts = 0;
+  const deps: CreationDeps = {
+    root,
+    library: async () => null,
+    produce: async () => {
+      throw Error("unexpected");
+    },
+    prepare: async (_, ack) =>
+      ack
+        ? {
+            state: "ready",
+            finalBilling: () => billing,
+            complete: async () => {
+              attempts++;
+              return { ok: false, code: "PENDING", message: "pending", billingUncertain: true };
+            },
+          }
+        : { state: "quote_required", billing },
+  };
+  const quote = { op: "quote", expectedRevision: 0, text: "new", aspectRatio: "16:9" };
+  const first = await creationRequest(deps, quote);
+  assert.ok("projectId" in first && first.projectId);
+  const projectId = first.projectId;
+  const confirmed = { op: "confirm", confirmed: true, quoteId: "q", expectedRevision: 0, projectId };
+  assert.equal((await creationRequest(deps, confirmed)).ok, false);
+  assert.deepEqual(await creationRequest({ ...deps }, confirmed), { ok: false, code: "RECONCILE_REQUIRED" });
+  assert.deepEqual(await creationRequest({ ...deps }, { ...quote, projectId }), {
+    ok: false,
+    code: "RECONCILE_REQUIRED",
+  });
+  assert.equal(attempts, 1);
+});

@@ -158,6 +158,7 @@ import type { DeliverySpec } from "./micro-drama/delivery";
 import { defaultLicenseRegistry } from "./micro-drama/delivery";
 import { checkRerenderWorkspace, isPathInside, resolveRerenderResult } from "./video/rerender-result";
 import {
+  isCreationWorkspace,
   isCapsuleWorkspace,
   listCapsuleWorkspaces,
 } from "./video/capsule-workspaces";
@@ -843,7 +844,7 @@ function registerExternalAppsIpc(): void {
     if (entry.kind !== "mcp") return fail("update-required", "This Capsule Cinema installation needs an MCP editing companion");
     const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
     const workspace = await fs.realpath(workspaceDir).catch(() => null);
-    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
+    if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || await isCreationWorkspace(workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return fail("invalid_workspace", "Workspace is outside the registered Capsule output directory");
     if (input.sourceBinding && typeof input.sourceBinding === "object") {
       const binding = input.sourceBinding as Record<string, unknown>;
       try {
@@ -1182,6 +1183,10 @@ function registerExternalAppsIpc(): void {
       // The output directory is checked here, before the tool is started.
       // The tool would otherwise spawn, fail on its first write and leave the
       // user with a job that dies for a reason the page cannot explain.
+      if (typeof payload.workspace_dir === "string" && isAbsolute(payload.workspace_dir) &&
+          await isCreationWorkspace(payload.workspace_dir)) {
+        throw new Error("INVALID_WORKSPACE");
+      }
       const outputDirProblem = checkPayloadOutputDir(payload);
       if (outputDirProblem) {
         desktopLog().warn(
@@ -1802,7 +1807,7 @@ async function readCapsuleProjectSnapshot(
   if (entry.kind !== "mcp") return { ok: false, status: "update-required", issues: ["This Capsule Cinema installation needs an MCP editing companion"] };
   const outputRoot = await fs.realpath(join(entry.path, "output")).catch(() => null);
   const workspace = await fs.realpath(workspaceDir).catch(() => null);
-  if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return { ok: false, status: "invalid_workspace", issues: ["Workspace is outside the registered Capsule output directory"] };
+  if (!outputRoot || !workspace || !isPathInside(outputRoot, workspace) || await isCreationWorkspace(workspace) || !(await fs.stat(workspace).catch(() => null))?.isDirectory()) return { ok: false, status: "invalid_workspace", issues: ["Workspace is outside the registered Capsule output directory"] };
   const tools = await externalApps.listTools(appId);
   if (!tools.some((item) => item.name === "read_editable_project")) return { ok: false, status: "update-required", issues: ["Capsule Cinema does not expose read_editable_project"] };
   const invoked = await externalApps.invoke(appId, { tool: "read_editable_project", payload: { workspace_dir: workspace }, timeoutMs: 120_000 });

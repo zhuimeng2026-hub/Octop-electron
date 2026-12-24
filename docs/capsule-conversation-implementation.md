@@ -465,3 +465,18 @@ B 启动提示词：
 - B 线在原工作台增加原创入口、真实规划报价与版本恢复，保留旧模拟标识和独立复刻入口。禁止共用选中镜头、恢复指针、提交按钮或自动重试。跨入口切换后丢弃迟到响应，按项目 ID 恢复。
 
 验收分别验证无参考视频也能规划、携带复刻字段被拒绝、切换用户不串项目、过期报价不执行、局部修改不改变其他镜头、重复确认不多扣费、商品主图缺失阻塞、复刻原有路径未改动。真实计费和真机媒体验收与模拟测试分别记录。
+
+### 14.1 华为笔记本 B 线对接与恢复
+
+调用 `window.octopCapsuleCreate.invoke(token, request)`，与旧模拟桥和复刻入口分开。登录令牌只通过第一个参数传入，不写进草稿、进度或调试日志。以下操作名均为 request.op。真实调用前明确展示会发送给模型的简报、商品信息以及生产时会使用的主图。首轮只保留一个商品主图，不能把仅供参考或风格分析的素材当主图。
+
+| op | 其他输入 | 返回或处理 |
+|---|---|---|
+| list / read | list 无参数，read 传 projectId | 只列当前服务与账号的原创项目 ID，read 返回 project.turns、selection、jobs、uncertain。页面恢复后重新报价 |
+| quote | 首次 expectedRevision=0，text、aspectRatio（9:16 或 16:9），可选 selection={productId,assetIds,mainImageId} | 保存返回的 projectId，展示 billing.quote 与 expiresAt。不自动确认。初次报价前显示服务未登录或缺素材原因 |
+| quote（修改） | projectId、expectedRevision、text、原画幅，可传 sceneId 指定一个镜头，不再传 selection | 仅从已存版本修改。换商品或主图须新建项目，替换报价使旧确认失效 |
+| confirm | projectId、expectedRevision、quoteId、confirmed=true | 确认规划费用。成功刷新 turns 的最后一版；过期需重新报价。规划器只接收 1–30 镜和合计不超过 300 秒的合法结构 |
+| produce | projectId、expectedRevision、confirmed=true、maxCredits 为正十进制字符串 | 另行确认本次生产积分上限。只在受管开发版计费适配器就绪时执行。上一版已有成片且此次是单镜修改时尝试普通竖屏局部重做，不支持的条件明确阻断，不擅自整片重做 |
+| export | projectId、jobId | 仅已完成版本，通过本机保存对话框导出 MP4，不接受任意源路径 |
+
+遇 BUSY 不重复提交。遇 RECONCILE_REQUIRED 显示任务号和待核对提示，不重新扣费。TASK_BUDGET_UNAVAILABLE 表示打包版累计预算合约未就绪。所有响应按账号、项目、请求序号过滤。B 线不要将复刻的 videoPath、breakdown、workspace_dir 传给该桥，也不要从复刻历史恢复原创项目。A 线的成功检查包含文件头和分镜摘要，不等同于完整解码、视觉一致性或供应商计费验证。

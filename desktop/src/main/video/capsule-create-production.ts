@@ -30,14 +30,14 @@ async function stageImage(store: LocalLibraryStore, selected: Selection, dir: st
     asset.productId !== selected.productId ||
     !selected.assetIds.includes(asset.id) ||
     !["image/png", "image/jpeg", "image/webp"].includes(asset.mediaType) ||
-    asset.usage === "reference" ||
+    asset.usage !== "scene" ||
     hash(data) !== asset.sha256
   )
     return null;
   const ext = asset.mediaType.split("/")[1];
   const path = join(dir, "product." + ext);
   await writeFile(path, data, { flag: "wx", mode: 0o600 });
-  return { path, name: checked.context.product.name };
+  return { path, name: checked.context.product.name, sha256: asset.sha256 };
 }
 
 // Use only the previous verified project's rendered clips. Never edit or copy an entire studio workspace.
@@ -88,7 +88,7 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
       const anchor = selection ? await stageImage(env.store, selection, dir) : undefined;
       if (anchor === null) return blocked("MAIN_IMAGE_UNAVAILABLE");
       const draft = turn.draft;
-      const document = lockedDocument(draft, anchor);
+      const document = { ...lockedDocument(draft, anchor), octop_creation_id: job.id };
       const text = JSON.stringify(document);
       const fingerprint = hash(text);
       const path = join(dir, "storyboard.json");
@@ -160,7 +160,7 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
           aspect_ratio: draft.aspectRatio,
         });
         const root = await env.output();
-        const verified = root && (await verifyProduction(root, result, fingerprint, !!anchor));
+        const verified = root && (await verifyProduction(root, result, fingerprint, anchor?.sha256 ?? false));
         return verified ? { ...job, ...verified, status: "completed" as const } : unknown();
       });
       return outcome ?? blocked("STUDIO_BUDGET_UNAVAILABLE");

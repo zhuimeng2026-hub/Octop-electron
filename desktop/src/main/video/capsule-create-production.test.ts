@@ -1,3 +1,4 @@
+import { isCapsuleWorkspace, listCapsuleWorkspaces } from "./capsule-workspaces";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { mkdtemp, rm, writeFile, readFile, mkdir } from "node:fs/promises";
@@ -129,4 +130,74 @@ test("produce and repair use separate verified workspaces; lost results never tr
   assert.equal(await readFile(join(ws, "storyboard.json"), "utf8"), before);
   assert.equal((await produce({ ...job, id: "lost" }, turn, undefined, "5")).status, "unknown");
   assert.deepEqual(tools, ["produce_video", "repair_scene", "reassemble_workspace", "produce_video"]);
+});
+
+test("originals stay out of remake discovery; one selected local product image is copied and verified", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-product-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new LocalLibraryStore("https://example.test", "alice", root);
+  await store.init();
+  const data = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const asset = await store.add("main.png", "image/png", data);
+  await store.archiveGroups([{ name: "Travel mug", itemIds: [asset.id] }]);
+  const productId = (await store.listProducts())[0]!.id;
+  const selection = { productId, assetIds: [asset.id], mainImageId: asset.id };
+  const output = join(root, "output");
+  const ws = join(output, "original");
+  const references = join(ws, "work", "reference_images");
+  await mkdir(references, { recursive: true });
+  const remake = join(output, "existing");
+  await mkdir(remake);
+  await writeFile(join(remake, "storyboard.json"), "{}");
+  let count = 0;
+  const produce = creationProducer({
+    root,
+    packaged: false,
+    token: "test",
+    store,
+    output: async () => output,
+    studio: {
+      withCreationStudio: async (_, budget, run) =>
+        run(
+          [
+            {
+              name: "produce_video",
+              inputSchema: {
+                properties: { requirements: {}, storyboard_path: {}, target_duration: {}, aspect_ratio: {} },
+              },
+            },
+          ],
+          async (tool, args) => {
+            count++;
+            const text = await readFile(String(args.storyboard_path), "utf8");
+            const doc = JSON.parse(text);
+            assert.equal(doc.octop_creation_id, budget.taskId);
+            assert.equal(doc.reference_design.object_reference.user_provided_image_index, 0);
+            const image = await readFile(doc.user_reference_images[0]);
+            assert.deepEqual(image, data);
+            await writeFile(join(references, "object_reference_from_user_0.jpg"), image);
+            doc.locked_input = { sha256: createHash("sha256").update(text).digest("hex") };
+            await writeFile(join(ws, "storyboard.json"), JSON.stringify(doc));
+            const video = join(ws, "final.mp4");
+            await writeFile(video, mp4);
+            return { ok: true, code: "", message: "", data: { workspace_dir: ws, final_video: video } };
+          },
+        ),
+    },
+  });
+  assert.equal((await produce(job, turn, selection, "8")).status, "completed");
+  assert.equal(await isCapsuleWorkspace(ws), false);
+  assert.deepEqual(
+    (await listCapsuleWorkspaces(output)).map((w) => w.name),
+    ["existing"],
+  );
+  await store.remove(asset.id);
+  assert.equal(
+    (await produce({ ...job, id: "missing" }, turn, selection, "8")).code,
+    "MAIN_IMAGE_UNAVAILABLE",
+  );
+  assert.equal(count, 1);
 });

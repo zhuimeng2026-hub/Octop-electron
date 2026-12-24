@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstat, open, readFile, readdir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -133,7 +134,7 @@ async function validMp4(path: string): Promise<boolean> {
   }
 }
 
-async function hasAnchorEvidence(workspace: string): Promise<boolean> {
+async function hasAnchorEvidence(workspace: string, digest: string): Promise<boolean> {
   const root = workspace;
   async function visit(dir: string, depth: number): Promise<boolean> {
     if (depth > 3) return false;
@@ -149,7 +150,14 @@ async function hasAnchorEvidence(workspace: string): Promise<boolean> {
       if (entry.isFile() && entry.name === "object_reference_from_user_0.jpg") {
         try {
           const info = await stat(path);
-          if (info.isFile() && info.size > 0) return true;
+          if (
+            info.isFile() &&
+            info.size > 0 &&
+            createHash("sha256")
+              .update(await readFile(path))
+              .digest("hex") === digest
+          )
+            return true;
         } catch {
           return false;
         }
@@ -165,7 +173,7 @@ export async function verifyProduction(
   root: string,
   result: ExternalAppInvokeResult,
   expectedHash: string,
-  withAnchor: boolean,
+  withAnchor: string | false,
 ): Promise<{ workspace: string; video: string } | null> {
   if (!result.ok || !isAbsolute(root) || !expectedHash) return null;
   const data = unwrapData(result.data);
@@ -199,6 +207,6 @@ export async function verifyProduction(
   } catch {
     return null;
   }
-  if (withAnchor && !(await hasAnchorEvidence(workspaceReal))) return null;
+  if (withAnchor && !(await hasAnchorEvidence(workspaceReal, withAnchor))) return null;
   return { workspace: workspaceReal, video: videoReal };
 }

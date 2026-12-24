@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -70,7 +71,7 @@ test("verifyProduction accepts a verified nested MCP result and anchor evidence"
       data: { ok: true, data: { workspace_dir: fixture.workspace, final_video: fixture.video } },
     },
     "hash",
-    true,
+    createHash("sha256").update("jpg").digest("hex"),
   );
   assert.deepEqual(result, { workspace: fixture.workspace, video: fixture.video });
 });
@@ -102,7 +103,7 @@ test("verifyProduction rejects bad hash, missing anchor, traversal, and non-MP4"
         data: { workspace_dir: fixture.workspace, final_video: fixture.video },
       },
       "hash",
-      true,
+      createHash("sha256").update("jpg").digest("hex"),
     ),
     null,
   );
