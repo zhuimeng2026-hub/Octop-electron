@@ -334,3 +334,111 @@ type ReplyV1 =
 ### 12.4 华为笔记本启动提示词
 
 > 在 zhuimeng2026-hub/Octop-electron 只认领 B 线。先读取 develop 的 docs/capsule-conversation-implementation.md 第 12 节，检查 origin/feature/capsule-dialog-b 是否已存在，按 §12.3 建立或恢复独立工作树。立即推送 B0 认领，再按 v1 独立完成 B1、B2，每段保存 docs/progress/capsule-dialog-b.md 并推送本分支。保留默认向导和微短剧，不改 desktop，不接真实付费。仅执行 dashboard 的 npx tsc -b，记录结果和未验项。提交 PR 到 develop 待审，不自行合并。
+
+
+## 13. 版本修订：第一阶段接入桌面商品素材库（覆盖 §12 冲突部分）
+
+> 状态：活文档，设计待实施。该节优先于 §12 中关于“首轮仅文本/不接商品库”的冲突描述；§12 其余双机、分支、断点和“不接真实付费”的约束继续有效。第一阶段只接入已有桌面商品素材库并生成模拟分镜，真实模型图片透传仍属于 A5/B5，不得提前宣称已实现。
+
+### 13.1 第一阶段目标和边界
+
+第一阶段复用现有桌面商品库和原视频向导的真实选品结果：用户可按商品名或型号关键词筛选，查看候选商品及素材，选择一个明确主商品和零个或多个素材，再生成/编辑模拟分镜。商品名、卖点、素材描述只作为本地模拟草稿展示上下文，不表示图片已经输入 LLM 或 provider。
+
+文本无素材请求保持原 v1 行为。已有商品不重复上传；多商品来源必须保留全部候选，歧义必须让用户选择；单次执行必须明确一个主商品。切换账号、主商品或素材集合时清空旧确认并拒绝迟到结果。不得新建商品库、token 通道或接受路径作为商品/素材身份。
+
+### 13.2 跨端契约（v1 扩展）
+
+共享类型新增：
+
+```ts
+type CapsuleLibraryRequest = {
+  request: RequestV1;
+  productId: string;
+  assetIds: string[];
+};
+
+type CapsuleLibraryProduct = {
+  id: string;
+  name: string;
+  model?: string;
+  category?: string;
+  sellingPoints?: string[];
+};
+
+type CapsuleLibraryAsset = {
+  id: string;
+  mediaType: string;
+  usage?: string;
+  description?: string;
+  tags?: string[];
+};
+
+type CapsuleLibraryContext = {
+  product: CapsuleLibraryProduct;
+  assets: CapsuleLibraryAsset[];
+};
+
+type LibraryReplyV1 =
+  | { ok: true; simulation: true; draft: Draft; context: CapsuleLibraryContext }
+  | { ok: false; code:
+      | "INVALID_INPUT"
+      | "AUTH_REQUIRED"
+      | "PRODUCT_NOT_FOUND"
+      | "ASSET_NOT_FOUND"
+      | "ASSET_LIMIT_EXCEEDED"
+      | "ASSET_NOT_OWNED"
+      | "LIBRARY_UNAVAILABLE" };
+```
+
+实际导出名称应与现有 TypeScript 风格一致；上述字段是约束，不是新增 HTTP API。成功响应不得含路径、storedName、token、绝对文件名或内部存储字段。错误响应只返回安全错误码。
+
+请求约束：`productId` 为真实库中的 ID；`assetIds` 长度 1..200 且不得重复（文本无素材的原 v1 请求仍走原路径，不强制虚构素材）。每次 draft/edit 都把商品上下文绑定到该 revision；商品或素材集合变化必须重新 draft，不能在旧 draft 上静默替换。
+
+### 13.3 主进程实现和复用边界（A 线）
+
+A 线只改已有授权清单中的：
+
+- `desktop/src/shared/capsule-conversation.ts`：新增请求/上下文/安全错误类型，并保留原 RequestV1/ReplyV1 与文本路径。
+- `desktop/src/main/library/bridge.ts`：在已有 `LibraryAction` 增加 `capsuleDraft`，沿用已有 `libraryAction` 的 owner/token/store.init 校验和错误映射；不得另建 token 或 bridge。
+- `desktop/src/main/video/capsule-conversation-library.ts`：实现纯 orchestration。接收 `{request, productId, assetIds}`，调用现有 `store.listProducts`、`store.productAssets`、`pathFor` 做主进程核对，再调用现有 `runCapsuleConversation`。不得把 pathFor 结果返回 renderer。
+- `desktop/src/main/video/capsule-conversation-library.test.ts`：只写针对性测试源码。
+- `docs/progress/capsule-dialog-a.md`：追加阶段断点。
+
+核对顺序必须是：已登录 owner → productId 存在且归属 owner → assetIds 非空、唯一、数量在 1..200 → 每个素材存在、属于该商品和 owner、media metadata 可安全投影 → `pathFor` 只用于主进程可读性/存在性核对 → 生成无路径 context → 调用 `runCapsuleConversation`。任何失败在调用前返回安全错误码。不得接受 renderer 传来的路径、storedName、token 或任意 owner。
+
+### 13.4 草稿语义
+
+A 线应将 context 变成草稿中的可见文本：主商品名称、卖点（存在时）和所选素材的描述/用途/标签摘要可出现在 brief 或镜头描述中；若字段缺失，使用稳定的中性占位描述，不捏造图片内容。reply 的 `simulation=true` 必须保留。编辑请求只修改目标镜头描述并保留同一 revision 关联的商品/素材 context；旧 draft/context 不可变。
+
+长简报仍按原 v1 的字符串校验和业务上限处理，不因商品摘要而截断用户原文；实现应使用结构化摘要或明确的校验错误，不能悄悄丢弃尾部文本。商品/素材变化、账号变化或迟到的旧请求不得覆盖当前会话。
+
+### 13.5 B 线职责和启动指令
+
+B（华为笔记本）保持独立分支和工作树，不改 A 文件或 desktop 代码。B 可追加 `dashboard/src/api/localLibrary.ts`，沿用现有 `localLibrary.listProducts`、`productAssets`、`previewUrl` 与原向导入口 `productId`、`assetIds`：
+
+- 用商品名/型号关键词筛选；多候选显示全部，歧义要求用户选一个主商品。
+- 支持素材多选，展示用途/缺失提示和预览；已有素材不重复上传。
+- 私有封装 `localLibrary.capsuleDraft(request)`，沿用 `window.octopDesktopLibrary.request("capsuleDraft", token, request)`；未登录沿用原桥错误/登录流程。
+- 将返回 context 绑定每个 revision；切换账号/商品/素材清空旧确认、取消旧选择并防止迟到结果。
+- 文本无素材继续调用原 v1；第一阶段只展示模拟分镜，不接真实图片透传。
+
+B 启动提示词：
+
+> 你是 B 线。先从 develop 读取本节 §13，检查并恢复/创建 `feature/capsule-dialog-b` 独立工作树。只改 `dashboard/src/api/localLibrary.ts`、Capsule 对话/选品 UI 必要文件和 `docs/progress/capsule-dialog-b.md`，不改 desktop、A 线文件、旧计费、默认向导或微短剧。复用 localLibrary.listProducts/productAssets/previewUrl、原向导 productId/assetIds 和 `window.octopDesktopLibrary.request("capsuleDraft", token, request)`。先推 B-L0 认领，再实现 B-L1 筛选/歧义选择/素材多选/预览/缺失提示，B-L2 revision 绑定、切换清空和迟到防护；只做模拟，不接真实模型图片。每段推送断点并记录验证命令、未验证项和阻塞，向 develop 提 PR，不自行合并。
+
+### 13.6 验收矩阵
+
+| 场景 | 必须验收 |
+|---|---|
+| 文本无素材 | 原 v1 draft/edit 输出不变，simulation=true |
+| 商品筛选 | 名称/型号关键词显示全部候选，多个候选不自动选主商品 |
+| 素材选择 | 可多选 1..200 个、不重复；展示用途/缺失；已有素材不重复上传 |
+| 归属安全 | 未登录、商品不存在、商品越权、素材不存在/越权、数量越界均只返回安全错误码 |
+| 路径隔离 | pathFor 只在主进程核对；任何成功/失败响应不泄露路径、storedName、token |
+| 草稿内容 | 模拟草稿可见商品名/卖点/素材描述摘要；不声称图片已输入模型 |
+| 局部编辑 | 只改目标镜头，保留商品/素材 context；旧 draft 不可变，错 revision 拒绝 |
+| 切换和迟到 | 账号/商品/素材变化清空确认；旧响应不能覆盖当前会话 |
+| 双机边界 | A 只改授权路径；B 只改 dashboard/API；两线可独立回读和恢复 |
+| 真实能力 | 第一阶段不验真实图片透传；A5/B5 单独记录真实能力探测和阻塞 |
+
+本节设计提交后立即通知 A 线，再开始 A-L1 实现；每个 L 阶段分段推送，保留原有 A0/A1 进度，不合并 PR #92。
