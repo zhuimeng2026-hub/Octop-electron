@@ -12,6 +12,10 @@ import type {
   DesktopVideoTargetRequest,
   DesktopVideoOutput,
 } from "../context/DesktopVideoJobsContext";
+import type {
+  CapsuleConversationDraft,
+  CapsuleConversationRequestV1,
+} from "../utils/desktopBridge";
 
 export type LocalVideoTargetRequest = DesktopVideoTargetRequest;
 export type LocalVideoOutput = DesktopVideoOutput;
@@ -42,6 +46,47 @@ export interface LocalProduct {
   assetCount: number;
   createdAt?: number;
 }
+
+export type CapsuleLibraryProduct = {
+  id: string;
+  name: string;
+  model?: string;
+  category?: string;
+  sellingPoints?: string[];
+};
+
+export type CapsuleLibraryAsset = {
+  id: string;
+  mediaType: string;
+  usage?: string;
+  description?: string;
+  tags?: string[];
+};
+
+export type CapsuleLibraryContext = {
+  product: CapsuleLibraryProduct;
+  assets: CapsuleLibraryAsset[];
+};
+
+export type CapsuleLibraryErrorCode =
+  | "INVALID_INPUT"
+  | "AUTH_REQUIRED"
+  | "PRODUCT_NOT_FOUND"
+  | "ASSET_NOT_FOUND"
+  | "ASSET_LIMIT_EXCEEDED"
+  | "ASSET_NOT_OWNED"
+  | "LIBRARY_UNAVAILABLE"
+  | "STALE_REVISION"
+  | "SCENE_NOT_FOUND";
+
+export type CapsuleLibraryReply =
+  | {
+      ok: true;
+      simulation: true;
+      draft: CapsuleConversationDraft;
+      context: CapsuleLibraryContext;
+    }
+  | { ok: false; code: CapsuleLibraryErrorCode };
 
 export interface LocalPlanGroup {
   id?: string;
@@ -269,6 +314,23 @@ export const localLibrary = {
   /** Assets filed under a local product. */
   async productAssets(productId: string): Promise<LocalAsset[]> {
     return call<LocalAsset[]>("productAssets", { id: productId });
+  },
+
+  /**
+   * Send one v1 conversation request with an explicit product/asset selection.
+   * The payload carries exactly `request`, `productId` and `assetIds`; the
+   * desktop main process binds the selection context to the returned revision.
+   */
+  async capsuleDraft(
+    request: CapsuleConversationRequestV1,
+    productId: string,
+    assetIds: string[],
+  ): Promise<CapsuleLibraryReply> {
+    return call<CapsuleLibraryReply>("capsuleDraft", {
+      request,
+      productId,
+      assetIds,
+    });
   },
 
   /**

@@ -16,21 +16,43 @@ import { useTranslation } from "react-i18next";
 import type {
   CapsuleConversationAspectRatio,
   CapsuleConversationDraft,
-  CapsuleConversationErrorCode,
-  CapsuleConversationReplyV1,
+  CapsuleConversationRequestV1,
 } from "../../utils/desktopBridge";
+import {
+  LocalLibraryBridgeError,
+  isLocalLibraryAvailable,
+  localLibrary,
+  type CapsuleLibraryContext,
+} from "../../api/localLibrary";
 import { resolveCapsuleConversationAdapter } from "./adapter";
 import {
   MAX_BRIEF_LENGTH,
   MAX_EDIT_LENGTH,
   isCapsuleConversationDraft,
+  isCapsuleLibraryContext,
 } from "./validation";
 
-const ERROR_CODES: readonly CapsuleConversationErrorCode[] = [
+const ERROR_CODES: readonly string[] = [
   "INVALID_INPUT",
   "STALE_REVISION",
   "SCENE_NOT_FOUND",
+  "PRODUCT_NOT_FOUND",
+  "ASSET_NOT_FOUND",
+  "ASSET_NOT_OWNED",
+  "ASSET_LIMIT_EXCEEDED",
+  "LIBRARY_UNAVAILABLE",
+  "AUTH_REQUIRED",
+  "LOCAL_LIBRARY_UNAVAILABLE",
 ];
+
+type ConversationReply =
+  | {
+      ok: true;
+      simulation: true;
+      draft: CapsuleConversationDraft;
+      context?: CapsuleLibraryContext;
+    }
+  | { ok: false; code: string };
 
 type TranscriptEntry = {
   id: number;
@@ -44,11 +66,17 @@ export interface CapsuleConversationProps {
   projectKey: string;
   /** Leave the conversation surface and return to the original wizard. */
   onExit: () => void;
+  /** Explicit product picked in the original wizard; empty when none was chosen. */
+  productId?: string;
+  /** Explicit assets picked in the original wizard; 1..200 unique ids enable library context. */
+  assetIds?: string[];
 }
 
 export default function CapsuleConversation({
   projectKey,
   onExit,
+  productId = "",
+  assetIds,
 }: CapsuleConversationProps) {
   const { t } = useTranslation();
   const [adapter] = useState(() =>
@@ -67,12 +95,21 @@ export default function CapsuleConversation({
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState("");
   const [staleNotice, setStaleNotice] = useState("");
+  const [libraryContext, setLibraryContext] =
+    useState<CapsuleLibraryContext | null>(null);
 
   const sessionRef = useRef(0);
   const seqRef = useRef(0);
   const msgIdRef = useRef(0);
   const busyRef = useRef(false);
   const draftRef = useRef<CapsuleConversationDraft | null>(null);
+
+  const libraryAvailable = isLocalLibraryAvailable();
+  const libraryAssetIds = Array.from(new Set(assetIds ?? [])).slice(0, 200);
+  const libraryMode =
+    libraryAvailable && productId.length > 0 && libraryAssetIds.length > 0;
+  const libraryAssetsMissing =
+    libraryAvailable && productId.length > 0 && libraryAssetIds.length === 0;
 
   // Switching project clears the selection and invalidates every in-flight
   // request from the previous session. The default wizard state is untouched.
@@ -93,6 +130,7 @@ export default function CapsuleConversation({
     setBusy(false);
     setErrorText("");
     setStaleNotice("");
+    setLibraryContext(null);
   }, [projectKey]);
 
   const appendMessage = useCallback((message: Omit<TranscriptEntry, "id">) => {
@@ -104,7 +142,7 @@ export default function CapsuleConversation({
   }, []);
 
   const errorMessageFor = useCallback(
-    (code: CapsuleConversationErrorCode) => {
+    (code: string) => {
       switch (code) {
         case "INVALID_INPUT":
           return t("capsuleConversation.errorInvalidInput");
@@ -112,6 +150,19 @@ export default function CapsuleConversation({
           return t("capsuleConversation.errorStaleRevision");
         case "SCENE_NOT_FOUND":
           return t("capsuleConversation.errorSceneNotFound");
+        case "PRODUCT_NOT_FOUND":
+          return t("capsuleConversation.errorProductNotFound");
+        case "ASSET_NOT_FOUND":
+          return t("capsuleConversation.errorAssetNotFound");
+        case "ASSET_NOT_OWNED":
+          return t("capsuleConversation.errorAssetNotOwned");
+        case "ASSET_LIMIT_EXCEEDED":
+          return t("capsuleConversation.errorAssetLimitExceeded");
+        case "LIBRARY_UNAVAILABLE":
+        case "LOCAL_LIBRARY_UNAVAILABLE":
+          return t("capsuleConversation.errorLibraryUnavailable");
+        case "AUTH_REQUIRED":
+          return t("capsuleConversation.errorAuthRequired");
         default:
           return t("capsuleConversation.errorInvalidReply");
       }
@@ -128,15 +179,28 @@ export default function CapsuleConversation({
   );
 
   const handleErrorReply = useCallback(
-    (reply: CapsuleConversationReplyV1) => {
-      const code =
-        reply && reply.ok === false ? reply.code : (undefined as unknown);
+    (reply: { ok: false; code: string }) => {
+      const code = reply.code;
       const message =
-        typeof code === "string" &&
-        ERROR_CODES.includes(code as CapsuleConversationErrorCode)
-          ? errorMessageFor(code as CapsuleConversationErrorCode)
+        typeof code === "string" && ERROR_CODES.includes(code)
+          ? errorMessageFor(code)
           : t("capsuleConversation.errorInvalidReply");
       failWith(message);
+    },
+    [errorMessageFor, failWith, t],
+  );
+
+  const failFromError = useCallback(
+    (error: unknown) => {
+      if (error instanceof LocalLibraryBridgeError) {
+        failWith(
+          ERROR_CODES.includes(error.code)
+            ? errorMessageFor(error.code)
+            : t("capsuleConversation.errorRequestFailed"),
+        );
+        return;
+      }
+      failWith(t("capsuleConversation.errorRequestFailed"));
     },
     [errorMessageFor, failWith, t],
   );
@@ -163,11 +227,14 @@ export default function CapsuleConversation({
       }),
     });
     try {
-      const reply = await adapter.bridge.invoke({
+      const request: CapsuleConversationRequestV1 = {
         op: "draft",
         brief,
         aspectRatio,
-      });
+      };
+      const reply: ConversationReply = libraryMode
+        ? await localLibrary.capsuleDraft(request, productId, libraryAssetIds)
+        : await adapter.bridge.invoke(request);
       if (session !== sessionRef.current) return;
       if (seq !== seqRef.current || draftRef.current !== baseDraft) {
         setStaleNotice(t("capsuleConversation.staleIgnored"));
@@ -180,13 +247,15 @@ export default function CapsuleConversation({
       if (reply.ok === true) {
         if (
           reply.simulation !== true ||
-          !isCapsuleConversationDraft(reply.draft)
+          !isCapsuleConversationDraft(reply.draft) ||
+          (libraryMode && !isCapsuleLibraryContext(reply.context))
         ) {
           failWith(t("capsuleConversation.errorInvalidReply"));
           return;
         }
         draftRef.current = reply.draft;
         setDraft(reply.draft);
+        setLibraryContext(reply.context ?? null);
         setHistory([]);
         setPendingBrief(null);
         setSelectedShotId(null);
@@ -201,13 +270,13 @@ export default function CapsuleConversation({
       } else {
         handleErrorReply(reply);
       }
-    } catch {
+    } catch (error) {
       if (session !== sessionRef.current) return;
       if (seq !== seqRef.current) {
         setStaleNotice(t("capsuleConversation.staleIgnored"));
         return;
       }
-      failWith(t("capsuleConversation.errorRequestFailed"));
+      failFromError(error);
     } finally {
       if (session === sessionRef.current) {
         busyRef.current = false;
@@ -263,13 +332,16 @@ export default function CapsuleConversation({
       text: t("capsuleConversation.userEditMessage", { id: sceneId, text }),
     });
     try {
-      const reply = await adapter.bridge.invoke({
+      const request: CapsuleConversationRequestV1 = {
         op: "edit",
         draft: baseDraft,
         expectedRevision: baseDraft.revision,
         sceneId,
         text,
-      });
+      };
+      const reply: ConversationReply = libraryMode
+        ? await localLibrary.capsuleDraft(request, productId, libraryAssetIds)
+        : await adapter.bridge.invoke(request);
       if (session !== sessionRef.current) return;
       if (seq !== seqRef.current || draftRef.current !== baseDraft) {
         setStaleNotice(t("capsuleConversation.staleIgnored"));
@@ -283,7 +355,8 @@ export default function CapsuleConversation({
         if (
           reply.simulation !== true ||
           !isCapsuleConversationDraft(reply.draft) ||
-          reply.draft.revision <= baseDraft.revision
+          reply.draft.revision <= baseDraft.revision ||
+          (libraryMode && !isCapsuleLibraryContext(reply.context))
         ) {
           failWith(t("capsuleConversation.errorInvalidReply"));
           return;
@@ -291,6 +364,7 @@ export default function CapsuleConversation({
         setHistory((previous) => [...previous, baseDraft]);
         draftRef.current = reply.draft;
         setDraft(reply.draft);
+        setLibraryContext(reply.context ?? null);
         setConfirmedRevision(null);
         setEditInput("");
         appendMessage({
@@ -304,13 +378,13 @@ export default function CapsuleConversation({
       } else {
         handleErrorReply(reply);
       }
-    } catch {
+    } catch (error) {
       if (session !== sessionRef.current) return;
       if (seq !== seqRef.current) {
         setStaleNotice(t("capsuleConversation.staleIgnored"));
         return;
       }
-      failWith(t("capsuleConversation.errorRequestFailed"));
+      failFromError(error);
     } finally {
       if (session === sessionRef.current) {
         busyRef.current = false;
@@ -384,6 +458,74 @@ export default function CapsuleConversation({
           type="warning"
           showIcon
           message={t("capsuleConversation.devSampleNotice")}
+        />
+      )}
+      {libraryMode && (
+        <Alert
+          type="info"
+          showIcon
+          message={t("capsuleConversation.libraryContextTitle")}
+          description={
+            <Space direction="vertical" size={4}>
+              {libraryContext ? (
+                <>
+                  <span>
+                    {t("capsuleConversation.libraryProductName", {
+                      name: libraryContext.product.name,
+                    })}
+                  </span>
+                  {libraryContext.product.model && (
+                    <span>
+                      {t("capsuleConversation.libraryProductModel", {
+                        model: libraryContext.product.model,
+                      })}
+                    </span>
+                  )}
+                  {libraryContext.product.sellingPoints?.length ? (
+                    <span>
+                      {t("capsuleConversation.librarySellingPoints", {
+                        points: libraryContext.product.sellingPoints.join(
+                          t("capsuleConversation.libraryListSeparator"),
+                        ),
+                      })}
+                    </span>
+                  ) : null}
+                  {libraryContext.assets.map((asset) => {
+                    const summary =
+                      asset.usage || asset.description || asset.mediaType;
+                    const missing = !asset.usage && !asset.description;
+                    return (
+                      <span key={asset.id}>
+                        {missing
+                          ? t("capsuleConversation.libraryAssetLineMissing", {
+                              id: asset.id,
+                              summary,
+                            })
+                          : t("capsuleConversation.libraryAssetLine", {
+                              id: asset.id,
+                              summary,
+                            })}
+                      </span>
+                    );
+                  })}
+                </>
+              ) : (
+                <span>
+                  {t("capsuleConversation.libraryContextPending", {
+                    count: libraryAssetIds.length,
+                  })}
+                </span>
+              )}
+              <span>{t("capsuleConversation.librarySimulationNote")}</span>
+            </Space>
+          }
+        />
+      )}
+      {libraryAssetsMissing && (
+        <Alert
+          type="warning"
+          showIcon
+          message={t("capsuleConversation.libraryAssetsMissing")}
         />
       )}
       <Space wrap>

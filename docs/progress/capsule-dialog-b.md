@@ -47,3 +47,22 @@
   - 未运行 dashboard 全量 vitest 或构建产物；本机仅执行上述聚焦检查。
 - 下一步第一条操作：等待 PR #96 审核；随后在真实桌面端做原创入口报价/确认/恢复冒烟。
 - 更新时间：2026-12-25 06:25 +08:00
+
+### 2026-12-25 07:00（北京时间） / §13.5 B-L1/B-L2 MVP-A 最小闭环（素材库上下文带入模拟对话）/ 已完成代码、聚焦测试与进度回写（随本分支提交推送，未真机联调）
+
+- 负责人：本机 B 线续作；分支 `feature/capsule-dialog-b`；基线 SHA `5203fa6f47a0bedbd9d07982b5586d4198e948fc`；工作树 `C:/workspace/Octop-capsule-b`。
+- 已改文件：`dashboard/src/api/localLibrary.ts`（新增 `capsuleDraft(request, productId, assetIds)` 与 `CapsuleLibraryProduct/Asset/Context/ErrorCode/Reply` 类型；载荷精确三键 `request/productId/assetIds`）、`dashboard/src/pages/CapsuleConversation/validation.ts`（新增 `isCapsuleLibraryContext` 白名单校验）、`dashboard/src/pages/CapsuleConversation/index.tsx`（props 增加 `productId/assetIds`；上下文提示条；draft/edit 请求分流到 `capsuleDraft`；新错误码本地化；`libraryContext` 状态随 projectKey 变化清空）、`dashboard/src/pages/LocalVideoWizard/index.tsx`（记录显式选择 `libraryTouched` 并持久化；带入选中的 `productId/assetIds`，`projectKey` 追加素材集合）、`dashboard/src/locales/{zh,en}.json`（`capsuleConversation` 新增 17 键，70/70 对齐）；新增 `dashboard/src/pages/CapsuleConversation/{index.test.tsx,validation.test.ts}`、扩展 `dashboard/src/api/localLibrary.test.ts`。
+- 完成项（MVP-A）：
+  - 新增 `localLibrary.capsuleDraft(request, productId, assetIds)`，沿用 `call()` 的 token 注入与 `LocalLibraryBridgeError` 错误码映射；只通过桌面 `octopDesktopLibrary.request("capsuleDraft", token, payload)` 调用，不触碰 desktop 主进程与 IPC。
+  - 向导只有在用户显式选择过商品或素材（`libraryTouched`）时才把 `productId/assetIds` 带进对话页；初始自动填充（`prods[0]` 与全部素材）不算显式选择。
+  - 对话页在「有商品 + 素材 1..200 去重 + 桌面素材库可用」时进入素材库模式：draft/edit 走 `capsuleDraft`；否则保持原 v1 模拟桥不变。展示「素材库上下文（模拟）」提示条：未生成前显示带入数量与「素材仅以摘要文本带入、图片不会发送给模型」，生成后显示商品名/型号/卖点与每个素材的用途或描述（缺用途与描述时标注）。若显式选了商品但无素材，提示按纯文本生成。
+  - 错误码映射：`INVALID_INPUT/STALE_REVISION/SCENE_NOT_FOUND/PRODUCT_NOT_FOUND/ASSET_NOT_FOUND/ASSET_NOT_OWNED/ASSET_LIMIT_EXCEEDED/LIBRARY_UNAVAILABLE/AUTH_REQUIRED/LOCAL_LIBRARY_UNAVAILABLE`；同时捕获 `LocalLibraryBridgeError`。
+  - 切换商品或素材集合 → 向导生成的 `projectKey` 变化 → 复用现有会话重置（清空草稿/确认/上下文/选择）与 `sessionRef/seqRef` 迟到响应丢弃。
+  - 未做（MVP-A 范围外）：对话页内的选品筛选/弹窗、缩略图预览、跨商品重确认提示、200 上限的额外 UI 提示；真实图片透传与真实模型调用。
+- 验证命令与结果：
+  - `cd dashboard && node node_modules/typescript/bin/tsc -b --force` → 退出码 0。
+  - `node node_modules/vitest/vitest.mjs run src/api/localLibrary.test.ts src/pages/CapsuleConversation/validation.test.ts src/pages/CapsuleConversation/index.test.tsx src/pages/LocalVideoWizard/index.test.tsx` → 4 文件 24 项通过。
+  - ESLint 改动文件 0 error（`LocalVideoWizard/index.tsx` 仍只有 5 条既有 hooks warning）；`capsuleConversation` 语言包 zh/en 70/70 一致。
+- 未验证项 / 阻塞：未在 Electron 真机/真实账号素材库联调；未验证真实桌面端 `octopDesktopLibrary.request("capsuleDraft", ...)`（A 端实现已读并按其契约编写，A 端首镜头描述截断 2000 字符合现有 2016 上限校验）；未跑 dashboard 全量 vitest 或构建；无阻塞。
+- 下一步第一条操作：本次提交推送后更新 PR #96，等待审核并安排桌面端真机冒烟。
+- 更新时间：2026-12-25 07:00 +08:00
