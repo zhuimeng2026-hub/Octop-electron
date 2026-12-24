@@ -1,87 +1,81 @@
-# ���ֶԻ�����Ƶ����̨һ�廯ʵʩ�������ݸ壩
+# 文字对话与视频工作台一体化实施方案
 
-> ���ĵ�����ƴ�ʵʩ��2026-12-24
->
-> ���ͣ����
-> ״̬�����ĵ� / �ھ��Ѷ���ʵ�ִ���
-> ���º�ʵ��2026-12-24
+> 状态：活文档，设计待实施。最新核实日期为 2026-12-24。尚未完成真实付费视频验收。
 
-> ״̬������˲ݸ塣���Ĳ�����ʵ��������Ҳ�����ⲿ��������ŵ�����ͨ����ŻḴ��Ϊ�ֿ��� `docs/capsule-conversation-implementation.md` ���ύ��
->
-> �ھ�������ֻ�����û�Ҫ��ġ���Ի�����Ԥ����ͬһ����̨��������ԭ��Ʒ��Ƶ�򵼡�΢�̾���ں�������Ƶ�Ž��������������С�����/���á���ʵʩ�ż���δ�ڴ�����ⲿ�����к�ʵ�� API ��д�ɼ�����ʵ��
+## 1. 基线、范围与不做什么
 
-## 1. ���ߡ���Χ�벻��ʲô
+### 1.1 已核实基线
 
-### 1.1 �Ѻ�ʵ����
+方案基于 `zhuimeng2026-hub/Octop-electron` 的 `develop` 提交 `3f956244a79cf9b016e170ac3b3195123629c47b`。实施时从最新 develop 建独立工作树，记录实际基线。本机未提交改动不作为已发布能力。
 
-GitHub �����ȷ�� `zhuimeng2026-hub/Octop-electron` �� `develop` ��֧���ڣ���������ṩ��Զ�˻���Ϊ `3f956244`��ʵʩ��ʼǰ�Ա����ٴζ�ȡ���� `develop` head������ʵ�� SHA д��ʵʩ��¼������ǰ�ɼ��ύ��¼�У�`main` �ϲ��ύΪ `903725367f44290c6391ee3152ebfcce83cd149c`�����ܰ� `main` �ĺϲ� SHA ���� `develop` ��ǰͷ��
+已存在、可复用的职责（只列已在工作树找到的文件，不宣称其行为已满足新需求）：
 
-�Ѵ��ڡ��ɸ��õ�ְ��ֻ�����ڹ������ҵ����ļ�������������Ϊ�����������󣩣�
-
-| ���� | �����ļ�/��� | ���ñ߽� |
+| 区域 | 已有文件/入口 | 复用边界 |
 |---|---|---|
-| Electron ��Ƶ������ | `desktop/src/main/video/types.ts`��`job-store.ts`��`job-manager.ts`��`bridge-ipc.ts` | ������ҵ�־û���������ռ�á���������ͻָ��������¹��ܲ����ƿ�������Ȩ�޼�� |
-| �ⲿӦ��/MCP | `desktop/src/main/external-apps/capsule-agent.ts`��`capsule-agent-llm.ts`��`capsule-cinema-client.ts`��`mcp-client.ts` | ���á��ȼƻ������û�ȷ�ϡ���ִ�С��ı߽磻������ģ��ֱ�ӵ��ø��ѹ��� |
-| ������/�ֲ����� | `capsule-workspaces.ts`��`capsule-shots.ts`��`capsule-change-cards.ts`��`capsule-remake-project.ts` | ���� workspace �� shot ���֡�������Ͱ汾���룻����������ڱ������Ĺ��������� |
-| IPC / preload | `desktop/src/main/video/bridge-ipc.ts`��`desktop/src/preload/video.ts`��`desktop/src/shared/ipc-contract.ts` | ������Լ���� typed channel������¶��������ִ�� |
-| Dashboard API/UI | `dashboard/src/api/capsuleCinema.ts`��Capsule ��������`dashboard/src/locales/{zh,en}.json` | �������жԻ���塢Ԥ���׶Ρ���������汾�б��� i18n Լ�������������Ծ� `/api` �� preload bridge |
-| �����ĵ�Լ�� | `docs/design/video-production-workbench/PRD.md`��`docs/design/desktop-video-bridge-contract.md`��`docs/capsule-edit-loop-2026-12-10.md` | �ĸ���Ʒ�׶����� canonical�����������ǵ���׶Σ�Ҳ���ı�����Ž� action/state/error contract |
+| Electron 视频主进程 | `desktop/src/main/video/types.ts`、`job-store.ts`、`job-manager.ts`、`bridge-ipc.ts` | 复用作业持久化、单任务占用、结果导出和恢复基础；新功能不得绕开主进程权限检查 |
+| 外部应用/MCP | `desktop/src/main/external-apps/capsule-agent.ts`、`capsule-agent-llm.ts`、`capsule-cinema-client.ts`、`mcp-client.ts` | 复用“先计划、再用户确认、再执行”的边界；不得让模型直接调用付费工具 |
+| 工作区/局部重做 | `capsule-workspaces.ts`、`capsule-shots.ts`、`capsule-change-cards.ts`、`capsule-remake-project.ts` | 复用 workspace 与 shot 发现、变更卡和版本隔离；输入必须落在被允许的工作区树内 |
+| IPC / preload | `desktop/src/main/video/bridge-ipc.ts`、`desktop/src/preload/video.ts`、`desktop/src/shared/ipc-contract.ts` | 增加受约束的 typed channel，不暴露任意命令执行 |
+| Dashboard API/UI | `dashboard/src/api/capsuleCinema.ts`、Capsule 相关组件、`dashboard/src/locales/{zh,en}.json` | 复用已有对话面板、预览阶段、变更卡、版本列表和 i18n 约定；所有请求仍经 `/api` 或 preload bridge |
+| 现有文档约束 | `docs/design/video-production-workbench/PRD.md`、`docs/design/desktop-video-bridge-contract.md`、`docs/capsule-edit-loop-2026-12-10.md` | 四个产品阶段仍是 canonical；本方案不是第五阶段，也不改变既有桥接 action/state/error contract |
 
-### 1.2 Ŀ��
+### 1.2 目标
 
-�û���һ������̨�������Ի���ȷ�����󡢷־��汾���ɱ��ͳ�Ƭ�����Ҳ�Ԥ���鿴���֡���ƷͼƬ���ο���Ƶ���̺ͷ־�/��Ƭ���û����Ե�ѡ��ͷ�����öԻ��ֲ��������ϳɡ�������ģ��ֻ������Լ����ͼ�ͼƻ���Electron ������ִ�а�����������ά��״̬����Ȩ�ͼƷѽ����
+用户在一个工作台中用左侧对话逐步确认需求、分镜版本、成本和成片，用右侧预览查看文字、商品图片、参考视频复刻和分镜/成片；用户可以点选镜头，再用对话局部重做、合成、导出。模型只产出受约束意图和计划，Electron 主进程执行白名单动作并维护状态、授权和计费结果。
 
-�������ɡ���Ʒͼע�롢�ο���Ƶ���̹���һ����Ŀ/�汾/������ģ�ͣ�ԭ�򵼺�΢�̾������Ϊ��ڻ��ػ����̣������滻����Ʒ�׶����ϸ�ӳ����� `docs/design/video-production-workbench/PRD.md ��2`����Ʒ���ز� �� Ӫ������ �� �־����� �� ����������������ĶԻ�״̬����ִ�б�����**����ȡ������������չ���ĸ� canonical �׶�**��
+文字生成、商品图注入、参考视频复刻共用一个项目/版本/工作区模型；原向导和微短剧继续作为入口或特化流程，不被替换。产品阶段仍严格映射既有 `docs/design/video-production-workbench/PRD.md §2`：产品与素材 → 营销方案 → 分镜生产 → 输出交付；本方案的对话状态机是执行别名，**不得取代、改名或扩展这四个 canonical 阶段**。
 
-### 1.3 ��ȷ����
+### 1.3 明确不做
 
-- ��ƾ�ն������������ HTTP/MCP �ֶΣ��ⲿ studio��rea-video��provider ��ʵ�� schema ��̽��������ֿ�ʵ��Ϊ׼��
-- ����һ�� `reserveCapable`����ȴ��ڻ���Ⱦ�ȴ�ʱ�������ۼ�����Ԥ�������ʱ����
-- ����ģ������з����ֱ��ִ�е� shell������·�������� MCP tool ����۸񣻲�����ģ���ƹ���������Ȩ��
-- ���ѡ�ģ��Ԥ��������Ϊ��ʵ��ͼ������Ƶ������ͨ�ĳ�Ƭ��
-- ��˳���޸� `octop-harness`��`octop-gateway`��`rea-video` ���ⲿ�����ⲿ����ȱ�ڼ�¼Ϊ�����
+- 不凭空定义或声称已有 HTTP/MCP 字段；外部 studio、rea-video、provider 的实际 schema 以探测结果和其仓库实现为准。
+- 不把一次 `reserveCapable`、额度窗口或渲染等待时长当成累计任务预算或运行时长。
+- 不在模型输出中放入可直接执行的 shell、任意路径、任意 MCP tool 名或价格；不允许模型绕过主进程授权。
+- 不把“模拟预览”描述为真实生图、生视频或已跑通的成片。
+- 不顺手修改 `octop-harness`、`octop-gateway`、`rea-video` 或外部服务；外部能力缺口记录为阻塞项。
 
-## 2. �û�������״̬��
+## 2. 用户流程与状态机
 
-### 2.1 ˫������̨
+### 2.1 双栏工作台
 
-�����ǻỰ���������⡢����/��Ȩ��ִ�н�������������ǵ�ǰ�汾���زġ��־�����ͷԤ������Ƭ�Ͱ汾�Աȡ���ѡ�Ҳྵͷ��� `project/version/scene` �����Ĵ�����һ���Ի������ܽ�����Ȼ���Բ¾�ͷ��
+左栏是会话、澄清问题、报价/授权、执行进度与错误；右栏是当前版本的素材、分镜、镜头预览、成片和版本对比。点选右侧镜头会把 `project/version/scene` 上下文带入下一条对话，不能仅靠自然语言猜镜头。
 
-����˳��̶�Ϊ��
+流程顺序固定为：
 
-1. �ռ�Ŀ�ꡢƽ̨/������ʱ������Ʒ�Ͳο��زģ�ȱ�ֶ�ʱ���ʡ�
-2. ���ɷ־��ݰ����ɱ��ģ��/��ʵ�����û�ȷ�ϻ�Ҫ��ֲ��޸ġ�
-3. �����汾�����ۣ����汾�Ͷ����г� provider��Ԥ�Ʒ��á����/���ѡ�δ֪��û���Ȩ��Ž��븶�Ѷ�����
-4. ���ɻ򸴿̾�ͷ��չʾ��ͷ״̬���м�����
-5. ��ϳ�Ƭ���û�ȷ�ϰ汾�󵼳����������øı���ȷ�ϰ汾��
+1. 收集目标、平台/比例、时长、商品和参考素材；缺字段时提问。
+2. 生成分镜草案（可标记模拟/真实），用户确认或要求局部修改。
+3. 产生版本化报价：按版本和动作列出 provider、预计费用、免费/付费、未知项；用户授权后才进入付费动作。
+4. 生成或复刻镜头，展示逐镜头状态和中间结果。
+5. 组合成片，用户确认版本后导出；导出不得改变已确认版本。
 
-״̬�����־û�״̬��Ӧ������ bridge contract ���룻����״̬���� contract ��ע�ᣩ��
+状态机（持久化状态名应与已有 bridge contract 对齐；新增状态先在 contract 中注册）：
 
 ```mermaid
 stateDiagram-v2
     [*] --> collecting
-    collecting --> storyboard_draft: �������
-    storyboard_draft --> awaiting_confirmation: չʾ�־�
-    awaiting_confirmation --> quoted: �û�����ִ��
-    quoted --> awaiting_authorization: ��֪��������Ȩ
-    quoted --> blocked_unknown_cost: δ֪�������޿�ִ������
-    quoted --> executing: ȫ�������ȷ��
-    awaiting_authorization --> executing: �û���ȷ��Ȩ�ұ�������Ч
-    executing --> scene_review: ��ͷ�����Ԥ��
-    scene_review --> quoted: �ֲ�����/�ϳ�/�����Ȼر���
-    scene_review --> assembling: ��ͨ�����ۼ��
-    executing --> reconciliation: �ⲿ���δ֪
-    reconciliation --> scene_review: ����ȷ�ϳɹ�
-    reconciliation --> quoted: ����ȷ��ʧ�ܲ�������
-    assembling --> final_review: �ϳ����
-    final_review --> exported: �û�����
-    executing --> recoverable_failure: �ɻָ�ʧ��
-    recoverable_failure --> executing: ����/������
+    collecting --> storyboard_draft: 澄清完成
+    storyboard_draft --> awaiting_confirmation: 展示分镜
+    awaiting_confirmation --> quoted: 用户请求执行
+    quoted --> awaiting_authorization: 已知付费或有强制上限
+    quoted --> blocked_unknown_cost: 未知费用且无可执行上限
+    quoted --> executing: 全部免费且确认
+    awaiting_authorization --> executing: 用户明确授权且报价仍有效
+    executing --> scene_review: 镜头结果可预览
+    scene_review --> quoted: 局部重做/合成/重试先回报价
+    scene_review --> assembling: 已通过报价检查
+    executing --> reconciliation: 外部结果未知
+    reconciliation --> scene_review: 对账确认成功
+    reconciliation --> quoted: 对账确认失败并需重做
+    assembling --> final_review: 合成完成
+    final_review --> exported: 用户导出
+    executing --> recoverable_failure: 可恢复失败
+    recoverable_failure --> quoted: 重试或更换能力前重新报价
+    assembling --> reconciliation: 合成结果未知
+    executing --> final_review: 整片文件已验证
 ```
 
-### 2.2 ��ͼ����
+### 2.2 意图类型
 
-ģ��ֻ����������½ṹ����ͼ��ʾ��Ϊ������״�����ǳ�ŵ���� API����
+模型只允许输出以下结构化意图（示例为类型形状，不是承诺已有 API）：
 
 ```ts
 type CapsuleIntent =
@@ -94,25 +88,25 @@ type CapsuleIntent =
   | { kind: "export"; versionId: string; target: ExportTarget };
 ```
 
-�����̱���� `kind`��ID��·�����ز����͡��������汾����Ȩ�ͱ����ٴ�У�飻�ܾ������ֶΡ�δ֪�����Ͳ��ڰ������ڵĹ��ߡ�ģ�Ͳ��÷��� `workspace_dir`��URL�������л� provider token��
+主进程必须对 `kind`、ID、路径、素材类型、能力、版本、授权和报价再次校验；拒绝多余字段、未知动作和不在白名单内的工具。模型不得返回 `workspace_dir`、URL、命令行或 provider token。
 
-## 3. �����̡�IPC��preload �� Dashboard ְ��
+## 3. 主进程、IPC、preload 与 Dashboard 职责
 
-### 3.1 Electron ������
+### 3.1 Electron 主进程
 
-����һ��С�� `capsule-conversation` orchestration �㣨�����ļ���������Ŀ¼���ĺ�ȷ������ֻ����
+新增一个小型 `capsule-conversation` orchestration 层（具体文件名待现有目录审阅后确定），只负责：
 
-- ��ģ���������Ϊ������ͼ��������ʵ����̽�����������ɿ�չʾ�ƻ���
-- ά�� `projectId/versionId/conversationId/jobId` �����͵���Ŀ������
-- ִ�а������ƻ����־�׼����produce��repair��reassemble��������
-- ��ִ��ǰ����Ȩ�ͱ��۰󶨣���ִ���м�¼���ɵ����������ݵȼ���
-- �� renderer ���Ϳɻָ��¼���������ӳ־û���¼�ؽ�״̬��
+- 把模型输出解析为受限意图，调用真实能力探测器，再生成可展示计划；
+- 维护 `projectId/versionId/conversationId/jobId` 关联和单项目并发；
+- 执行白名单计划：分镜准备、produce、repair、reassemble、导出；
+- 在执行前做授权和报价绑定，在执行中记录不可抵赖的请求幂等键；
+- 向 renderer 推送可恢复事件，重启后从持久化记录重建状态。
 
-�����̲��óе�ҵ���İ����룬���ð�δ��֤���ⲿ��Ӧ���ɹ�������ֱ������ renderer ������û�/������ ID��
+主进程不得承担业务文案翻译，不得把未验证的外部响应当成功，不得直接信任 renderer 传入的用户/所有者 ID。
 
-### 3.2 IPC �� preload
+### 3.2 IPC 与 preload
 
-ֻ���� typed request/response/event��������С��״��
+只增加 typed request/response/event；建议最小形状：
 
 ```ts
 type CapsuleConversationRequest =
@@ -133,149 +127,153 @@ type CapsuleConversationEvent = {
 };
 ```
 
-�ֶ����ձ�����ֿ����� `ipc-contract.ts` �������ʹ�����ϲ�����������ڶ���״̬��preload ֻ��¶����������ֻ�����ģ����ñ�¶ `ipcRenderer.send`������ URL fetch �� filesystem��
+字段最终必须与仓库已有 `ipc-contract.ts` 的命名和错误码合并，不能另起第二套状态。preload 只暴露上述函数和只读订阅；不得暴露 `ipcRenderer.send`、任意 URL fetch 或 filesystem。
 
 ### 3.3 Dashboard
 
-Dashboard ֻ�����֡����롢ѡ��Ԥ����״̬չʾ��
+Dashboard 只做布局、输入、选择、预览和状态展示：
 
-- ���Ự�����ʾ���塢�ƻ������ۡ���Ȩ�����Ⱥ�ʧ�ָܻ���ť��
-- �Ҳ�Ԥ������ `versionId` ��ʾ�زġ��־�����ͷ��ѡ��ģ��/��ʵ��ǡ��ֲ�����ǰ��Աȡ���Ƭ�͵�����
-- API wrapper / bridge adapter ͳһ���������룻�������ֱ�� fetch��������·����²�������
-- �������İ�ͬ�� `zh` �� `en`��������ӵ�еĹ�����/��������ѭ���� i18n ����
+- 左侧会话组件显示澄清、计划、报价、授权、进度和失败恢复按钮。
+- 右侧预览根据 `versionId` 显示素材、分镜、镜头候选、模拟/真实标记、局部重做前后对比、成片和导出。
+- API wrapper / bridge adapter 统一处理错误码；组件不得直接 fetch、读本地路径或猜测能力。
+- 所有新文案同步 `zh` 与 `en`；服务器拥有的工具名/错误码遵循现有 i18n 规则。
 
-## 4. MCP ���ⲿ�����ż�
+## 4. MCP 与外部能力门槛
 
 ### 4.1 produce_video
 
-���ⲿ MCP ʵ���ṩ�ù��ߣ������̿���̽��ͨ�������䣺
+上游 `capsule-cinema` 的 `lib/src/mcp_server/tools.py` 接受非空字符串 `requirements`。以下是两次调用的伪代码。项目 ID、版本、授权记录留在 Octop。首次调用前也要通过第 6 节的预算检查。
 
 ```text
 produce_video(
-  requirements={"project_id":"p-1","version_id":"v-1","mode":"storyboard"},
-  storyboard_only=true,
-  storyboard_path="<validated workspace-relative path>"
+  requirements="制作一条城市通勤主题的竖屏视频，分三个镜头",
+  target_duration=15, aspect_ratio="9:16", storyboard_only=true
 )
 ```
 
-`storyboard_only=true` ֻ��������/У��־�Ԥ����������ȷ��Ϊģ��� planning-only���������Ʋ�����ʵ��Ƭ����ʵִ�б����п���֤�� storyboard����������Ȩ���ɱ��󶨺ͽ���ļ�����ʵ�� schema ����������״��������̽�⵽�� schema Ϊ׼���ĵ�ֻ��¼ת����������������ֶΡ�
+`storyboard_only=true` 只允许生成/校验分镜预览，必须明确标为模拟或 planning-only，不能声称产生真实成片；真实执行必须有可验证的 storyboard、能力、授权、成本绑定和结果文件。若实际 schema 不是上述形状，必须以探测到的 schema 为准，文档只记录转换器，不编造兼容字段。
 
-��ʵ��Ƭ�ǵڶ��ξ������󣬱����ٴξ�������/��Ȩ��������飻���ܰѵ�һ�η־��滮���ɱ�Ȼ��ѣ�
+真实成片是第二次具名请求，必须再次经过报价/授权和能力检查；不能把第一次分镜规划当成必然免费：
 
 ```text
 produce_video(
-  requirements={"project_id":"p-1","version_id":"v-1","mode":"render","authorized_operation_id":"op-1"},
-  storyboard_only=false,
-  storyboard_path="<validated workspace-relative path>"
+  requirements="按确认的三个镜头制作城市通勤竖屏视频",
+  target_duration=15, aspect_ratio="9:16", storyboard_only=false,
+  storyboard_path="<主进程校验并解析出的本机绝对 JSON 路径>"
 )
 ```
 
-��һ�η־��滮����Ҳ���ܼƷѣ�ֻ��̽�⵽��ȷ����������ڱ����м�¼Ϊ 0�����ܰ����·��ִ�С������ֶ�����������ʾ�������ձ�������ʵ MCP schema ��֤������ֱ���������й����Ѿ��������ǡ�
+第一次分镜规划本身也可能计费；只有探测到明确免费能力并在报价中记录为 0，才能按免费路径执行。上面字段名是适配器示例，最终必须由真实 MCP schema 验证，不能直接宣称现有工具已经接受它们。
 
 ### 4.2 repair_scene / reassemble_workspace
 
-�ֲ��������� `repair_scene` ʱ����� `workspace/version/scene`�����д���°汾���º�ѡ���������û���ȷ�ϰ汾���ϳɵ��� `reassemble_workspace` ʱ����У���������뾵ͷ����ͬһ workspace/version���� storyboard ���ز��嵥 hash һ�¡�
+局部重做调用 `repair_scene` 时必须绑定 `workspace/version/scene`，结果写入新版本或新候选，不覆盖用户已确认版本。合成调用 `reassemble_workspace` 时必须校验所有输入镜头属于同一 workspace/version，且 storyboard 与素材清单 hash 一致。
 
-### 4.3 �־�ת������ʵ��Ʒ�ز�
+### 4.3 分镜转换与真实商品素材
 
-- �־���ʽת������������ʽ���ɲ��ԡ��� schema/version �Ĵ�������ת��ǰ��ִ�б����ֶΡ�ʱ���ᡢ��ͷ ID���ز����ú�δ֪�ֶβ���У�顣
-- ��ƷͼƬֻ������ʵ�ļ�/�ʲ� ID ���ϴ����ɶ������ͺ�����Ȩ��֤�����ע�롣ռλͼ���ı� URL��δ��֤��ģ������������Ϊ����ʹ����Ʒ�زġ���
-- �ο���Ƶ���̱�����̽�� rea-video ����ʵ�����������ʽ���汾�͹��������ƣ�û������ʱֻ��չʾȱ�ڣ�������ģ����ð�临�̡�
-- `rea-video` �Ĳ��/���ӱ����¼�������ʲ��������汾����� storyboard/�ز��嵥������ workspace��ʧ��ԭ��Ϳɻ��˵㣻�ⲿ���첻�ڱ��ֿ�ʵʩ��Χ����֪���η��ձ��뱣���������ż���`tools.py` �� `produce_video` �� `output_dir` ������δ���� `run_video.py`����˱������ⲿ����ֵ�ͺ�ʵ����ʵ�ʹ�����Ϊ׼�����ܰ������е� output_dir ��������λ�á�
-- ��Ʒͼ����������ȷ�Ŀ�ֲ��죺���� `scripts/run_video.py` ���� `--user_reference_images` JSON �б����� MCP `produce_video` ��ǰû�иò������� `tools.py` δ͸����Octop �����ƹ� MCP ֱ������������ȷ��֧�֣������ڶ����� `capsule-cinema` �����ӿ�ѡ��������֤ģ��ʵ���յ�ͼƬ���ȷ��������������ڱ��ֿ�������̽������䡣
+- 分镜格式转换器必须是显式、可测试、带 schema/version 的纯函数；转换前后执行必填字段、时间轴、镜头 ID、素材引用和未知字段策略校验。
+- 商品图片只有在真实文件/资产 ID 已上传、可读、类型和所有权验证后才能注入。占位图、文本 URL、未验证的模型描述不得作为“已使用商品素材”。
+- 参考视频复刻必须先探测 rea-video 的真实能力、输入格式、版本和工作区限制；没有能力时只能展示缺口，不能用模拟结果冒充复刻。
+- `rea-video` 的拆解/交接必须记录：输入资产、分析版本、输出 storyboard/素材清单、交接 workspace、失败原因和可回退点；外部改造不在本仓库实施范围。已知上游风险必须保留在验收门槛：`tools.py` 对 `produce_video` 的 `output_dir` 解析后未传入 `run_video.py`，因此必须以外部返回值和核实到的实际工作区为准，不能把请求中的 output_dir 当作产物位置。
+- 商品图能力存在明确的跨仓差异：上游 `scripts/run_video.py` 已有 `--user_reference_images` JSON 列表，但 MCP `produce_video` 当前没有该参数，且 `tools.py` 未透传。Octop 不得绕过 MCP 直接塞参数；如确需支持，必须在独立的 `capsule-cinema` 仓增加可选参数、验证模型实际收到图片并先发布该能力，再在本仓库做能力探测和适配。
 
-## 5. �汾���־û����ָ��벢��
+## 5. 版本、持久化、恢复与并发
 
-### 5.1 �汾����
+### 5.1 版本隔离
 
-��Ŀ�������ɱ�� `version` ���գ�ÿ�η־��޸ġ��ֲ��������ϳɺͱ��۶������µ� operation/version reference��`confirmed`��`candidate`��`rendered`��`exported` ��������֡��κ��޸������ܾ�Ĭ�޸��ѵ����汾��
+项目包含不可变的 `version` 快照；每次分镜修改、局部重做、合成和报价都产生新的 operation/version reference。`confirmed`、`candidate`、`rendered`、`exported` 必须可区分。任何修复都不能静默修改已导出版本。
 
-### 5.2 �־û�
+### 5.2 持久化
 
-�������а� owner/server ����� `VideoJobStore` Լ�����Ự��¼���鱣�浽��Ŀ���������ܱ���ϵͳĿ¼������λ�÷������й�����Լ���������ټ�¼��
+复用现有按 owner/server 隔离的 `VideoJobStore` 约束；会话记录建议保存到项目工作区的受保护系统目录（最终位置服从现有工作区约定），至少记录：
 
-`conversationId/projectId/versionId`��������Ϣ���ṹ����ͼ���ƻ���schema hash���������ա����ۿ��ա���Ȩ״̬���ݵȼ���operation ״̬���ⲿ job id�����·��/�ʲ� ID�������롢ʱ����͸��汾��
+`conversationId/projectId/versionId`、输入消息、结构化意图、计划、schema hash、能力快照、报价快照、授权状态、幂等键、operation 状态、外部 job id、结果路径/资产 ID、错误码、时间戳和父版本。
 
-�ָ�ʱ���������һ���¼��Ͱ汾���� `preparing/downloading/rendering/saving` ���ж�״̬תΪ���пɻָ�ʧ�����壻δ֪�ⲿ�����Ϊ `unknown`��Ҫ���ѯ/�˹�ȷ�ϣ��������Զ����¸��ѡ�
+恢复时：加载最后一个事件和版本；将 `preparing/downloading/rendering/saving` 等中断状态转为现有可恢复失败语义；未知外部结果标为 `unknown`，要求查询/人工确认，绝不能自动重新付费。
 
-### 5.3 ����
+### 5.3 并发
 
-- ͬһ��Ŀͬһ�汾���һ����������/�ϳɲ�������ͬ��Ŀ�ɲ��������Է������� render slot/provider ���ơ�
-- ͬһ�ݵȼ����Է���ԭ operation�����ظ� reserve/charge��
-- cancel ֻ�ı䱾����ͼ���ⲿȡ���Ƿ�ɹ���������ʵ API ���֤����
-- ˫��ȷ�ϡ������ָ������糬ʱ���ظ��¼��������ݵȵģ��¼�����Ż�汾��ȥ�ء�
+- 同一项目同一版本最多一个付费生成/合成操作；不同项目可并发，但仍服从现有 render slot/provider 限制。
+- 同一幂等键重试返回原 operation，不重复 reserve/charge。
+- cancel 只改变本地意图；外部取消是否成功必须由真实 API 结果证明。
+- 双击确认、重启恢复、网络超时和重复事件必须是幂等的；事件按序号或版本号去重。
 
-## 6. �Ʒѡ���������Ȩ
+## 6. 计费、报价与授权
 
-���۱���� `projectId + versionId + operation fingerprint + provider capability snapshot + expiresAt`��չʾ������ܼƣ���������ѡ���֪�۸�δ֪�۸�Ͳ����á��û���Ȩ������ȷ���ð汾�Ͷ������ƻ��仯���زı仯�������仯�򱨼۹��ں�������±��ۡ�
+报价必须绑定 `projectId + versionId + operation fingerprint + provider capability snapshot + expiresAt`，展示单项和总计，并区分免费、已知价格、未知价格和不可用。用户授权必须明确到该版本和动作；计划变化、素材变化、能力变化或报价过期后必须重新报价。
 
-ִ��ǰ���� reserve/charge �����ݵȼ���ִ�к�ֻ�ڵõ���ȷ�ɹ�����ȷʧ��ʱ���㡣���糬ʱ�����̱�����provider ����δ֪״̬��Ϊ `unknown`���Ȳ�ѯԭ operation����ѯ����ʱ�����˹�����/�ָ�����ֹ�ظ�����ȴ���ֻ���ڡ��Ƿ���������/���ޡ��жϣ�������ͬ����ʱ�����ۼ�����Ԥ�㡣
+执行前保存 reserve/charge 请求幂等键；执行后只在得到明确成功或明确失败时结算。网络超时、进程崩溃、provider 返回未知状态均为 `unknown`：先查询原 operation，查询不到时进入人工对账/恢复，禁止重付。额度窗口只用于“是否允许发起/上限”判断，绝不等同运行时长或累计任务预算。
 
-����������Զ�˻����Ѻ�ʵ `desktop/src/main/index.ts` �� `envForEntry` ���� `taskBudget` ʱ����ģ�ͣ����̬��ȷ���ø��ѹ��� adaptor�����е��� `reserveCapable` Ҳ�����ۼ�����Ԥ�㡣���� `TaskBudgetAck` ������Ϊ `taskId`��`maxCredits` �ַ����� `confirmed: true` ��ȷ�ϻ�ִ�������Ƶ�����ʱ�����ۼƶ�ȡ�������Щ��õ�����/����/�ⲿ�������ʽ�������֤���������������Ƹ��Ѷ˵��˿��á�
+发布阻塞：远端基线已核实 `desktop/src/main/index.ts` 的 `envForEntry` 在无 `taskBudget` 时不打开模型，打包态明确禁用付费工具 adaptor；现有单次 `reserveCapable` 也不是累计任务预算。已有 `TaskBudgetAck` 仅能作为 `taskId`、`maxCredits` 字符串和 `confirmed: true` 的确认回执，不能推导运行时长或累计额度。除非这些点得到代码/配置/外部服务的正式解决与验证，本方案不能宣称付费端到端可用。
 
-## 7. ��ʵ����̽����ģ��߽�
+## 7. 真实能力探测与模拟边界
 
-��������̨��ÿ��ִ��ǰ��Ҫ̽�⣺studio/rea-video �汾��MCP tool ���� schema��provider����������д�ԡ��زĴ����ԡ���Ⱦ runtime����¼/��Ȩ������������ȡ��/��ѯ������̽������ʱ�������Դ��չʾ���û���
+启动工作台和每个执行前都要探测：studio/rea-video 版本、MCP tool 名与 schema、provider、工作区可写性、素材存在性、渲染 runtime、登录/授权、报价能力和取消/查询能力。探测结果有时间戳和来源，展示给用户。
 
-ģ��·��ֻ�����ɹ̶� fixture �� storyboard-only Ԥ�������� UI���¼�����־�д� `simulation=true`����ʵ·���������ⲿ��Ӧ����������ҷǿա���ʽУ��ͨ�����汾 hash ƥ�䡣���ձ������ֱ�д��ģ��ͨ�����͡���ʵδ��֤/����֤�������ð�ǰ�������ɺ��ߡ�
+模拟路径只使用固定 fixture，并在 UI、事件和日志中带 `simulation=true`；真实分镜调用标记为 planning-only，不属于模拟，也不代表成片。真实路径必须有外部响应、产物存在且非空、格式校验通过、版本 hash 匹配。验收报告必须分别写“模拟通过”和“真实未验证/已验证”，不得把前者升级成后者。
 
-## 8. ������Ƭ��ֹ�
+## 8. 交付切片与粗估
 
-�����ǵ� Luna ����Ч����Сʱ�ֹ��������ⲿ������졢ƾ֤���á��ŶӺ͵ȴ�����ȴ��ڲ���ͬ����ʱ����
+以下是单 Luna 的有效开发小时粗估，不含外部服务改造、凭证配置、排队和等待；额度窗口不等同运行时长：
 
-| ��Ƭ | ��ʱ | �����߽� |
+| 切片 | 估时 | 交付边界 |
 |---|---:|---|
-| �״������ֶԻ� �� �־�Ԥ�� | 3�C5h | ��������������ͼ���汾�ݰ���storyboard-only��ģ��/��ʵ��ȷ��ע |
-| ��Ƭ�Ʒ�����Ȩ | 6�C10h | ���۰󶨰汾���ݵȡ�δ֪������ظ�����Զ�� `taskBudget`/���� adaptor ����Ӱ�� |
-| �ֲ�������ָ� | 4�C7h | ��ѡ��ͷ��repair/reassemble ���䡢�汾���롢�����ָ��Ͳ��� |
-| ��Ʒͼ�븴�� | 6�C10h | ��Ʒ�ز���ʵע���ż�������̽�⡢rea-video ��⽻�� |
-| ˫������ | 3�C6h | IPC/preload/dashboard/i18n��ģ������ʵ���������վ��� |
-| �ϼ� | **22�C38h** | �����ⲿ�������͵ȴ� |
+| 首窗：文字对话 → 分镜预览 | 3–5h | 左右栏、受限意图、版本草案、storyboard-only；模拟/真实明确标注 |
+| 成片计费与授权 | 6–10h | 报价绑定版本、幂等、未知结果不重付；受远端 `taskBudget`/付费 adaptor 阻塞影响 |
+| 局部重做与恢复 | 4–7h | 点选镜头、repair/reassemble 适配、版本隔离、重启恢复和并发 |
+| 商品图与复刻 | 6–10h | 商品素材真实注入门槛、能力探测、rea-video 拆解交接 |
+| 双机联调 | 3–6h | IPC/preload/dashboard/i18n、模拟与真实分流、验收矩阵 |
+| 合计 | **22–38h** | 不含外部服务改造和等待 |
 
-����˳���ȹ̶�����/״̬/������������̽�� �� �״�ģ��־� �� �����̰������ͳ־û� �� �Ʒ���Ȩ �� �ֲ�����/�ָ� �� ��Ʒ�ز�/���� �� ˫����ʵ�������κ���Ƭ�������ƹ�ǰһ��Ƭ�� contract��
+依赖顺序：先固定类型/状态/错误码与能力探测 → 首窗模拟分镜 → 主进程白名单和持久化 → 计费授权 → 局部重做/恢复 → 商品素材/复刻 → 双机真实联调。任何切片都不得绕过前一切片的 contract。
 
-## 9. ˫���ֹ������վ���
+### 8.1 首个五小时窗口的验收样例
 
-| ��ɫ | ���� | ������ |
+1. A 线先交付共享契约及固定样例。B 线用样例开发。仅 A 线编辑 `desktop/src/shared/ipc-contract.ts` 和 preload，B 线负责 `dashboard/src/utils/desktopBridge.ts` 及页面适配。
+2. 用户输入“做一个 15 秒城市通勤短片”，回答画幅追问后展示 3 个镜头。点选第 2 镜并输入“改成雨天”，仅第 2 镜发生变化，旧版仍可查看，旧确认失效。收到旧版本的迟到事件时不替换当前预览。
+3. 复用 `CapsuleStoryboardPanel.tsx` 展示分镜，`CapsuleAgentPanel.tsx` 的旧编辑提案入口仍可用。对照 `dashboard/src/api/capHandoff.ts` 的交接参数，避免绕开主进程直接提交生产任务。
+4. 到窗口结束时回写分支、提交、类型检查结果、真实或模拟、下一步阻塞。若无可用预算通道，停在显式标注的模拟分镜，禁用付费按钮。单人按 A 契约、B 界面、A 接线顺序实施。
+
+## 9. 双机分工与验收矩阵
+
+| 角色 | 负责 | 交接物 |
 |---|---|---|
-| ��������� | Electron �����̡�IPC/preload��������/�־û���������ִ�С�provider/����̽�� | typed contract���¼���־���ָ�֤�ݡ���ƾ֤��ģ�� fixture |
-| Զ��/����� | dashboard��API wrapper��i18n����ʵ MCP/rea-video/provider �������������� | schema/�汾/������������ʵ����·������ȷ������ǰ�˹���֤�� |
+| A 线 · 台式机 | Electron 主进程、IPC/preload、工作区/持久化、白名单执行、provider/能力探测 | typed contract、事件日志、恢复证据、无凭证的模拟 fixture |
+| B 线 · 华为笔记本（前端环境） | dashboard、API wrapper、i18n、真实 MCP/rea-video/provider 联调与能力报告 | schema/版本/错误样例、真实产物路径或明确阻塞、前端构建证据 |
 
-| ���� | ����֤�� |
+| 场景 | 必须证明 |
 |---|---|
-| ���ֶԻ����־� | ���塢�汾��storyboard-only Ԥ����ģ��/��ʵ��ǩ��ȷ������������ִ�� |
-| ��Ʒ�ز� | ��ʵ��Ʒ�ʲ������ò���׷�ݣ�ȱʧʱ��϶���ռλ�ɹ� |
-| �ο���Ƶ���� | ����̽��ͨ����������� schema��workspace ���ӿɺ˶ԣ�������ʾ������ |
-| �ֲ����� | ֻӰ���º�ѡ/�汾��������ָ����ظ�������ظ����� |
-| ��Ƭ�ϳ� | ͬ�汾�ز�У�顢reassemble ����ǿ��ҿɲ��ţ�ʧ�ܿ�����/���� |
-| �Ʒ� | �汾�󶨡���Ȩǰ���۷ѡ���ʱδ֪���ظ�����ѯ/����·������ |
-| ���� | �û�ѡ�����ȷ�ϰ汾������·����������ȡ����Ϊ��ȷ |
-| ��ȫ/i18n | preload ������ IPC/filesystem��zh/en key ���룻������д����־ |
+| 文字对话到分镜 | 澄清、版本、storyboard-only 预览和模拟/真实标签正确；无任意命令执行 |
+| 商品素材 | 真实商品资产被引用并可追溯；缺失时阻断而非占位成功 |
+| 参考视频复刻 | 能力探测通过且输入输出 schema、workspace 交接可核对；否则显示不可用 |
+| 局部重做 | 只影响新候选/版本；重启后恢复；重复点击不重复付费 |
+| 成片合成 | 同版本素材校验、reassemble 结果非空且可播放；失败可重试/回退 |
+| 计费 | 版本绑定、授权前不扣费、超时未知不重付、查询/对账路径存在 |
+| 导出 | 用户选择的已确认版本导出；路径白名单和取消行为正确 |
+| 安全/i18n | preload 无任意 IPC/filesystem；zh/en key 对齐；无秘密写入日志 |
 
-## 10. ʧ�ܡ����˺ͷ�������
+## 10. 失败、回退和发布条件
 
-ʧ�ܷ������ٰ��������벻����������ȱʧ��schema ת��ʧ�ܡ��زĲ����á���Ȩ/����ʧ�ܡ��ⲿ job ʧ�ܡ���ʱδ֪������У��ʧ�ܡ��ָ���ͻ��ÿ�඼Ҫ���û���һ����������Ϣ��������������ԭ operation�����˵����汾���˹����˻򵼳����а汾��
+失败分类至少包括：输入不完整、能力缺失、schema 转换失败、素材不可用、授权/报价失败、外部 job 失败、超时未知、产物校验失败、恢复冲突。每类都要给用户下一步：补充信息、换能力、重试原 operation、回退到父版本、人工对账或导出已有版本。
 
-����ǰ�������㣺
+发布前必须满足：
 
-1. ��ʵ����̽�ⱨ����ʵ���ⲿ schema ��������δ��֤������������
-2. ������/IPC/preload/dashboard ���ͼ��� focused tests ͨ���������ĵ��ݸ�׶β����в��ԡ�
-3. ģ������ʵ���շֿ�����ʵ��Ʒ�زġ��ֲ��������ϳɡ��������ٸ��пɸ���֤�ݡ�
-4. �Ʒ���Ȩ��δ֪�������ͨ��˫�������������糬ʱ���ظ��¼����������� reserveCapable ���ۼ�Ԥ�㡣
-5. `taskBudget` ȱʧ�����̬���� adaptor ���û��ⲿ����δ����ʱ������������ȷΪ����������ʵ���Ѷ˵��ˡ���ֻ�ܷ���ģ��/�Ǹ��ѽ��档
-6. ����ʵʩ״̬�������ս�����ⲿ������ʵ�� develop SHA �ѻ�д���������ơ�����ͨ������ͬ��Զ�ˡ�����֤�ݡ�
+1. 真实能力探测报告与实际外部 schema 已留档；未验证能力标阻塞。
+2. 主进程/IPC/preload/dashboard 类型检查和 focused tests 通过；本机仅在对应目录做类型检查，测试交由夜间任务执行。
+3. 模拟与真实验收分开，真实商品素材、局部重做、合成、导出至少各有可复现证据。
+4. 计费授权和未知结果处理通过双击、崩溃、网络超时、重复事件场景；不把 reserveCapable 当累计预算。
+5. `taskBudget` 缺失、打包态付费 adaptor 禁用或外部服务未改造时，发布条件明确为“不发布真实付费端到端”，只能发布模拟/非付费界面。
+6. 本文实施状态表、验收结果、外部阻塞和实际 develop SHA 已回写；不能声称“已跑通”或“已同步远端”而无证据。
 
-## 11. ʵʩ״̬���ݸ壩
+## 11. 实施状态
 
-| ��Ŀ | ״̬ |
+| 条目 | 状态 |
 |---|---|
-| ����Χ�Ͳ���ʲô | �ھ��Ѷ���ʵ�ִ��� |
-| ��Ի�/��Ԥ���״� | �ھ��Ѷ���ʵ�ִ��� |
-| �����̰�������IPC/preload��״̬�� | �ھ��Ѷ���ʵ�ִ��� |
-| �־�ת����֤����ʵ��Ʒ�ز��ż� | �ھ��Ѷ���ʵ�ִ��� |
-| repair/reassemble �汾������ָ� | �ھ��Ѷ���ʵ�ִ��� |
-| ����/��Ȩ/�ݵ�/δ֪���ظ� | �ھ��Ѷ���ʵ�ִ�������Զ���������� |
-| rea-video ��⽻�� | �ھ��Ѷ���ʵ�ִ������ⲿ���� schema ����ʵ |
-| ��ʵ�˵��� | δ��֤������������ʵ�� |
-
-
+| 需求范围和不做什么 | 口径已定·实现待做 |
+| 左对话/右预览首窗 | 口径已定·实现待做 |
+| 主进程白名单、IPC/preload、状态机 | 口径已定·实现待做 |
+| 分镜转换验证、真实商品素材门槛 | 口径已定·实现待做 |
+| repair/reassemble 版本隔离与恢复 | 口径已定·实现待做 |
+| 报价/授权/幂等/未知不重付 | 口径已定·实现待做；受远端能力阻塞 |
+| rea-video 拆解交接 | 口径已定·实现待做；外部服务 schema 待核实 |
+| 真实端到端 | 未验证，不得宣称已实现 |
