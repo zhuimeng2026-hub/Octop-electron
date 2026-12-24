@@ -1333,6 +1333,11 @@ declare global {
      * Absent in a browser and on older shells: feature-detected.
      */
     octopCapsuleConversation?: CapsuleConversationBridge;
+    /**
+     * Capsule creation v2 bridge (preload exposes `invoke`). Absent in a
+     * browser and on older shells: feature-detected.
+     */
+    octopCapsuleCreate?: CapsuleCreateBridge;
   }
 }
 
@@ -1377,6 +1382,88 @@ export function getCapsuleConversationBridge(): CapsuleConversationBridge | null
   const bridge = window.octopCapsuleConversation;
   return bridge && typeof bridge.invoke === "function" ? bridge : null;
 }
+
+/* --------------------------------------------------------------------------
+ * Capsule creation v2 bridge (window.octopCapsuleCreate).
+ *
+ * Original-video planning/production bridge exposed by the desktop shell.
+ * It is deliberately separate from the v1 simulation bridge and from the
+ * reference-video remake flow. The renderer only calls this optional preload
+ * surface; the main process owns auth, billing, workspaces and exports.
+ * ------------------------------------------------------------------------- */
+
+export type CapsuleCreateSelection = {
+  productId: string;
+  assetIds: string[];
+  mainImageId: string;
+};
+
+export type CapsuleCreateJobStatus =
+  | "running"
+  | "unknown"
+  | "completed"
+  | "blocked";
+
+export type CapsuleCreateJob = {
+  id: string;
+  revision: number;
+  status: CapsuleCreateJobStatus;
+  code?: string;
+};
+
+export type CapsuleCreateTurn = {
+  text: string;
+  draft: CapsuleConversationDraft;
+  sceneId?: string;
+  billing?: BillingCallInfo;
+};
+
+export type CapsuleCreateProject = {
+  id: string;
+  turns: CapsuleCreateTurn[];
+  selection?: CapsuleCreateSelection;
+  uncertain?: Record<string, unknown> | null;
+  jobs: CapsuleCreateJob[];
+};
+
+export type CapsuleCreateRequest =
+  | { op: "list" }
+  | { op: "read"; projectId: string }
+  | {
+      op: "quote";
+      projectId?: string;
+      expectedRevision: number;
+      text: string;
+      aspectRatio: CapsuleConversationAspectRatio;
+      selection?: CapsuleCreateSelection;
+      sceneId?: string;
+    }
+  | {
+      op: "confirm";
+      projectId: string;
+      expectedRevision: number;
+      quoteId: string;
+      confirmed: true;
+    }
+  | {
+      op: "produce";
+      projectId: string;
+      expectedRevision: number;
+      confirmed: true;
+      maxCredits: string;
+    }
+  | { op: "export"; projectId: string; jobId: string };
+
+export interface CapsuleCreateBridge {
+  invoke(token: string, request: CapsuleCreateRequest): Promise<unknown>;
+}
+
+export function getCapsuleCreateBridge(): CapsuleCreateBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = window.octopCapsuleCreate;
+  return bridge && typeof bridge.invoke === "function" ? bridge : null;
+}
+
 export interface LocalRemakeDraft {
   aspect: "9:16" | "16:9" | "1:1";
   resolution: 720 | 1080;

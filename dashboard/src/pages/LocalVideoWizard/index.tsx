@@ -24,6 +24,7 @@ import type { PlatformKey } from "../ProductVideoWizard/platforms";
 import PageShell from "../../layouts/PageShell";
 import VideoEnvironmentPage from "../VideoEnvironment";
 import CapsuleConversation from "../CapsuleConversation";
+import CapsuleCreateWorkbench from "../CapsuleCreate";
 import { useDesktopVideoJobs } from "../../context/DesktopVideoJobsContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { message } from "../../utils/antdMessage";
@@ -86,6 +87,8 @@ type Entry = { assetIds?: string[]; productId?: string };
 type WizardDraft = {
   draftId: string;
   assetIds: string[];
+  /** User explicitly picked the product/assets (auto-filled defaults are not explicit). */
+  libraryTouched?: boolean;
   productId: string;
   sourceProductIds?: string[];
   title: string;
@@ -152,6 +155,9 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
   const [selected, setSelected] = useState<string[]>(
     (hasEntry ? entry.assetIds || [] : draft?.assetIds || []).slice(0, 200),
   );
+  const [libraryTouched, setLibraryTouched] = useState(
+    hasEntry || draft?.libraryTouched === true,
+  );
   const [draftId] = useState(() => draft?.draftId || newDraftId());
   const [previews, setPreviews] = useState<Record<string, string>>(
     browserSnapshot?.previews ?? {},
@@ -198,6 +204,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
   }, [step]);
   const [showEnvironment, setShowEnvironment] = useState(false);
   const [showConversation, setShowConversation] = useState(false);
+  const [showCreation, setShowCreation] = useState(false);
   const [plan, setPlan] = useState<LocalPlanResult | null>(draft?.plan || null);
   const [job, setJob] = useState<Job | null>(draft?.job || null);
   const [batchHistory, setBatchHistory] = useState<Job[]>(
@@ -335,6 +342,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
         JSON.stringify({
           assetIds: selected,
           draftId,
+          libraryTouched,
           productId,
           sourceProductIds,
           title,
@@ -370,6 +378,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
     instructions,
     job,
     language,
+    libraryTouched,
     plan,
     productId,
     sourceProductIds,
@@ -531,6 +540,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
       setAssets(combined);
       setProducts(browserProducts(combined));
       setPreviews(allPreviews);
+      setLibraryTouched(true);
       setSelected((current) =>
         Array.from(new Set([...current, ...nextAssets.map((a) => a.id)])).slice(
           0,
@@ -546,6 +556,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
 
   const changeProduct = (id: string) => {
     setProductId(id);
+    setLibraryTouched(true);
     setTitle("");
   };
   const generate = async () => {
@@ -879,6 +890,21 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
         }}
       />
     );
+  if (showCreation)
+    return (
+      <PageShell
+        title={t("capsuleCreate.pageTitle")}
+        subtitle={t("capsuleCreate.pageSubtitle")}
+      >
+        <CapsuleCreateWorkbench
+          accountKey={String(ownerId)}
+          projectKey={`${draftId}:${productId || "inbox"}`}
+          onExit={() => setShowCreation(false)}
+        />
+      </PageShell>
+    );
+  const conversationProductId = libraryTouched ? productId : "";
+  const conversationAssetIds = libraryTouched ? selected : [];
   if (showConversation)
     return (
       <PageShell
@@ -886,7 +912,11 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
         subtitle={t("capsuleConversation.pageSubtitle")}
       >
         <CapsuleConversation
-          projectKey={`${draftId}:${productId || "inbox"}`}
+          projectKey={`${draftId}:${
+            conversationProductId || "inbox"
+          }:${conversationAssetIds.join(",")}`}
+          productId={conversationProductId}
+          assetIds={conversationAssetIds}
           onExit={() => setShowConversation(false)}
         />
       </PageShell>
@@ -896,9 +926,14 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
       title={t("localVideoWizard.title")}
       subtitle={t("localVideoWizard.subtitle")}
       actions={
-        <Button onClick={() => setShowConversation(true)}>
-          {t("capsuleConversation.entry")}
-        </Button>
+        <Space>
+          <Button type="primary" onClick={() => setShowCreation(true)}>
+            {t("capsuleCreate.entry")}
+          </Button>
+          <Button onClick={() => setShowConversation(true)}>
+            {t("capsuleConversation.entry")}
+          </Button>
+        </Space>
       }
     >
       <Space direction="vertical" size="large" style={{ width: "100%" }}>
@@ -1043,13 +1078,14 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
                           !selected.includes(a.id) && selected.length >= 200
                         }
                         checked={selected.includes(a.id)}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setLibraryTouched(true);
                           setSelected((old) =>
                             e.target.checked
                               ? [...old, a.id]
                               : old.filter((id) => id !== a.id),
-                          )
-                        }
+                          );
+                        }}
                       />
                       {previews[a.id] && (
                         <Image

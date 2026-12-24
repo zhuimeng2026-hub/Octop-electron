@@ -1,3 +1,4 @@
+import type { CapsuleLibraryContext } from "../../api/localLibrary";
 import type {
   CapsuleConversationAspectRatio,
   CapsuleConversationDraft,
@@ -85,4 +86,84 @@ export function isCapsuleConversationDraft(
   }
   const ids = value.shots.map((shot) => shot.id);
   return new Set(ids).size === ids.length;
+}
+
+const LIBRARY_PRODUCT_KEYS = [
+  "id",
+  "name",
+  "model",
+  "category",
+  "sellingPoints",
+] as const;
+const LIBRARY_ASSET_KEYS = [
+  "id",
+  "mediaType",
+  "usage",
+  "description",
+  "tags",
+] as const;
+const MAX_LIBRARY_ASSETS = 200;
+
+function hasOnlyKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
+  const allowed = new Set(keys);
+  return Object.keys(value).every((key) => allowed.has(key));
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+function isOptionalStringArray(value: unknown): value is string[] | undefined {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every((item) => typeof item === "string"))
+  );
+}
+
+export function isCapsuleLibraryContext(
+  value: unknown,
+): value is CapsuleLibraryContext {
+  if (!isRecord(value) || !hasExactKeys(value, ["product", "assets"])) {
+    return false;
+  }
+  const product = value.product;
+  if (
+    !isRecord(product) ||
+    !hasOnlyKeys(product, LIBRARY_PRODUCT_KEYS) ||
+    typeof product.id !== "string" ||
+    product.id.trim().length === 0 ||
+    typeof product.name !== "string" ||
+    product.name.trim().length === 0 ||
+    !isOptionalString(product.model) ||
+    !isOptionalString(product.category) ||
+    !isOptionalStringArray(product.sellingPoints)
+  ) {
+    return false;
+  }
+  if (
+    !Array.isArray(value.assets) ||
+    value.assets.length < 1 ||
+    value.assets.length > MAX_LIBRARY_ASSETS
+  ) {
+    return false;
+  }
+  return value.assets.every((asset) => {
+    if (
+      !isRecord(asset) ||
+      !hasOnlyKeys(asset, LIBRARY_ASSET_KEYS) ||
+      typeof asset.id !== "string" ||
+      asset.id.trim().length === 0 ||
+      typeof asset.mediaType !== "string" ||
+      asset.mediaType.trim().length === 0 ||
+      !isOptionalString(asset.usage) ||
+      !isOptionalString(asset.description) ||
+      !isOptionalStringArray(asset.tags)
+    ) {
+      return false;
+    }
+    return true;
+  });
 }
