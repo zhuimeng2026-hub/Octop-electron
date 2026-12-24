@@ -7,7 +7,6 @@ import {
   type CapsuleLibraryRequest,
   type Draft,
   type LibraryReplyV1,
-  type RequestV1,
 } from "../../shared/capsule-conversation";
 import { runCapsuleConversation } from "./capsule-conversation";
 
