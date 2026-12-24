@@ -22,6 +22,7 @@ import {
   userLibraryRoot,
   userVideoJobsRoot,
 } from "../storage/user-data-root";
+import { runCapsuleConversationLibrary } from "../video/capsule-conversation-library";
 import {
   collectImagePaths,
   libraryPathsPayload,
@@ -49,7 +50,8 @@ export type LibraryAction =
   | "saveLocalBatch"
   | "jobStatus"
   | "listLegacyRoots"
-  | "claimLegacyRoot";
+  | "claimLegacyRoot"
+  | "capsuleDraft";
 
 /**
  * The pieces of the shell this module needs. Declared structurally so the
@@ -169,6 +171,9 @@ export async function libraryAction(
 
     case "listProducts":
       return store.listProducts();
+
+    case "capsuleDraft":
+      return runCapsuleConversationLibrary(store, payload);
 
     case "productAssets": {
       const id = stringPayload(payload, "id");

@@ -146,6 +146,8 @@ import {
 } from "./video/environment";
 import { VideoJobManager, streamVideoFile } from "./video/job-manager";
 import { firstNonEmpty } from "./video/urls";
+import { CAPSULE_CONVERSATION_CHANNEL, type ReplyV1 } from "../shared/capsule-conversation";
+import { runCapsuleConversation } from "./video/capsule-conversation";
 import { registerVideoBridgeIpc } from "./video/bridge-ipc";
 import { registerLibraryBridgeIpc } from "./library/bridge-ipc";
 import { registerDramaBridgeIpc } from "./micro-drama/bridge-ipc";
@@ -2109,6 +2111,11 @@ function parseExternalAppEntry(raw: unknown): ExternalAppConfig | null {
 }
 
 function registerIpcHandlers(): void {
+  ipcMain.handle(CAPSULE_CONVERSATION_CHANNEL, (event, request: unknown): ReplyV1 => {
+    if (!isTrustedIpcSender(event)) return { ok: false, code: "INVALID_INPUT" };
+    return runCapsuleConversation(request);
+  });
+
   ipcMain.handle(IPC_CHANNELS.getPlatformInfo, (): PlatformInfo => ({
     platform: process.platform as PlatformInfo["platform"],
     arch: process.arch,
