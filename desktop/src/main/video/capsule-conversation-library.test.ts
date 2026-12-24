@@ -110,5 +110,29 @@ test("rejects duplicate or over-limit asset ids", async () => {
     productId: "P1",
     assetIds: Array.from({ length: 201 }, (_, index) => `L${index}`),
   });
-  assert.deepEqual(tooMany, { ok: false, code: "INVALID_INPUT" });
+  assert.deepEqual(tooMany, { ok: false, code: "ASSET_LIMIT_EXCEEDED" });
+});
+
+
+test("validates the nested request before touching library metadata", async () => {
+  const invalid = await runCapsuleConversationLibrary(storeFixture(), {
+    request: { op: "edit", draft: { nope: true }, expectedRevision: 1, sceneId: "s1", text: "改" },
+    productId: "P1",
+    assetIds: ["L1"],
+  });
+  assert.deepEqual(invalid, { ok: false, code: "INVALID_INPUT" });
+});
+
+test("keeps a long brief intact while bounding the visible summary", async () => {
+  const brief = "长简报".repeat(650);
+  const reply = await runCapsuleConversationLibrary(storeFixture(), {
+    request: { op: "draft", brief, aspectRatio: "9:16" },
+    productId: "P1",
+    assetIds: ["L1"],
+  });
+  assert.equal(reply.ok, true);
+  if (!reply.ok) return;
+  assert.equal(reply.draft.brief, brief);
+  assert.equal(reply.draft.shots[0]?.description.length <= 2_000, true);
+  assert.match(reply.draft.shots[0]?.description ?? "", /雨伞/);
 });
