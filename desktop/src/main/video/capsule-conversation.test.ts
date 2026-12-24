@@ -74,3 +74,14 @@ test("rejects stale, missing-scene, malformed, and extra-key requests", () => {
   });
   assert.deepEqual(runCapsuleConversation(null), { ok: false, code: "INVALID_INPUT" });
 });
+
+test("a maximum-length brief still yields editable shots", () => {
+  const reply = runCapsuleConversation({ op: "draft", brief: "x".repeat(2000), aspectRatio: "16:9" });
+  assert.ok(reply.ok);
+  const edited = runCapsuleConversation({
+    op: "edit", draft: reply.draft, expectedRevision: 1, sceneId: "s2", text: "rain",
+  });
+  assert.ok(edited.ok);
+  assert.deepEqual(edited.draft.shots[0], reply.draft.shots[0]);
+  assert.deepEqual(edited.draft.shots[2], reply.draft.shots[2]);
+});

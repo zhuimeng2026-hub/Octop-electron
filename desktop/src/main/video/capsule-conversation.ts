@@ -2,7 +2,6 @@ import {
   type AspectRatio,
   type Draft,
   type ReplyV1,
-  type RequestV1,
   type Shot,
 } from "../../shared/capsule-conversation";
 
@@ -34,7 +33,7 @@ function isShot(value: unknown): value is Shot {
     value.seconds <= 60 &&
     typeof value.description === "string" &&
     value.description.trim().length > 0 &&
-    value.description.length <= MAX_BRIEF_LENGTH
+    value.description.length <= MAX_BRIEF_LENGTH + 16
   );
 }
 
@@ -43,14 +42,14 @@ function isDraft(value: unknown): value is Draft {
   if (
     typeof value.revision !== "number" ||
     !Number.isSafeInteger(value.revision) ||
-    value.revision < 1 ||
+    value.revision < 1 || value.revision >= Number.MAX_SAFE_INTEGER ||
     typeof value.brief !== "string" ||
     value.brief.trim().length === 0 ||
     value.brief.length > MAX_BRIEF_LENGTH ||
     !isAspectRatio(value.aspectRatio) ||
     !Array.isArray(value.shots) ||
     value.shots.length !== 3 ||
-    !value.shots.every(isShot)
+    !Array.from(value.shots).every(isShot)
   ) {
     return false;
   }

@@ -1,3 +1,4 @@
+import { CAPSULE_CONVERSATION_CHANNEL, type RequestV1, type ReplyV1 } from "../shared/capsule-conversation";
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
@@ -452,6 +453,11 @@ const bridge = {
 
 export type OctopDesktopBridge = typeof bridge;
 
+contextBridge.exposeInMainWorld("octopCapsuleConversation", {
+  invoke(request: RequestV1): Promise<ReplyV1> {
+    return ipcRenderer.invoke(CAPSULE_CONVERSATION_CHANNEL, request);
+  },
+});
 contextBridge.exposeInMainWorld("octopDesktop", bridge);
 contextBridge.exposeInMainWorld("octopDevSso", bridge.octopDevSso);
 
