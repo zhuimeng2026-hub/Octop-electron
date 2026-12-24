@@ -24,3 +24,26 @@
 - 验证命令、结果、未验项：`cd dashboard && npx tsc -b --force`（及格式化后 `npx tsc -b`）退出码 0；`zh.json`/`en.json` 解析通过且 `capsuleConversation` 键 53/53 一致；ESLint 改动文件 0 error（`LocalVideoWizard/index.tsx` 保留 5 条既有 hooks warning）；仓库 pre-commit 门禁（含前端 `npm run build`）通过。未运行 vitest 定点/全量测试（按 §12.4 本机只执行编译检查，测试交专业机）；未在 Electron 真机运行，未与 A 线 `feature/capsule-dialog-a` 的 `window.octopCapsuleConversation` 真实 preload 联调；未调用真实 LLM/MCP/供应商，无付费调用。
 - 阻塞、下一步第一条操作、待另一线配合事项：无阻塞。下一步：A 线在独立集成工作树组合 `feature/capsule-dialog-a` 与本分支，按 §8.1 验证追问、s2 修改、旧版不变、过期响应和缺桥提示。待 A 确认契约一致；本线不自行合并。
 - 更新时间：2026-12-24 22:26 +08:00
+
+### 2026-12-25 06:25（北京时间） / §14.1 B 线原创入口对接 / 已完成代码与本地聚焦测试（未提交、未真机联调）
+
+- 负责人：本机 B 线续作；分支 `feature/capsule-dialog-b`；基线 SHA `5203fa6f47a0bedbd9d07982b5586d4198e948fc`（origin/develop，含 PR #92–#95 与 A3–A5 PR #94）；工作树 `C:/workspace/Octop-capsule-b`。
+- 已改文件：`dashboard/src/utils/desktopBridge.ts`（新增 `CapsuleCreateBridge` / `window.octopCapsuleCreate` 类型与 `getCapsuleCreateBridge`，独立于 v1 模拟桥与复刻入口）、`dashboard/src/pages/CapsuleCreate/{index.tsx,validation.ts,index.test.tsx,validation.test.ts}`（新增原创视频工作台与校验/测试）、`dashboard/src/pages/LocalVideoWizard/index.tsx`（原工作台新增「原创视频（真实规划）」入口，保留「对话式制作（模拟）」）、`dashboard/src/locales/{zh,en}.json`（新增 `capsuleCreate.*` 双语 111 键，键数 111/111 对齐）。
+- 完成项：
+  - 按 §14.1 通过 `window.octopCapsuleCreate.invoke(token, request)` 接入 `list / read / quote / confirm / produce / export`；令牌只作为第一参数传入，不进入草稿、页面状态或日志。
+  - 原创入口与原模拟入口、参考视频复刻入口完全独立：独立组件与状态、独立恢复指针 `octop.capsule-create.last-project.<account>`、独立镜头选择与提交按钮，不自动重试。
+  - 流程：简报（≤4000）+ 画幅 9:16/16:9 + 可选商品素材 → 先报价（展示「即将发送给模型的内容」摘要与 BillingQuoteConfirm 报价卡）→ 用户确认 quoteId 后才调用模型；支持按项目 ID 恢复（list + read）、局部镜头修改报价、生产（需填写并勾选正十进制积分上限）、已完成任务导出 MP4。
+  - 商品素材选择（原创入口内）：按商品名/型号关键词筛选、多候选手动选一个主商品、素材多选 1–200 不重复、主图仅允许所选商品 `usage==="scene"` 的 PNG/JPEG/WebP、缺失主图阻止报价、本地预览；无桌面素材库时退回纯文字并明确提示。
+  - 错误与边界：`BUSY`、`STALE_REVISION`、`REQUOTE_REQUIRED`、`RECONCILE_REQUIRED`、`TASK_BUDGET_UNAVAILABLE`、`REPAIR_CAPABILITY_MISSING`、`NO_MATCHING_PARENT` 等均映射到本地化提示；存在 unknown 任务或 uncertain 时展示对账提示并禁用修改/生产；切换账号/项目/主商品/素材集合清空旧确认与报价并丢弃迟到响应。
+- 验证命令与结果：
+  - `cd dashboard && node node_modules/typescript/bin/tsc -b --force` → 退出码 0。
+  - `cd dashboard && node node_modules/vitest/vitest.mjs run src/pages/CapsuleCreate/validation.test.ts src/pages/CapsuleCreate/index.test.tsx` → 2 文件 9 项通过（报价→确认调用参数、无桥不可用、失败码本地化、草稿/选择/积分上限/回复解析）。
+  - `cd dashboard && node node_modules/vitest/vitest.mjs run src/pages/LocalVideoWizard/index.test.tsx` → 11 项通过（原有向导回归）。
+  - ESLint 改动文件 0 error（LocalVideoWizard 仅保留 5 条既有 hooks warning）。
+- 未验证项 / 阻塞：
+  - 未提交、未推送、未提 PR（工作树改动待负责人确认）。
+  - 未在 Electron 真机/真实账号/真实计费联调；未发起真实付费调用；打包版累计预算合约仍阻断真实生产（A 端返回 `TASK_BUDGET_UNAVAILABLE`）。
+  - §13.5 的 B-L1/B-L2（旧模拟对话页接入 `localLibrary.capsuleDraft` 与选品 UI）本轮未改；本轮选品 UI 仅服务 §14.1 原创入口。
+  - 未运行 dashboard 全量 vitest 或构建产物；本机仅执行上述聚焦检查。
+- 下一步第一条操作：负责人复核工作树 `C:/workspace/Octop-capsule-b` 后决定是否提交并推送 `feature/capsule-dialog-b` 提 PR；随后在真实桌面端做原创入口报价/确认/恢复冒烟。
+- 更新时间：2026-12-25 06:25 +08:00
