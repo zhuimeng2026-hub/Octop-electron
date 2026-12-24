@@ -41,6 +41,7 @@ export type CreationDeps = {
   root: string;
   library: (selection: Selection) => Promise<CapsuleLibraryContext | null>;
   prepare: (messages: LlmMessage[], ack: Ack | null) => Promise<Prep>;
+  exportVideo?: (job: Production) => Promise<boolean>;
   produce: (
     job: Production,
     turn: Turn,
@@ -108,6 +109,11 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
     for (const job of project.jobs) if (job.status === "running") job.status = "unknown";
     if (input.op === "read" && only(input, ["op", "projectId"]))
       return { ok: true, project: snapshot(project) };
+    if (input.op === "export" && only(input, ["op", "projectId", "jobId"])) {
+      const job = project.jobs.find((j) => j.id === input.jobId && j.status === "completed");
+      if (!job || !deps.exportVideo) return fail("NO_VIDEO");
+      return (await deps.exportVideo(job)) ? { ok: true } : fail("EXPORT_CANCELLED");
+    }
     if (input.expectedRevision !== rev) return fail("STALE_REVISION");
     if (project.uncertain || project.jobs.some((j) => j.status === "unknown"))
       return fail("RECONCILE_REQUIRED");
@@ -211,7 +217,8 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       Number(input.maxCredits) > 0
     ) {
       const turn = project.turns.at(-1);
-      if (!turn || project.pending) return fail("CONFIRM_CURRENT_PLAN");
+      if (!turn || (project.pending && project.pending.until > Date.now()))
+        return fail("CONFIRM_CURRENT_PLAN");
       if (project.jobs.some((j) => j.revision === rev && j.status === "completed"))
         return { ok: true, project: snapshot(project) };
       const parent = project.jobs.find((j) => j.revision === rev - 1 && j.status === "completed");

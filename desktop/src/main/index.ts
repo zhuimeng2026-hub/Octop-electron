@@ -165,6 +165,7 @@ import { readCapsuleStoryboard } from "./video/storyboard";
 import { resolveSceneMedia } from "./video/scene-media";
 import { listCapsuleShots } from "./video/capsule-shots";
 import { verifiedLibraryOwner } from "./library/owner-cache";
+import { creationProducer } from "./video/capsule-create-production";
 import { creationRequest } from "./video/capsule-create";
 import { resolveCreationLibrary } from "./video/capsule-conversation-library";
 import { userVideoJobsRoot } from "./storage/user-data-root";
@@ -3360,7 +3361,25 @@ async function boot(): Promise<void> {
         return result.ok ? result.context : null;
       },
       prepare: (messages, billing) => preparePlannerBilling({ token, messages, billing, maxTokens: 4096 }),
-      produce: async job => ({ ...job, status: "blocked", code: "PRODUCTION_UNAVAILABLE" }),
+      produce: creationProducer({
+        root, token, store, studio: externalApps, packaged: app.isPackaged,
+        output: () => capsuleOutputRoot("managed-capsule-cinema"),
+      }),
+      exportVideo: async job => {
+        const output = await capsuleOutputRoot("managed-capsule-cinema");
+        if (!output || !job.workspace || !job.video) return false;
+        const source = await fs.realpath(job.video);
+        const workspace = await fs.realpath(job.workspace);
+        if (!isPathInside(output, workspace) || !isPathInside(workspace, source) ||
+            !source.toLowerCase().endsWith(".mp4")) return false;
+        const dest = await dialog.showSaveDialog({
+          defaultPath: "creation-" + job.revision + ".mp4",
+          filters: [{ name: "MP4", extensions: ["mp4"] }],
+        });
+        if (dest.canceled || !dest.filePath || !dest.filePath.toLowerCase().endsWith(".mp4")) return false;
+        await fs.copyFile(source, dest.filePath);
+        return true;
+      },
     }, request);
   });
   registerLibraryBridgeIpc(ipcMain, {

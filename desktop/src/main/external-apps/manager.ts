@@ -380,6 +380,36 @@ export class ExternalAppManager {
   }
 
   /** List the tools of an MCP-backed entry. */
+  /** Creation jobs must never borrow or close the remake editor's session. */
+  async withCreationStudio<T>(
+    token: string,
+    budget: TaskBudgetAck,
+    run: (tools: ExternalAppTool[], call: (tool: "produce_video" | "repair_scene" | "reassemble_workspace",
+      args: Record<string, unknown>) => Promise<ExternalAppInvokeResult>) => Promise<T>,
+  ): Promise<T | null> {
+    const id = "managed-capsule-cinema";
+    const entry = this.resolveEntry(id);
+    if (this.developerOverrideError(id) || !entry?.enabled || entry.kind !== "mcp" ||
+        entry.transport === "streamable_http" || !validateEntry(entry, { strictGreenRoot: this.strictGreenRoot }).ok) return null;
+    const key = "capsule-create-" + budget.taskId;
+    const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
+    let session: McpSession | undefined;
+    try {
+      const overrides = await this.envFor({ ...entry, id: key }, token, budget);
+      if (!overrides || !Object.keys(overrides).length) return null;
+      const started = await startMcpSession(entry, overrides, {
+        command, cwd: resolveCwd(entry), env: this.childEnv(command, overrides),
+      });
+      if ("error" in started) return null;
+      session = started.session;
+      return await run(await listMcpTools(session),
+        (tool, payload) => callMcpTool(started.session, tool, payload, 3_660_000));
+    } finally {
+      session?.close();
+      this.notifySessionClosed(key);
+    }
+  }
+
   async listTools(id: string): Promise<ExternalAppTool[]> {
     const overrideError = this.developerOverrideError(id);
     if (overrideError) {
