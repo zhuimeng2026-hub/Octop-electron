@@ -41,7 +41,6 @@ function validEnvelope(value: unknown): value is CapsuleLibraryRequest {
     /^[A-Za-z0-9_-]+$/.test(value.productId) &&
     Array.isArray(value.assetIds) &&
     value.assetIds.length >= 1 &&
-    value.assetIds.length <= MAX_ASSETS &&
     value.assetIds.every((id) => typeof id === "string" && /^[A-Za-z0-9_-]+$/.test(id)) &&
     new Set(value.assetIds).size === value.assetIds.length
   );
@@ -85,13 +84,6 @@ function contextSummary(context: CapsuleLibraryContext): string {
     .slice(0, MAX_SUMMARY);
 }
 
-function requestWithoutContext(request: RequestV1): RequestV1 {
-  if (request.op !== "edit") return request;
-  if (!isRecord(request.draft)) return request;
-  const { libraryContext: _ignored, ...draft } = request.draft;
-  return { ...request, draft } as RequestV1;
-}
-
 function attachContext(
   reply: ReturnType<typeof runCapsuleConversation>,
   context: CapsuleLibraryContext,
@@ -106,7 +98,9 @@ export async function runCapsuleConversationLibrary(
 ): Promise<LibraryReplyV1> {
   if (!validEnvelope(input)) return invalid();
 
-  const request = requestWithoutContext(input.request);
+  if (input.assetIds.length > MAX_ASSETS) return { ok: false, code: "ASSET_LIMIT_EXCEEDED" };
+
+  const request = input.request;
   const validated = runCapsuleConversation(request);
   if (!validated.ok) return { ok: false, code: validated.code };
 
@@ -146,7 +140,7 @@ export async function runCapsuleConversationLibrary(
       ...validated.draft,
       shots: validated.draft.shots.map((shot, index) =>
         index === 0
-          ? { ...shot, description: `${shot.description}；${summary}`.slice(0, 2_000) }
+          ? { ...shot, description: `${summary}；${shot.description}`.slice(0, 2_000) }
           : { ...shot },
       ),
     };
