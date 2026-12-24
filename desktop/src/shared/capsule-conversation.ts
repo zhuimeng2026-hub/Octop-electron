@@ -71,5 +71,5 @@ export type LibraryReplyV1 =
         | "ASSET_NOT_FOUND"
         | "ASSET_LIMIT_EXCEEDED"
         | "ASSET_NOT_OWNED"
-        | "LIBRARY_UNAVAILABLE";
+        | "LIBRARY_UNAVAILABLE"\n        | "STALE_REVISION"\n        | "SCENE_NOT_FOUND";
     };
