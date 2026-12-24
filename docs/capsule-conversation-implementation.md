@@ -342,7 +342,7 @@ type ReplyV1 =
 
 ### 13.1 第一阶段目标和边界
 
-第一阶段复用现有桌面商品库和原视频向导的真实选品结果：用户可按商品名或型号关键词筛选，查看候选商品及素材，选择一个明确主商品和零个或多个素材，再生成/编辑模拟分镜。商品名、卖点、素材描述只作为本地模拟草稿展示上下文，不表示图片已经输入 LLM 或 provider。
+第一阶段复用现有桌面商品库和原视频向导的真实选品结果：用户可按商品名或型号关键词筛选，查看候选商品及素材，选择一个明确主商品及其名下的 1–200 个不同素材，再生成/编辑模拟分镜。商品名、卖点、素材描述只作为本地模拟草稿展示上下文，不表示图片已经输入 LLM 或 provider。
 
 文本无素材请求保持原 v1 行为。已有商品不重复上传；多商品来源必须保留全部候选，歧义必须让用户选择；单次执行必须明确一个主商品。切换账号、主商品或素材集合时清空旧确认并拒绝迟到结果。不得新建商品库、token 通道或接受路径作为商品/素材身份。
 
@@ -383,6 +383,8 @@ type LibraryReplyV1 =
   | { ok: false; code:
       | "INVALID_INPUT"
       | "AUTH_REQUIRED"
+      | "STALE_REVISION"
+      | "SCENE_NOT_FOUND"
       | "PRODUCT_NOT_FOUND"
       | "ASSET_NOT_FOUND"
       | "ASSET_LIMIT_EXCEEDED"
@@ -404,7 +406,7 @@ A 线只改已有授权清单中的：
 - `desktop/src/main/video/capsule-conversation-library.test.ts`：只写针对性测试源码。
 - `docs/progress/capsule-dialog-a.md`：追加阶段断点。
 
-核对顺序必须是：已登录 owner → productId 存在且归属 owner → assetIds 非空、唯一、数量在 1..200 → 每个素材存在、属于该商品和 owner、media metadata 可安全投影 → `pathFor` 只用于主进程可读性/存在性核对 → 生成无路径 context → 调用 `runCapsuleConversation`。任何失败在调用前返回安全错误码。不得接受 renderer 传来的路径、storedName、token 或任意 owner。
+核对顺序必须是：已登录 owner → productId 存在且归属 owner → assetIds 非空、唯一、数量在 1..200 → 每个素材存在、属于该商品和 owner、media metadata 可安全投影 → `pathFor` 只用于主进程可读性/存在性核对 → 生成无路径 context → 调用 `runCapsuleConversation`。任何失败在调用前返回安全错误码。鉴权只用现有桥单独传入的登录令牌，业务负载不得包含路径、storedName、token 或任意 owner。pathFor 仅证明文件存在且为普通文件，正式生产前仍须验证解码。
 
 ### 13.4 草稿语义
 
@@ -424,7 +426,7 @@ B（华为笔记本）保持独立分支和工作树，不改 A 文件或 deskto
 
 B 启动提示词：
 
-> 你是 B 线。先从 develop 读取本节 §13，检查并恢复/创建 `feature/capsule-dialog-b` 独立工作树。只改 `dashboard/src/api/localLibrary.ts`、Capsule 对话/选品 UI 必要文件和 `docs/progress/capsule-dialog-b.md`，不改 desktop、A 线文件、旧计费、默认向导或微短剧。复用 localLibrary.listProducts/productAssets/previewUrl、原向导 productId/assetIds 和 `window.octopDesktopLibrary.request("capsuleDraft", token, request)`。先推 B-L0 认领，再实现 B-L1 筛选/歧义选择/素材多选/预览/缺失提示，B-L2 revision 绑定、切换清空和迟到防护；只做模拟，不接真实模型图片。每段推送断点并记录验证命令、未验证项和阻塞，向 develop 提 PR，不自行合并。
+> 你是 B 线。先从 develop 读取本节 §13，检查并恢复/创建 `feature/capsule-dialog-b` 独立工作树。只改 `dashboard/src/api/localLibrary.ts`、Capsule 对话/选品 UI 必要文件和 `docs/progress/capsule-dialog-b.md`，不改 desktop、A 线文件、旧计费、默认向导或微短剧。复用 localLibrary.listProducts/productAssets/previewUrl、原向导 productId/assetIds（sourceProductIds 保留为候选来源，跨商品选择须提示重新确认）和 `window.octopDesktopLibrary.request("capsuleDraft", token, request)`。先推 B-L0 认领，保留 §12 的 B1/B2 双栏、追问、点选编辑及版本展示工作，同时实现 B-L1 筛选/歧义选择/素材多选/预览/缺失提示，B-L2 revision 绑定、切换清空和迟到防护；只做模拟，不接真实模型图片。每段推送断点并记录验证命令、未验证项和阻塞，向 develop 提 PR，不自行合并。
 
 ### 13.6 验收矩阵
 
