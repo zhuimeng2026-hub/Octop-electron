@@ -48,8 +48,8 @@ test("uses real product metadata while keeping the response path-free", async ()
   if (!reply.ok) return;
   assert.equal(reply.simulation, true);
   assert.equal(reply.context.product.name, "雨伞");
-  assert.match(reply.draft.brief, /防风/);
-  assert.match(reply.draft.brief, /黑色雨伞/);
+  assert.match(reply.draft.shots[0]?.description ?? "", /防风/);
+  assert.match(reply.draft.shots[0]?.description ?? "", /黑色雨伞/);
   assert.equal(JSON.stringify(reply).includes("private-secret"), false);
   assert.equal(JSON.stringify(reply).includes("C:/private"), false);
 });
@@ -133,6 +133,8 @@ test("keeps a long brief intact while bounding the visible summary", async () =>
   assert.equal(reply.ok, true);
   if (!reply.ok) return;
   assert.equal(reply.draft.brief, brief);
-  assert.equal(reply.draft.shots[0]?.description.length <= 2_000, true);
+  const firstShot = reply.draft.shots[0];
+  assert.ok(firstShot);
+  assert.equal(firstShot.description.length <= 2_000, true);
   assert.match(reply.draft.shots[0]?.description ?? "", /雨伞/);
 });
