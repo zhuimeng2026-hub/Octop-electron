@@ -31,3 +31,45 @@ export type ReplyV1 =
       ok: false;
       code: "INVALID_INPUT" | "STALE_REVISION" | "SCENE_NOT_FOUND";
     };
+
+
+export type CapsuleLibraryProduct = {
+  id: string;
+  name: string;
+  model?: string;
+  category?: string;
+  sellingPoints?: string[];
+};
+
+export type CapsuleLibraryAsset = {
+  id: string;
+  mediaType: string;
+  usage?: string;
+  description?: string;
+  tags?: string[];
+};
+
+export type CapsuleLibraryContext = {
+  product: CapsuleLibraryProduct;
+  assets: CapsuleLibraryAsset[];
+};
+
+export type CapsuleLibraryRequest = {
+  request: RequestV1;
+  productId: string;
+  assetIds: string[];
+};
+
+export type LibraryReplyV1 =
+  | { ok: true; simulation: true; draft: Draft; context: CapsuleLibraryContext }
+  | {
+      ok: false;
+      code:
+        | "INVALID_INPUT"
+        | "AUTH_REQUIRED"
+        | "PRODUCT_NOT_FOUND"
+        | "ASSET_NOT_FOUND"
+        | "ASSET_LIMIT_EXCEEDED"
+        | "ASSET_NOT_OWNED"
+        | "LIBRARY_UNAVAILABLE";
+    };
