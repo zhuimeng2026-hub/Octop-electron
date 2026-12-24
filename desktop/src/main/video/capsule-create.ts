@@ -1,0 +1,236 @@
+import { randomUUID } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import type { BillingCallInfo, LlmMessage } from "../../shared/billing-contract";
+import type { CapsuleLibraryContext, Draft } from "../../shared/capsule-conversation";
+import type { LlmCompleter } from "../external-apps/llm-completion";
+import { writeFileAtomic } from "../storage/atomic-write";
+import { creationMessages, parseCreationPlan } from "./capsule-create-planner";
+
+export type Selection = { productId: string; assetIds: string[]; mainImageId: string };
+type Ack = { taskId: string; callId: string; quoteId: string; pricingVersion: number; ackQuota: number };
+type Prep =
+  | { state: "ready"; complete: LlmCompleter; finalBilling: () => BillingCallInfo }
+  | { state: "quote_required" | "fallback"; billing: BillingCallInfo };
+type Turn = { text: string; draft: Draft; sceneId?: string; billing: BillingCallInfo };
+type Pending = {
+  text: string;
+  ratio: Draft["aspectRatio"];
+  sceneId?: string;
+  ack: Ack;
+  messages: LlmMessage[];
+  until: number;
+};
+export type Production = {
+  id: string;
+  revision: number;
+  status: "running" | "unknown" | "completed" | "blocked";
+  workspace?: string;
+  video?: string;
+  code?: string;
+};
+type Project = {
+  id: string;
+  turns: Turn[];
+  selection?: Selection;
+  pending?: Pending;
+  uncertain?: Ack;
+  jobs: Production[];
+};
+export type CreationDeps = {
+  root: string;
+  library: (selection: Selection) => Promise<CapsuleLibraryContext | null>;
+  prepare: (messages: LlmMessage[], ack: Ack | null) => Promise<Prep>;
+  produce: (
+    job: Production,
+    turn: Turn,
+    selection: Selection | undefined,
+    credits: string,
+    previous?: Production,
+  ) => Promise<Production>;
+};
+const busy = new Set<string>();
+const fail = (code: string) => ({ ok: false as const, code });
+const record = (x: unknown): x is Record<string, unknown> =>
+  !!x && typeof x === "object" && !Array.isArray(x);
+function only(x: Record<string, unknown>, keys: string[]) {
+  return Object.keys(x).every((k) => keys.includes(k));
+}
+const validId = (x: unknown): x is string => typeof x === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(x);
+function validSelection(x: unknown): x is Selection {
+  return (
+    record(x) &&
+    only(x, ["productId", "assetIds", "mainImageId"]) &&
+    validId(x.productId) &&
+    Array.isArray(x.assetIds) &&
+    x.assetIds.length > 0 &&
+    x.assetIds.length <= 200 &&
+    Array.from(x.assetIds).every(validId) &&
+    new Set(x.assetIds).size === x.assetIds.length &&
+    validId(x.mainImageId) &&
+    x.assetIds.includes(x.mainImageId)
+  );
+}
+function snapshot(project: Project) {
+  return {
+    id: project.id,
+    turns: project.turns,
+    selection: project.selection,
+    uncertain: project.uncertain,
+    jobs: project.jobs.map(({ id, revision, status, code }) => ({ id, revision, status, code })),
+  };
+}
+export async function creationRequest(deps: CreationDeps, input: unknown) {
+  if (!record(input)) return fail("INVALID_INPUT");
+  if (input.op === "list" && only(input, ["op"])) {
+    const names = await readdir(deps.root).catch((e: NodeJS.ErrnoException) => {
+      if (e.code === "ENOENT") return [];
+      throw e;
+    });
+    return {
+      ok: true,
+      projects: names.filter((n) => /^[a-f0-9-]{36}\.json$/.test(n)).map((n) => n.slice(0, -5)),
+    };
+  }
+  const fresh = input.op === "quote" && input.projectId === undefined;
+  const id = fresh ? randomUUID() : input.projectId;
+  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) return fail("INVALID_INPUT");
+  const path = join(deps.root, id + ".json");
+  if (busy.has(path)) return fail("BUSY");
+  busy.add(path);
+  try {
+    const project: Project = fresh ? { id, turns: [], jobs: [] } : JSON.parse(await readFile(path, "utf8"));
+    const save = () => writeFileAtomic(path, JSON.stringify(project), { mode: 0o600 });
+    const previous = project.turns.at(-1)?.draft;
+    const rev = previous?.revision ?? 0;
+    if (project.id !== id) return fail("INVALID_PROJECT");
+    // A running marker read after a restart is never permission to resubmit.
+    for (const job of project.jobs) if (job.status === "running") job.status = "unknown";
+    if (input.op === "read" && only(input, ["op", "projectId"]))
+      return { ok: true, project: snapshot(project) };
+    if (input.expectedRevision !== rev) return fail("STALE_REVISION");
+    if (project.uncertain || project.jobs.some((j) => j.status === "unknown"))
+      return fail("RECONCILE_REQUIRED");
+    if (input.op === "quote") {
+      if (
+        !only(input, [
+          "op",
+          "projectId",
+          "expectedRevision",
+          "text",
+          "aspectRatio",
+          "selection",
+          "sceneId",
+        ]) ||
+        typeof input.text !== "string" ||
+        !input.text.trim() ||
+        input.text.length > 4000 ||
+        (input.aspectRatio !== "9:16" && input.aspectRatio !== "16:9") ||
+        (previous && previous.aspectRatio !== input.aspectRatio) ||
+        (input.sceneId !== undefined &&
+          (!validId(input.sceneId) || !previous?.shots.some((s) => s.id === input.sceneId)))
+      )
+        return fail("INVALID_INPUT");
+      if (input.selection !== undefined) {
+        if (!fresh || !validSelection(input.selection)) return fail("INVALID_SELECTION");
+        project.selection = input.selection;
+      }
+      const context = project.selection ? await deps.library(project.selection) : undefined;
+      if (context === null) return fail("ASSET_UNAVAILABLE");
+      const messages = creationMessages(input.text, input.aspectRatio, context, previous, input.sceneId);
+      if (JSON.stringify(messages).length > 100000) return fail("CONTEXT_TOO_LARGE");
+      const prep = await deps.prepare(messages, null);
+      if (prep.state !== "quote_required") return fail("QUOTE_UNAVAILABLE");
+      const { taskId, callId, quote } = prep.billing;
+      if (!taskId || !callId || !quote?.submittable || !quote.pricingVersion || quote.estimatedQuota === null)
+        return fail("QUOTE_UNAVAILABLE");
+      const ack = {
+        taskId,
+        callId,
+        quoteId: quote.quoteId,
+        pricingVersion: quote.pricingVersion,
+        ackQuota: quote.estimatedQuota,
+      };
+      project.pending = {
+        text: input.text,
+        ratio: input.aspectRatio,
+        sceneId: input.sceneId,
+        ack,
+        messages,
+        until: Date.now() + 300000,
+      };
+      await save();
+      return { ok: true, projectId: id, billing: prep.billing, expiresAt: project.pending.until };
+    }
+    if (
+      input.op === "confirm" &&
+      only(input, ["op", "projectId", "expectedRevision", "quoteId", "confirmed"]) &&
+      input.confirmed === true
+    ) {
+      const pending = project.pending;
+      if (!pending || pending.ack.quoteId !== input.quoteId || pending.until <= Date.now())
+        return fail("REQUOTE_REQUIRED");
+      const ctx = project.selection ? await deps.library(project.selection) : undefined;
+      if (
+        ctx === null ||
+        JSON.stringify(creationMessages(pending.text, pending.ratio, ctx, previous, pending.sceneId)) !==
+          JSON.stringify(pending.messages)
+      )
+        return fail("REQUOTE_REQUIRED");
+      const prep = await deps.prepare(pending.messages, pending.ack);
+      if (prep.state !== "ready") return fail("QUOTE_UNAVAILABLE");
+      delete project.pending;
+      project.uncertain = pending.ack;
+      await save();
+      const result = await prep.complete({
+        messages: pending.messages,
+        maxTokens: 4096,
+        purpose: "capsule-create",
+      });
+      const billing = prep.finalBilling();
+      if (!result.ok && result.billingUncertain) return { ok: false, code: "RECONCILE_REQUIRED", billing };
+      delete project.uncertain;
+      const draft =
+        result.ok && result.finishReason !== "length"
+          ? parseCreationPlan(result.content, pending.text, pending.ratio, previous, pending.sceneId)
+          : null;
+      if (!draft) {
+        await save();
+        return { ok: false, code: result.ok ? "INVALID_PLAN" : result.code, billing };
+      }
+      project.turns.push({ text: pending.text, draft, sceneId: pending.sceneId, billing });
+      await save();
+      return { ok: true, project: snapshot(project) };
+    }
+    if (
+      input.op === "produce" &&
+      only(input, ["op", "projectId", "expectedRevision", "confirmed", "maxCredits"]) &&
+      input.confirmed === true &&
+      typeof input.maxCredits === "string" &&
+      /^(0|[1-9]\d{0,15})(\.\d{1,6})?$/.test(input.maxCredits) &&
+      Number(input.maxCredits) > 0
+    ) {
+      const turn = project.turns.at(-1);
+      if (!turn || project.pending) return fail("CONFIRM_CURRENT_PLAN");
+      if (project.jobs.some((j) => j.revision === rev && j.status === "completed"))
+        return { ok: true, project: snapshot(project) };
+      const parent = project.jobs.find((j) => j.revision === rev - 1 && j.status === "completed");
+      if (turn.sceneId && !parent && rev > 1 && project.jobs.some((j) => j.status === "completed"))
+        return fail("NO_MATCHING_PARENT");
+      const job: Production = { id: randomUUID(), revision: rev, status: "running" };
+      project.jobs.push(job);
+      await save();
+      const done = await deps.produce(job, turn, project.selection, input.maxCredits, parent);
+      Object.assign(job, done);
+      await save();
+      return { ok: job.status === "completed", code: job.code, project: snapshot(project) };
+    }
+    return fail("INVALID_INPUT");
+  } catch (e) {
+    return fail(
+      (e as NodeJS.ErrnoException).code === "ENOENT" ? "PROJECT_NOT_FOUND" : "CREATION_UNAVAILABLE",
+    );
+  } finally {
+    busy.delete(path);
+  }
+}

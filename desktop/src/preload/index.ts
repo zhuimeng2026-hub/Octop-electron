@@ -453,6 +453,11 @@ const bridge = {
 
 export type OctopDesktopBridge = typeof bridge;
 
+contextBridge.exposeInMainWorld("octopCapsuleCreate", {
+  invoke(token: string, request: unknown): Promise<unknown> {
+    return ipcRenderer.invoke("octop:capsule-create:v2", token, request);
+  },
+});
 contextBridge.exposeInMainWorld("octopCapsuleConversation", {
   invoke(request: RequestV1): Promise<ReplyV1> {
     return ipcRenderer.invoke(CAPSULE_CONVERSATION_CHANNEL, request);

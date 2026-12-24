@@ -165,6 +165,9 @@ import { readCapsuleStoryboard } from "./video/storyboard";
 import { resolveSceneMedia } from "./video/scene-media";
 import { listCapsuleShots } from "./video/capsule-shots";
 import { verifiedLibraryOwner } from "./library/owner-cache";
+import { creationRequest } from "./video/capsule-create";
+import { resolveCreationLibrary } from "./video/capsule-conversation-library";
+import { userVideoJobsRoot } from "./storage/user-data-root";
 import { LocalLibraryStore } from "./library/store";
 import {
   jobStatus as libraryJobStatus,
@@ -3340,6 +3343,26 @@ async function boot(): Promise<void> {
   // Resolve the owner from the token, never from the page's claim.
   const libraryOwner = (token: string): Promise<string> =>
     verifiedLibraryOwner(token, backendBase);
+  ipcMain.handle("octop:capsule-create:v2", async (event, token: unknown, request: unknown) => {
+    const base = backendBase;
+    if (!base || !isTrustedIpcSender(event) || !isUsableAccessToken(token)) {
+      return { ok: false, code: "AUTH_REQUIRED" };
+    }
+    const owner = await libraryOwner(token).catch(() => null);
+    if (!owner || base !== backendBase) return { ok: false, code: "AUTH_REQUIRED" };
+    const root = join(userVideoJobsRoot(octopHome, owner, base), "capsule-create");
+    const store = new LocalLibraryStore(base, owner, octopHome);
+    return creationRequest({
+      root,
+      library: async selection => {
+        await store.init();
+        const result = await resolveCreationLibrary(store, selection);
+        return result.ok ? result.context : null;
+      },
+      prepare: (messages, billing) => preparePlannerBilling({ token, messages, billing, maxTokens: 4096 }),
+      produce: async job => ({ ...job, status: "blocked", code: "PRODUCTION_UNAVAILABLE" }),
+    }, request);
+  });
   registerLibraryBridgeIpc(ipcMain, {
     owner: libraryOwner,
     onStore: (owner, store) => {
