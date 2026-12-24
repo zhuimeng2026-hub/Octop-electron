@@ -1,6 +1,6 @@
 # Capsule Dialog A 进度
 
-> 状态：首轮 A0–A2 完成，等待华为笔记本 B 线联调。
+> 状态：A0–A2、A-L1、A-L2 已通过桌面类型检查，待 B 线接入与联调。
 > 日期：2026-12-24（北京时间）
 
 - 负责人：Luna A（台式机）
@@ -39,5 +39,13 @@
 - 测试源码提交：5d512057137407a2360fdaff53ef1e907c2be9d4，后续断言修正提交 a07c50ca8432af96e66b3eeb1ef3325498ddfff4。
 - L1 行为：复用 listProducts/productAssets/pathFor；只接受真实 productId/assetIds；1..200 素材且去重；主进程核对素材 productId、所有权和文件存在性；成功返回仅 metadata context，不泄露路径/storedName/token；调用既有 runCapsuleConversation，分镜保持 simulation=true。
 - L2 行为：保留原 brief；仅在 draft 首镜头前置截断摘要；edit 保持原函数错误码和局部修改；非法内层请求先由 runCapsuleConversation 校验；201 个素材返回 ASSET_LIMIT_EXCEEDED。
-- 验证：未运行测试或 tsc，按用户要求仅推送源码；测试源码覆盖缺素材/越权、路径泄漏、局部编辑、非法内层请求、长简报和 201 上限。
+- 验证：当时尚未运行测试或 tsc；测试源码覆盖缺素材/越权、路径泄漏、局部编辑、非法内层请求、长简报和 201 上限。
 - 下一步：等待主线负责人在隔离目录 tsc；B 线独立实现 localLibrary.capsuleDraft 与选品 UI；A5/B5 才能处理真实图片透传。
+
+
+### 2026-12-24（北京时间） / A-L2 复核完成
+
+- 台式机 A，`feature/capsule-dialog-a`。实施说明以 develop 提交 03967743 第 13 节为准。代码断点 `8e1683a66da6d5bbbbdd90c24d7adf9f6adfebe2`，修正了错误码换行、商品摘要断言及未使用导入。
+- 在隔离的 desktop/src 按远端分支同步源文件，`tsc --noEmit --pretty false` 退出码 0。未执行测试套件，未验证真实账号、文件、Electron 交互或模型生成。
+- 接手先读 B 线进度，检查是否已接入 §13.5。用真实账号从本机商品库选一个商品及两份素材，确认首镜摘要、原简报和 revision；重做 s2 后核验其他镜头不变。再核对文件已删、切换账号、歧义选品、跨商品素材与旧响应。无素材的纯文本仍走 §12。
+- 尚未自动合并。当前只读取商品元数据及验证本地文件存在，未传图片给生成模型，未付费。
