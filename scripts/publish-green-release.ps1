@@ -96,7 +96,7 @@ $pyproject   = Join-Path $repoRoot "pyproject.toml"
 #   main（生产分支）：build-exe.ps1 在**仓库根目录**
 #   develop（开发分支）：build-exe.ps1 迁到了 scripts\ 下
 #
-# 早期版本把路径写死成 scripts\build-exe.ps1，脚本切到 main 后就找不到脚本，
+# 早期版本把路径写死成 scripts\build-exe.ps1 或 utils\build-exe.ps1，脚本切到 main 后就找不到脚本，
 # 报「找不到底层打包脚本」——文件明明在，只是换了位置。
 $builder = $null
 
@@ -168,7 +168,8 @@ function Read-ProjectVersion {
 function Resolve-Builder {
     $candidates = @(
         (Join-Path $repoRoot "build-exe.ps1"),
-        (Join-Path $repoRoot "scripts\build-exe.ps1")
+        (Join-Path $repoRoot "scripts\build-exe.ps1"),
+        (Join-Path $repoRoot "utils\build-exe.ps1")
     )
     foreach ($c in $candidates) {
         if (Test-Path -LiteralPath $c) { return $c }

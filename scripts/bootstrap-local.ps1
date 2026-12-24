@@ -59,6 +59,28 @@ function Test-UsableNode([string]$exe) {
     try { return ([version]$v -ge [version]"22.12.0") } catch { return $false }
 }
 
+# 缓存可以链接到本机共享缓存根（默认 C:\mainCache，环境变量 OCTOP_MAIN_CACHE 可改）：
+# 多个仓库共用同一份 npm/uv/electron/pnpm 缓存，避免每个仓库各下一份。
+# 只认指向该根目录的链接；指向别处（例如另一个仓库的 node_modules）仍然拒绝——
+# 那种链接会把本仓库的安装写进别人的目录里。
+function Test-SharedCacheLink([string]$path) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return $false }
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) { return $false }
+    $root = if ($env:OCTOP_MAIN_CACHE) { $env:OCTOP_MAIN_CACHE } else { "C:\mainCache" }
+    $rootFull = [IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
+    foreach ($t in @($item.Target)) {
+        $targetFull = ($t -as [string])
+        if (-not $targetFull) { continue }
+        if (-not [IO.Path]::IsPathRooted($targetFull)) {
+            $targetFull = Join-Path (Split-Path -Parent $item.FullName) $targetFull
+        }
+        $targetFull = [IO.Path]::GetFullPath($targetFull).TrimEnd('\') + '\'
+        if ($targetFull.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
 function Test-BrokenNodeModules([string]$path) {
     if (-not (Test-Path -LiteralPath $path)) { return $false }
     $item = Get-Item -LiteralPath $path -Force
@@ -112,9 +134,12 @@ if ($Check) {
 
 foreach ($rel in @(".tools", ".tools\node", ".tools\uv", ".tools\node-extract",
         ".tools\quarantine", ".tools\uv-python", ".tools\uv-python-bin", ".tools\uv-cache",
-        ".tools\npm-cache", ".tools\electron-cache", ".tools\electron-builder-cache", ".tools\tmp")) {
-    $item = Get-Item -LiteralPath (Join-Path $repo $rel) -Force -ErrorAction SilentlyContinue
+        ".tools\npm-cache", ".tools\electron-cache", ".tools\electron-builder-cache", ".tools\tmp",
+        ".tools\playwright", ".tools\pnpm-home", ".tools\pnpm-store")) {
+    $full = Join-Path $repo $rel
+    $item = Get-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
     if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        if (Test-SharedCacheLink $full) { continue }
         Fail "refusing to write through reparse point: $($item.FullName)"
     }
 }

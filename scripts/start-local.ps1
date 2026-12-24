@@ -81,9 +81,32 @@ if ($Check) {
     exit 0
 }
 
+# 缓存目录允许链接到本机共享缓存根（默认 C:\mainCache，OCTOP_MAIN_CACHE 可改）；
+# 其余 reparse point 仍一律拒绝（会把日志/TEMP 写进别人的目录）。
+function Test-SharedCacheLink([string]$path) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+    if (-not $item) { return $false }
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0) { return $false }
+    $root = if ($env:OCTOP_MAIN_CACHE) { $env:OCTOP_MAIN_CACHE } else { "C:\mainCache" }
+    $rootFull = [IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
+    foreach ($t in @($item.Target)) {
+        $targetFull = ($t -as [string])
+        if (-not $targetFull) { continue }
+        if (-not [IO.Path]::IsPathRooted($targetFull)) {
+            $targetFull = Join-Path (Split-Path -Parent $item.FullName) $targetFull
+        }
+        $targetFull = [IO.Path]::GetFullPath($targetFull).TrimEnd('\') + '\'
+        if ($targetFull.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
 foreach ($path in @($octopHome, $env:OCTOP_DESKTOP_DATA_DIR, (Join-Path $octopHome "logs"), (Join-Path $repo ".tools"), (Join-Path $repo ".tools\tmp"))) {
     $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
-    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { Fail "refusing to write through reparse point: $path" }
+    if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        if (Test-SharedCacheLink $path) { continue }
+        Fail "refusing to write through reparse point: $path"
+    }
 }
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $repo ".tools\playwright"
 $env:TEMP = Join-Path $repo ".tools\tmp"
