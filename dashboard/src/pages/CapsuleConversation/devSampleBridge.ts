@@ -38,19 +38,62 @@ function simulation(
   return { ok: true, simulation: true, draft };
 }
 
+const MAX_TOPIC_LENGTH = 60;
+
+function storyboardTopic(brief: string): string {
+  let text = brief
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/[。．.!！?？;；,，]+$/u, "")
+    .trim();
+  let previous = "";
+  while (previous !== text) {
+    previous = text;
+    text = text
+      .replace(/^(?:请|帮我|帮忙|我想做?|我要做?|需要做?)\s*/u, "")
+      .replace(
+        /^(?:制作|做|生成|拍摄?|创作|剪辑|出)(?:一个|一条|一支|一段|个|条|支|段)?\s*/u,
+        "",
+      )
+      .replace(
+        /^(?:please\s+)?(?:make|create|generate|produce|shoot)\s+(?:a|an|one)?\s*/iu,
+        "",
+      )
+      .replace(
+        /^\d+(?:\.\d+)?\s*(?:秒钟?|seconds?|secs?|s)\s*(?:的|long)?\s*/iu,
+        "",
+      )
+      .replace(/^的\s*/u, "")
+      .trim();
+  }
+  text = text
+    .replace(/(?:的)?(?:短视频|视频|短片|影片|广告片|宣传片|广告|成片)$/u, "")
+    .trim();
+  if (!text) text = "这段视频";
+  return text.length > MAX_TOPIC_LENGTH
+    ? `${text.slice(0, MAX_TOPIC_LENGTH)}…`
+    : text;
+}
+
 function draftFromBrief(
   brief: string,
   aspectRatio: CapsuleConversationAspectRatio,
 ): CapsuleConversationDraft {
   const clean = brief.trim();
+  const topic = storyboardTopic(clean);
+  const descriptions = [
+    `开场全景：交代「${topic}」的时间、地点与氛围，镜头缓慢推近，主体进入画面`,
+    `中段跟拍：围绕「${topic}」展开核心过程，用中近景捕捉动作与关键细节`,
+    `结尾定格：呈现「${topic}」的结果与落点，镜头拉远收束，留出标题或行动引导`,
+  ];
   return {
     revision: 1,
     brief: clean,
     aspectRatio,
-    shots: [1, 2, 3].map((number) => ({
-      id: `s${number}`,
+    shots: descriptions.map((description, index) => ({
+      id: `s${index + 1}`,
       seconds: 5,
-      description: `${clean}（镜头 ${number}）`,
+      description,
     })),
   };
 }

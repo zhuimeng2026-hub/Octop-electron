@@ -912,6 +912,7 @@ function LocalVideoWizardInner({ ownerId }: { ownerId: string | number }) {
         subtitle={t("capsuleConversation.pageSubtitle")}
       >
         <CapsuleConversation
+          accountKey={currentUser ? String(currentUser.id) : "anonymous"}
           projectKey={`${draftId}:${
             conversationProductId || "inbox"
           }:${conversationAssetIds.join(",")}`}

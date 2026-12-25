@@ -1452,7 +1452,12 @@ export type CapsuleCreateRequest =
       confirmed: true;
       maxCredits: string;
     }
-  | { op: "export"; projectId: string; jobId: string };
+  | { op: "export"; projectId: string; jobId: string }
+  | {
+      op: "reconcile";
+      projectId: string;
+      action: "check" | "abandon";
+    };
 
 export interface CapsuleCreateBridge {
   invoke(token: string, request: CapsuleCreateRequest): Promise<unknown>;

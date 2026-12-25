@@ -7,11 +7,13 @@ import { useCurrentUser } from "../hooks/useCurrentUser";
 import CapsuleConversation from "./CapsuleConversation";
 
 /**
- * Sidebar route wrapper for the conversational (simulated) surface.
+ * Sidebar route wrapper for the real LLM-assisted conversational surface.
  *
  * Like {@link ../CapsuleCreateRoute}, this only resolves the context the
  * conversation component expects as props:
  *
+ * - `accountKey` — the signed-in user's id, used for per-account project
+ *   restore and session invalidation.
  * - `projectKey` — a stable per-route constant; the conversation clears its
  *   selection and session whenever it changes.
  * - `productId` / `assetIds` — empty. These carry an explicit product pick
@@ -19,8 +21,6 @@ import CapsuleConversation from "./CapsuleConversation";
  *   such pick, so the conversation runs in its text-only mode. The wizard's
  *   own entry point still passes them through.
  * - `onExit` — back to the wizard the entry was promoted from.
- *
- * The conversation component itself is used unchanged.
  */
 export default function CapsuleConversationRoute() {
   const { t } = useTranslation();
@@ -51,6 +51,7 @@ export default function CapsuleConversationRoute() {
       subtitle={t("capsuleConversation.pageSubtitle")}
     >
       <CapsuleConversation
+        accountKey={accountKey}
         projectKey={projectKey}
         productId=""
         assetIds={[]}

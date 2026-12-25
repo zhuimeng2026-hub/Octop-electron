@@ -466,6 +466,25 @@ B 启动提示词：
 
 验收分别验证无参考视频也能规划、携带复刻字段被拒绝、切换用户不串项目、过期报价不执行、局部修改不改变其他镜头、重复确认不多扣费、商品主图缺失阻塞、复刻原有路径未改动。真实计费和真机媒体验收与模拟测试分别记录。
 
+## 15. 对话式制作切换为真实 LLM 端到端（2026-12-25）
+
+> 状态：代码已改造并通过类型检查与聚焦测试；真实付费出片仍需在运行中的开发版桌面端做一次真机冒烟。以下口径优先于 §12 中「首轮仅模拟预览」的描述；v1 模拟桥与 devSampleBridge 保留兼容但不再是「对话式制作」入口的主链路。
+
+- 入口 `dashboard/src/pages/CapsuleConversation` 改接 `window.octopCapsuleCreate.invoke(token, request)`（与 `CapsuleCreate` 共用 `octop:capsule-create:v2`），仍保留对话气泡、画幅追问、点选镜头、版本对比/历史；新增真实报价确认、生产积分上限确认、任务状态、MP4 导出、项目恢复与对账入口。原向导带入选品时按真实 `selection`（含用途 `scene` 的主图）传递，不再只做文字摘要模拟。
+- 主进程 `parseCreationPlan` 增加去 Markdown 围栏/提取首个完整 JSON 对象、忽略 LLM 附带的标题/总时长/镜头备注等附加字段，规范化镜头 ID 与字符串秒数，但只把 `id/seconds/description` 写入 Draft；`confirm` 失败时通过 `parseCreationPlanDetailed` 在日志中记录脱敏失败原因与最多 2000 字符响应供排障。
+- `creationRequest` 新增 `reconcile` 操作：`check` 只在 `verifyProductionDetailed`/job id 绑定证据下恢复已存在的 MP4，`abandon` 由用户明确放弃未知任务以解锁项目；两者都不自动重试、不重复扣费。对应 `reconcileProduction` 在受管影棚输出目录内按 `octop_creation_id` 有界查找。
+- 技术路线与 MiniMax 套餐口径一致：锁定分镜 `video_generation_type=image_to_video`，由受管影棚经任务级 loopback adaptor 调用后台服务端媒体中继完成「文生图 → 图生视频」；客户端不下发上游密钥、不写 `.env`。开发版开放生产；打包版维持 `TASK_BUDGET_UNAVAILABLE` 策略阻塞（后台累计预算合约未就绪）。
+- 聚焦验证：desktop `capsule-create-planner/capsule-create/capsule-create-production` 15/15 通过；dashboard `tsc -b` 通过，`CapsuleConversation`/`CapsuleCreate`/`CapsuleConversationRoute`/`LocalVideoWizard` 20/20 通过，zh/en `capsuleConversation` 115/115 对齐。
+
+### 15.1 后台服务端媒体中继（2026-12-25，替代本地 .env 方案）
+
+实测发现 `CREW_*` loopback adaptor 只覆盖影棚 LLM 规划；影棚默认 `volcengine-seedream` + `seedance2.0` 需要 `ARK_API_KEY`，导致 `produce_video` 在零付费调用下失败并被误判为 `unknown`。按「参数全部由后台下发」口径改为服务端代发，已删除 `dev-media-gateway.ts` 与 `desktop/src/.env.local`，回退 `child-env.ts` / `manager.ts` 的开发网关键放行。
+
+- `octop_blender` 新增 `src/octop/api/routers/runtime_media.py`，挂载到 `/api/llm/media`：`GET /config`、`POST /images/generations`、`POST /videos`、`GET /videos/{task_id}`。沿用 `/api/llm` 的应用会话鉴权（`_app` + `assert_entry_policy`），读取 `media_generation` 已保存的 `newapi-default` 凭证代发；请求模型锁定为后台 `default_image_provider/default_video_provider` 的 `image_model/video_model`，Upstream Key 永不回传客户端。
+- desktop `GET /api/llm/media/config` 严格校验响应无凭证字段；`LoopbackAdaptorManager` 在同一任务票据下开放媒体路径并转发到后台中继，模型白名单即后台下发模型；`adaptor.env` 只注入 loopback URL + 随机票据 + 模型名（`MINIMAX_*`、`NEW_API_*`），`maxRequests=256`。
+- `creationProducer` 在生产前从后台取媒体配置，未配置时直接 `blocked(STUDIO_MEDIA_GATEWAY_MISSING)`（可重试）；配置就绪时传 `capsule_params={image_engine:"minimax-image-01", video_engine:"gateway-minimax-hailuo-2.3"}`。打包版仍按 §15 保持 `TASK_BUDGET_UNAVAILABLE`。
+- 已知边界：媒体中继目前由后台应用会话鉴权 + 模型锁定 + 审计日志记录，尚未纳入 `credit_budget_prices` 的逐次积分结算；正式上线前需在后台补媒体定价与预算 hold/settle 合约。
+
 ### 14.1 华为笔记本 B 线对接与恢复
 
 调用 `window.octopCapsuleCreate.invoke(token, request)`，与旧模拟桥和复刻入口分开。登录令牌只通过第一个参数传入，不写进草稿、进度或调试日志。以下操作名均为 request.op。真实调用前明确展示会发送给模型的简报、商品信息以及生产时会使用的主图。首轮只保留一个商品主图，不能把仅供参考或风格分析的素材当主图。
