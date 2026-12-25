@@ -381,6 +381,8 @@
     "video": "视频",
     "minimalStart": "开始制作",
     "minimalTools": "工具",
+    "capsuleCreate": "原创视频",
+    "capsuleConversation": "对话式制作",
     "videoProduction": "视频制作",
     "videoReRender": "重新渲染视频",
     "videoBreakdown": "视频拆解",

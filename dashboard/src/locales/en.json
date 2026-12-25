@@ -381,6 +381,8 @@
     "video": "Video",
     "minimalStart": "Get started",
     "minimalTools": "Tools",
+    "capsuleCreate": "Original video",
+    "capsuleConversation": "Conversational creation",
     "videoProduction": "Make video",
     "videoReRender": "Re-render video",
     "videoBreakdown": "Video breakdown",
