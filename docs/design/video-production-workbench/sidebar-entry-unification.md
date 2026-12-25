@@ -568,9 +568,10 @@ SIDEBAR_NAV_KEYS = frozenset(
   **共用后台的接口与数据隔离共同契约**；§1 确立两个 app 共用同一后台，
   §2 / §11 确立「后台由 octop_blender 唯一维护」——本方案后端改动归属的依据
 - **octop_blender 仓 `docs/design/shared-backend-merge.md`** —
-  **共用后台归一的整体方案**（两仓后端分叉的实测事实、合并选型 subtree、
-  产品库回迁、白名单运行时注册机制）；本方案的 §4.1⑥ 后端改动是该方案的
-  P3/P4 阶段的一部分
+  **共用后台的功能级合并方案**（两仓后端**双向**分叉的实测事实、合并选型
+  M5「在本仓做功能级并集」、产品库并入的**隐藏依赖**、**「未来少改后台」的实现机制**、
+  部署后回填本仓的步骤）；本方案的 §4.1⑥ 后端白名单增补属于该方案的
+  **P3（静态并集）/ P4（运行时注册）** 阶段
 - **octop_blender 仓 `docs/design/blender-only-convergence/README.md`** —
   blender 收敛为 Blender 专用、移除产品视频链路的既定口径（本方案不推翻它）
 - `dashboard/src/layouts/sidebarNav.tsx` — 侧边栏目录与分组装配
