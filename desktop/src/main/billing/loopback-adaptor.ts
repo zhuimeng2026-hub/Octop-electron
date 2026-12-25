@@ -7,6 +7,7 @@ import {
   normalizeMaxTokens,
   normalizeMessages,
   type LlmMessage,
+  type MediaRelayConfig,
   type TaskBudgetAck,
 } from "../../shared/billing-contract";
 import { tokenDigest } from "./app-session";
@@ -26,7 +27,9 @@ export interface LoopbackAdaptorRequest {
   taskId: string;
   /** Explicit user-confirmed cumulative credit ceiling for this task (V-R2). */
   budget: TaskBudgetAck;
-  /** Hard cap on billable chat requests this adaptor will accept. */
+  /** App-visible media models fetched from the server (never credentials). */
+  media?: MediaRelayConfig | null;
+  /** Hard cap on requests this adaptor will accept. */
   maxRequests?: number;
   idleTimeoutMs?: number;
 }
@@ -55,6 +58,7 @@ interface AdaptorEntry {
   userId: string;
   maxRequests: number;
   count: number;
+  media: MediaRelayConfig | null;
   closed: boolean;
   timer: NodeJS.Timeout | null;
   idleTimeoutMs: number;
@@ -66,10 +70,35 @@ const DEFAULT_MAX_REQUESTS = 32;
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_OUTPUT_TOKENS = 4096;
 const LOOPBACK_REMOTE = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
+const MEDIA_POST_PATHS = new Set(["/images/generations", "/videos"]);
+const MEDIA_GET_RE = /^\/videos\/[A-Za-z0-9._:-]{1,128}$/;
 
-function adaptorEnv(purpose: AdaptorPurpose, baseUrl: string, token: string, model: string): Record<string, string> {
+function adaptorEnv(
+  purpose: AdaptorPurpose,
+  baseUrl: string,
+  token: string,
+  model: string,
+  media?: MediaRelayConfig | null,
+): Record<string, string> {
   if (purpose === "capsule") {
-    return { CREW_BASE_URL: baseUrl, CREW_API_KEY: token, CREW_MODEL_NAME: model };
+    const env: Record<string, string> = {
+      CREW_BASE_URL: baseUrl,
+      CREW_API_KEY: token,
+      CREW_MODEL_NAME: model,
+    };
+    // Media traffic uses the same task ticket, pointed at the server-backed
+    // media paths of this loopback adaptor. Models come from the server.
+    if (media?.imageEnabled && media.videoEnabled && media.imageModel && media.videoModel) {
+      env.MINIMAX_IMAGE_USE_GATEWAY = "1";
+      env.MINIMAX_IMAGE_BASE_URL = baseUrl;
+      env.MINIMAX_IMAGE_MODEL = media.imageModel;
+      env.MINIMAX_API_KEY = token;
+      env.NEW_API_BASE = baseUrl;
+      env.NEW_API_TOKEN = token;
+      env.NEW_API_MINIMAX_VIDEO_MODEL = media.videoModel;
+      env.CAPSULE_CINEMA_DEFAULT_IMAGE_ENGINE = "minimax-image-01";
+    }
+    return env;
   }
   if (purpose === "rea-video") {
     return { REA_VLM_BASE_URL: baseUrl, REA_VLM_API_KEY: token, REA_VLM_MODEL: model };
@@ -267,6 +296,14 @@ export class LoopbackAdaptorManager {
           ? request.maxRequests
           : DEFAULT_MAX_REQUESTS,
       count: 0,
+      media:
+        request.purpose === "capsule" &&
+        request.media?.imageEnabled === true &&
+        request.media.videoEnabled === true &&
+        request.media.imageModel &&
+        request.media.videoModel
+          ? request.media
+          : null,
       closed: false,
       timer: null,
       idleTimeoutMs:
@@ -309,7 +346,7 @@ export class LoopbackAdaptorManager {
       id: entry.id,
       baseUrl,
       token: entry.relayToken,
-      env: adaptorEnv(entry.purpose, baseUrl, entry.relayToken, entry.model),
+      env: adaptorEnv(entry.purpose, baseUrl, entry.relayToken, entry.model, entry.media),
       requestCount: () => entry.count,
       close: () => this.close(entry.id),
     };
@@ -360,6 +397,78 @@ export class LoopbackAdaptorManager {
     sendAdaptorError(res, status, code, message);
   }
 
+  /** Server-backed media generation/polling through the task-scoped ticket. */
+  private async handleMedia(
+    entry: AdaptorEntry,
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+  ): Promise<void> {
+    if (!entry.media) {
+      this.reject(entry, res, 404, "MEDIA_RELAY_UNAVAILABLE", "media relay is not configured");
+      return;
+    }
+    const expectsPost = MEDIA_POST_PATHS.has(path);
+    if (req.method !== (expectsPost ? "POST" : "GET")) {
+      res.setHeader("Allow", expectsPost ? "POST" : "GET");
+      this.reject(entry, res, 405, "METHOD_NOT_ALLOWED", expectsPost ? "POST only" : "GET only");
+      return;
+    }
+    if (req.headers.authorization !== `Bearer ${entry.relayToken}`) {
+      this.reject(entry, res, 401, "AUTHENTICATION_REQUIRED", "missing task ticket");
+      return;
+    }
+    if (new URL(req.url ?? "/", "http://127.0.0.1").search) {
+      this.reject(entry, res, 400, "INVALID_REQUEST", "query parameters are not accepted");
+      return;
+    }
+    if (entry.count >= entry.maxRequests) {
+      this.reject(entry, res, 429, "ADAPTOR_LIMIT_REACHED", "task relay request limit reached");
+      return;
+    }
+    let body: Record<string, unknown> | undefined;
+    if (expectsPost) {
+      const read = await readJsonBody(req);
+      if (!read.ok) {
+        this.reject(entry, res, read.status, read.code, "invalid request body");
+        return;
+      }
+      if (!read.value || typeof read.value !== "object" || Array.isArray(read.value)) {
+        this.reject(entry, res, 400, "INVALID_REQUEST", "object body required");
+        return;
+      }
+      body = read.value as Record<string, unknown>;
+      const allowedModel = path === "/images/generations" ? entry.media.imageModel : entry.media.videoModel;
+      if (body.model !== undefined && body.model !== null && body.model !== "" && body.model !== allowedModel) {
+        this.reject(entry, res, 400, "MODEL_NOT_ALLOWED", "model is not allowed for this app");
+        return;
+      }
+    }
+    const callId = randomUUID();
+    entry.count += 1;
+    this.armIdleTimer(entry);
+    this.logger.info(
+      `[billing] adaptor media purpose=${entry.purpose} task=${safeLogId(entry.taskId)} call=${safeLogId(callId)} path=${path} requests=${entry.count}/${entry.maxRequests}`,
+    );
+    const forwarded = await this.service.forwardMedia(
+      entry.jwt,
+      expectsPost ? "POST" : "GET",
+      path,
+      expectsPost ? { ...body, task_id: entry.taskId, call_id: callId } : undefined,
+    );
+    if (!forwarded.ok) {
+      sendAdaptorError(res, errorStatusForCode(forwarded.code), forwarded.code, "media relay failed");
+      this.maybeRetire(entry, res);
+      return;
+    }
+    res.writeHead(forwarded.status, {
+      "Content-Type": forwarded.contentType,
+      "Cache-Control": "no-store",
+    });
+    res.end(forwarded.text);
+    this.maybeRetire(entry, res);
+  }
+
   private async handle(entry: AdaptorEntry, req: IncomingMessage, res: ServerResponse): Promise<void> {
     const startedAt = Date.now();
     const elapsed = (): number => Date.now() - startedAt;
@@ -383,6 +492,17 @@ export class LoopbackAdaptorManager {
     const remainder = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : "";
     if (!url.pathname.startsWith(prefix)) {
       this.reject(entry, res, 404, "NOT_FOUND", "unknown path");
+      return;
+    }
+    // Studio image/video tools prepend /v1 to their paths; normalize before
+    // matching both server-backed media routes and the chat completion route.
+    const mediaPath = remainder.startsWith("v1/")
+      ? "/" + remainder.slice(3)
+      : remainder.startsWith("/")
+        ? remainder
+        : "/" + remainder;
+    if (MEDIA_POST_PATHS.has(mediaPath) || MEDIA_GET_RE.test(mediaPath)) {
+      await this.handleMedia(entry, req, res, mediaPath);
       return;
     }
     if (remainder !== "chat/completions" && remainder !== "v1/chat/completions") {

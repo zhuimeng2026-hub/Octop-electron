@@ -167,4 +167,65 @@ test("restart turns a running job into unknown with a log and blocks further wor
       ),
     ),
   );
+  const checked = await creationRequest(deps, { op: "reconcile", projectId, action: "check" });
+  assert.equal(checked.code, "RECONCILE_REQUIRED");
+  const reconciled = await creationRequest(
+    {
+      ...deps,
+      reconcile: async (job) => ({ workspace: "/tmp/ws", video: "/tmp/ws/final.mp4" }),
+    },
+    { op: "reconcile", projectId, action: "check" },
+  );
+  assert.equal(reconciled.ok, true);
+  const after = "project" in reconciled ? reconciled.project : undefined;
+  assert.equal(after?.jobs[0]?.status, "completed");
+  assert.equal((await creationRequest(deps, { ...quote, projectId, expectedRevision: 1 })).ok, true);
+});
+
+test("explicit abandon releases an unknown job without resubmitting paid work", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-abandon-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const billing = {
+    taskId: "t",
+    callId: "c",
+    status: "payment_required",
+    quote: { quoteId: "q", pricingVersion: 1, estimatedQuota: 1, submittable: true } as BudgetQuote,
+  };
+  let produces = 0;
+  const deps: CreationDeps = {
+    root,
+    library: async () => null,
+    produce: async (j) => {
+      produces++;
+      return { ...j, status: "unknown", code: "RECONCILE_REQUIRED" };
+    },
+    prepare: async (_, ack) =>
+      ack
+        ? {
+            state: "ready",
+            finalBilling: () => billing,
+            complete: async () => ({
+              ok: true,
+              content: JSON.stringify({ shots: [{ id: "s1", seconds: 5, description: "day" }] }),
+              billingStatus: "settled",
+              finishReason: "stop",
+            }),
+          }
+        : { state: "quote_required", billing },
+  };
+  const first = await creationRequest(deps, { op: "quote", expectedRevision: 0, text: "new", aspectRatio: "9:16" });
+  assert.ok("projectId" in first && first.projectId);
+  const projectId = first.projectId;
+  assert.equal((await creationRequest(deps, { op: "confirm", confirmed: true, quoteId: "q", expectedRevision: 0, projectId })).ok, true);
+  const run = { op: "produce", projectId, expectedRevision: 1, confirmed: true, maxCredits: "5" };
+  assert.equal((await creationRequest(deps, run)).code, "RECONCILE_REQUIRED");
+  assert.equal((await creationRequest(deps, { ...run, expectedRevision: 1 })).code, "RECONCILE_REQUIRED");
+  assert.equal(produces, 1);
+  const abandoned = await creationRequest(deps, { op: "reconcile", projectId, action: "abandon" });
+  assert.equal(abandoned.ok, true);
+  const after = "project" in abandoned ? abandoned.project : undefined;
+  assert.equal(after?.jobs[0]?.status, "blocked");
+  assert.equal(after?.jobs[0]?.code, "RECONCILE_ABANDONED");
+  assert.equal((await creationRequest(deps, { op: "quote", expectedRevision: 1, text: "new", aspectRatio: "9:16", projectId })).ok, true);
+  assert.equal(produces, 1);
 });

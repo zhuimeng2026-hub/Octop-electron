@@ -166,7 +166,7 @@ import { readCapsuleStoryboard } from "./video/storyboard";
 import { resolveSceneMedia } from "./video/scene-media";
 import { listCapsuleShots } from "./video/capsule-shots";
 import { verifiedLibraryOwner } from "./library/owner-cache";
-import { creationProducer } from "./video/capsule-create-production";
+import { creationProducer, reconcileProduction } from "./video/capsule-create-production";
 import { creationRequest } from "./video/capsule-create";
 import { resolveCreationLibrary } from "./video/capsule-conversation-library";
 import { userVideoJobsRoot } from "./storage/user-data-root";
@@ -3308,6 +3308,15 @@ async function boot(): Promise<void> {
         return undefined;
       }
       try {
+        // Media model coordinates come from the server; no upstream key is
+        // ever read or stored by the shell.
+        const mediaResult = isStudio ? await service.getMediaConfig(token) : null;
+        const media = mediaResult?.ok ? mediaResult : null;
+        if (isStudio && !media) {
+          desktopLog().warn(
+            `desktop ${appVersion} media config unavailable for ${entry.id}${taskTag}: ${mediaResult && !mediaResult.ok ? mediaResult.code : "-"}; image/video relay disabled`,
+          );
+        }
         const adaptor = await adaptors.openForEntry(entry.id, {
           token,
           model: plan.model,
@@ -3315,9 +3324,11 @@ async function boot(): Promise<void> {
           purpose,
           taskId: taskBudget.taskId,
           budget: taskBudget,
+          media,
+          maxRequests: isStudio ? 256 : undefined,
         });
         desktopLog().info(
-          `desktop ${appVersion} loopback adaptor ready for ${entry.id} purpose=${purpose} task=${safeLogId(taskBudget.taskId)} model=${plan.model} max_tokens=${plan.maxTokens ?? "-"}`,
+          `desktop ${appVersion} loopback adaptor ready for ${entry.id} purpose=${purpose} task=${safeLogId(taskBudget.taskId)} model=${plan.model} max_tokens=${plan.maxTokens ?? "-"} media_image=${media?.imageModel ?? "-"} media_video=${media?.videoModel ?? "-"}`,
         );
         return adaptor.env;
       } catch (err) {
@@ -3472,9 +3483,16 @@ async function boot(): Promise<void> {
           }),
         produce: creationProducer({
           root, token, store, studio: externalApps, packaged: app.isPackaged,
+          mediaConfig: async () => {
+            if (!billingService) return null;
+            const result = await billingService.getMediaConfig(token);
+            return result.ok ? result : null;
+          },
           output: () => capsuleOutputRoot("managed-capsule-cinema"),
           logger: desktopLog(),
         }),
+        reconcile: async job =>
+          reconcileProduction(await capsuleOutputRoot("managed-capsule-cinema"), job),
         exportVideo: async job => {
           const output = await capsuleOutputRoot("managed-capsule-cinema");
           const jobRef = job.id.slice(0, 8);

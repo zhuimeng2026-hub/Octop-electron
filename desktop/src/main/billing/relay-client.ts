@@ -14,6 +14,7 @@ import {
   type CreditsBalance,
   type LlmConfig,
   type LlmMessage,
+  type MediaRelayConfig,
   type UsageItem,
   type UsagePage,
 } from "../../shared/billing-contract";
@@ -129,6 +130,24 @@ export function parseLlmConfig(body: unknown, appId: string = OCTOP_APP_ID): Llm
     timeoutMs,
     inputModalities: modalities.map((item) => String(item).trim()).filter(Boolean),
     visionModels: vision.map((item) => String(item).trim()).filter(Boolean),
+  };
+}
+
+/** Strictly validate `GET /api/llm/media/config`; credentials never belong here. */
+export function parseMediaConfig(body: unknown): MediaRelayConfig | null {
+  const record = asRecord(body);
+  if (!record) return null;
+  if ("api_key" in record || "base_url" in record || "new_api_token" in record || "token" in record) return null;
+  if (typeof record.provider_id !== "string" || typeof record.image_enabled !== "boolean" || typeof record.video_enabled !== "boolean")
+    return null;
+  const imageModel = typeof record.image_model === "string" && record.image_model.trim() ? record.image_model.trim() : null;
+  const videoModel = typeof record.video_model === "string" && record.video_model.trim() ? record.video_model.trim() : null;
+  return {
+    providerId: record.provider_id,
+    imageEnabled: record.image_enabled && imageModel !== null,
+    videoEnabled: record.video_enabled && videoModel !== null,
+    imageModel,
+    videoModel,
   };
 }
 
@@ -502,6 +521,51 @@ export class LlmRelayClient {
       config,
       capabilities: ticket.capabilities.slice(),
       reserveCapable: canUsePaidCalls(ticket),
+    };
+  }
+
+  async getMediaConfig(token: string): Promise<MediaRelayConfig> {
+    const ticket = await this.session.getTicket(token);
+    if (!hasCapabilities(ticket)) {
+      throw new OctopBillingError(
+        OCTOP_ERROR_CODES.billingUnavailable,
+        billingMessageFor(OCTOP_ERROR_CODES.billingUnavailable),
+        403,
+      );
+    }
+    const response = await this.send(token, "GET", "/api/llm/media/config", { auth: "app", allowTicketRefresh: true });
+    if (!response.ok) throw await this.failureFromResponse(response, `HTTP_${response.status}`);
+    let body: unknown;
+    try {
+      body = await response.json();
+    } catch {
+      throw new OctopBillingError(OCTOP_ERROR_CODES.configInvalid, billingMessageFor(OCTOP_ERROR_CODES.configInvalid), response.status);
+    }
+    const config = parseMediaConfig(body);
+    if (!config) {
+      throw new OctopBillingError(OCTOP_ERROR_CODES.configInvalid, billingMessageFor(OCTOP_ERROR_CODES.configInvalid), response.status);
+    }
+    return config;
+  }
+
+  /** Forward one loopback media request to the server-side media relay. */
+  async forwardMedia(
+    token: string,
+    method: "GET" | "POST",
+    path: string,
+    body?: Record<string, unknown>,
+  ): Promise<{ status: number; contentType: string; text: string }> {
+    const response = await this.send(token, method, `/api/llm/media${path}`, {
+      auth: "app",
+      body,
+      timeoutMs: 300_000,
+      allowTicketRefresh: method === "GET",
+    });
+    const text = await response.text();
+    return {
+      status: response.status,
+      contentType: response.headers.get("content-type") || "application/json",
+      text,
     };
   }
 

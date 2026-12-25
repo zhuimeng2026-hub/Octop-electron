@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile, readFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { creationProducer } from "./capsule-create-production";
+import { creationProducer, reconcileProduction } from "./capsule-create-production";
 import { LocalLibraryStore } from "../library/store";
 import type { Production } from "./capsule-create";
 const job: Production = { id: "job", revision: 1, status: "running" };
@@ -23,6 +23,13 @@ const turn = {
   },
 };
 const mp4 = Buffer.from("0000ftyp0000");
+const serverMediaConfig = async () => ({
+  providerId: "newapi-default",
+  imageEnabled: true,
+  videoEnabled: true,
+  imageModel: "image-01",
+  videoModel: "MiniMax-Hailuo-2.3",
+});
 test("packaged studio stays closed; an unconfirmed backend cannot run production", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "cc-block-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -43,7 +50,7 @@ test("packaged studio stays closed; an unconfirmed backend cannot run production
   assert.equal((await creationProducer(env)(job, turn, undefined, "5")).code, "TASK_BUDGET_UNAVAILABLE");
   assert.equal(attempts, 0);
   assert.equal(
-    (await creationProducer({ ...env, packaged: false })(job, turn, undefined, "5")).code,
+    (await creationProducer({ ...env, packaged: false, mediaConfig: serverMediaConfig })(job, turn, undefined, "5")).code,
     "STUDIO_BUDGET_UNAVAILABLE",
   );
 });
@@ -55,6 +62,7 @@ test("produce and repair use separate verified workspaces; lost results never tr
   const logs: string[] = [];
   const logger = { info: (line: string) => logs.push(line), warn: (line: string) => logs.push(line) };
   const produce = creationProducer({
+    mediaConfig: serverMediaConfig,
     root,
     logger,
     packaged: false,
@@ -149,11 +157,12 @@ test("production logs distinguish tool failure and verification failure reasons"
   t.after(() => rm(root, { recursive: true, force: true }));
   const logs: string[] = [];
   const logger = { info: (line: string) => logs.push(line), warn: (line: string) => logs.push(line) };
-  const mk = (toolResult: (workspace: string) => unknown) =>
+  const mk = (toolResult: (workspace: string) => unknown, mediaReady = true) =>
     creationProducer({
       root,
       logger,
       packaged: false,
+      mediaConfig: mediaReady ? serverMediaConfig : async () => null,
       token: "token",
       store: new LocalLibraryStore("https://example.test", "alice", root),
       output: async () => root,
@@ -190,6 +199,12 @@ test("production logs distinguish tool failure and verification failure reasons"
       ),
     ),
   );
+  const noGateway = await mk(
+    () => ({ ok: false, code: "MCP_TOOL_FAILED", message: "Missing required env var: ARK_API_KEY" }),
+    false,
+  )({ ...job, id: "no-gateway-1" }, turn, undefined, "5");
+  assert.equal(noGateway.status, "blocked");
+  assert.equal("code" in noGateway ? noGateway.code : "", "STUDIO_MEDIA_GATEWAY_MISSING");
   const badVideo = await mk(async (workspace) => {
     const video = join(workspace, "final.mp4");
     await writeFile(video, Buffer.from("not-an-mp4"));
@@ -228,6 +243,7 @@ test("originals stay out of remake discovery; one selected local product image i
   await writeFile(join(remake, "storyboard.json"), "{}");
   let count = 0;
   const produce = creationProducer({
+    mediaConfig: serverMediaConfig,
     root,
     packaged: false,
     token: "test",
@@ -274,4 +290,23 @@ test("originals stay out of remake discovery; one selected local product image i
     "MAIN_IMAGE_UNAVAILABLE",
   );
   assert.equal(count, 1);
+});
+
+test("reconcileProduction recovers only a verified MP4 bound to the exact job id", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-reconcile-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ws = join(root, "run-1");
+  await mkdir(join(ws, "release"), { recursive: true });
+  await writeFile(join(ws, "release", "final_video.mp4"), mp4);
+  await writeFile(
+    join(ws, "storyboard.json"),
+    JSON.stringify({
+      octop_creation_id: "job-1",
+      locked_input: { sha256: "abc" },
+    }),
+  );
+  assert.equal(await reconcileProduction(root, { ...job, id: "job-2", status: "unknown" }), null);
+  const found = await reconcileProduction(root, { ...job, id: "job-1", status: "unknown" });
+  assert.equal(found?.video, join(ws, "release", "final_video.mp4"));
+  assert.equal(await reconcileProduction(null, { ...job, id: "job-1", status: "unknown" }), null);
 });

@@ -24,6 +24,7 @@ import {
   type BudgetQuote,
   type LlmConfig,
   type LlmMessage,
+  type MediaRelayConfig,
   type TaskBudgetAck,
   type UsagePage,
 } from "../../shared/billing-contract";
@@ -254,6 +255,37 @@ export class BillingService {
         );
       }
       return failure;
+    }
+  }
+
+  getMediaConfig(token: string): Promise<BillingResponse<MediaRelayConfig>> {
+    return this.response(
+      (async () => {
+        this.beginToken(token);
+        const config = await this.relay.getMediaConfig(token);
+        this.logger.info(
+          `[billing] media config ok provider=${config.providerId} image=${config.imageModel || "-"} video=${config.videoModel || "-"}`,
+        );
+        return config;
+      })(),
+      {},
+      "media config",
+    );
+  }
+
+  async forwardMedia(
+    token: string,
+    method: "GET" | "POST",
+    path: string,
+    body?: Record<string, unknown>,
+  ): Promise<{ ok: true; status: number; contentType: string; text: string } | { ok: false; code: string; status: number }> {
+    try {
+      this.beginToken(token);
+      const result = await this.relay.forwardMedia(token, method, path, body);
+      return { ok: true, ...result };
+    } catch (error) {
+      const failure = failureFromError(error);
+      return { ok: false, code: failure.code, status: failure.status ?? 503 };
     }
   }
 

@@ -5,7 +5,7 @@ import type { BillingCallInfo, LlmMessage } from "../../shared/billing-contract"
 import type { CapsuleLibraryContext, Draft } from "../../shared/capsule-conversation";
 import type { LlmCompleter } from "../external-apps/llm-completion";
 import { writeFileAtomic } from "../storage/atomic-write";
-import { creationMessages, parseCreationPlan } from "./capsule-create-planner";
+import { creationMessages, parseCreationPlanDetailed } from "./capsule-create-planner";
 
 export type Selection = { productId: string; assetIds: string[]; mainImageId: string };
 type Ack = { taskId: string; callId: string; quoteId: string; pricingVersion: number; ackQuota: number };
@@ -54,6 +54,11 @@ export type CreationDeps = {
     credits: string,
     previous?: Production,
   ) => Promise<Production>;
+  /** Verify an interrupted production against the actual studio output. */
+  reconcile?: (
+    job: Production,
+    turn: Turn | undefined,
+  ) => Promise<{ workspace: string; video: string } | null>;
   logger?: CreateLogger;
 };
 const busy = new Set<string>();
@@ -87,7 +92,15 @@ function snapshot(project: Project) {
     jobs: project.jobs.map(({ id, revision, status, code }) => ({ id, revision, status, code })),
   };
 }
-const CREATION_OPS = new Set(["list", "read", "quote", "confirm", "produce", "export"]);
+const CREATION_OPS = new Set([
+  "list",
+  "read",
+  "quote",
+  "confirm",
+  "produce",
+  "export",
+  "reconcile",
+]);
 export async function creationRequest(deps: CreationDeps, input: unknown) {
   if (!record(input)) return fail("INVALID_INPUT");
   const log = deps.logger;
@@ -132,6 +145,56 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       const job = project.jobs.find((j) => j.id === input.jobId && j.status === "completed");
       if (!job || !deps.exportVideo) return fail("NO_VIDEO");
       return (await deps.exportVideo(job)) ? { ok: true } : fail("EXPORT_CANCELLED");
+    }
+    if (input.op === "reconcile") {
+      if (
+        !only(input, ["op", "projectId", "action"]) ||
+        (input.action !== "check" && input.action !== "abandon")
+      )
+        return fail("INVALID_INPUT");
+      const unknownJobs = project.jobs.filter((j) => j.status === "unknown");
+      if (!unknownJobs.length && !project.uncertain)
+        return { ok: true, project: snapshot(project) };
+      if (input.action === "check") {
+        if (deps.reconcile) {
+          for (const job of unknownJobs) {
+            const turn = project.turns.find((t) => t.draft.revision === job.revision);
+            try {
+              const found = await deps.reconcile(job, turn);
+              if (found) {
+                job.status = "completed";
+                job.workspace = found.workspace;
+                job.video = found.video;
+                delete job.code;
+                log?.info(
+                  `[capsule-create] reconcile recovered job=${job.id.slice(0, 8)} project=${id.slice(0, 8)} revision=${job.revision}`,
+                );
+              }
+            } catch (error) {
+              log?.warn(
+                `[capsule-create] reconcile check failed job=${job.id.slice(0, 8)} error=${error instanceof Error ? error.name : "unknown"}`,
+              );
+            }
+          }
+          await save();
+        }
+        const pending = project.jobs.some((j) => j.status === "unknown") || !!project.uncertain;
+        return pending
+          ? { ok: false, code: "RECONCILE_REQUIRED", project: snapshot(project) }
+          : { ok: true, project: snapshot(project) };
+      }
+      // Explicit user confirmation that an unknown paid outcome is abandoned:
+      // never auto-resubmit, never charge again, just release the project lock.
+      for (const job of unknownJobs) {
+        job.status = "blocked";
+        job.code = "RECONCILE_ABANDONED";
+      }
+      delete project.uncertain;
+      await save();
+      log?.warn(
+        `[capsule-create] reconcile abandoned project=${id.slice(0, 8)} unknown_jobs=${unknownJobs.length} reason=user_confirmed`,
+      );
+      return { ok: true, project: snapshot(project) };
     }
     if (input.expectedRevision !== rev) return fail("STALE_REVISION");
     if (project.uncertain || project.jobs.some((j) => j.status === "unknown")) {
@@ -238,18 +301,27 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
         return { ok: false, code: "RECONCILE_REQUIRED", billing };
       }
       delete project.uncertain;
-      const draft =
+      const parsed =
         result.ok && result.finishReason !== "length"
-          ? parseCreationPlan(result.content, pending.text, pending.ratio, previous, pending.sceneId)
-          : null;
-      if (!draft) {
+          ? parseCreationPlanDetailed(result.content, pending.text, pending.ratio, previous, pending.sceneId)
+          : { ok: false as const, reason: "INVALID_JSON" as const, index: undefined };
+      if (!parsed.ok) {
         const code = result.ok ? "INVALID_PLAN" : result.code;
+        const snippet = result.ok
+          ? result.content
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 2000)
+              .replace(/[A-Za-z]:\\[^\s"']+/g, "[path]")
+              .replace(/\/[^\s"']{4,}/g, "[path]")
+          : "";
         log?.warn(
-          `[capsule-create] plan failed project=${id.slice(0, 8)} code=${code} finish=${result.ok ? result.finishReason ?? "-" : "-"} billing_status=${billing.status}`,
+          `[capsule-create] plan failed project=${id.slice(0, 8)} code=${code} reason=${parsed.reason} at=${parsed.ok ? "-" : parsed.index ?? "-"} finish=${result.ok ? result.finishReason ?? "-" : "-"} billing_status=${billing.status} len=${result.ok ? result.content.length : 0} response=${snippet || "-"}`,
         );
         await save();
         return { ok: false, code, billing };
       }
+      const draft = parsed.draft;
       project.turns.push({ text: pending.text, draft, sceneId: pending.sceneId, billing });
       await save();
       log?.info(

@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, realpath, copyFile, writeFile, stat } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, copyFile, writeFile, stat } from "node:fs/promises";
 import { join, relative, isAbsolute, sep, resolve } from "node:path";
+import type { MediaRelayConfig } from "../../shared/billing-contract";
 import type { LocalLibraryStore } from "../library/store";
 import type { ExternalAppManager } from "../external-apps/manager";
 import type { CreateLogger, CreationDeps, Production, Selection } from "./capsule-create";
-import { lockedDocument, verifyProductionDetailed } from "./capsule-create-storyboard";
+import { lockedDocument, validMp4, verifyProductionDetailed } from "./capsule-create-storyboard";
 import { resolveCreationLibrary } from "./capsule-conversation-library";
 
 type Environment = {
   packaged: boolean;
+  mediaConfig?: () => Promise<MediaRelayConfig | null>;
   token: string;
   root: string;
   studio: Pick<ExternalAppManager, "withCreationStudio">;
@@ -75,6 +77,64 @@ async function stageUnchanged(
   return clips;
 }
 
+/**
+ * After an interrupted production, inspect the studio output root for the
+ * exact job id written into the locked storyboard. Never resubmits or charges;
+ * only reports a verified MP4 that already exists on disk.
+ */
+export async function reconcileProduction(
+  root: string | null,
+  job: Production,
+): Promise<{ workspace: string; video: string } | null> {
+  if (!root) return null;
+  let rootReal: string;
+  try {
+    rootReal = await realpath(root);
+  } catch {
+    return null;
+  }
+  async function visit(dir: string, depth: number): Promise<{ workspace: string; video: string } | null> {
+    if (depth > 3) return null;
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      const workspace = join(dir, entry.name);
+      const sb = join(workspace, "storyboard.json");
+      try {
+        const doc = JSON.parse(await readFile(sb, "utf8")) as Record<string, unknown>;
+        const locked = doc.locked_input as Record<string, unknown> | undefined;
+        if (
+          doc.octop_creation_id === job.id &&
+          locked &&
+          typeof locked.sha256 === "string" &&
+          locked.sha256.length > 0
+        ) {
+          const video = join(workspace, "release", "final_video.mp4");
+          const wsReal = await realpath(workspace);
+          const videoReal = await realpath(video);
+          if (
+            inside(rootReal, wsReal) &&
+            inside(wsReal, videoReal) &&
+            (await validMp4(videoReal))
+          )
+            return { workspace: wsReal, video: videoReal };
+        }
+      } catch {
+        // Not a studio workspace; continue scanning.
+      }
+      const nested = await visit(workspace, depth + 1);
+      if (nested) return nested;
+    }
+    return null;
+  }
+  return visit(rootReal, 0);
+}
+
 export function creationProducer(env: Environment): CreationDeps["produce"] {
   return async (job, turn, selection, maxCredits, parent) => {
     const log = env.logger;
@@ -96,6 +156,14 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
       `[capsule-create] production start job=${ref} revision=${job.revision} mode=${repair ? "repair" : "produce"} max_credits=${maxCredits}`,
     );
     if (env.packaged) return blocked("TASK_BUDGET_UNAVAILABLE", "packaged_shell");
+    const mediaConfig = env.mediaConfig ? await env.mediaConfig().catch(() => null) : null;
+    const mediaRelayActive = !!(mediaConfig?.imageEnabled && mediaConfig?.videoEnabled);
+    if (!mediaRelayActive) {
+      log?.warn(
+        `[capsule-create] production blocked job=${ref} revision=${job.revision} code=STUDIO_MEDIA_GATEWAY_MISSING reason=server_media_config_absent`,
+      );
+      return blocked("STUDIO_MEDIA_GATEWAY_MISSING", "server_media_config_absent");
+    }
     let submitted = false;
     try {
       // Upstream run_scene currently fixes 9:16 and does not expose the product reference via MCP.
@@ -198,6 +266,10 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
           storyboard_path: path,
           target_duration: Math.ceil(draft.shots.reduce((sum, s) => sum + s.seconds, 0)),
           aspect_ratio: draft.aspectRatio,
+          capsule_params: {
+            image_engine: "minimax-image-01",
+            video_engine: "gateway-minimax-hailuo-2.3",
+          },
         });
         if (!result.ok) {
           return unknown(

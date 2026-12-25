@@ -15,6 +15,43 @@ test("draft returns a three-shot simulation without mutating input", () => {
   assert.equal(reply.draft.shots.every((shot) => shot.seconds === 5), true);
 });
 
+test("draft gives the three shots distinct storyboard beats", () => {
+  const reply = runCapsuleConversation({
+    op: "draft",
+    brief: "做一个15秒的城市通勤视频。",
+    aspectRatio: "9:16",
+  });
+  assert.equal(reply.ok, true);
+  if (!reply.ok) return;
+  assert.equal(reply.draft.brief, "做一个15秒的城市通勤视频。");
+  assert.deepEqual(
+    reply.draft.shots.map((shot) => shot.description),
+    [
+      "开场全景：交代「城市通勤」的时间、地点与氛围，镜头缓慢推近，主体进入画面",
+      "中段跟拍：围绕「城市通勤」展开核心过程，用中近景捕捉动作与关键细节",
+      "结尾定格：呈现「城市通勤」的结果与落点，镜头拉远收束，留出标题或行动引导",
+    ],
+  );
+  assert.equal(new Set(reply.draft.shots.map((shot) => shot.description)).size, 3);
+});
+
+test("long briefs keep bounded distinct shots and still edit cleanly", () => {
+  const reply = runCapsuleConversation({
+    op: "draft",
+    brief: "长".repeat(2000),
+    aspectRatio: "16:9",
+  });
+  assert.equal(reply.ok, true);
+  if (!reply.ok) return;
+  assert.equal(reply.draft.brief.length, 2000);
+  assert.equal(new Set(reply.draft.shots.map((shot) => shot.description)).size, 3);
+  assert.equal(
+    reply.draft.shots.every((shot) => shot.description.length <= 2016),
+    true,
+  );
+  assert.equal(reply.draft.shots[0]?.description.includes("长".repeat(61)), false);
+});
+
 test("edit replaces one shot and keeps the previous draft immutable", () => {
   const draftReply = runCapsuleConversation({
     op: "draft",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { CapsuleLibraryContext, Draft } from "../../shared/capsule-conversation";
-import { creationMessages, parseCreationPlan } from "./capsule-create-planner";
+import { creationMessages, parseCreationPlan, parseCreationPlanDetailed } from "./capsule-create-planner";
 
 const context: CapsuleLibraryContext = {
   product: {
@@ -45,13 +45,9 @@ test("parseCreationPlan accepts strict ordered JSON and starts revision one", ()
   assert.deepEqual(draft?.shots.map((shot) => shot.id), ["s1", "s2"]);
 });
 
-test("parseCreationPlan rejects unknown fields, duplicate or unordered ids, and bad totals", () => {
+test("parseCreationPlan rejects empty shots, unordered ids, and bad totals", () => {
   const base = '{"shots":[{"id":"s1","seconds":4,"description":"Hook"}]}';
   assert.equal(parseCreationPlan('{"shots":[]}', "brief", "9:16"), null);
-  assert.equal(
-    parseCreationPlan('{"shots":[{"id":"s1","seconds":4,"description":"Hook","extra":1}]}', "brief", "9:16"),
-    null,
-  );
   assert.equal(
     parseCreationPlan('{"shots":[{"id":"s2","seconds":4,"description":"Hook"}]}', "brief", "9:16"),
     null,
@@ -60,7 +56,42 @@ test("parseCreationPlan rejects unknown fields, duplicate or unordered ids, and 
     parseCreationPlan('{"shots":[{"id":"s1","seconds":301,"description":"Hook"}]}', "brief", "9:16"),
     null,
   );
+  assert.deepEqual(parseCreationPlanDetailed('{"shots":[]}', "brief", "9:16"), {
+    ok: false,
+    reason: "SHOT_COUNT",
+  });
   assert.ok(parseCreationPlan(base, "brief", "9:16"));
+});
+
+test("parseCreationPlan ignores extra LLM metadata and normalizes ids and string seconds", () => {
+  const content =
+    '```json\n{"title":"城市通勤","aspect_ratio":"9:16","total_seconds":6,"shots":[' +
+    '{"id":"镜头1","seconds":"3","description":"清晨天际线","camera":"aerial","notes":"extra"},' +
+    '{"scene_id":"s2","duration":3,"prompt":"地铁进站","style":"cinematic"}]}\n```';
+  const draft = parseCreationPlan(content, "城市通勤", "9:16");
+  assert.deepEqual(draft?.shots, [
+    { id: "s1", seconds: 3, description: "清晨天际线" },
+    { id: "s2", seconds: 3, description: "地铁进站" },
+  ]);
+  const nested = parseCreationPlan('{"storyboard":{"shots":[{"id":"s1","seconds":3,"description":"a"}]}}', "brief", "9:16");
+  assert.equal(nested?.shots[0]?.description, "a");
+});
+
+test("parseCreationPlan tolerates markdown fences and prose around JSON", () => {
+  const body = '{"shots":[{"id":"s1","seconds":5,"description":"晨光中的地铁站"}]}';
+  for (const content of [
+    "```json\n" + body + "\n```",
+    "```\n" + body + "\n```",
+    "以下是分镜方案：\n" + body + "\n希望符合需求。",
+    "  \n" + body + "  ",
+  ]) {
+    const draft = parseCreationPlan(content, "城市通勤", "9:16");
+    assert.equal(draft?.shots[0]?.description, "晨光中的地铁站");
+  }
+  assert.deepEqual(parseCreationPlanDetailed("no json here", "brief", "9:16"), {
+    ok: false,
+    reason: "NO_JSON",
+  });
 });
 
 test("whole revisions increment and preserve valid generated shots", () => {

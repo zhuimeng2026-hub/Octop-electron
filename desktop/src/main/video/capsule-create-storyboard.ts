@@ -116,7 +116,7 @@ function unwrapData(value: unknown): Record<string, unknown> | null {
   return nested && "workspace_dir" in nested ? nested : outer;
 }
 
-async function validMp4(path: string): Promise<boolean> {
+export async function validMp4(path: string): Promise<boolean> {
   if (!basename(path).toLowerCase().endsWith(".mp4")) return false;
   try {
     const info = await stat(path);

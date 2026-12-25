@@ -20,6 +20,7 @@ async function harness() {
   const dir = await mkdtemp(join(tmpdir(), "octop-adaptor-"));
   const relayCalls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
   const quoteCalls: Array<Record<string, unknown> | null> = [];
+  const mediaCalls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
   const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
@@ -43,6 +44,16 @@ async function harness() {
       relayCalls.push({ url, body });
       return json({ call_id: body?.call_id, billing_status: "settled", choices: [{ message: { content: "relay-ok" }, finish_reason: "stop" }] });
     }
+    if (url.endsWith("/api/llm/media/config")) {
+      return json({
+        provider_id: "newapi-default", image_enabled: true, video_enabled: true,
+        image_model: "image-01", video_model: "MiniMax-Hailuo-2.3",
+      });
+    }
+    if (url.includes("/api/llm/media/images/generations") || url.includes("/api/llm/media/videos")) {
+      mediaCalls.push({ url, body });
+      return json({ id: "remote-task-1", data: [{}] });
+    }
     return json({}, 404);
   };
   const service = new BillingService({
@@ -55,7 +66,7 @@ async function harness() {
   });
   await service.init();
   const adaptors = new LoopbackAdaptorManager({ service });
-  return { dir, service, adaptors, relayCalls, quoteCalls };
+  return { dir, service, adaptors, relayCalls, quoteCalls, mediaCalls };
 }
 
 test("adaptor env carries a task ticket on loopback, never an upstream key", async () => {
@@ -286,6 +297,68 @@ test("no confirmed task budget keeps the paid tool adaptor closed (V-R2)", async
     const invalid = await h.service.authorizeTaskBudget("jwt-1", { taskId: TASK_ID, maxCredits: "20" });
     assert.equal(invalid.ok, false);
     if (!invalid.ok) assert.equal(invalid.code, "TASK_BUDGET_REQUIRED");
+  } finally {
+    await h.adaptors.closeAll();
+    await rm(h.dir, { recursive: true, force: true });
+  }
+});
+
+test("media relay uses server-provided models, task ticket and backend endpoint", async () => {
+  const h = await harness();
+  try {
+    const config = await h.service.getMediaConfig("jwt-1");
+    assert.equal(config.ok, true);
+    if (!config.ok) return;
+    const adaptor = await h.adaptors.openForEntry("entry-1", {
+      token: "jwt-1",
+      model: "gpt-4o-mini",
+      purpose: "capsule",
+      taskId: TASK_ID,
+      budget: confirmedBudget(),
+      media: config,
+    });
+    assert.equal(adaptor.env.MINIMAX_API_KEY, adaptor.token);
+    assert.equal(adaptor.env.NEW_API_TOKEN, adaptor.token);
+    assert.equal(adaptor.env.MINIMAX_IMAGE_BASE_URL, adaptor.baseUrl);
+    assert.equal(adaptor.env.NEW_API_BASE, adaptor.baseUrl);
+    assert.equal(adaptor.env.MINIMAX_IMAGE_MODEL, "image-01");
+    assert.equal(adaptor.env.NEW_API_MINIMAX_VIDEO_MODEL, "MiniMax-Hailuo-2.3");
+    assert.ok(!JSON.stringify(adaptor.env).includes("stored-key"));
+
+    const base = adaptor.baseUrl;
+    const image = await fetch(`${base}/v1/images/generations`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adaptor.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "image-01", prompt: "a cat" }),
+    });
+    assert.equal(image.status, 200);
+    assert.equal(h.mediaCalls.length, 1);
+    assert.equal(h.mediaCalls[0]?.body?.task_id, TASK_ID);
+    assert.equal("call_id" in (h.mediaCalls[0]?.body ?? {}), true);
+    assert.equal("api_key" in (h.mediaCalls[0]?.body ?? {}), false);
+
+    const wrongModel = await fetch(`${base}/v1/videos`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adaptor.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "seedance2.0", prompt: "a cat" }),
+    });
+    assert.equal(wrongModel.status, 400);
+    assert.equal(h.mediaCalls.length, 1);
+
+    const video = await fetch(`${base}/v1/videos`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${adaptor.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "MiniMax-Hailuo-2.3", prompt: "a cat" }),
+    });
+    assert.equal(video.status, 200);
+    assert.equal(h.mediaCalls.length, 2);
+    assert.equal(h.mediaCalls[1]?.body?.model, "MiniMax-Hailuo-2.3");
+
+    const poll = await fetch(`${base}/v1/videos/remote-task-1`, {
+      headers: { Authorization: `Bearer ${adaptor.token}` },
+    });
+    assert.equal(poll.status, 200);
+    assert.equal(h.mediaCalls.length, 3);
   } finally {
     await h.adaptors.closeAll();
     await rm(h.dir, { recursive: true, force: true });

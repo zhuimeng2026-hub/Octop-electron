@@ -134,6 +134,15 @@ export interface LlmConfig {
   visionModels: string[];
 }
 
+/** App-visible media coordinates from `GET /api/llm/media/config`. */
+export interface MediaRelayConfig {
+  providerId: string;
+  imageEnabled: boolean;
+  videoEnabled: boolean;
+  imageModel: string | null;
+  videoModel: string | null;
+}
+
 /** Wallet and application credit snapshot (`GET /api/credits/balance`). */
 export interface CreditsBalance {
   checkId: string;
