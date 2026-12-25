@@ -138,6 +138,7 @@
 | [desktop-runtime-layered-download-report-pr35.md](./desktop-runtime-layered-download-report-pr35.md) | PR-3/PR-5 设计与最小实现报告 |
 | [desktop-single-instance.md](./desktop-single-instance.md) | 桌面端进程互斥（单实例）复核（权威） |
 | [desktop-external-apps-mcp.md](./desktop-external-apps-mcp.md) | 桌面端侧栏动作行 + 外部应用 MCP 接入手册（**面向 AI Agent / LLM 的排障手册**：症状→根因判定表、手工配置格式与落点、受管视频组件开发覆盖说明、MCP 调用要点、**打包不构建前端的坑**） |
+| [PRD.md §3.4.1](./PRD.md#341-本地视频工具的凭据下发禁止-env-存上游密钥2026-12-25-定) | **本地视频工具凭据下发禁令**：上游密钥不得下发客户端、**不得写入本机 `.env`**（易外泄）；客户端只拿应用票据 + 模型坐标 + 任务级中转票据；后台登记与授权见 octop_blender 仓 [runtime-app-onboarding.md](https://github.com/zhuimeng2026-hub/octop_blender) |
 | [desktop-video-component-mcp-runtime.md](./desktop-video-component-mcp-runtime.md) | 视频组件（rea-video / capsule-cinema）MCP 调用链的**排查结论与运行手册**：两组件为何**必须各用各的 Python 运行时**（MCP 1.x/2.x 冲突，两种运行时目录布局不可互换）、其余六处断链的性质与处置、实测验收结果、**冷启动超时**这一易误判现象 |
 | [desktop-dashboard-hot-update.md](./desktop-dashboard-hot-update.md) | 桌面端 Dashboard 热更新需求（**只换前端静态资源，不重下整包**；含当前不支持的证据、与 PRD §4.1.1 冻结项的区别、目录布局与状态机、清单协议、**契约版本**、失败回退矩阵、安全约束与 A1–A12 验收） |
 | [desktop-login-logging.md](./desktop-login-logging.md) | 桌面端**登录全链路日志**（跨进程链路：渲染进程 → IPC → 壳 `desktop.log`；净化三条防日志注入、埋点清单、**打包版会清除 `OCTOP_LOG_DIR` 的约束**、一键热更启动方式） |
@@ -189,6 +190,7 @@
 | [workspace-inventory.md](./workspace-inventory.md) | 工作树与分支台账：当前状态、清理判据与踩坑（活文档） |
 | [capsule-edit-loop-2026-12-10.md](./capsule-edit-loop-2026-12-10.md) | 胶囊影棚编辑闭环的实施与复核记录（2026-12-10，供其他 LLM 复核） |
 | [capsule-conversation-implementation.md](./capsule-conversation-implementation.md) | 文字对话与视频工作台一体化实施方案（活文档，设计待实施；2026-12-24） |
+| [progress/sidebar-entries-and-backend-onboarding-handoff-2026-12-25.md](./progress/sidebar-entries-and-backend-onboarding-handoff-2026-12-25.md) | **交接件（2026-12-25）**：侧边栏入口归一的完成状态与验证记录、**`octop_electron` 应用登记与授权的执行记录**、凭据下发结论的归档位置；遗留项含媒体 provider 配置、功能级合并第二批、blender `docs/PRD.md` 一处历史编码损坏 |
 | [wip-branch-workflow.md](./wip-branch-workflow.md) | WIP 分支工作流（**规范性**）：未提交工作树的快照、重放规则、保留与清理判据、与镜像链路的关系 |
 | [feishu-rewrite-rules.md](./feishu-rewrite-rules.md) | 飞书通俗版改写规则（**发布口径，非产品需求**）：把 PRD.md 改写成人话版的范围、术语与事实边界 |
 | [../AGENTS.md §12](../AGENTS.md) | 需求措辞（RFC 2119 关键词）、Definition of Ready / Done、评测义务与规范文档地图 |

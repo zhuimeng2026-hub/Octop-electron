@@ -298,6 +298,49 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 - SSO（微信开放平台扫码等）、LDAP、邀请码
 - 工具审批、shell 命令护栏、PII 脱敏、按页签权限勾选
 
+### 3.4.1 本地视频工具的凭据下发：禁止 `.env` 存上游密钥（2026-12-25 定）
+
+**规范性结论（对所有本地视频工具：Capsule Cinema、rea-video 及其封装）**：
+
+> **本地工具的上游 LLM 凭据 MUST NOT 存放于本机 `.env` / 明文配置文件。**
+> 凭据 MUST 由统一后台在登录后下发，经任务级 loopback 适配器中转。
+> 本机文件易泄漏、易随打包/备份/同步外流，故不得作为凭据载体。
+
+**这条禁令的适用范围**：凡**规划、分镜、文案、审核等 LLM 能力**所需的
+`CREW_API_KEY` / `CREW_BASE_URL` / `CREW_MODEL_NAME`（及 rea-video 的
+`REA_VLM_*` 同类变量），一律走下发链路，**不得**写入本机 `.env`。
+
+**不在禁令范围内的**（媒体供应商原生通道）：`ARK_API_KEY` / `AGNES_API_KEY` /
+`MINIMAX_API_KEY` / `NEW_API_TOKEN` 等**生图、生视频、TTS 供应商凭据**由
+后台的媒体 provider 统一持有与调用，不下发给本机工具——见
+[共用后台归一](design/video-production-workbench/shared-backend-merge.md) 与
+octop_blender 仓的 `NewApiGatewayMediaProvider`。
+
+**已实现的机制（客户端侧，勿重复造）**：
+
+| 环节 | 位置 | 行为 |
+|---|---|---|
+| 凭据获取 | `desktop/src/main/billing/app-session.ts` | 登录后向 `/api/auth/app-session` 申请**应用票据**（`app_id=octop_electron`） |
+| 模型坐标 | `GET /api/llm/config` | 返回 `provider_name` / `model` / `protocol` / `max_tokens` / `input_modities`（不含上游密钥） |
+| 工具可用性判定 | `desktop/src/main/external-apps/runtime-model.ts` `planToolModel()` | 按 `appId` / `protocol` / `vision` 能力决定工具是否启用，不满足即禁用而非回退到别的端点 |
+| 中转 | `desktop/src/main/billing/loopback-adaptor.ts` | 起本机 `127.0.0.1` 回环服务；**任务级随机票据**（`randomBytes(24)`）作为子进程看到的 `CREW_API_KEY` |
+| 环境装配 | `desktop/src/main/billing/child-env.ts` `buildChildEnv()` | 白名单合并：`BASE_ENV_ALLOWLIST`（仅 OS 变量）+ `OVERRIDE_ENV_ALLOWLIST`（仅适配器变量） |
+| 泄漏防护 | 同上 `LEGACY_UPSTREAM_KEYS` | `NEW_API_TOKEN` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` 等上游密钥名**即使调用方传入也强制删除** |
+
+**关键语义**：下发给子进程的 `CREW_API_KEY` 是**任务级随机票据**，指向本机
+loopback，**不是上游密钥**。子进程永远拿不到上游凭据，也就不存在本地文件泄漏面。
+
+**因此**：Capsule Cinema 的 `.env` 在桌面壳场景下**无需**配置 `CREW_*`；
+只在本机脱离桌面壳直跑（开发调试）时才需要，且那是开发者本机的一次性配置，
+不得进入任何交付物或仓库。
+
+**后台侧前置条件（2026-12-25 已完成）**：客户端要拿到票据，后台必须
+**登记该应用**并**按用户授权**。缺失时表现为
+`RUNTIME_APP_NOT_CONFIGURED`（应用未登记）或 `APP_ACCESS_DENIED`（用户未授权）。
+登记与授权的接口与步骤见 octop_blender 仓
+[共用后台归一](design/video-production-workbench/shared-backend-merge.md) 与
+`docs/runtime-model-access.md`。
+
 ### 3.5 多端入口
 - Web 控制台、原生桌面客户端（**当前发布仅 Windows x64**，macOS / Linux 未发布）、CLI、
   HTTP/SSE/WebSocket API、远程桌面
