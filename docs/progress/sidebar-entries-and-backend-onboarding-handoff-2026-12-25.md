@@ -1,7 +1,7 @@
 # 交接文档：侧边栏入口归一 + 共用后台接入（2026-12-25）
 
 > 类型：交接
-> 状态：已完成（T1–T11 已收口；剩余为部署/回填等外部动作，见 §5）
+> 状态：已完成（T1–T10；T11 已按用户决定回退，见 §5.3）
 > 最新核实：2026-12-25
 > 面向：接手的实现者 / 评审 LLM
 > 适用仓库：`C:\workspace\Octop-electron`（客户端，主开发仓）、
@@ -24,7 +24,7 @@
 | T8 | 补写「新应用接入操作规程」独立文档 | ✅ 完成 | blender 仓 `docs/runtime-app-onboarding.md` |
 | T9 | 探测 newapi 媒体模型清单（生图/生视频 model id） | ✅ 完成（见 §5.1；分类器缺口未修） | — |
 | T10 | 配置后台媒体 provider（生图/生视频通道） | ✅ 完成（生产已配置并验证，见 §5.2） | — |
-| T11 | 功能级合并的产品库回迁 + 78 文件裁决（第二批） | ✅ 代码 + 文档完成（P1–P3；P4 延期；P5 部署 / P6 回填待执行，见 §5.3） | blender 仓 `docs/design/shared-backend-merge-adjudication.md` |
+| T11 | 功能级合并的产品库回迁 + 78 文件裁决（第二批） | ❌ 已回退（按用户决定：当前只需 electron 对话式生成视频走通，不改 blender 后端；见 §5.3） | blender 仓 `384ad69b`（revert `81d333d6`） |
 
 **⚠️ 本文档是交接件，不是需求文档。规范口径仍以各仓 PRD 与
 `docs/design/video-production-workbench/` 下的设计文档为准。**
@@ -228,62 +228,24 @@ C:\MyVault\11.Claude实战\2026-12-25-新应用接入统一后台-应用未登�
 > 注意：`POST /api/admin/media-generation/test` 的 `kind: image/video` 会**真实提交并计费**，
 > 不要用来做连通性探测；只有 `kind: "credentials"` 是免费的。`api_key` 为只写，响应中始终为 `null`。
 
-### 5.3 ✅ T11 · 第二批：功能级合并（P1–P3 完成；P5/P6 待执行）
+### 5.3 ❌ T11 · 已回退（2026-12-25）
 
-**代码已在 `octop_blender` 工作区落地并聚焦验证**（提交见 blender 仓最新提交）：
+曾按 `shared-backend-merge.md`（D3，把「功能级合并」推论为产品库后端必须回迁）在
+`octop_blender` 落地并推送 `81d333d6`；随后用户明确：**当前只需 Octop-electron 的
+对话式生成视频走通，原则上不再改动 octop_blender 后端**。已执行 `git revert`
+（blender `384ad69b`，保留与合并无关的 `docs/PRD.md` 第 437 行编码修复），
+blender 侧代码、迁移（039–042 撤销，最大仍为 038）、错误码、i18n、白名单（恢复原样）、
+测试与设计文档全部回到 T11 之前状态；**未做任何生产部署**。
 
-- **产品库回归**（V1–V10）：`src/octop/infra/product_library/` 15 模块 + 12 张 starter 素材、
-  `src/octop/infra/db/repos/product_library.py`、`src/octop/api/routers/product_library.py`（挂 `/api`）、
-  迁移 `039–042`（对应 electron 022/026/028/029，编号冻结不复用；最大号升到 42）、
-  `migrate.py` 恢复 `_ensure_product_library_reconcile_schema` 及 v22+/v39+ 兜底调用。
-- **接线**（13 处）：
-
-| 文件 | 改动 |
-|---|---|
-| `src/octop/api/app.py` | import + `_RouterMount(product_library.router, "/api", ["product-library"])` |
-| `src/octop/api/openapi_meta.py` | 新增 `product-library` tag |
-| `src/octop/api/routers/backup.py` | 产品库备份/恢复接线（+7） |
-| `src/octop/cli/commands/backup.py` | 同上（+7） |
-| `src/octop/config.py` | 产品库配置项（+11） |
-| `src/octop/infra/backup/auto.py` | 自动备份含产品库（+7） |
-| `src/octop/infra/backup/manifest.py` | 清单计数（+8） |
-| `src/octop/infra/backup/system_archive.py` | 系统归档（+22） |
-| `src/octop/infra/utils/paths.py` | `product_library_dir`（+5） |
-| `src/octop/infra/db/services.py` | `product_library_repo`（`RepoBundle` + `SharedServices`） |
-| `src/octop/infra/users/manager.py` | 用户创建 / SSO 创建后 `seed_quietly_async` 种子库 |
-| `src/octop/infra/users/invites.py` | 邀请兑换后 `seed_quietly` |
-| `src/octop/infra/errors.py` | 2 个产品库错误码（409）：`PRODUCT_LIBRARY_ASSET_INACTIVE`、`PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED` |
-
-- **i18n**：`src/octop/i18n/{en,zh}.json` 各 +2 条；`dashboard/src/locales/{en,zh}.json` 各 +2 条
-  （i18n 一致性测试 `test_dashboard_api_errors_match_backend` 要求前端 locale 同步，是「前端零改动」的**唯一例外**，无渲染改动）。
-- **B1–B9 保留**：32 个 blender 独有文件零改动（14 个计费错误码、10 个计费/app repo 及装配、迁移 031–038 等）。
-- **78 → 73 个共有文件裁决**：64 个取 blender HEAD（blender 领先），9 个双边改动文件逐项裁决
-  （`auth.py` / `providers.py` / `runtime_apps.py` / `app_sessions.py` / `tokens.py` 取 blender HEAD；
-  `errors.py` = blender HEAD + 2 个产品错误码；`preferences.py` = 白名单并集 36 键；
-  i18n 取 blender HEAD + 2 条产品文案）。
-- **实测分叉订正**：37 仅 electron / 32 仅 blender / 73 有差异（`shared-backend-merge.md` §1.2 的 25/32/78 是早期估算）。
-- **裁决记录**：`octop_blender/docs/design/shared-backend-merge-adjudication.md`（含验证证据、P5 前人工签核清单）。
-- **设计文档收口**：`shared-backend-merge.md` O1–O8 已决（D8–D15）、§10 实现状态已更新；
-  `blender-only-convergence/README.md` 已加部分修订横幅（产品库后端回归，前端/桌面壳收敛口径不变）。
-
-**验证（本地，聚焦）**：产品库相关 118 passed；`tests/unit/db` + `tests/unit/backup` 397 passed / 7 skipped；
-聚焦 API/users/config 230 passed / 1 skipped；i18n 一致性通过；`mypy` 789 文件通过；`ruff` 干净。
-按本地验证约定未跑全量套件。
-
-**尚未执行（需部署/外部动作）**：
-
-- P4 白名单运行时注册：**本轮延期**（O6 → D13，需安全评审）。
-- P5 部署生产 + 两应用线上冒烟：**未执行**（按 D5 顺序在 P6 之前）。
-- P6 回填 `src/octop/` 到本仓：**未执行**（依赖 P5；subtree + 固定 SHA，按 D8–D12）。
-- O8 的人工签核：P5 部署前由人复核 9 个双边改动文件的裁决。
+**结论**：不在 blender 侧推进产品库回迁/两仓合并；electron 侧对话式生成视频所需能力
+应以现有线上后端（`https://ocbot.aixifs.com/videogen`，blender 代码）可用的接口为准。
 
 ---
 
 ## 6. ✅ 已修复：blender 仓 `docs/PRD.md` 有一处历史编码损坏
 
-> **2026-12-25 已修复**（blender 工作区 `M docs/PRD.md`，随 T11 一并提交）：
-> 用 Edit 工具逐处重写了第 437 行附近的损坏段落（按 §3.7.3 表格与
-> `docs/credit-reconciliation.md` 的语义复原），未用脚本批量重写。以下为原记录。
+> **2026-12-25 已修复并保留**：用 Edit 工具逐处重写了第 437 行附近的损坏段落（按 §3.7.3 表格与
+> `docs/credit-reconciliation.md` 的语义复原），未用脚本批量重写。T11 回退（`384ad69b`）时**保留了这处修复**。以下为原记录。
 
 **现象**：`blender/docs/PRD.md` 第 437 行（以及相邻数行）的中文全是 `?`：
 
@@ -315,9 +277,9 @@ C:\MyVault\11.Claude实战\2026-12-25-新应用接入统一后台-应用未登�
 ## 7. 已提交的工作区改动
 
 > **2026-12-25 已全部提交并推送**：
-> - 本仓（electron）：T2 前端 `054c4f59`、T7 文档 `0d3ef1a1`、本文档 T9–T11 收口（紧随其后的 docs 提交）。
-> - blender 仓：T2 白名单 `885559ac`、T7/T8 文档 `018797ae`、T11 合并 `81d333d6`。
-> 此前两轮提交 `885559ac`、`054c4f59` 早已推送。以下为原未提交清单（留作核对）。
+> - 本仓（electron）：T2 前端 `054c4f59`、T7 文档 `0d3ef1a1`、交接文档收口 `df914b9b` 及本次 T11 回退记录。
+> - blender 仓：T2 白名单 `885559ac`、T7/T8 文档 `018797ae`、PRD 编码修复 `384ad69b`（在 T11 回退提交中保留）；T11 合并 `81d333d6` 已被 `384ad69b` 回退。
+> 以下为原未提交清单（留作核对）。
 
 ### 7.1 Octop-electron 仓（原未提交，已提交）
 
@@ -348,7 +310,7 @@ C:\MyVault\11.Claude实战\2026-12-25-新应用接入统一后台-应用未登�
 | 主题 | 文档 |
 |---|---|
 | 侧边栏入口归一（设计） | `docs/design/video-production-workbench/sidebar-entry-unification.md` |
-| 共用后台功能级合并（设计，第二批） | blender 仓 `docs/design/shared-backend-merge.md` |
+| 共用后台功能级合并（设计，第二批） | blender 仓 `docs/design/shared-backend-merge.md`（**T11 已回退，不再按此改动 blender 后端**） |
 | 新应用接入操作规程 | blender 仓 `docs/runtime-app-onboarding.md` |
 | 凭据下发与开通流程 | blender 仓 `docs/runtime-model-access.md` |
 | 客户端侧 `.env` 禁令 | `docs/PRD.md` §3.4.1 |
