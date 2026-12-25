@@ -1,7 +1,7 @@
 # 交接文档：侧边栏入口归一 + 共用后台接入（2026-12-25）
 
 > 类型：交接
-> 状态：进行中（主体已完成，遗留项见 §5）
+> 状态：已完成（T1–T11 已收口；剩余为部署/回填等外部动作，见 §5）
 > 最新核实：2026-12-25
 > 面向：接手的实现者 / 评审 LLM
 > 适用仓库：`C:\workspace\Octop-electron`（客户端，主开发仓）、
@@ -22,9 +22,9 @@
 | T6 | **登记 `octop_electron` 应用 + 授权用户** | ✅ 完成（已在生产后台执行） | 见 §3.2 |
 | T7 | 记录「凭据不得下发 / 不得入 `.env`」结论到两个仓 + 知识库 | ✅ 完成 | 见 §4 |
 | T8 | 补写「新应用接入操作规程」独立文档 | ✅ 完成 | blender 仓 `docs/runtime-app-onboarding.md` |
-| T9 | 探测 newapi 媒体模型清单（生图/生视频 model id） | 🟡 部分（见 §5.1） | — |
-| T10 | 配置后台媒体 provider（生图/生视频通道） | ⬜ 未做（见 §5.2） | — |
-| T11 | 功能级合并的产品库回迁 + 78 文件裁决（第二批） | ⬜ 未做（见 §5.3） | — |
+| T9 | 探测 newapi 媒体模型清单（生图/生视频 model id） | ✅ 完成（见 §5.1；分类器缺口未修） | — |
+| T10 | 配置后台媒体 provider（生图/生视频通道） | ✅ 完成（生产已配置并验证，见 §5.2） | — |
+| T11 | 功能级合并的产品库回迁 + 78 文件裁决（第二批） | ✅ 代码 + 文档完成（P1–P3；P4 延期；P5 部署 / P6 回填待执行，见 §5.3） | blender 仓 `docs/design/shared-backend-merge-adjudication.md` |
 
 **⚠️ 本文档是交接件，不是需求文档。规范口径仍以各仓 PRD 与
 `docs/design/video-production-workbench/` 下的设计文档为准。**
@@ -189,95 +189,101 @@ C:\MyVault\11.Claude实战\2026-12-25-新应用接入统一后台-应用未登�
 
 ---
 
-## 5. 遗留项（未做，需接手）
+## 5. T9–T11 处理结果（2026-12-25 收口）
 
-### 5.1 🟡 T9 · newapi 媒体模型清单（部分完成）
+### 5.1 ✅ T9 · newapi 媒体模型清单（完成；发现一个分类器缺口）
 
-**已探明**：
+**完成**：生产网关 `GET /v1/models` 共 90 个模型。其中：
 
-- 后台 `newapi` provider 已登记 11 个模型，**全部是 chat/vision**：
-  `MiniMax-M3` / `M2.7` / `M2.7-highspeed` / `M2.5` / `M2.5-highspeed` /
-  `deepseek-v4-pro` / `deepseek-v4-flash` / `DeepSeek-V4-Flash` /
-  `agnes-3.0-flash` / `qiniu/conatus-free` / `MiniMax-M3.1-Flash-Preview`
-- newapi **认识** `image-01`——实测 `POST /api/admin/providers/1/test` 返回的是
-  `Received response with null value for 'choices'`（chat 端点无 choices），
-  **不是** `model_not_found`。而 `MiniMax-Image-01` / `seedream-4.0` /
-  `doubao-seedream` 都是 `model_not_found`。
-  → 结论：`image-01` 是 newapi 上可用的图像模型 id，**视频模型 id 尚未探明**。
+- 生图：`agnes-image-2.0-flash` / `agnes-image-2.1-flash` / `agnes-image-2.5-flash` /
+  `image-01` / `image-01-live`
+- 生视频（分类器已识别）：`MiniMax-Hailuo-02` / `MiniMax-Hailuo-2.3` /
+  `MiniMax-Hailuo-2.3-Fast`
+- 生视频（**分类器未识别**，见下）：`agnes-video-2.5` / `agnes-video-v2.0` /
+  `agnes-video-2.5-flash` / `T2V-01` / `I2V-01` / `S2V-01`
 
-**未完成**：
+**新发现的缺口（未修，备查）**：`src/octop/infra/agents/settings/gateway_media_provider.py`
+的 `_classify_remote_models` 只按名称规则识别视频模型，漏掉了上面 6 个
+`agnes-video-*` / `T2V-*` / `I2V-*` / `S2V-*` id（`POST /api/admin/media-generation/fetch-models`
+因此不会把它们列进 `video` 分组）。本次未改分类器；如要让这些视频模型出现在后台
+下拉列表，需扩展分类器规则并补单测。当前生产 `video_model` 用的是分类器能识别的
+`MiniMax-Hailuo-2.3`，不受影响。
 
-- `POST /api/admin/media-generation/fetch-models` 始终返回
-  `SLASH_BAD_ARGS`（已排除 `video_model` 必填、`provider` 对象形状等原因；
-  根因是它需要一个**已存储的 api_key**，而 newapi 媒体 provider 尚未配置）
-- **视频模型 id 待探明**：`/v1/videos` 端点对应哪个 model id 未确认
+### 5.2 ✅ T10 · 后台媒体 provider（生产已配置并验证）
 
-**接手建议**：先按 §5.2 配好 newapi 媒体 provider（带 key），再调
-`fetch-models` 就能拿到完整清单。
+`PUT /api/admin/media-generation` 已生效，实测 `GET /api/admin/media-generation`：
 
-### 5.2 ⬜ T10 · 后台媒体 provider 未配置
+- `enabled`: `true`
+- `default_image_provider` / `default_video_provider`: `"newapi-default"`
+- `default_three_d_provider`: `null`
+- providers：
+  - `volcengine-default`（保持原样）
+  - `newapi-default`：`provider: newapi`，`base_url: https://aikey4k.mengxa.com:8443/v1`，
+    `image_model: image-01`，`video_model: MiniMax-Hailuo-2.3`，
+    `image_enabled/video_enabled: true`，`api_key_set: true`，`configured: true`
 
-实测 `GET /api/admin/media-generation`：
+验证：`POST /api/admin/media-generation/test` 用 `kind:"credentials"`（免费检查，不发起真实计费生成）
+通过；`fetch-models` 返回 90 个模型（5 图 / 3 视频 / 其余 chat）。
 
-```json
-{"enabled": false,
- "providers":[{"provider":"volcengine","api_key_set":false,"configured":false}],
- "configured": false}
-```
+> 注意：`POST /api/admin/media-generation/test` 的 `kind: image/video` 会**真实提交并计费**，
+> 不要用来做连通性探测；只有 `kind: "credentials"` 是免费的。`api_key` 为只写，响应中始终为 `null`。
 
-预设列表里有 `newapi`（`New API Gateway`），但**未启用、未配 key**。
+### 5.3 ✅ T11 · 第二批：功能级合并（P1–P3 完成；P5/P6 待执行）
 
-**要做的**：`PUT /api/admin/media-generation` 加一个 `newapi` provider：
+**代码已在 `octop_blender` 工作区落地并聚焦验证**（提交见 blender 仓最新提交）：
 
-| 字段 | 值 |
+- **产品库回归**（V1–V10）：`src/octop/infra/product_library/` 15 模块 + 12 张 starter 素材、
+  `src/octop/infra/db/repos/product_library.py`、`src/octop/api/routers/product_library.py`（挂 `/api`）、
+  迁移 `039–042`（对应 electron 022/026/028/029，编号冻结不复用；最大号升到 42）、
+  `migrate.py` 恢复 `_ensure_product_library_reconcile_schema` 及 v22+/v39+ 兜底调用。
+- **接线**（13 处）：
+
+| 文件 | 改动 |
 |---|---|
-| `id` | 如 `newapi-default`（须匹配 `^[a-z0-9._-]{1,64}$`） |
-| `provider` | `newapi` |
-| `base_url` | `https://aikey4k.mengxa.com:8443/v1`（同 chat provider） |
-| `image_enabled` / `video_enabled` | true |
-| `image_model` | `image-01`（已验证 newapi 认识） |
-| `video_model` | **待探明**（见 §5.1） |
-| `api_key` | 与 chat provider 同一把（`providers` 表里是明文，`Secret()` 只掩码响应） |
+| `src/octop/api/app.py` | import + `_RouterMount(product_library.router, "/api", ["product-library"])` |
+| `src/octop/api/openapi_meta.py` | 新增 `product-library` tag |
+| `src/octop/api/routers/backup.py` | 产品库备份/恢复接线（+7） |
+| `src/octop/cli/commands/backup.py` | 同上（+7） |
+| `src/octop/config.py` | 产品库配置项（+11） |
+| `src/octop/infra/backup/auto.py` | 自动备份含产品库（+7） |
+| `src/octop/infra/backup/manifest.py` | 清单计数（+8） |
+| `src/octop/infra/backup/system_archive.py` | 系统归档（+22） |
+| `src/octop/infra/utils/paths.py` | `product_library_dir`（+5） |
+| `src/octop/infra/db/services.py` | `product_library_repo`（`RepoBundle` + `SharedServices`） |
+| `src/octop/infra/users/manager.py` | 用户创建 / SSO 创建后 `seed_quietly_async` 种子库 |
+| `src/octop/infra/users/invites.py` | 邀请兑换后 `seed_quietly` |
+| `src/octop/infra/errors.py` | 2 个产品库错误码（409）：`PRODUCT_LIBRARY_ASSET_INACTIVE`、`PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED` |
 
-顶层 `enabled` 需置 `true`。
+- **i18n**：`src/octop/i18n/{en,zh}.json` 各 +2 条；`dashboard/src/locales/{en,zh}.json` 各 +2 条
+  （i18n 一致性测试 `test_dashboard_api_errors_match_backend` 要求前端 locale 同步，是「前端零改动」的**唯一例外**，无渲染改动）。
+- **B1–B9 保留**：32 个 blender 独有文件零改动（14 个计费错误码、10 个计费/app repo 及装配、迁移 031–038 等）。
+- **78 → 73 个共有文件裁决**：64 个取 blender HEAD（blender 领先），9 个双边改动文件逐项裁决
+  （`auth.py` / `providers.py` / `runtime_apps.py` / `app_sessions.py` / `tokens.py` 取 blender HEAD；
+  `errors.py` = blender HEAD + 2 个产品错误码；`preferences.py` = 白名单并集 36 键；
+  i18n 取 blender HEAD + 2 条产品文案）。
+- **实测分叉订正**：37 仅 electron / 32 仅 blender / 73 有差异（`shared-backend-merge.md` §1.2 的 25/32/78 是早期估算）。
+- **裁决记录**：`octop_blender/docs/design/shared-backend-merge-adjudication.md`（含验证证据、P5 前人工签核清单）。
+- **设计文档收口**：`shared-backend-merge.md` O1–O8 已决（D8–D15）、§10 实现状态已更新；
+  `blender-only-convergence/README.md` 已加部分修订横幅（产品库后端回归，前端/桌面壳收敛口径不变）。
 
-**适配器已就绪**：`blender/src/octop/infra/agents/settings/gateway_media_provider.py`
-——注释明确「The gateway speaks OpenAI-style `/v1/images/generations` and
-`/v1/videos`」，`capabilities = MediaCapabilities(image_generation=True,
-video_generation=True)`，已在 `media_generation.py:642/1013` 注册。
+**验证（本地，聚焦）**：产品库相关 118 passed；`tests/unit/db` + `tests/unit/backup` 397 passed / 7 skipped；
+聚焦 API/users/config 230 passed / 1 skipped；i18n 一致性通过；`mypy` 789 文件通过；`ruff` 干净。
+按本地验证约定未跑全量套件。
 
-> **key 从哪来**：需要你从供应商侧确认该 key 能否用于媒体端点。
-> 后台的 key 在响应中被 `Secret()` 掩码为 `null`，`/api/providers/runtime-model`
-> 会下发明文但要求 app-session + `providers` 权限（electron 现在两者都具备了）。
+**尚未执行（需部署/外部动作）**：
 
-### 5.3 ⬜ T11 · 第二批：功能级合并（产品库回迁 + 78 文件裁决）
-
-方案见 blender 仓 `docs/design/shared-backend-merge.md`（P0–P7 阶段）。
-**本轮未做任何代码改动**，仅写了方案。
-
-**范围**（供评估工作量）：
-
-| 方向 | 内容 |
-|---|---|
-| V1–V10 | 产品库并入 blender：22 个领域模块 + repo + router + 装配 + 2 个错误码 + 配置项 + 4 组迁移（039–042）+ `migrate.py` 的 `_ensure_product_library_reconcile_schema` + 12 个引用点 |
-| B1–B9 | blender 侧领先能力**必须保留**：14 个计费错误码、9 个计费/app repo 及装配、迁移 031–038、`runtime_relay` 等 6 个包、权限模型 `admin_only`/`baseline` |
-| 78 个共有文件 | 逐处**双向裁决**并留档（不允许机械覆盖） |
-
-**已知坑**：`_ensure_product_library_reconcile_schema` 是**存量 SQLite 库升级的
-硬依赖**（`migrate.py:2971` 在 v26 步骤调用它重建产品库表结构，blender 已删除），
-漏了会 `NameError` 崩溃。
-
-**待决开放问题**（§8）：O1 回填方式 / O2 固定 SHA / O3 同步节奏 /
-O4 `local-library` 命名 / O5 CI 强制一致 / O6 P4 是否本轮做 /
-O7 `blender-only-convergence` 文档需修订 / O8 78 文件裁决由谁做。
-
-**blender 侧零改动保证已实测核实**（见 `shared-backend-merge.md` §5.2）：
-前端零改动、操作步骤不变，唯一需注意的是权限模型统一方向（建议以 blender 的
-新模型为准，则 blender 侧不改、electron 侧跟进）。
+- P4 白名单运行时注册：**本轮延期**（O6 → D13，需安全评审）。
+- P5 部署生产 + 两应用线上冒烟：**未执行**（按 D5 顺序在 P6 之前）。
+- P6 回填 `src/octop/` 到本仓：**未执行**（依赖 P5；subtree + 固定 SHA，按 D8–D12）。
+- O8 的人工签核：P5 部署前由人复核 9 个双边改动文件的裁决。
 
 ---
 
-## 6. ⚠️ 遗留问题：blender 仓 `docs/PRD.md` 有一处历史编码损坏
+## 6. ✅ 已修复：blender 仓 `docs/PRD.md` 有一处历史编码损坏
+
+> **2026-12-25 已修复**（blender 工作区 `M docs/PRD.md`，随 T11 一并提交）：
+> 用 Edit 工具逐处重写了第 437 行附近的损坏段落（按 §3.7.3 表格与
+> `docs/credit-reconciliation.md` 的语义复原），未用脚本批量重写。以下为原记录。
 
 **现象**：`blender/docs/PRD.md` 第 437 行（以及相邻数行）的中文全是 `?`：
 
@@ -306,24 +312,34 @@ O7 `blender-only-convergence` 文档需修订 / O8 78 文件裁决由谁做。
 
 ---
 
-## 7. 未提交的工作区改动（接手者需处理）
+## 7. 已提交的工作区改动
 
-### 7.1 Octop-electron 仓
+> **2026-12-25 已全部提交并推送**：
+> - 本仓（electron）：T2 前端 `054c4f59`、T7 文档 `0d3ef1a1`、本文档 T9–T11 收口（紧随其后的 docs 提交）。
+> - blender 仓：T2 白名单 `885559ac`、T7/T8 文档 `018797ae`、T11 合并 `81d333d6`。
+> 此前两轮提交 `885559ac`、`054c4f59` 早已推送。以下为原未提交清单（留作核对）。
+
+### 7.1 Octop-electron 仓（原未提交，已提交）
 
 ```
  M docs/PRD.md          ← 新增 §3.4.1（凭据下发禁令）
  M docs/README.md       ← 索引登记
+ M docs/progress/sidebar-entries-and-backend-onboarding-handoff-2026-12-25.md ← T9–T11 收口
 ```
 
-### 7.2 octop_blender 仓
+### 7.2 octop_blender 仓（原未提交，已提交）
 
 ```
- M docs/README.md                  ← 索引登记新规程
- M docs/runtime-model-access.md    ← 新增「凭据下发口径」「应用登记与用户授权」两节
-?? docs/runtime-app-onboarding.md  ← 新建的操作规程正文
+ M docs/PRD.md                  ← 第 437 行历史编码损坏修复（1 行）
+ M docs/README.md               ← 索引登记（新规程 + 合并裁决记录）
+ M docs/runtime-model-access.md ← 凭据下发口径 / 应用登记与用户授权
+?? docs/runtime-app-onboarding.md ← 新应用接入操作规程
+（T11）src/octop 产品库模块 / 路由 / repo / 迁移 039–042 / migrate.py / 错误码 / i18n / 白名单 36 键 /
+ dashboard locales 2 条错误文案 / 13 处接线 / 移植的测试 / 设计文档与裁决记录
 ```
 
-**这些改动尚未提交**（前两轮提交的 `885559ac`、`054c4f59` 已推送）。
+**临时引用已清理**：blender 仓的 `refs/scratch/electron-head` 临时引用已删除；
+`.probe/` 下的抓包与 `upstream_key.txt` 属敏感/临时文件，**未提交**且不应入库。
 
 ---
 
