@@ -112,6 +112,7 @@
 | [design/video-production-workbench/local-library-wizard.md](./design/video-production-workbench/local-library-wizard.md) | 桌面端本机素材库与本机视频向导（已实现；桌面本机路径的步骤与实现落点） |
 | [design/video-production-workbench/rerender-result-preview.md](./design/video-production-workbench/rerender-result-preview.md) | 胶囊影棚重新渲染的成片预览、文件定位与验收 |
 | [design/video-production-workbench/capsule-editing.md](./design/video-production-workbench/capsule-editing.md) | 胶囊影棚编辑页、MCP 接口、成片验收和断点续跑 |
+| [design/video-production-workbench/sidebar-entry-unification.md](./design/video-production-workbench/sidebar-entry-unification.md) | 视频功能入口统一到左侧边栏：方案选型（B 为采纳）、侧边栏机制分析、五处前端 + **octop_blender 仓**后端白名单的改动清单、**共用后台的向后兼容论证**与验收用例；后台归一整体方案见 [octop_blender 仓 shared-backend-merge.md](https://github.com/zhuimeng2026-hub/octop_blender) |
 | [design/video-production-workbench/capsule-multi-change-card-ticket.md](./design/video-production-workbench/capsule-multi-change-card-ticket.md) | 胶囊影棚「多镜头改动卡」的实施规格：接口形状、数据边界、分阶段验收与禁止项 |
 | [design/desktop-video-bridge-contract.md](./design/desktop-video-bridge-contract.md) | 桌面视频桥接现行契约：全部桥接动作、状态机、错误码与 ZIP 安全不变量 |
 | [design/beginner-ui-refresh.md](./design/beginner-ui-refresh.md) | 新手界面优化设计，含功能保留清单、实施步骤与验收 |
