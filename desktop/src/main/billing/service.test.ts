@@ -198,6 +198,47 @@ test("without reserve capability the paid completion closes", async () => {
   }
 });
 
+test("a check-mode unbound quote completes with base capabilities", async () => {
+  const h = await makeService({
+    capabilities: BASE_CAPS,
+    quote: quoteBody({
+      control: "check",
+      status: "unbound",
+      sufficient: true,
+      available_quota: null,
+      available_credits: null,
+      wallet_credits: null,
+      app_limit_remaining_credits: null,
+      held_credits: null,
+      shortfall_quota: 0,
+      shortfall_credits: "0",
+      shortfall_scope: "unknown",
+    }),
+  });
+  try {
+    const quoted = await h.service.quote("jwt-1", { messages: [{ role: "user", content: "hello" }] });
+    assert.equal(quoted.ok, true);
+    if (!quoted.ok) return;
+    assert.equal(quoted.quote.submittable, true);
+    assert.equal(quoted.quote.control, "check");
+    const result = await h.service.complete("jwt-1", {
+      taskId: quoted.taskId,
+      callId: quoted.callId,
+      messages: [{ role: "user", content: "hello" }],
+      budget: {
+        quoteId: quoted.quote.quoteId,
+        pricingVersion: quoted.quote.pricingVersion as number,
+        ackQuota: quoted.quote.estimatedQuota as number,
+      },
+    });
+    assert.equal(result.ok, true);
+    if (result.ok) assert.equal(result.outcome.kind, "result");
+    assert.equal(h.completed.length, 1);
+  } finally {
+    await rm(h.dir, { recursive: true, force: true });
+  }
+});
+
 test("a pending outcome persists only the minimal tuple and status removes it", async () => {
   const h = await makeService({ completion: () => json({ call_id: "call-1", billing_status: "pending" }, 202) });
   try {

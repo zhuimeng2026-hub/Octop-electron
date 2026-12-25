@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { AppSessionManager } from "./app-session";
-import { LlmRelayClient, parseLlmConfig } from "./relay-client";
+import { LlmRelayClient, parseBudgetQuote, parseLlmConfig } from "./relay-client";
 
 const BASE = "https://octop.example/videogen";
 const FULL = ["app_scope_v1", "relay_v1", "credits_v1", "reserve_v1"];
@@ -142,6 +142,27 @@ test("complete sends the quote acknowledgement fields and maps JSON results", as
   assert.equal(body.budget_ack_quota, 500);
   assert.equal(body.task_id, "task-1");
   assert.equal(body.call_id, "call-1");
+});
+
+test("an unbound check-mode quote is submittable; disabled and insufficient are not", () => {
+  const unbound = parseBudgetQuote({
+    ...quoteBody(),
+    control: "check",
+    status: "unbound",
+    sufficient: true,
+    available_quota: null,
+    available_credits: null,
+    wallet_credits: null,
+    app_limit_remaining_credits: null,
+    held_credits: null,
+    shortfall_quota: 0,
+    shortfall_credits: "0",
+    shortfall_scope: "unknown",
+  });
+  assert.ok(unbound);
+  assert.equal(unbound.submittable, true);
+  assert.equal(parseBudgetQuote({ ...quoteBody(), status: "disabled" })?.submittable, false);
+  assert.equal(parseBudgetQuote({ ...quoteBody(), status: "insufficient", sufficient: false })?.submittable, false);
 });
 
 test("a 202 completion becomes a status outcome and never retries", async () => {

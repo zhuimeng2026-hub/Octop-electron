@@ -37,6 +37,11 @@ type Project = {
   uncertain?: Ack;
   jobs: Production[];
 };
+export type CreateLogger = {
+  info(message: string): void;
+  warn(message: string): void;
+};
+
 export type CreationDeps = {
   root: string;
   library: (selection: Selection) => Promise<CapsuleLibraryContext | null>;
@@ -49,6 +54,7 @@ export type CreationDeps = {
     credits: string,
     previous?: Production,
   ) => Promise<Production>;
+  logger?: CreateLogger;
 };
 const busy = new Set<string>();
 const fail = (code: string) => ({ ok: false as const, code });
@@ -81,8 +87,11 @@ function snapshot(project: Project) {
     jobs: project.jobs.map(({ id, revision, status, code }) => ({ id, revision, status, code })),
   };
 }
+const CREATION_OPS = new Set(["list", "read", "quote", "confirm", "produce", "export"]);
 export async function creationRequest(deps: CreationDeps, input: unknown) {
   if (!record(input)) return fail("INVALID_INPUT");
+  const log = deps.logger;
+  const op = typeof input.op === "string" && CREATION_OPS.has(input.op) ? input.op : "other";
   if (input.op === "list" && only(input, ["op"])) {
     const names = await readdir(deps.root).catch((e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return [];
@@ -97,7 +106,10 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
   const id = fresh ? randomUUID() : input.projectId;
   if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) return fail("INVALID_INPUT");
   const path = join(deps.root, id + ".json");
-  if (busy.has(path)) return fail("BUSY");
+  if (busy.has(path)) {
+    log?.warn(`[capsule-create] request busy op=${op} project=${id.slice(0, 8)} code=BUSY`);
+    return fail("BUSY");
+  }
   busy.add(path);
   try {
     const project: Project = fresh ? { id, turns: [], jobs: [] } : JSON.parse(await readFile(path, "utf8"));
@@ -106,7 +118,14 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
     const rev = previous?.revision ?? 0;
     if (project.id !== id) return fail("INVALID_PROJECT");
     // A running marker read after a restart is never permission to resubmit.
-    for (const job of project.jobs) if (job.status === "running") job.status = "unknown";
+    for (const job of project.jobs) {
+      if (job.status === "running") {
+        job.status = "unknown";
+        log?.warn(
+          `[capsule-create] job interrupted job=${job.id.slice(0, 8)} revision=${job.revision} project=${id.slice(0, 8)} status=running->unknown (process restarted while producing)`,
+        );
+      }
+    }
     if (input.op === "read" && only(input, ["op", "projectId"]))
       return { ok: true, project: snapshot(project) };
     if (input.op === "export" && only(input, ["op", "projectId", "jobId"])) {
@@ -115,8 +134,12 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       return (await deps.exportVideo(job)) ? { ok: true } : fail("EXPORT_CANCELLED");
     }
     if (input.expectedRevision !== rev) return fail("STALE_REVISION");
-    if (project.uncertain || project.jobs.some((j) => j.status === "unknown"))
+    if (project.uncertain || project.jobs.some((j) => j.status === "unknown")) {
+      log?.warn(
+        `[capsule-create] request blocked op=${op} project=${id.slice(0, 8)} code=RECONCILE_REQUIRED reason=${project.uncertain ? "uncertain_billing" : "unknown_job"}`,
+      );
       return fail("RECONCILE_REQUIRED");
+    }
     if (input.op === "quote") {
       if (
         !only(input, [
@@ -146,10 +169,19 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       const messages = creationMessages(input.text, input.aspectRatio, context, previous, input.sceneId);
       if (JSON.stringify(messages).length > 100000) return fail("CONTEXT_TOO_LARGE");
       const prep = await deps.prepare(messages, null);
-      if (prep.state !== "quote_required") return fail("QUOTE_UNAVAILABLE");
-      const { taskId, callId, quote } = prep.billing;
-      if (!taskId || !callId || !quote?.submittable || !quote.pricingVersion || quote.estimatedQuota === null)
+      if (prep.state !== "quote_required") {
+        log?.warn(
+          `[capsule-create] quote unavailable project=${id.slice(0, 8)} code=QUOTE_UNAVAILABLE reason=prepare_${prep.state} billing_code=${"billing" in prep ? prep.billing.code ?? "-" : "-"}`,
+        );
         return fail("QUOTE_UNAVAILABLE");
+      }
+      const { taskId, callId, quote } = prep.billing;
+      if (!taskId || !callId || !quote?.submittable || !quote.pricingVersion || quote.estimatedQuota === null) {
+        log?.warn(
+          `[capsule-create] quote unavailable project=${id.slice(0, 8)} code=QUOTE_UNAVAILABLE reason=quote_incomplete status=${quote?.status ?? "-"} submittable=${quote?.submittable === true}`,
+        );
+        return fail("QUOTE_UNAVAILABLE");
+      }
       const ack = {
         taskId,
         callId,
@@ -184,7 +216,12 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       )
         return fail("REQUOTE_REQUIRED");
       const prep = await deps.prepare(pending.messages, pending.ack);
-      if (prep.state !== "ready") return fail("QUOTE_UNAVAILABLE");
+      if (prep.state !== "ready") {
+        log?.warn(
+          `[capsule-create] plan unavailable project=${id.slice(0, 8)} code=QUOTE_UNAVAILABLE reason=prepare_${prep.state} billing_code=${prep.billing.code ?? "-"}`,
+        );
+        return fail("QUOTE_UNAVAILABLE");
+      }
       delete project.pending;
       project.uncertain = pending.ack;
       await save();
@@ -194,18 +231,30 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
         purpose: "capsule-create",
       });
       const billing = prep.finalBilling();
-      if (!result.ok && result.billingUncertain) return { ok: false, code: "RECONCILE_REQUIRED", billing };
+      if (!result.ok && result.billingUncertain) {
+        log?.warn(
+          `[capsule-create] plan uncertain project=${id.slice(0, 8)} code=RECONCILE_REQUIRED billing_code=${result.code} billing_status=${billing.status}`,
+        );
+        return { ok: false, code: "RECONCILE_REQUIRED", billing };
+      }
       delete project.uncertain;
       const draft =
         result.ok && result.finishReason !== "length"
           ? parseCreationPlan(result.content, pending.text, pending.ratio, previous, pending.sceneId)
           : null;
       if (!draft) {
+        const code = result.ok ? "INVALID_PLAN" : result.code;
+        log?.warn(
+          `[capsule-create] plan failed project=${id.slice(0, 8)} code=${code} finish=${result.ok ? result.finishReason ?? "-" : "-"} billing_status=${billing.status}`,
+        );
         await save();
-        return { ok: false, code: result.ok ? "INVALID_PLAN" : result.code, billing };
+        return { ok: false, code, billing };
       }
       project.turns.push({ text: pending.text, draft, sceneId: pending.sceneId, billing });
       await save();
+      log?.info(
+        `[capsule-create] plan ready project=${id.slice(0, 8)} revision=${draft.revision} shots=${draft.shots.length} billing_status=${billing.status}`,
+      );
       return { ok: true, project: snapshot(project) };
     }
     if (
@@ -227,16 +276,24 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       const job: Production = { id: randomUUID(), revision: rev, status: "running" };
       project.jobs.push(job);
       await save();
+      log?.info(
+        `[capsule-create] job start job=${job.id.slice(0, 8)} project=${id.slice(0, 8)} revision=${rev} mode=${turn.sceneId ? "repair" : "produce"} max_credits=${input.maxCredits}`,
+      );
       const done = await deps.produce(job, turn, project.selection, input.maxCredits, parent);
       Object.assign(job, done);
       await save();
+      const summary = `[capsule-create] job finished job=${job.id.slice(0, 8)} project=${id.slice(0, 8)} revision=${rev} status=${job.status} code=${job.code ?? "-"}`;
+      if (job.status === "completed") log?.info(summary);
+      else log?.warn(summary);
       return { ok: job.status === "completed", code: job.code, project: snapshot(project) };
     }
     return fail("INVALID_INPUT");
   } catch (e) {
-    return fail(
-      (e as NodeJS.ErrnoException).code === "ENOENT" ? "PROJECT_NOT_FOUND" : "CREATION_UNAVAILABLE",
+    const code = (e as NodeJS.ErrnoException).code === "ENOENT" ? "PROJECT_NOT_FOUND" : "CREATION_UNAVAILABLE";
+    log?.warn(
+      `[capsule-create] request error op=${op} project=${id.slice(0, 8)} code=${code} error=${e instanceof Error ? e.name : "unknown"} errno=${(e as NodeJS.ErrnoException).code ?? "-"}`,
     );
+    return fail(code);
   } finally {
     busy.delete(path);
   }

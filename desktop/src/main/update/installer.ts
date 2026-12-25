@@ -12,19 +12,21 @@
 
 import { isValidAssetUrl, type DownloadAsset, type SelectedRelease } from "./update-coordinator";
 
-export type InstallerKind = "dmg" | "pkg" | "exe" | "msi" | "appimage" | "deb" | "unsupported";
+export type InstallerKind = "dmg" | "pkg" | "appimage" | "deb" | "unsupported";
 
 const EXTENSION_KINDS: Readonly<Record<string, InstallerKind>> = {
   dmg: "dmg",
   pkg: "pkg",
-  exe: "exe",
-  msi: "msi",
   appimage: "appimage",
   deb: "deb",
 };
 
-/** Extensions the shell is willing to open. Everything else is refused. */
-const SUPPORTED_KINDS: readonly InstallerKind[] = ["dmg", "pkg", "exe", "msi", "appimage", "deb"];
+/**
+ * Extensions the shell is willing to open. Everything else is refused.
+ * Windows ships as a green package (manual unzip) and never accepts `.exe` or
+ * `.msi` installers from the update manifest.
+ */
+const SUPPORTED_KINDS: readonly InstallerKind[] = ["dmg", "pkg", "appimage", "deb"];
 
 function normalizeExt(ext: string): string {
   return ext.trim().replace(/^\.+/, "").toLowerCase();

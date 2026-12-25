@@ -52,8 +52,11 @@ test("produce and repair use separate verified workspaces; lost results never tr
   t.after(() => rm(root, { recursive: true, force: true }));
   const ws = join(root, "run");
   const tools: string[] = [];
+  const logs: string[] = [];
+  const logger = { info: (line: string) => logs.push(line), warn: (line: string) => logs.push(line) };
   const produce = creationProducer({
     root,
+    logger,
     packaged: false,
     token: "token",
     store: new LocalLibraryStore("https://example.test", "alice", root),
@@ -130,6 +133,77 @@ test("produce and repair use separate verified workspaces; lost results never tr
   assert.equal(await readFile(join(ws, "storyboard.json"), "utf8"), before);
   assert.equal((await produce({ ...job, id: "lost" }, turn, undefined, "5")).status, "unknown");
   assert.deepEqual(tools, ["produce_video", "repair_scene", "reassemble_workspace", "produce_video"]);
+  assert.ok(logs.some((line) => line.includes("production start job=lost revision=1 mode=produce max_credits=5")));
+  assert.ok(
+    logs.some(
+      (line) =>
+        line.includes("production unknown job=lost revision=1 code=RECONCILE_REQUIRED reason=exception_after_submit") &&
+        line.includes("timeout"),
+    ),
+  );
+  assert.ok(logs.some((line) => line.includes("production completed job=job revision=1 mode=produce")));
+});
+
+test("production logs distinguish tool failure and verification failure reasons", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-log-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const logs: string[] = [];
+  const logger = { info: (line: string) => logs.push(line), warn: (line: string) => logs.push(line) };
+  const mk = (toolResult: (workspace: string) => unknown) =>
+    creationProducer({
+      root,
+      logger,
+      packaged: false,
+      token: "token",
+      store: new LocalLibraryStore("https://example.test", "alice", root),
+      output: async () => root,
+      studio: {
+        withCreationStudio: async (_, budget, run) =>
+          run(
+            [
+              {
+                name: "produce_video",
+                inputSchema: {
+                  properties: { requirements: {}, storyboard_path: {}, target_duration: {}, aspect_ratio: {} },
+                },
+              },
+            ],
+            async () => {
+              const workspace = join(root, "ws-" + budget.taskId);
+              await mkdir(workspace, { recursive: true });
+              return (await toolResult(workspace)) as never;
+            },
+          ),
+      },
+    });
+  const toolFailed = await mk(() => ({ ok: false, code: "PRODUCE_FAILED", message: "boom" }))(
+    { ...job, id: "tool-fail-1" },
+    turn,
+    undefined,
+    "5",
+  );
+  assert.equal(toolFailed.status, "unknown");
+  assert.ok(
+    logs.some((line) =>
+      line.includes(
+        "production unknown job=tool-fai revision=1 code=RECONCILE_REQUIRED reason=produce_video_failed tool_code=PRODUCE_FAILED message=boom",
+      ),
+    ),
+  );
+  const badVideo = await mk(async (workspace) => {
+    const video = join(workspace, "final.mp4");
+    await writeFile(video, Buffer.from("not-an-mp4"));
+    return { ok: true, code: "", message: "", data: { workspace_dir: workspace, final_video: video } };
+  });
+  const verified = await badVideo({ ...job, id: "verify-fail-1" }, turn, undefined, "5");
+  assert.equal(verified.status, "unknown");
+  assert.ok(
+    logs.some((line) =>
+      line.includes(
+        "production unknown job=verify-f revision=1 code=RECONCILE_REQUIRED reason=verify_failed detail=",
+      ),
+    ),
+  );
 });
 
 test("originals stay out of remake discovery; one selected local product image is copied and verified", async (t) => {

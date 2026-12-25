@@ -1,4 +1,5 @@
 import {
+  BASE_CAPABILITIES,
   CALL_STATUS_VALUES,
   OCTOP_APP_ID,
   OCTOP_ERROR_CODES,
@@ -49,6 +50,8 @@ export interface RelayCompleteInput {
   stream?: boolean;
   reasoningEffort?: string;
   budgetAck?: { quoteId: string; pricingVersion: number; ackQuota: number };
+  /** Server-issued budget control mode for the bound quote. */
+  quoteControl?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -199,7 +202,9 @@ export function parseBudgetQuote(body: unknown): BudgetQuote | null {
   ) {
     return null;
   }
-  const blockedStatus = ["disabled", "unbound", "insufficient"].includes(record.status);
+  // `unbound` only means no gateway account has been opened for this app yet;
+  // the first paid call provisions it, so it is not a terminal block.
+  const blockedStatus = ["disabled", "insufficient"].includes(record.status);
   const submittable =
     record.sufficient === true &&
     !blockedStatus &&
@@ -564,7 +569,9 @@ export class LlmRelayClient {
    */
   async complete(token: string, input: RelayCompleteInput): Promise<BillingCompleteOutcome> {
     const ticket = await this.session.getTicket(token);
-    if (!hasCapabilities(ticket, ["app_scope_v1", "relay_v1", "credits_v1", "reserve_v1"])) {
+    const requiredCapabilities =
+      input.quoteControl === "check" ? BASE_CAPABILITIES : [...BASE_CAPABILITIES, "reserve_v1"];
+    if (!hasCapabilities(ticket, requiredCapabilities)) {
       throw new OctopBillingError(
         OCTOP_ERROR_CODES.reserveUnsupported,
         billingMessageFor(OCTOP_ERROR_CODES.reserveUnsupported),

@@ -169,19 +169,31 @@ async function hasAnchorEvidence(workspace: string, digest: string): Promise<boo
   return visit(root, 0);
 }
 
-export async function verifyProduction(
+export type ProductionVerification =
+  | { ok: true; workspace: string; video: string }
+  | { ok: false; reason: string };
+
+export async function verifyProductionDetailed(
   root: string,
   result: ExternalAppInvokeResult,
   expectedHash: string,
   withAnchor: string | false,
-): Promise<{ workspace: string; video: string } | null> {
-  if (!result.ok || !isAbsolute(root) || !expectedHash) return null;
+): Promise<ProductionVerification> {
+  if (!result.ok) return { ok: false, reason: "result_not_ok" };
+  if (!isAbsolute(root)) return { ok: false, reason: "root_not_absolute" };
+  if (!expectedHash) return { ok: false, reason: "input_hash_missing" };
   const data = unwrapData(result.data);
   const workspaceInput = data?.workspace_dir;
   const videoInput = data?.final_video;
-  if (typeof workspaceInput !== "string" || typeof videoInput !== "string") return null;
-  if (!isAbsolute(workspaceInput) || !isAbsolute(videoInput)) return null;
-  if (workspaceInput.includes("..") || videoInput.includes("..")) return null;
+  if (typeof workspaceInput !== "string" || typeof videoInput !== "string") {
+    return { ok: false, reason: "result_data_missing" };
+  }
+  if (!isAbsolute(workspaceInput) || !isAbsolute(videoInput)) {
+    return { ok: false, reason: "result_path_not_absolute" };
+  }
+  if (workspaceInput.includes("..") || videoInput.includes("..")) {
+    return { ok: false, reason: "result_path_traversal" };
+  }
 
   let rootReal: string;
   let workspaceReal: string;
@@ -191,22 +203,43 @@ export async function verifyProduction(
     workspaceReal = await realpath(workspaceInput);
     videoReal = await realpath(videoInput);
   } catch {
-    return null;
+    return { ok: false, reason: "path_resolve_failed" };
   }
-  if (!strictChild(rootReal, workspaceReal) || !strictChild(workspaceReal, videoReal)) return null;
-  if (!(await validMp4(videoReal))) return null;
+  if (!strictChild(rootReal, workspaceReal)) {
+    return { ok: false, reason: "workspace_outside_root" };
+  }
+  if (!strictChild(workspaceReal, videoReal)) {
+    return { ok: false, reason: "video_outside_workspace" };
+  }
+  if (!(await validMp4(videoReal))) return { ok: false, reason: "invalid_mp4" };
 
   try {
     const storyboardPath = join(workspaceReal, "storyboard.json");
     const storyboardStat = await lstat(storyboardPath);
-    if (storyboardStat.isSymbolicLink() || !storyboardStat.isFile()) return null;
+    if (storyboardStat.isSymbolicLink() || !storyboardStat.isFile()) {
+      return { ok: false, reason: "storyboard_unreadable" };
+    }
     const locked = JSON.parse(await readFile(storyboardPath, "utf8")) as unknown;
     const lockedRecord = record(locked);
     const inputRecord = record(lockedRecord?.locked_input);
-    if (inputRecord?.sha256 !== expectedHash) return null;
+    if (inputRecord?.sha256 !== expectedHash) {
+      return { ok: false, reason: "storyboard_hash_mismatch" };
+    }
   } catch {
-    return null;
+    return { ok: false, reason: "storyboard_unreadable" };
   }
-  if (withAnchor && !(await hasAnchorEvidence(workspaceReal, withAnchor))) return null;
-  return { workspace: workspaceReal, video: videoReal };
+  if (withAnchor && !(await hasAnchorEvidence(workspaceReal, withAnchor))) {
+    return { ok: false, reason: "anchor_evidence_missing" };
+  }
+  return { ok: true, workspace: workspaceReal, video: videoReal };
+}
+
+export async function verifyProduction(
+  root: string,
+  result: ExternalAppInvokeResult,
+  expectedHash: string,
+  withAnchor: string | false,
+): Promise<{ workspace: string; video: string } | null> {
+  const verified = await verifyProductionDetailed(root, result, expectedHash, withAnchor);
+  return verified.ok ? { workspace: verified.workspace, video: verified.video } : null;
 }

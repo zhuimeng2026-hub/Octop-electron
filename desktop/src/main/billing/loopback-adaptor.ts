@@ -64,6 +64,7 @@ interface AdaptorEntry {
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 const DEFAULT_MAX_REQUESTS = 32;
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const DEFAULT_OUTPUT_TOKENS = 4096;
 const LOOPBACK_REMOTE = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
 
 function adaptorEnv(purpose: AdaptorPurpose, baseUrl: string, token: string, model: string): Record<string, string> {
@@ -275,7 +276,14 @@ export class LoopbackAdaptorManager {
       port: 0,
     };
     entry.server = createServer((req, res) => {
-      void this.handle(entry, req, res).catch(() => {
+      void this.handle(entry, req, res).catch((error: unknown) => {
+        const detail =
+          error instanceof Error
+            ? `${error.name}: ${error.message}`.replace(/\s+/g, " ").slice(0, 200)
+            : "unknown";
+        this.logger.warn(
+          `[billing] adaptor internal error purpose=${entry.purpose} task=${safeLogId(entry.taskId)} error=${detail}`,
+        );
         sendAdaptorError(res, 500, "ADAPTOR_INTERNAL", "relay adaptor failed");
       });
     });
@@ -318,6 +326,9 @@ export class LoopbackAdaptorManager {
   async close(id: string): Promise<void> {
     const entry = this.adaptors.get(id);
     if (!entry) return;
+    this.logger.info(
+      `[billing] adaptor close purpose=${entry.purpose} task=${safeLogId(entry.taskId)} requests=${entry.count}/${entry.maxRequests}`,
+    );
     entry.closed = true;
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = null;
@@ -342,81 +353,93 @@ export class LoopbackAdaptorManager {
     });
   }
 
+  private reject(entry: AdaptorEntry, res: ServerResponse, status: number, code: string, message: string): void {
+    this.logger.warn(
+      `[billing] adaptor rejected purpose=${entry.purpose} task=${safeLogId(entry.taskId)} code=${code} status=${status}`,
+    );
+    sendAdaptorError(res, status, code, message);
+  }
+
   private async handle(entry: AdaptorEntry, req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const startedAt = Date.now();
+    const elapsed = (): number => Date.now() - startedAt;
     const remote = req.socket.remoteAddress ?? "";
     if (!LOOPBACK_REMOTE.has(remote)) {
-      sendAdaptorError(res, 403, "FORBIDDEN", "loopback only");
+      this.reject(entry, res, 403, "FORBIDDEN", "loopback only");
       return;
     }
     if (entry.closed) {
-      sendAdaptorError(res, 403, "ADAPTOR_CLOSED", "adaptor closed");
+      this.reject(entry, res, 403, "ADAPTOR_CLOSED", "adaptor closed");
       return;
     }
     let url: URL;
     try {
       url = new URL(req.url ?? "/", "http://127.0.0.1");
     } catch {
-      sendAdaptorError(res, 400, "INVALID_REQUEST", "invalid path");
+      this.reject(entry, res, 400, "INVALID_REQUEST", "invalid path");
       return;
     }
     const prefix = `/v1/${entry.relayToken}/`;
     const remainder = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : "";
     if (!url.pathname.startsWith(prefix)) {
-      sendAdaptorError(res, 404, "NOT_FOUND", "unknown path");
+      this.reject(entry, res, 404, "NOT_FOUND", "unknown path");
       return;
     }
     if (remainder !== "chat/completions" && remainder !== "v1/chat/completions") {
-      sendAdaptorError(res, 404, "NOT_FOUND", "unknown path");
+      this.reject(entry, res, 404, "NOT_FOUND", "unknown path");
       return;
     }
     if (req.method !== "POST") {
       res.setHeader("Allow", "POST");
-      sendAdaptorError(res, 405, "METHOD_NOT_ALLOWED", "POST only");
+      this.reject(entry, res, 405, "METHOD_NOT_ALLOWED", "POST only");
       return;
     }
     const authorization = req.headers.authorization;
     if (authorization !== `Bearer ${entry.relayToken}`) {
-      sendAdaptorError(res, 401, "AUTHENTICATION_REQUIRED", "missing task ticket");
+      this.reject(entry, res, 401, "AUTHENTICATION_REQUIRED", "missing task ticket");
       return;
     }
     if (url.search) {
-      sendAdaptorError(res, 400, "INVALID_REQUEST", "query parameters are not accepted");
+      this.reject(entry, res, 400, "INVALID_REQUEST", "query parameters are not accepted");
       return;
     }
     if (entry.count >= entry.maxRequests) {
-      sendAdaptorError(res, 429, "ADAPTOR_LIMIT_REACHED", "task relay request limit reached");
+      this.reject(entry, res, 429, "ADAPTOR_LIMIT_REACHED", "task relay request limit reached");
       return;
     }
     const read = await readJsonBody(req);
     if (!read.ok) {
-      sendAdaptorError(res, read.status, read.code, "invalid request body");
+      this.reject(entry, res, read.status, read.code, "invalid request body");
       return;
     }
     if (!read.value || typeof read.value !== "object" || Array.isArray(read.value)) {
-      sendAdaptorError(res, 400, "INVALID_REQUEST", "object body required");
+      this.reject(entry, res, 400, "INVALID_REQUEST", "object body required");
       return;
     }
     const body = read.value as Record<string, unknown>;
     const messages = normalizeMessages(body.messages);
     if (!messages) {
-      sendAdaptorError(res, 400, "INVALID_REQUEST", "messages invalid");
+      this.reject(entry, res, 400, "INVALID_REQUEST", "messages invalid");
       return;
     }
     const requestedModel = body.model;
     if (requestedModel !== undefined && requestedModel !== null && requestedModel !== "") {
       if (typeof requestedModel !== "string" || requestedModel.trim() !== entry.model) {
-        sendAdaptorError(res, 400, "MODEL_NOT_ALLOWED", "model is not allowed for this app");
+        this.reject(entry, res, 400, "MODEL_NOT_ALLOWED", "model is not allowed for this app");
         return;
       }
     }
     const requestedMax = normalizeMaxTokens(body.max_tokens);
     if (requestedMax === "invalid") {
-      sendAdaptorError(res, 400, "INVALID_REQUEST", "max_tokens invalid");
+      this.reject(entry, res, 400, "INVALID_REQUEST", "max_tokens invalid");
       return;
     }
     let maxTokens: number | null;
-    if (requestedMax === null) maxTokens = entry.maxTokens;
-    else if (entry.maxTokens !== null) maxTokens = Math.min(requestedMax, entry.maxTokens);
+    if (requestedMax === null) {
+      // The config max is the model-wide ceiling, not a default request size:
+      // quoting it on every tool call would consume the task budget instantly.
+      maxTokens = entry.maxTokens === null ? DEFAULT_OUTPUT_TOKENS : Math.min(entry.maxTokens, DEFAULT_OUTPUT_TOKENS);
+    } else if (entry.maxTokens !== null) maxTokens = Math.min(requestedMax, entry.maxTokens);
     else maxTokens = requestedMax;
     const stream = body.stream === true;
 
@@ -425,6 +448,9 @@ export class LoopbackAdaptorManager {
     const taskId = entry.taskId;
     const callId = randomUUID();
     const llmMessages = messages as LlmMessage[];
+    this.logger.info(
+      `[billing] adaptor request purpose=${entry.purpose} task=${safeLogId(taskId)} call=${safeLogId(callId)} calls=${entry.count}/${entry.maxRequests} model=${entry.model} max_tokens=${maxTokens ?? "default"} messages=${llmMessages.length} stream=${stream}`,
+    );
 
     const quoteResult = await this.service.quote(entry.jwt, {
       taskId,
@@ -435,7 +461,7 @@ export class LoopbackAdaptorManager {
     });
     if (!quoteResult.ok) {
       this.logger.warn(
-        `[billing] adaptor quote failed purpose=${entry.purpose} call=${safeLogId(callId)} code=${quoteResult.code}`,
+        `[billing] adaptor quote failed purpose=${entry.purpose} task=${safeLogId(taskId)} call=${safeLogId(callId)} code=${quoteResult.code} ms=${elapsed()}`,
       );
       sendAdaptorError(res, errorStatusForCode(quoteResult.code), quoteResult.code, "budget quote unavailable");
       return;
@@ -445,7 +471,7 @@ export class LoopbackAdaptorManager {
       const insufficient = quote.status === "insufficient" || quote.sufficient === false;
       const code = insufficient ? OCTOP_ERROR_CODES.creditInsufficient : OCTOP_ERROR_CODES.billingUnavailable;
       this.logger.info(
-        `[billing] adaptor quote blocked purpose=${entry.purpose} call=${safeLogId(callId)} status=${quote.status}`,
+        `[billing] adaptor quote blocked purpose=${entry.purpose} task=${safeLogId(taskId)} call=${safeLogId(callId)} status=${quote.status} ms=${elapsed()}`,
       );
       sendAdaptorError(
         res,
@@ -467,7 +493,7 @@ export class LoopbackAdaptorManager {
             ? OCTOP_ERROR_CODES.taskBudgetRequired
             : OCTOP_ERROR_CODES.billingUnavailable;
       this.logger.warn(
-        `[billing] adaptor task budget blocked purpose=${entry.purpose} call=${safeLogId(callId)} reason=${reserved.reason} remaining=${reserved.remainingCredits ?? "-"}`,
+        `[billing] adaptor task budget blocked purpose=${entry.purpose} task=${safeLogId(taskId)} call=${safeLogId(callId)} reason=${reserved.reason} remaining=${reserved.remainingCredits ?? "-"} ms=${elapsed()}`,
       );
       sendAdaptorError(
         res,
@@ -486,7 +512,7 @@ export class LoopbackAdaptorManager {
       callId,
       model: entry.model,
       messages: llmMessages,
-      maxTokens: maxTokens ?? quote.effectiveMaxTokens ?? undefined,
+      maxTokens: quote.effectiveMaxTokens ?? maxTokens ?? undefined,
       stream: false,
       budget: {
         quoteId: quote.quoteId,
@@ -499,7 +525,7 @@ export class LoopbackAdaptorManager {
       // outcome keeps it so the task can never overshoot its ceiling.
       if (completeResult.billingUncertain !== true) reservation.release();
       this.logger.warn(
-        `[billing] adaptor complete failed purpose=${entry.purpose} call=${safeLogId(callId)} code=${completeResult.code}`,
+        `[billing] adaptor complete failed purpose=${entry.purpose} task=${safeLogId(taskId)} call=${safeLogId(callId)} code=${completeResult.code} uncertain=${completeResult.billingUncertain === true} ms=${elapsed()}`,
       );
       sendAdaptorError(res, errorStatusForCode(completeResult.code), completeResult.code, "relay call failed");
       this.maybeRetire(entry, res);
@@ -511,7 +537,7 @@ export class LoopbackAdaptorManager {
         reservation.release();
       }
       this.logger.warn(
-        `[billing] adaptor outcome non-result purpose=${entry.purpose} call=${safeLogId(callId)} kind=${outcome.kind}`,
+        `[billing] adaptor outcome non-result purpose=${entry.purpose} task=${safeLogId(taskId)} call=${safeLogId(callId)} kind=${outcome.kind} ms=${elapsed()}`,
       );
       sendJson(res, 502, {
         error: {
@@ -570,7 +596,7 @@ export class LoopbackAdaptorManager {
       });
     }
     this.logger.info(
-      `[billing] adaptor done purpose=${entry.purpose} call=${safeLogId(callId)} requests=${entry.count}/${entry.maxRequests} status=${outcome.billingStatus || "-"}`,
+      `[billing] adaptor done purpose=${entry.purpose} task=${safeLogId(taskId)} call=${safeLogId(callId)} requests=${entry.count}/${entry.maxRequests} status=${outcome.billingStatus || "-"} ms=${elapsed()}`,
     );
     this.maybeRetire(entry, res);
   }

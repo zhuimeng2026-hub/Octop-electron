@@ -88,7 +88,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -C
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -Verify    # 只验收现有产物（只读，不启动）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -NoRun     # 打完不启动
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -NoMirror  # 不走镜像
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -Full      # 加打 NSIS 安装包
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-green.ps1 -Full      # 加打可分发的绿色包 zip
 ```
 
 > `-Run` / `-Mirror` 仍兼容（默认已开启，显式写等价）。`-Check` / `-Verify` 是只读模式，永不启动 exe。

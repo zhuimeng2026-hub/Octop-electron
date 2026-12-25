@@ -3,8 +3,8 @@ import { mkdir, readFile, realpath, copyFile, writeFile, stat } from "node:fs/pr
 import { join, relative, isAbsolute, sep, resolve } from "node:path";
 import type { LocalLibraryStore } from "../library/store";
 import type { ExternalAppManager } from "../external-apps/manager";
-import type { CreationDeps, Production, Selection } from "./capsule-create";
-import { lockedDocument, verifyProduction } from "./capsule-create-storyboard";
+import type { CreateLogger, CreationDeps, Production, Selection } from "./capsule-create";
+import { lockedDocument, verifyProductionDetailed } from "./capsule-create-storyboard";
 import { resolveCreationLibrary } from "./capsule-conversation-library";
 
 type Environment = {
@@ -14,12 +14,15 @@ type Environment = {
   studio: Pick<ExternalAppManager, "withCreationStudio">;
   output: () => Promise<string | null>;
   store: LocalLibraryStore;
+  logger?: CreateLogger;
 };
 function inside(root: string, file: string) {
   const rel = relative(root, file);
   return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
 }
 const hash = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
+const compact = (value: string, max = 200) => value.replace(/\s+/g, " ").trim().slice(0, max);
+const errorSummary = (error: unknown) => (error instanceof Error ? `${error.name}: ${error.message}` : String(error));
 
 async function stageImage(store: LocalLibraryStore, selected: Selection, dir: string) {
   await store.init();
@@ -74,19 +77,37 @@ async function stageUnchanged(
 
 export function creationProducer(env: Environment): CreationDeps["produce"] {
   return async (job, turn, selection, maxCredits, parent) => {
-    const blocked = (code: string): Production => ({ ...job, status: "blocked", code });
-    const unknown = (): Production => ({ ...job, status: "unknown", code: "RECONCILE_REQUIRED" });
-    if (env.packaged) return blocked("TASK_BUDGET_UNAVAILABLE");
+    const log = env.logger;
+    const ref = job.id.slice(0, 8);
+    const blocked = (code: string, reason: string, extra = ""): Production => {
+      log?.warn(
+        `[capsule-create] production blocked job=${ref} revision=${job.revision} code=${code} reason=${reason}${extra}`,
+      );
+      return { ...job, status: "blocked", code };
+    };
+    const unknown = (reason: string, extra = ""): Production => {
+      log?.warn(
+        `[capsule-create] production unknown job=${ref} revision=${job.revision} code=RECONCILE_REQUIRED reason=${reason}${extra}`,
+      );
+      return { ...job, status: "unknown", code: "RECONCILE_REQUIRED" };
+    };
+    const repair = !!(turn.sceneId && parent);
+    log?.info(
+      `[capsule-create] production start job=${ref} revision=${job.revision} mode=${repair ? "repair" : "produce"} max_credits=${maxCredits}`,
+    );
+    if (env.packaged) return blocked("TASK_BUDGET_UNAVAILABLE", "packaged_shell");
     let submitted = false;
     try {
-      const repair = !!(turn.sceneId && parent);
       // Upstream run_scene currently fixes 9:16 and does not expose the product reference via MCP.
       if (repair && (selection || turn.draft.aspectRatio !== "9:16"))
-        return blocked("REPAIR_CAPABILITY_MISSING");
+        return blocked(
+          "REPAIR_CAPABILITY_MISSING",
+          selection ? "repair_with_selection" : "repair_aspect_not_916",
+        );
       const dir = join(env.root, "runs", job.id);
       await mkdir(dir, { recursive: true, mode: 0o700 });
       const anchor = selection ? await stageImage(env.store, selection, dir) : undefined;
-      if (anchor === null) return blocked("MAIN_IMAGE_UNAVAILABLE");
+      if (anchor === null) return blocked("MAIN_IMAGE_UNAVAILABLE", "main_image_unresolved");
       const draft = turn.draft;
       const document = { ...lockedDocument(draft, anchor), octop_creation_id: job.id };
       const text = JSON.stringify(document);
@@ -95,27 +116,28 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
       await writeFile(path, text, { mode: 0o600, flag: "wx" });
       const budget = { taskId: job.id, maxCredits, confirmed: true as const };
       const outcome = await env.studio.withCreationStudio(env.token, budget, async (tools, call) => {
-        const has = (name: string, fields: string[]) => {
+        const missing = (name: string, fields: string[]) => {
           const props = tools.find((t) => t.name === name)?.inputSchema?.properties;
-          return !!props && typeof props === "object" && fields.every((k) => Object.hasOwn(props, k));
+          if (!props || typeof props !== "object") return `tool:${name}`;
+          const absent = fields.filter((k) => !Object.hasOwn(props, k));
+          return absent.length ? `${name}:${absent.join(",")}` : "";
         };
-        if (
-          repair
-            ? !has("repair_scene", ["workspace_dir", "scene_id", "image_prompt", "video_prompt"]) ||
-              !has("reassemble_workspace", ["workspace_dir", "video_files"])
-            : !has("produce_video", ["requirements", "storyboard_path", "target_duration", "aspect_ratio"])
-        )
-          return blocked("STUDIO_CAPABILITY_MISSING");
+        const missingCapability = repair
+          ? missing("repair_scene", ["workspace_dir", "scene_id", "image_prompt", "video_prompt"]) ||
+            missing("reassemble_workspace", ["workspace_dir", "video_files"])
+          : missing("produce_video", ["requirements", "storyboard_path", "target_duration", "aspect_ratio"]);
+        if (missingCapability)
+          return blocked("STUDIO_CAPABILITY_MISSING", "tool_schema_missing", ` missing=${missingCapability}`);
         if (repair && parent) {
           const root = await env.output();
-          if (!root) return blocked("OUTPUT_UNAVAILABLE");
+          if (!root) return blocked("OUTPUT_UNAVAILABLE", "output_root_missing");
           const index = draft.shots.findIndex((s) => s.id === turn.sceneId);
           const shot = draft.shots[index];
-          if (!shot) return blocked("SCENE_NOT_FOUND");
+          if (!shot) return blocked("SCENE_NOT_FOUND", "scene_missing", ` scene=${String(turn.sceneId ?? "-")}`);
           const workspace = join(root, "create-" + job.id);
           await mkdir(workspace, { mode: 0o700 });
           const clips = await stageUnchanged(parent, root, workspace, index, draft.shots.length);
-          if (!clips) return blocked("PARENT_CLIPS_MISSING");
+          if (!clips) return blocked("PARENT_CLIPS_MISSING", "parent_clips_unavailable");
           const candidate = {
             ...document,
             locked_input: { sha256: fingerprint },
@@ -130,18 +152,29 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
             image_prompt: shot.description,
             video_prompt: shot.description,
           });
-          if (!fixed.ok) return unknown();
+          if (!fixed.ok) {
+            return unknown(
+              "repair_scene_failed",
+              ` tool_code=${fixed.code || "-"} message=${compact(fixed.message)}`,
+            );
+          }
           const rel = JSON.parse(await readFile(sb, "utf8")).storyboard[index].video_path;
-          if (!rel) return unknown();
+          if (!rel) return unknown("repair_scene_no_video_path");
           const replacement = await realpath(resolve(workspace, rel));
-          if (!inside(workspace, replacement) || !replacement.endsWith(".mp4")) return unknown();
+          if (!inside(workspace, replacement) || !replacement.endsWith(".mp4"))
+            return unknown("repair_scene_invalid_video_path");
           clips[index] = replacement;
           const assembled = await call("reassemble_workspace", {
             workspace_dir: workspace,
             video_files: clips,
           });
-          if (!assembled.ok) return unknown();
-          const verified = await verifyProduction(
+          if (!assembled.ok) {
+            return unknown(
+              "reassemble_failed",
+              ` tool_code=${assembled.code || "-"} message=${compact(assembled.message)}`,
+            );
+          }
+          const verification = await verifyProductionDetailed(
             root,
             {
               ...assembled,
@@ -150,7 +183,14 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
             fingerprint,
             false,
           );
-          return verified ? { ...job, ...verified, status: "completed" as const } : unknown();
+          if (!verification.ok) return unknown("verify_failed", ` detail=${verification.reason}`);
+          log?.info(`[capsule-create] production completed job=${ref} revision=${job.revision} mode=repair`);
+          return {
+            ...job,
+            workspace: verification.workspace,
+            video: verification.video,
+            status: "completed" as const,
+          };
         }
         submitted = true;
         const result = await call("produce_video", {
@@ -159,13 +199,31 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
           target_duration: Math.ceil(draft.shots.reduce((sum, s) => sum + s.seconds, 0)),
           aspect_ratio: draft.aspectRatio,
         });
+        if (!result.ok) {
+          return unknown(
+            "produce_video_failed",
+            ` tool_code=${result.code || "-"} message=${compact(result.message)}`,
+          );
+        }
         const root = await env.output();
-        const verified = root && (await verifyProduction(root, result, fingerprint, anchor?.sha256 ?? false));
-        return verified ? { ...job, ...verified, status: "completed" as const } : unknown();
+        if (!root) return unknown("output_root_missing");
+        const verification = await verifyProductionDetailed(root, result, fingerprint, anchor?.sha256 ?? false);
+        if (!verification.ok) return unknown("verify_failed", ` detail=${verification.reason}`);
+        log?.info(`[capsule-create] production completed job=${ref} revision=${job.revision} mode=produce`);
+        return {
+          ...job,
+          workspace: verification.workspace,
+          video: verification.video,
+          status: "completed" as const,
+        };
       });
-      return outcome ?? blocked("STUDIO_BUDGET_UNAVAILABLE");
-    } catch {
-      return submitted ? unknown() : blocked("PREFLIGHT_FAILED");
+      if (!outcome) return blocked("STUDIO_BUDGET_UNAVAILABLE", "studio_session_unavailable");
+      return outcome;
+    } catch (error) {
+      if (submitted) {
+        return unknown("exception_after_submit", ` error=${compact(errorSummary(error))}`);
+      }
+      return blocked("PREFLIGHT_FAILED", "exception_before_submit", ` error=${compact(errorSummary(error))}`);
     }
   };
 }

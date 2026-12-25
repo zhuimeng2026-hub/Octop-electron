@@ -42,6 +42,9 @@ const silentLogger: ExternalAppLogger = {
   error: () => {},
 };
 
+const briefLog = (value: string | undefined, max = 200) =>
+  (value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+
 /** One check in a connection diagnostic report. */
 export interface ExternalAppDiagnosisCheck {
   name: string;
@@ -388,24 +391,74 @@ export class ExternalAppManager {
       args: Record<string, unknown>) => Promise<ExternalAppInvokeResult>) => Promise<T>,
   ): Promise<T | null> {
     const id = "managed-capsule-cinema";
+    const taskRef = budget.taskId.slice(0, 8);
+    const unavailable = (reason: string, extra = ""): null => {
+      this.logger.warn(`[external-apps] creation studio unavailable task=${taskRef} reason=${reason}${extra}`);
+      return null;
+    };
+    const overrideError = this.developerOverrideError(id);
+    if (overrideError) return unavailable("developer_override", ` code=${overrideError.code}`);
     const entry = this.resolveEntry(id);
-    if (this.developerOverrideError(id) || !entry?.enabled || entry.kind !== "mcp" ||
-        entry.transport === "streamable_http" || !validateEntry(entry, { strictGreenRoot: this.strictGreenRoot }).ok) return null;
+    if (!entry) return unavailable("entry_missing");
+    if (!entry.enabled) return unavailable("entry_disabled");
+    if (entry.kind !== "mcp" || entry.transport === "streamable_http") {
+      return unavailable(
+        "entry_unsupported",
+        ` kind=${entry.kind} transport=${entry.transport ?? "stdio"}`,
+      );
+    }
+    const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
+    if (!validation.ok) {
+      return unavailable(
+        "entry_invalid",
+        ` code=${validation.code ?? "-"} message=${briefLog(validation.message)}`,
+      );
+    }
     const key = "capsule-create-" + budget.taskId;
     const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
     let session: McpSession | undefined;
     try {
       const overrides = await this.envFor({ ...entry, id: key }, token, budget);
-      if (!overrides || !Object.keys(overrides).length) return null;
+      if (!overrides || !Object.keys(overrides).length) return unavailable("env_unavailable");
       const started = await startMcpSession(entry, overrides, {
         command, cwd: resolveCwd(entry), env: this.childEnv(command, overrides),
       });
-      if ("error" in started) return null;
+      if ("error" in started) {
+        return unavailable(
+          "mcp_handshake_failed",
+          ` code=${started.error.code} message=${briefLog(started.error.message)}`,
+        );
+      }
       session = started.session;
-      return await run(await listMcpTools(session),
-        (tool, payload) => callMcpTool(started.session, tool, payload, 3_660_000));
+      this.logger.info(`[external-apps] creation studio opened task=${taskRef}`);
+      const tools = await listMcpTools(session);
+      return await run(tools, (tool, payload) => {
+        const startedAt = Date.now();
+        this.logger.info(`[external-apps] creation studio call task=${taskRef} tool=${tool}`);
+        return callMcpTool(started.session, tool, payload, 3_660_000).then((result) => {
+          const elapsedMs = Date.now() - startedAt;
+          if (result.ok) {
+            this.logger.info(
+              `[external-apps] creation studio tool ok task=${taskRef} tool=${tool} ms=${elapsedMs}`,
+            );
+          } else {
+            this.logger.warn(
+              `[external-apps] creation studio tool failed task=${taskRef} tool=${tool} code=${result.code || "-"} ms=${elapsedMs} message=${briefLog(result.message)}`,
+            );
+          }
+          return result;
+        });
+      });
+    } catch (error) {
+      this.logger.warn(
+        `[external-apps] creation studio failed task=${taskRef} error=${briefLog(
+          error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+        )}`,
+      );
+      throw error;
     } finally {
       session?.close();
+      if (session) this.logger.info(`[external-apps] creation studio closed task=${taskRef}`);
       this.notifySessionClosed(key);
     }
   }

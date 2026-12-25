@@ -19,6 +19,11 @@ export interface AppTicket {
   expiresAt: number;
 }
 
+export interface AppSessionLogger {
+  info(message: string): void;
+  warn(message: string): void;
+}
+
 export interface AppSessionOptions {
   /** Backend base URL (reverse-proxy prefix included), or null when closed. */
   baseUrl: () => string | null;
@@ -29,6 +34,7 @@ export interface AppSessionOptions {
   fetchImpl?: typeof fetch;
   clock?: () => number;
   timeoutMs?: number;
+  logger?: AppSessionLogger;
 }
 
 /** Refresh a little before the server-declared expiry. */
@@ -173,8 +179,12 @@ export class AppSessionManager {
     controller: AbortController,
     callerSignal?: AbortSignal,
   ): Promise<AppTicket> {
+    const logger = this.options.logger;
+    const startedAt = this.clock();
+    const elapsed = () => this.clock() - startedAt;
     const base = this.options.baseUrl();
     if (!base) {
+      logger?.warn(`[billing] app-session failed app=${OCTOP_APP_ID} code=${OCTOP_ERROR_CODES.configUnavailable} reason=base_url_missing`);
       throw new OctopBillingError(
         OCTOP_ERROR_CODES.configUnavailable,
         billingMessageFor(OCTOP_ERROR_CODES.configUnavailable),
@@ -205,13 +215,20 @@ export class AppSessionManager {
       });
     } catch {
       if (signal.aborted) {
+        const code = callerSignal?.aborted ? OCTOP_ERROR_CODES.cancelled : OCTOP_ERROR_CODES.timeout;
+        logger?.warn(
+          `[billing] app-session failed app=${OCTOP_APP_ID} code=${code} status=- ms=${elapsed()} aborted=${callerSignal?.aborted ? "caller" : "timeout"}`,
+        );
         throw new OctopBillingError(
-          callerSignal?.aborted ? OCTOP_ERROR_CODES.cancelled : OCTOP_ERROR_CODES.timeout,
-          billingMessageFor(callerSignal?.aborted ? OCTOP_ERROR_CODES.cancelled : OCTOP_ERROR_CODES.timeout),
+          code,
+          billingMessageFor(code),
           null,
           { retryable: !callerSignal?.aborted },
         );
       }
+      logger?.warn(
+        `[billing] app-session failed app=${OCTOP_APP_ID} code=${OCTOP_ERROR_CODES.network} status=- ms=${elapsed()}`,
+      );
       throw new OctopBillingError(
         OCTOP_ERROR_CODES.network,
         billingMessageFor(OCTOP_ERROR_CODES.network),
@@ -229,6 +246,9 @@ export class AppSessionManager {
       const envelope = parseErrorEnvelopeText(text);
       const code = envelope.code ?? (response.status === 401 ? OCTOP_ERROR_CODES.authFailed : "APP_SESSION_FAILED");
       const retryable = response.status >= 500 || response.status === 429;
+      logger?.warn(
+        `[billing] app-session failed app=${OCTOP_APP_ID} code=${code} status=${response.status} retryable=${retryable} ms=${elapsed()}`,
+      );
       throw new OctopBillingError(code, billingMessageFor(code), response.status, {
         retryable,
         details: envelope.details,
@@ -238,6 +258,9 @@ export class AppSessionManager {
     try {
       body = await response.json();
     } catch {
+      logger?.warn(
+        `[billing] app-session invalid app=${OCTOP_APP_ID} code=${OCTOP_ERROR_CODES.configInvalid} status=${response.status} reason=invalid_json ms=${elapsed()}`,
+      );
       throw new OctopBillingError(
         OCTOP_ERROR_CODES.configInvalid,
         billingMessageFor(OCTOP_ERROR_CODES.configInvalid),
@@ -256,6 +279,9 @@ export class AppSessionManager {
       !Array.isArray(record.capabilities) ||
       !record.capabilities.every((item) => typeof item === "string")
     ) {
+      logger?.warn(
+        `[billing] app-session invalid app=${OCTOP_APP_ID} code=${OCTOP_ERROR_CODES.configInvalid} status=${response.status} reason=invalid_body ms=${elapsed()}`,
+      );
       throw new OctopBillingError(
         OCTOP_ERROR_CODES.configInvalid,
         billingMessageFor(OCTOP_ERROR_CODES.configInvalid),
@@ -272,6 +298,9 @@ export class AppSessionManager {
     };
     // A response that arrives after the account changed must not be cached.
     if (epoch === this.epoch && this.activeDigest === digest) this.cache = ticket;
+    logger?.info(
+      `[billing] app-session ok app=${OCTOP_APP_ID} capabilities=${capabilities.join(",") || "-"} expires_in=${Math.trunc(record.expires_in)} ms=${elapsed()}`,
+    );
     return this.publicTicket(ticket);
   }
 }

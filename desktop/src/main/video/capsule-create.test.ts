@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { creationRequest, type CreationDeps } from "./capsule-create";
@@ -106,4 +106,65 @@ test("unsettled planning survives restart and blocks a second charge", async (t)
     code: "RECONCILE_REQUIRED",
   });
   assert.equal(attempts, 1);
+});
+
+test("restart turns a running job into unknown with a log and blocks further work", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-restart-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const logs: string[] = [];
+  const logger = { info: (line: string) => logs.push(line), warn: (line: string) => logs.push(line) };
+  const billing = {
+    taskId: "t",
+    callId: "c",
+    status: "payment_required",
+    quote: { quoteId: "q", pricingVersion: 1, estimatedQuota: 1, submittable: true } as BudgetQuote,
+  };
+  const deps: CreationDeps = {
+    root,
+    logger,
+    library: async () => null,
+    produce: async (job) => ({ ...job, status: "completed" }),
+    prepare: async (_, ack) =>
+      ack
+        ? {
+            state: "ready",
+            finalBilling: () => billing,
+            complete: async () => ({
+              ok: true,
+              content: JSON.stringify({ shots: [{ id: "s1", seconds: 5, description: "day" }] }),
+              billingStatus: "settled",
+              finishReason: "stop",
+            }),
+          }
+        : { state: "quote_required", billing },
+  };
+  const quote = { op: "quote", expectedRevision: 0, text: "new", aspectRatio: "9:16" };
+  const first = await creationRequest(deps, quote);
+  assert.ok("projectId" in first && first.projectId);
+  const projectId = first.projectId;
+  const confirmed = { op: "confirm", confirmed: true, quoteId: "q", expectedRevision: 0, projectId };
+  assert.equal((await creationRequest(deps, confirmed)).ok, true);
+  const path = join(root, `${projectId}.json`);
+  const project = JSON.parse(await readFile(path, "utf8"));
+  project.jobs.push({ id: "12345678-abcd-job", revision: 1, status: "running" });
+  await writeFile(path, JSON.stringify(project));
+  const read = await creationRequest(deps, { op: "read", projectId });
+  const snapshotProject = "project" in read ? read.project : undefined;
+  assert.equal(snapshotProject?.jobs[0]?.status, "unknown");
+  assert.ok(
+    logs.some((line) =>
+      line.includes(
+        `job interrupted job=12345678 revision=1 project=${projectId.slice(0, 8)} status=running->unknown`,
+      ),
+    ),
+  );
+  const blocked = await creationRequest(deps, { ...quote, projectId, expectedRevision: 1 });
+  assert.equal(blocked.code, "RECONCILE_REQUIRED");
+  assert.ok(
+    logs.some((line) =>
+      line.includes(
+        `request blocked op=quote project=${projectId.slice(0, 8)} code=RECONCILE_REQUIRED reason=unknown_job`,
+      ),
+    ),
+  );
 });

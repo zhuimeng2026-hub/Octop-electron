@@ -27,10 +27,20 @@ const productName = "Octop";
 // load this config directly keep producing exactly one artifact. scripts/build-exe.ps1
 // sets OCTOP_WIN_TARGETS from -Target so a single build can emit both the green
 // zip and the single-file portable exe (no installer wizard, no registry writes).
-const winTargets = (process.env.OCTOP_WIN_TARGETS ?? "zip")
+// Only no-install targets are allowed; reject nsis/nsis-web/msi/etc. so an
+// environment override cannot bring the installer back.
+const winTargetAllowlist = new Set(["zip", "portable", "dir"]);
+const requestedWinTargets = (process.env.OCTOP_WIN_TARGETS ?? "zip")
   .split(",")
   .map((target) => target.trim())
   .filter(Boolean);
+const disabledWinTargets = requestedWinTargets.filter((target) => !winTargetAllowlist.has(target));
+if (disabledWinTargets.length > 0) {
+  throw new Error(
+    `Windows installer targets are disabled: ${disabledWinTargets.join(", ")}. Octop only ships green targets (${[...winTargetAllowlist].join(", ")}).`,
+  );
+}
+const winTargets = requestedWinTargets.length > 0 ? requestedWinTargets : ["zip"];
 
 export default {
   extraMetadata: { version: electronVersion },

@@ -13,7 +13,7 @@ import {
   type NativeImage,
   type WebContents,
 } from "electron";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
@@ -248,6 +248,17 @@ const UPDATE_CHANNEL = "octop-video";
 function updateManifestUrl(): string {
   const separator = UPDATE_ENDPOINT.includes("?") ? "&" : "?";
   return UPDATE_ENDPOINT + separator + "channel=" + encodeURIComponent(UPDATE_CHANNEL);
+}
+
+/**
+ * Whole-shell in-app updates are for packaged macOS/Linux builds only.
+ * Windows ships as a green package (manual unzip) and unpackaged dev runs must
+ * never fetch or launch a release installer from the legacy download endpoint.
+ */
+function shellUpdateDisabledReason(): "dev" | "windows_green" | null {
+  if (!app.isPackaged) return "dev";
+  if (process.platform === "win32") return "windows_green";
+  return null;
 }
 // Packaged renderer origin. Local dev replaces this with the Vite origin before
 // the relay starts, and the relay accepts upgrades only from that origin (§5.2).
@@ -760,12 +771,6 @@ function updateDownloadDir(): string {
 
 async function handOffToInstaller(kind: InstallerKind, path: string): Promise<void> {
   if (kind === "appimage") await fs.chmod(path, 0o755);
-  if (process.platform === "win32" && (kind === "exe" || kind === "msi")) {
-    // A Windows executable must replace the running shell: start it detached
-    // and let this process exit right after (§6.3 step 3).
-    spawn(path, [], { detached: true, stdio: "ignore" }).unref();
-    return;
-  }
   const failure = await shell.openPath(path);
   if (failure) throw new Error(failure);
 }
@@ -945,6 +950,7 @@ function registerExternalAppsIpc(): void {
         messages: buildCapsulePlanMessages(planInput),
         maxTokens: 2048,
         billing: billingAck,
+        scope: "capsule-edit-planner",
       });
       if (prep.state === "quote_required") {
         return {
@@ -1027,6 +1033,7 @@ function registerExternalAppsIpc(): void {
         messages: buildChangeCardsMessages(cardsInput),
         maxTokens: 2048,
         billing: billingAck,
+        scope: "capsule-change-cards",
       });
       if (prep.state === "quote_required") {
         return {
@@ -1460,6 +1467,7 @@ function registerExternalAppsIpc(): void {
           messages: buildRemakeEditMessages(planInput),
           maxTokens: 2048,
           billing: parsePlannerBillingAck(input.billing),
+          scope: "remake-plan",
         });
         if (prep.state === "quote_required") {
           return { status: "ready", state, picked, planBilling: prep.billing };
@@ -1910,9 +1918,13 @@ async function preparePlannerBilling(input: {
   messages: LlmMessage[];
   maxTokens: number;
   billing: PlannerBillingAck | null;
+  scope?: string;
 }): Promise<PlannerBillingPrep> {
+  const log = desktopLog();
+  const scope = input.scope ?? "planner";
   const service = billingService;
   if (!service || !backendBase) {
+    log.warn(`[planner-billing] fallback scope=${scope} reason=service_unavailable`);
     return {
       state: "fallback",
       reason: "积分计费服务未就绪，已回落到本地规则。",
@@ -1920,6 +1932,7 @@ async function preparePlannerBilling(input: {
     };
   }
   if (!input.token) {
+    log.warn(`[planner-billing] fallback scope=${scope} reason=token_missing`);
     return {
       state: "fallback",
       reason: "本机没有可用的登录状态，已回落到本地规则。",
@@ -1929,6 +1942,7 @@ async function preparePlannerBilling(input: {
   const configResult = await service.getConfig(input.token);
   if (!configResult.ok) {
     const code = configResult.code;
+    log.warn(`[planner-billing] fallback scope=${scope} reason=config_unavailable code=${code}`);
     const reason =
       code === OCTOP_ERROR_CODES.accessExpired ? "本应用的授权已到期，已回落到本地规则。"
         : code === OCTOP_ERROR_CODES.accessDenied ? "当前账号没有使用本应用的权限，已回落到本地规则。"
@@ -1942,10 +1956,12 @@ async function preparePlannerBilling(input: {
   }
   const model = configResult.config.model;
   const ack = input.billing;
+  const ackRef = ack ? ` task=${safeLogId(ack.taskId)} call=${safeLogId(ack.callId)}` : "";
   const quoteMaxTokens = configResult.config.maxTokens !== null ? Math.min(input.maxTokens, configResult.config.maxTokens) : input.maxTokens;
   if (!ack) {
     const quoted = await service.quote(input.token, { messages: input.messages, maxTokens: quoteMaxTokens });
     if (!quoted.ok) {
+      log.warn(`[planner-billing] quote failed scope=${scope} code=${quoted.code}`);
       return {
         state: "fallback",
         reason: `计费报价不可用（${quoted.code}），已回落到本地规则。`,
@@ -1954,12 +1970,18 @@ async function preparePlannerBilling(input: {
     }
     const quote = quoted.quote;
     if (quote.submittable) {
+      log.info(
+        `[planner-billing] quote ready scope=${scope} model=${model} max_tokens=${quoteMaxTokens} estimated_quota=${quote.estimatedQuota ?? "-"} task=${safeLogId(quoted.taskId)} call=${safeLogId(quoted.callId)}`,
+      );
       return {
         state: "quote_required",
         billing: plannerCallInfo({ taskId: quoted.taskId, callId: quoted.callId, status: "payment_required", message: "调用模型会消耗积分，请确认预估费用。", quote }),
       };
     }
     if (quote.status === "insufficient" || quote.sufficient === false) {
+      log.warn(
+        `[planner-billing] quote blocked scope=${scope} model=${model} status=${quote.status} code=${OCTOP_ERROR_CODES.creditInsufficient} shortfall=${quote.shortfallCredits ?? "-"}`,
+      );
       const shortfall = quote.shortfallCredits ? `（还差 ${quote.shortfallCredits} 积分）` : "";
       return {
         state: "fallback",
@@ -1967,16 +1989,23 @@ async function preparePlannerBilling(input: {
         billing: plannerCallInfo({ taskId: quoted.taskId, callId: quoted.callId, status: "insufficient", code: OCTOP_ERROR_CODES.creditInsufficient, quote }),
       };
     }
+    log.warn(
+      `[planner-billing] quote blocked scope=${scope} model=${model} status=${quote.status} code=${OCTOP_ERROR_CODES.billingUnavailable}`,
+    );
     return {
       state: "fallback",
       reason: "当前应用未启用积分计费，已回落到本地规则。",
       billing: plannerCallInfo({ taskId: quoted.taskId, callId: quoted.callId, status: "unavailable", code: OCTOP_ERROR_CODES.billingUnavailable, quote }),
     };
   }
+  log.info(
+    `[planner-billing] confirm ready scope=${scope} model=${model} max_tokens=${input.maxTokens}${ackRef}`,
+  );
   let finalBilling: BillingCallInfo | null = null;
   const expected = messagesFingerprint(input.messages);
   const complete: LlmCompleter = async (request) => {
     if (messagesFingerprint(request.messages) !== expected) {
+      log.warn(`[planner-billing] complete blocked scope=${scope} reason=input_changed${ackRef}`);
       const message = "报价对应的输入已变化，请重新确认。";
       finalBilling = plannerCallInfo({ taskId: ack.taskId, callId: ack.callId, status: "payment_required", code: OCTOP_ERROR_CODES.budgetReconfirm, message });
       return { ok: false, code: OCTOP_ERROR_CODES.budgetReconfirm, message, billingUncertain: false };
@@ -1990,6 +2019,9 @@ async function preparePlannerBilling(input: {
       budget: { quoteId: ack.quoteId, pricingVersion: ack.pricingVersion, ackQuota: ack.ackQuota },
     });
     if (!result.ok) {
+      log.warn(
+        `[planner-billing] complete failed scope=${scope} code=${result.code} uncertain=${result.billingUncertain === true}${ackRef}`,
+      );
       finalBilling = plannerCallInfo({
         taskId: ack.taskId,
         callId: ack.callId,
@@ -2003,6 +2035,9 @@ async function preparePlannerBilling(input: {
     const outcome = result.outcome;
     if (outcome.kind === "result") {
       const truncated = (outcome.finishReason ?? "").toLowerCase() === "length";
+      log.info(
+        `[planner-billing] complete ok scope=${scope} status=${outcome.billingStatus || "-"} finish=${outcome.finishReason ?? "-"} truncated=${truncated}${ackRef}`,
+      );
       finalBilling = plannerCallInfo({
         taskId: outcome.taskId,
         callId: outcome.callId,
@@ -2013,6 +2048,9 @@ async function preparePlannerBilling(input: {
       return { ok: true, content: outcome.content, finishReason: outcome.finishReason, billingStatus: outcome.billingStatus };
     }
     const status = outcome.kind === "status" ? outcome.billingStatus || "processing" : `unknown_${outcome.reason}`;
+    log.warn(
+      `[planner-billing] complete pending scope=${scope} state=${status}${ackRef}`,
+    );
     const code = outcome.kind === "status" ? "BILLING_PENDING" : OCTOP_ERROR_CODES.network;
     const message = "模型调用结果待核对，请按任务 ID 查询账单。";
     finalBilling = plannerCallInfo({ taskId: outcome.taskId, callId: outcome.callId, status, code, message, billingUncertain: true });
@@ -2317,6 +2355,16 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(IPC_CHANNELS.checkForUpdates, async (): Promise<UpdateCheckResult> => {
+    const disabled = shellUpdateDisabledReason();
+    if (disabled) {
+      desktopLog().info(`[update] check skipped reason=${disabled} version=${appVersion}`);
+      return {
+        status: "up-to-date",
+        currentVersion: appVersion,
+        latestVersion: appVersion,
+        error: null,
+      };
+    }
     try {
       const { manifest, stableOnly } = await fetchUpdateManifest();
       const platform = platformAssetKey(process.platform, process.arch);
@@ -2348,6 +2396,25 @@ function registerIpcHandlers(): void {
     // release here, so the renderer cannot name a package URL (§6.2).
     if (updateInFlight) return;
     const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getAllWindows()[0] ?? null;
+    const disabled = shellUpdateDisabledReason();
+    if (disabled === "windows_green") {
+      desktopLog().warn("[update] install blocked reason=windows_green");
+      await showShellMessage(
+        win,
+        "绿色版请手动更新",
+        "请下载新的 ZIP 并解压到新目录。退出旧版后，将原有 data 目录复制到新目录。",
+      );
+      return;
+    }
+    if (disabled === "dev") {
+      desktopLog().warn("[update] install blocked reason=dev");
+      await showShellMessage(
+        win,
+        "开发模式不安装更新",
+        "请更新源码，热加载会重新构建并启动应用。",
+      );
+      return;
+    }
 
     let selected: SelectedRelease | null;
     try {
@@ -2358,15 +2425,6 @@ function registerIpcHandlers(): void {
     }
     if (!selected) {
       await showShellMessage(win, "已是最新版本", `当前版本 ${appVersion}。`);
-      return;
-    }
-
-    if (strictWindowsGreen) {
-      await showShellMessage(
-        win,
-        "绿色版请手动更新",
-        "请下载新的 ZIP 并解压到新目录。退出旧版后，将原有 data 目录复制到新目录。",
-      );
       return;
     }
 
@@ -3203,15 +3261,21 @@ async function boot(): Promise<void> {
       if (!isStudio && !isReaVideo) return undefined;
       const service = billingService;
       const adaptors = billingAdaptors;
-      if (!service || !adaptors) return undefined;
+      if (!service || !adaptors) {
+        desktopLog().warn(
+          `desktop ${appVersion} billing service unavailable for ${entry.id}; model calls disabled`,
+        );
+        return undefined;
+      }
+      const taskTag = taskBudget ? ` task=${safeLogId(taskBudget.taskId)}` : "";
       if (!isUsableAccessToken(token)) {
-        desktopLog().info(`desktop ${appVersion} no user session for ${entry.id}; model calls disabled`);
+        desktopLog().warn(`desktop ${appVersion} no user session for ${entry.id}; model calls disabled`);
         return undefined;
       }
       // V-R2: without an explicit user-confirmed cumulative task budget the
       // paid tool is closed (no loopback token, no model calls).
       if (!taskBudget) {
-        desktopLog().info(
+        desktopLog().warn(
           `desktop ${appVersion} no confirmed task budget for ${entry.id}; model calls disabled`,
         );
         return undefined;
@@ -3219,7 +3283,7 @@ async function boot(): Promise<void> {
       const configResult = await service.getConfig(token);
       if (!configResult.ok) {
         desktopLog().warn(
-          `desktop ${appVersion} llm config unavailable for ${entry.id}: ${configResult.code}`,
+          `desktop ${appVersion} llm config unavailable for ${entry.id}${taskTag}: ${configResult.code}`,
         );
         return undefined;
       }
@@ -3230,16 +3294,16 @@ async function boot(): Promise<void> {
       // packaged shell. Direct, ordinary quote flows remain available through
       // BillingService.
       if (app.isPackaged) {
-        desktopLog().info(
-          `desktop ${appVersion} ${entry.id} task-level billing contract unavailable; paid tool adaptor disabled in packaged shell`,
+        desktopLog().warn(
+          `desktop ${appVersion} ${entry.id}${taskTag} task-level billing contract unavailable; paid tool adaptor disabled in packaged shell`,
         );
         return undefined;
       }
       const purpose = isReaVideo ? ("rea-video" as const) : ("capsule" as const);
       const plan = planToolModel(purpose, configResult.config);
       if (!plan) {
-        desktopLog().info(
-          `desktop ${appVersion} ${purpose} model unavailable for ${entry.id}; paid calls disabled`,
+        desktopLog().warn(
+          `desktop ${appVersion} ${purpose} model unavailable for ${entry.id}${taskTag}; paid calls disabled config_model=${configResult.config.model || "-"}`,
         );
         return undefined;
       }
@@ -3253,12 +3317,12 @@ async function boot(): Promise<void> {
           budget: taskBudget,
         });
         desktopLog().info(
-          `desktop ${appVersion} loopback adaptor ready for ${entry.id} purpose=${purpose} task=${safeLogId(taskBudget.taskId)}`,
+          `desktop ${appVersion} loopback adaptor ready for ${entry.id} purpose=${purpose} task=${safeLogId(taskBudget.taskId)} model=${plan.model} max_tokens=${plan.maxTokens ?? "-"}`,
         );
         return adaptor.env;
       } catch (err) {
         desktopLog().warn(
-          `desktop ${appVersion} loopback adaptor unavailable for ${entry.id}: ${err instanceof Error ? err.message : String(err)}`,
+          `desktop ${appVersion} loopback adaptor unavailable for ${entry.id} purpose=${purpose}${taskTag}: ${err instanceof Error ? err.message : String(err)}`,
         );
         return undefined;
       }
@@ -3350,42 +3414,116 @@ async function boot(): Promise<void> {
   const libraryOwner = (token: string): Promise<string> =>
     verifiedLibraryOwner(token, backendBase);
   ipcMain.handle("octop:capsule-create:v2", async (event, token: unknown, request: unknown) => {
+    const log = desktopLog();
+    const startedAt = Date.now();
+    const elapsed = (): number => Date.now() - startedAt;
+    const input = request && typeof request === "object" && !Array.isArray(request) ? (request as Record<string, unknown>) : null;
+    const op =
+      input && typeof input.op === "string" && ["list", "read", "quote", "confirm", "produce", "export"].includes(input.op)
+        ? input.op
+        : "other";
+    const projectRef = input && typeof input.projectId === "string" ? input.projectId.slice(0, 8) : "-";
     const base = backendBase;
-    if (!base || !isTrustedIpcSender(event) || !isUsableAccessToken(token)) {
+    const trusted = isTrustedIpcSender(event);
+    const usableToken = isUsableAccessToken(token);
+    if (!base || !trusted || !usableToken) {
+      log.warn(
+        `[capsule-create] ipc rejected op=${op} project=${projectRef} code=AUTH_REQUIRED reason=${!base ? "base_missing" : !trusted ? "untrusted_sender" : "token_invalid"} ms=${elapsed()}`,
+      );
       return { ok: false, code: "AUTH_REQUIRED" };
     }
-    const owner = await libraryOwner(token).catch(() => null);
-    if (!owner || base !== backendBase) return { ok: false, code: "AUTH_REQUIRED" };
+    const owner = await libraryOwner(token).catch((error: unknown) => {
+      const detail =
+        error instanceof Error ? `${error.name}: ${error.message}`.replace(/\s+/g, " ").slice(0, 160) : "unknown";
+      log.warn(
+        `[capsule-create] ipc owner lookup failed op=${op} project=${projectRef} error=${detail} ms=${elapsed()}`,
+      );
+      return null;
+    });
+    if (!owner || base !== backendBase) {
+      log.warn(
+        `[capsule-create] ipc rejected op=${op} project=${projectRef} code=AUTH_REQUIRED reason=${!owner ? "owner_unresolved" : "base_changed"} ms=${elapsed()}`,
+      );
+      return { ok: false, code: "AUTH_REQUIRED" };
+    }
     const root = join(userVideoJobsRoot(octopHome, owner, base), "capsule-create");
     const store = new LocalLibraryStore(base, owner, octopHome);
-    return creationRequest({
-      root,
-      library: async selection => {
-        await store.init();
-        const result = await resolveCreationLibrary(store, selection);
-        return result.ok ? result.context : null;
-      },
-      prepare: (messages, billing) => preparePlannerBilling({ token, messages, billing, maxTokens: 4096 }),
-      produce: creationProducer({
-        root, token, store, studio: externalApps, packaged: app.isPackaged,
-        output: () => capsuleOutputRoot("managed-capsule-cinema"),
-      }),
-      exportVideo: async job => {
-        const output = await capsuleOutputRoot("managed-capsule-cinema");
-        if (!output || !job.workspace || !job.video) return false;
-        const source = await fs.realpath(job.video);
-        const workspace = await fs.realpath(job.workspace);
-        if (!isPathInside(output, workspace) || !isPathInside(workspace, source) ||
-            !source.toLowerCase().endsWith(".mp4")) return false;
-        const dest = await dialog.showSaveDialog({
-          defaultPath: "creation-" + job.revision + ".mp4",
-          filters: [{ name: "MP4", extensions: ["mp4"] }],
-        });
-        if (dest.canceled || !dest.filePath || !dest.filePath.toLowerCase().endsWith(".mp4")) return false;
-        await fs.copyFile(source, dest.filePath);
-        return true;
-      },
-    }, request);
+    try {
+      const result = await creationRequest({
+        root,
+        logger: desktopLog(),
+        library: async selection => {
+          await store.init();
+          const resolved = await resolveCreationLibrary(store, selection);
+          if (!resolved.ok) {
+            desktopLog().warn(
+              `[capsule-create] library selection unavailable project=${projectRef} code=${resolved.code} product=${String(selection.productId ?? "-").slice(0, 8)}`,
+            );
+          }
+          return resolved.ok ? resolved.context : null;
+        },
+        prepare: (messages, billing) =>
+          preparePlannerBilling({
+            token,
+            messages,
+            billing,
+            maxTokens: 4096,
+            scope: "capsule-create",
+          }),
+        produce: creationProducer({
+          root, token, store, studio: externalApps, packaged: app.isPackaged,
+          output: () => capsuleOutputRoot("managed-capsule-cinema"),
+          logger: desktopLog(),
+        }),
+        exportVideo: async job => {
+          const output = await capsuleOutputRoot("managed-capsule-cinema");
+          const jobRef = job.id.slice(0, 8);
+          if (!output || !job.workspace || !job.video) {
+            desktopLog().warn(`[capsule-create] export rejected job=${jobRef} revision=${job.revision} reason=video_missing`);
+            return false;
+          }
+          const source = await fs.realpath(job.video);
+          const workspace = await fs.realpath(job.workspace);
+          if (!isPathInside(output, workspace) || !isPathInside(workspace, source) ||
+              !source.toLowerCase().endsWith(".mp4")) {
+            desktopLog().warn(`[capsule-create] export rejected job=${jobRef} revision=${job.revision} reason=path_invalid`);
+            return false;
+          }
+          const dest = await dialog.showSaveDialog({
+            defaultPath: "creation-" + job.revision + ".mp4",
+            filters: [{ name: "MP4", extensions: ["mp4"] }],
+          });
+          if (dest.canceled || !dest.filePath || !dest.filePath.toLowerCase().endsWith(".mp4")) {
+            desktopLog().info(`[capsule-create] export cancelled job=${jobRef} revision=${job.revision}`);
+            return false;
+          }
+          await fs.copyFile(source, dest.filePath);
+          desktopLog().info(`[capsule-create] export saved job=${jobRef} revision=${job.revision}`);
+          return true;
+        },
+      }, request);
+      const response = result as unknown as Record<string, unknown> | null;
+      const project =
+        response && typeof response.project === "object" && response.project !== null
+          ? (response.project as Record<string, unknown>)
+          : null;
+      const jobs = project && Array.isArray(project.jobs) ? (project.jobs as Array<Record<string, unknown>>) : [];
+      const lastJob = jobs.at(-1);
+      const jobExtra = lastJob
+        ? ` job=${String(lastJob.id ?? "").slice(0, 8)} job_status=${String(lastJob.status ?? "-")} job_code=${String(lastJob.code ?? "-")}`
+        : "";
+      const summary = `[capsule-create] request op=${op} project=${projectRef} ok=${response?.ok === true} code=${String(response?.code ?? "-")}${jobExtra} ms=${elapsed()}`;
+      if (response?.ok === true) log.info(summary);
+      else log.warn(summary);
+      return result;
+    } catch (error) {
+      const detail =
+        error instanceof Error ? `${error.name}: ${error.message}`.replace(/\s+/g, " ").slice(0, 160) : "unknown";
+      log.warn(
+        `[capsule-create] request exception op=${op} project=${projectRef} error=${detail} ms=${elapsed()}`,
+      );
+      throw error;
+    }
   });
   registerLibraryBridgeIpc(ipcMain, {
     owner: libraryOwner,

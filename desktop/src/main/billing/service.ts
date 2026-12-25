@@ -55,6 +55,7 @@ export interface BillingServiceOptions {
 interface IssuedQuote {
   digest: string;
   fingerprint: string;
+  control: string;
   model: string;
   taskId: string;
   callId: string;
@@ -134,6 +135,7 @@ export class BillingService {
       installationId: options.installationId,
       fetchImpl: options.fetchImpl,
       clock: options.clock,
+      logger: this.logger,
     });
     this.relay = new LlmRelayClient({
       baseUrl: options.baseUrl,
@@ -237,11 +239,21 @@ export class BillingService {
     return value;
   }
 
-  private async response<T extends object>(promise: Promise<T>, extra: Partial<BillingFailure> = {}): Promise<BillingResponse<T>> {
+  private async response<T extends object>(
+    promise: Promise<T>,
+    extra: Partial<BillingFailure> = {},
+    label?: string,
+  ): Promise<BillingResponse<T>> {
     try {
       return { ok: true, ...(await promise) };
     } catch (error) {
-      return failureFromError(error, extra);
+      const failure = failureFromError(error, extra);
+      if (label) {
+        this.logger.warn(
+          `[billing] ${label} failed code=${failure.code} status=${failure.status ?? "-"} retryable=${failure.retryable}`,
+        );
+      }
+      return failure;
     }
   }
 
@@ -249,7 +261,19 @@ export class BillingService {
     return this.response(
       (async () => {
         const digest = this.beginToken(token);
-        return this.loadConfig(token, digest, true);
+        try {
+          const result = await this.loadConfig(token, digest, true);
+          this.logger.info(
+            `[billing] config ok app=${OCTOP_APP_ID} model=${result.config.model} max_tokens=${result.config.maxTokens ?? "-"} timeout_ms=${result.config.timeoutMs ?? "-"} capabilities=${result.capabilities.join(",") || "-"} reserve=${result.reserveCapable}`,
+          );
+          return result;
+        } catch (error) {
+          const failure = failureFromError(error);
+          this.logger.warn(
+            `[billing] config failed code=${failure.code} status=${failure.status ?? "-"} retryable=${failure.retryable}`,
+          );
+          throw error;
+        }
       })(),
     );
   }
@@ -334,6 +358,7 @@ export class BillingService {
           this.quotes.set(quote.quoteId, {
             digest,
             fingerprint: messagesFingerprint(messages),
+            control: quote.control,
             model,
             taskId,
             callId,
@@ -349,6 +374,8 @@ export class BillingService {
         );
         return { quote, taskId, callId, model };
       })(),
+      {},
+      "quote",
     );
   }
 
@@ -379,12 +406,14 @@ export class BillingService {
         billingUncertain: false,
       });
     }
-    const reconfirm = (): BillingFailure =>
-      failureFromError(new OctopBillingError(OCTOP_ERROR_CODES.budgetReconfirm, billingMessageFor(OCTOP_ERROR_CODES.budgetReconfirm), 409), {
+    const reconfirm = (reason: string): BillingFailure => {
+      this.logger.warn(`[billing] complete reconfirm call=${safeLogId(callId)} reason=${reason}`);
+      return failureFromError(new OctopBillingError(OCTOP_ERROR_CODES.budgetReconfirm, billingMessageFor(OCTOP_ERROR_CODES.budgetReconfirm), 409), {
         taskId,
         callId,
         billingUncertain: false,
       });
+    };
     const budget = request.budget;
     if (
       !budget ||
@@ -395,7 +424,7 @@ export class BillingService {
       !Number.isInteger(budget.ackQuota) ||
       budget.ackQuota < 0
     ) {
-      return reconfirm();
+      return reconfirm("missing_budget_ack");
     }
     const messages = normalizeMessages(request.messages);
     if (!messages) {
@@ -417,7 +446,7 @@ export class BillingService {
       issued.ackQuota !== budget.ackQuota ||
       issued.pricingVersion !== budget.pricingVersion
     ) {
-      return reconfirm();
+      return reconfirm("quote_missing_or_mismatch");
     }
     let maxTokens = normalizeMaxTokens(request.maxTokens);
     if (maxTokens === "invalid") {
@@ -428,11 +457,11 @@ export class BillingService {
       });
     }
     if (maxTokens !== null && issued.effectiveMaxTokens !== null && maxTokens > issued.effectiveMaxTokens) {
-      return reconfirm();
+      return reconfirm("max_tokens_exceeds_quote");
     }
     if (maxTokens === null) maxTokens = issued.effectiveMaxTokens;
     const model = request.model ?? issued.model;
-    if (model !== issued.model) return reconfirm();
+    if (model !== issued.model) return reconfirm("model_mismatch");
     const reasoningEffort = typeof request.reasoningEffort === "string" ? request.reasoningEffort.trim() : "";
     if (request.reasoningEffort !== undefined && (!reasoningEffort || reasoningEffort.length > 32)) {
       return failureFromError(new OctopBillingError(OCTOP_ERROR_CODES.invalidRequest, billingMessageFor(OCTOP_ERROR_CODES.invalidRequest), 400), {
@@ -446,7 +475,11 @@ export class BillingService {
       const configResult = await this.loadConfig(token, digest);
       config = configResult.config;
       const ticket = await this.session.getTicket(token);
-      if (!canUsePaidCalls(ticket) || !hasCapabilities(ticket, BASE_CAPABILITIES)) {
+      const reserveRequired = issued.control !== "check";
+      if (!hasCapabilities(ticket, BASE_CAPABILITIES) || (reserveRequired && !canUsePaidCalls(ticket))) {
+        this.logger.warn(
+          `[billing] complete rejected call=${safeLogId(callId)} code=${OCTOP_ERROR_CODES.reserveUnsupported} reason=capability_missing control=${issued.control} reserve_required=${reserveRequired} capabilities=${ticket.capabilities.join(",") || "-"}`,
+        );
         throw new OctopBillingError(OCTOP_ERROR_CODES.reserveUnsupported, billingMessageFor(OCTOP_ERROR_CODES.reserveUnsupported), 403);
       }
     } catch (error) {
@@ -456,6 +489,9 @@ export class BillingService {
     // pending tuple could never be shown or queried safely after a restart.
     const userId = await this.resolveOwner(token);
     if (!userId) {
+      this.logger.warn(
+        `[billing] complete rejected call=${safeLogId(callId)} code=${OCTOP_ERROR_CODES.authFailed} reason=owner_unavailable`,
+      );
       return failureFromError(
         new OctopBillingError(OCTOP_ERROR_CODES.authFailed, billingMessageFor(OCTOP_ERROR_CODES.authFailed), 401),
         { taskId, callId, billingUncertain: false },
@@ -514,6 +550,7 @@ export class BillingService {
         stream: request.stream === true,
         reasoningEffort: reasoningEffort || undefined,
         budgetAck: { quoteId: budget.quoteId, pricingVersion: budget.pricingVersion, ackQuota: budget.ackQuota },
+        quoteControl: issued.control,
         signal: controller.signal,
         timeoutMs: (config.timeoutMs ?? 120_000) + 15_000,
       });

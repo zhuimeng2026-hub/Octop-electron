@@ -19,6 +19,7 @@ function json(body: unknown, status = 200): Response {
 async function harness() {
   const dir = await mkdtemp(join(tmpdir(), "octop-adaptor-"));
   const relayCalls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
+  const quoteCalls: Array<Record<string, unknown> | null> = [];
   const fetchImpl = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
@@ -26,12 +27,13 @@ async function harness() {
       return json({ app_id: "octop_electron", app_token: "ticket-1", expires_in: 600, capabilities: FULL });
     }
     if (url.endsWith("/api/llm/config")) {
-      return json({ app_id: "octop_electron", provider_name: "newapi", model: "gpt-4o-mini", protocol: "openai", max_tokens: 2048, timeout_ms: 30000, input_modalities: ["text"], vision_models: [] });
+      return json({ app_id: "octop_electron", provider_name: "newapi", model: "gpt-4o-mini", protocol: "openai", max_tokens: 524288, timeout_ms: 30000, input_modalities: ["text"], vision_models: [] });
     }
     if (url.endsWith("/api/credits/budget/quote")) {
+      quoteCalls.push(body);
       return json({
         control: "ok", status: "sufficient", quote_id: "quote-1", model: "gpt-4o-mini",
-        effective_max_tokens: 1024, pricing_version: 2, quota_per_credit: 100, estimated_quota: 500,
+        effective_max_tokens: typeof body?.max_tokens === "number" ? body.max_tokens : 1024, pricing_version: 2, quota_per_credit: 100, estimated_quota: 500,
         estimated_credits: "5", available_quota: 10000, available_credits: "100", wallet_credits: "100",
         app_limit_remaining_credits: "50", held_credits: "0", shortfall_quota: null,
         shortfall_credits: null, shortfall_scope: null, sufficient: true, as_of: "2026-01-01T00:00:00Z",
@@ -53,7 +55,7 @@ async function harness() {
   });
   await service.init();
   const adaptors = new LoopbackAdaptorManager({ service });
-  return { dir, service, adaptors, relayCalls };
+  return { dir, service, adaptors, relayCalls, quoteCalls };
 }
 
 test("adaptor env carries a task ticket on loopback, never an upstream key", async () => {
@@ -117,6 +119,31 @@ test("adaptor authenticated chat reaches quote then completion and returns OpenA
     assert.equal(body.budget_ack_quota, 500);
     assert.equal(body.max_tokens, 1024);
     assert.equal(adaptor.requestCount(), 1);
+  } finally {
+    await h.adaptors.closeAll();
+    await rm(h.dir, { recursive: true, force: true });
+  }
+});
+
+test("a tool request without max_tokens uses a bounded default output cap", async () => {
+  const h = await harness();
+  try {
+    const adaptor = await h.adaptors.openForEntry("entry-1", {
+      token: "jwt-1",
+      model: "gpt-4o-mini",
+      maxTokens: 524288,
+      purpose: "capsule",
+      taskId: TASK_ID,
+      budget: confirmedBudget("5"),
+    });
+    const response = await fetch(adaptor.baseUrl + "/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + adaptor.token },
+      body: JSON.stringify({ messages: [{ role: "user", content: "hi" }] }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(h.quoteCalls[0]?.max_tokens, 4096);
+    assert.equal(h.relayCalls[0]?.body?.max_tokens, 4096);
   } finally {
     await h.adaptors.closeAll();
     await rm(h.dir, { recursive: true, force: true });
