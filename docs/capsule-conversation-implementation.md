@@ -471,9 +471,9 @@ B 启动提示词：
 > 状态：代码已改造并通过类型检查与聚焦测试；真实付费出片仍需在运行中的开发版桌面端做一次真机冒烟。以下口径优先于 §12 中「首轮仅模拟预览」的描述；v1 模拟桥与 devSampleBridge 保留兼容但不再是「对话式制作」入口的主链路。
 
 - 入口 `dashboard/src/pages/CapsuleConversation` 改接 `window.octopCapsuleCreate.invoke(token, request)`（与 `CapsuleCreate` 共用 `octop:capsule-create:v2`），仍保留对话气泡、画幅追问、点选镜头、版本对比/历史；新增真实报价确认、生产积分上限确认、任务状态、MP4 导出、项目恢复与对账入口。原向导带入选品时按真实 `selection`（含用途 `scene` 的主图）传递，不再只做文字摘要模拟。
-- 主进程 `parseCreationPlan` 增加去 Markdown 围栏/提取首个完整 JSON 对象、忽略 LLM 附带的标题/总时长/镜头备注等附加字段，规范化镜头 ID 与字符串秒数，但只把 `id/seconds/description` 写入 Draft；`confirm` 失败时通过 `parseCreationPlanDetailed` 在日志中记录脱敏失败原因与最多 2000 字符响应供排障。
+- 主进程 `parseCreationPlan` 增加去 Markdown 围栏/提取首个完整 JSON 对象、忽略 LLM 附带的标题/总时长/镜头备注等附加字段，规范化镜头 ID 与字符串秒数，并把 `id/seconds/description/kind` 写入 Draft（`kind` 的边界与旧草稿兼容见 §15.2）；`confirm` 失败时通过 `parseCreationPlanDetailed` 在日志中记录脱敏失败原因与最多 2000 字符响应供排障。
 - `creationRequest` 新增 `reconcile` 操作：`check` 只在 `verifyProductionDetailed`/job id 绑定证据下恢复已存在的 MP4，`abandon` 由用户明确放弃未知任务以解锁项目；两者都不自动重试、不重复扣费。对应 `reconcileProduction` 在受管影棚输出目录内按 `octop_creation_id` 有界查找。
-- 技术路线与 MiniMax 套餐口径一致：锁定分镜 `video_generation_type=image_to_video`，由受管影棚经任务级 loopback adaptor 调用后台服务端媒体中继完成「文生图 → 图生视频」；客户端不下发上游密钥、不写 `.env`。开发版开放生产；打包版维持 `TASK_BUDGET_UNAVAILABLE` 策略阻塞（后台累计预算合约未就绪）。
+- 技术路线与 MiniMax 套餐口径一致：锁定分镜按 `Shot.kind` 输出 `video_generation_type=image_to_video`（真实视频镜头）或 `still_image`（显式静帧镜头，见 §15.2），由受管影棚经任务级 loopback adaptor 调用后台服务端媒体中继完成「文生图 → 图生视频」；客户端不下发上游密钥、不写 `.env`。开发版开放生产；打包版维持 `TASK_BUDGET_UNAVAILABLE` 策略阻塞（后台累计预算合约未就绪）。
 - 聚焦验证：desktop `capsule-create-planner/capsule-create/capsule-create-production` 15/15 通过；dashboard `tsc -b` 通过，`CapsuleConversation`/`CapsuleCreate`/`CapsuleConversationRoute`/`LocalVideoWizard` 20/20 通过，zh/en `capsuleConversation` 115/115 对齐。
 
 ### 15.1 后台服务端媒体中继（2026-12-25，替代本地 .env 方案）
@@ -485,6 +485,50 @@ B 启动提示词：
 - `creationProducer` 在生产前从后台取媒体配置，未配置时直接 `blocked(STUDIO_MEDIA_GATEWAY_MISSING)`（可重试）；配置就绪时传 `capsule_params={image_engine:"minimax-image-01", video_engine:"gateway-minimax-hailuo-2.3"}`。打包版仍按 §15 保持 `TASK_BUDGET_UNAVAILABLE`。
 - 已知边界：媒体中继目前由后台应用会话鉴权 + 模型锁定 + 审计日志记录，尚未纳入 `credit_budget_prices` 的逐次积分结算；正式上线前需在后台补媒体定价与预算 hold/settle 合约。
 
+### 15.2 分镜规划的资源能力边界（2026-12-26）
+
+> 状态：**已实现（桌面端隔离 worktree `feature/t1-shot-kind`，影棚侧 `feature/t2-still-scene`）**，
+> 产品口径见 [PRD §3.2.4](./PRD.md#324-图生视频资源边界与静帧补齐2026-12-26补入)。
+> 本节优先于 §15 中「每个镜头都是 `image_to_video`」的旧表述。
+
+**能力常量**（`desktop/src/main/video/capsule-create-planner.ts`）：
+
+| 常量 | 值 | 含义 |
+|---|---|---|
+| `MIN_VIDEO_SECONDS` / `MAX_VIDEO_SECONDS` | 6 / 10 | Hailuo 2.3 图生视频单镜时长下限与上限 |
+| `MAX_VIDEO_SHOTS` | 3 | 每日真实视频镜头配额 |
+| `MAX_SHOTS` | 6 | 单份分镜总镜头上限（含静帧） |
+| `MAX_SECONDS` | 300 | 单份分镜总时长上限 |
+
+**契约与实现映射**：
+
+- `Shot` 增加可选 `kind?: "video" | "still"`（`desktop/src/shared/capsule-conversation.ts`）；
+  规划器输出的新 Draft **总是显式写入 `kind`**。
+- `lockedDocument` 按 `normalizeShotKind(shot)` 输出 `LockedScene.video_generation_type`：
+  `video` → `image_to_video`，`still` → `still_image`。
+- 解析新增失败码：`SHOT_KIND`（非法 kind）、`SHOT_VIDEO_SECONDS`（视频镜头不在 6–10s）、
+  `VIDEO_SHOT_COUNT`（视频镜头超过 3 个）；原有 `SHOT_COUNT` 对应总镜头数 1–6。
+- 旧草稿兼容：无 `kind` 时 `normalizeShotKind` 按安全策略归一——`seconds < 6` 一律视为
+  `still`（不能把 2–3s 当视频消耗额度），`seconds >= 6` 视为 `video`；整版修订与单镜编辑均复查
+  视频镜头秒数、数量及总时长。
+- 15 秒示例：`2 × 6s video + 1 × 3s still`，仅消耗 2 个当日视频额度。
+
+**影棚侧不变式**（`capsule-cinema` `feature/t2-still-scene`）：
+
+- `video_generation_type == "still_image"` 的场景由 `VideoGenerator._generate_still_scenes` 用
+  `ImageToVideoFallbackTool(animation_type="static")` 从已生成的场景图片生成静态片段：
+  16:9 → 1920×1080，9:16 → 1080×1920；**不调用视频引擎、不消耗配额**，
+  也不受 `_allows_static_video_fallback` 的「静态兜底禁止」影响（该开关只约束真实视频失败后的兜底）。
+- `SceneContract` 接受 `still_image` 并校验 `duration > 0`；`summary` 增加
+  `still_scene_count` / `video_scene_count` 便于审计混合分镜。
+- `flow.py` 两处 `audio_generated` 改为 `_has_audio_outputs()`：仅当 `audio_generation_result.outputs`
+  中存在真实非空音频文件时为 true，修复空 `outputs` 被 `bool(dict)` 误判为 true 导致的 QA
+  `expect_audio` 误报。
+
+**验收**：桌面 `tsc --noEmit` 与聚焦测试 41/41 通过；影棚 `tests.test_still_scene` +
+`tests.test_produce_video_storyboard` 9/9 通过（含静帧不触发视频引擎、静态片段时长/分辨率、
+混合分镜 summary、`audio_generated` 真实输出判定）；未调用付费视频引擎。
+
 ### 14.1 华为笔记本 B 线对接与恢复
 
 调用 `window.octopCapsuleCreate.invoke(token, request)`，与旧模拟桥和复刻入口分开。登录令牌只通过第一个参数传入，不写进草稿、进度或调试日志。以下操作名均为 request.op。真实调用前明确展示会发送给模型的简报、商品信息以及生产时会使用的主图。首轮只保留一个商品主图，不能把仅供参考或风格分析的素材当主图。
@@ -494,7 +538,7 @@ B 启动提示词：
 | list / read | list 无参数，read 传 projectId | 只列当前服务与账号的原创项目 ID，read 返回 project.turns、selection、jobs、uncertain。页面恢复后重新报价 |
 | quote | 首次 expectedRevision=0，text、aspectRatio（9:16 或 16:9），可选 selection={productId,assetIds,mainImageId} | 保存返回的 projectId，展示 billing.quote 与 expiresAt。不自动确认。初次报价前显示服务未登录或缺素材原因 |
 | quote（修改） | projectId、expectedRevision、text、原画幅，可传 sceneId 指定一个镜头，不再传 selection | 仅从已存版本修改。换商品或主图须新建项目，替换报价使旧确认失效 |
-| confirm | projectId、expectedRevision、quoteId、confirmed=true | 确认规划费用。成功刷新 turns 的最后一版；过期需重新报价。规划器只接收 1–30 镜和合计不超过 300 秒的合法结构 |
+| confirm | projectId、expectedRevision、quoteId、confirmed=true | 确认规划费用。成功刷新 turns 的最后一版；过期需重新报价。规划器接收 1–6 镜、合计不超过 300 秒；其中 `video` 镜头 6–10 秒且最多 3 个/天，其余为 `still` 静帧镜头（详见 §15.2） |
 | produce | projectId、expectedRevision、confirmed=true、maxCredits 为正十进制字符串 | 另行确认本次生产积分上限。只在受管开发版计费适配器就绪时执行。上一版已有成片且此次是单镜修改时尝试普通竖屏局部重做，不支持的条件明确阻断，不擅自整片重做 |
 | export | projectId、jobId | 仅已完成版本，通过本机保存对话框导出 MP4，不接受任意源路径 |
 

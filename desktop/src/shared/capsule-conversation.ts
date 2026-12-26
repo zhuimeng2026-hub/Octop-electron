@@ -2,10 +2,14 @@ export const CAPSULE_CONVERSATION_CHANNEL = "octop:capsule-conversation:v1" as c
 
 export type AspectRatio = "9:16" | "16:9";
 
+export type ShotKind = "video" | "still";
+
 export type Shot = {
   id: string;
   seconds: number;
   description: string;
+  /** Planner always emits this; legacy drafts without kind are normalized to still when < 6s. */
+  kind?: ShotKind;
 };
 
 export type Draft = {

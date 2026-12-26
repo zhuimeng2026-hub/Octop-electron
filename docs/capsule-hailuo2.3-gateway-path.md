@@ -100,6 +100,10 @@ D:/Octop-electron/                       ← Octop-electron 主仓（develop）
 - **6 秒与 10 秒同价**：网关对 2.3 没有 `EstimateBilling`，时长/分辨率不产生倍率
   （`video_engines.yaml:248` 的 weaknesses 原话）。
 - 例：10 个镜头 ≈ $2.80（用 -Fast ≈ $1.90）。
+- **每日配额与规划影响（2026-12-26）**：上游每天最多 **3 个真实视频镜头**，且单镜最低 6 秒；
+  因此 15 秒任务应规划为 `2 × 6s video + 1 × 3s still`，不能拆成多段 2–3 秒视频镜头。
+  静帧镜头不消耗视频配额，详见 [PRD §3.2.4](./PRD.md#324-图生视频资源边界与静帧补齐2026-12-26补入)
+  与 [对话式制作实现 §15.2](./capsule-conversation-implementation.md#152-分镜规划的资源能力边界2026-12-26)。
 
 ---
 

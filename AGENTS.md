@@ -455,6 +455,12 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
   release notes and the README never need to name it. Say "已部署好的 Octop 服务" /
   "the deployed Octop server" instead. This applies to `scripts/cnb-release/REPO_README*.md`,
   release bodies, the packaged `README.txt` and any other text a downloader reads.
+- **Do not plan or charge sub-6s image-to-video shots, and do not confuse explicit still shots with
+  static fallback.** Hailuo 2.3 clips are 6–10s and upstream allows at most 3 real video clips per day;
+  use `kind: "still"` / `video_generation_type: "still_image"` for the remaining duration and never
+  disable fallback detection to pass QA. See
+  [PRD §3.2.4](./docs/PRD.md#324-图生视频资源边界与静帧补齐2026-12-26补入) and
+  [capsule-conversation-implementation §15.2](./docs/capsule-conversation-implementation.md#152-分镜规划的资源能力边界2026-12-26).
 
 ## 9. Where to look
 

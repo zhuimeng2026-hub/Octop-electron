@@ -70,8 +70,8 @@ test("parseCreationPlan ignores extra LLM metadata and normalizes ids and string
     '{"scene_id":"s2","duration":3,"prompt":"地铁进站","style":"cinematic"}]}\n```';
   const draft = parseCreationPlan(content, "城市通勤", "9:16");
   assert.deepEqual(draft?.shots, [
-    { id: "s1", seconds: 3, description: "清晨天际线" },
-    { id: "s2", seconds: 3, description: "地铁进站" },
+    { id: "s1", kind: "still", seconds: 3, description: "清晨天际线" },
+    { id: "s2", kind: "still", seconds: 3, description: "地铁进站" },
   ]);
   const nested = parseCreationPlan('{"storyboard":{"shots":[{"id":"s1","seconds":3,"description":"a"}]}}', "brief", "9:16");
   assert.equal(nested?.shots[0]?.description, "a");
@@ -132,8 +132,8 @@ test("local edit requires one target shot, locks other shots and original brief"
   assert.equal(edited?.brief, "original brief");
   assert.equal(edited?.aspectRatio, "9:16");
   assert.deepEqual(edited?.shots, [
-    { id: "s1", seconds: 3, description: "one" },
-    { id: "s2", seconds: 6, description: "edited" },
+    { id: "s1", kind: "still", seconds: 3, description: "one" },
+    { id: "s2", kind: "video", seconds: 6, description: "edited" },
   ]);
   assert.equal(
     parseCreationPlan(
@@ -145,4 +145,93 @@ test("local edit requires one target shot, locks other shots and original brief"
     ),
     null,
   );
+});
+
+test("creationMessages states the 6-10s video minimum, 3-clip quota and still-fill rule", () => {
+  const user = creationMessages("15 秒通勤", "16:9", context)[1]?.content as string;
+  assert.match(user, /6 to 10 seconds/);
+  assert.match(user, /at most 3 video shots/);
+  assert.match(user, /two 6-second video shots plus one 3-second still shot/);
+  assert.match(user, /"kind":"video"/);
+});
+
+test("15s plan uses 2x6s video shots plus a 3s still shot", () => {
+  const content = JSON.stringify({
+    shots: [
+      { id: "s1", kind: "video", seconds: 6, description: "出发" },
+      { id: "s2", kind: "still", seconds: 3, description: "进站" },
+      { id: "s3", kind: "video", seconds: 6, description: "车厢" },
+    ],
+  });
+  const draft = parseCreationPlan(content, "做一个15秒的城市通勤视频", "16:9");
+  assert.deepEqual(draft?.shots, [
+    { id: "s1", kind: "video", seconds: 6, description: "出发" },
+    { id: "s2", kind: "still", seconds: 3, description: "进站" },
+    { id: "s3", kind: "video", seconds: 6, description: "车厢" },
+  ]);
+  assert.equal(draft?.shots.reduce((sum, shot) => sum + shot.seconds, 0), 15);
+});
+
+test("rejects 2-3s video shots, out-of-range kinds and more than three video shots", () => {
+  assert.deepEqual(
+    parseCreationPlanDetailed(
+      '{"shots":[{"id":"s1","kind":"video","seconds":5,"description":"too short"}]}',
+      "brief",
+      "16:9",
+    ),
+    { ok: false, reason: "SHOT_VIDEO_SECONDS", index: 0 },
+  );
+  assert.deepEqual(
+    parseCreationPlanDetailed(
+      '{"shots":[{"id":"s1","kind":"video","seconds":11,"description":"too long"}]}',
+      "brief",
+      "16:9",
+    ),
+    { ok: false, reason: "SHOT_VIDEO_SECONDS", index: 0 },
+  );
+  assert.deepEqual(
+    parseCreationPlanDetailed(
+      '{"shots":[{"id":"s1","kind":"motion","seconds":6,"description":"bad kind"}]}',
+      "brief",
+      "16:9",
+    ),
+    { ok: false, reason: "SHOT_KIND", index: 0 },
+  );
+  const fourVideos = JSON.stringify({
+    shots: ["s1", "s2", "s3", "s4"].map((id) => ({ id, kind: "video", seconds: 6, description: "shot " + id })),
+  });
+  assert.deepEqual(parseCreationPlanDetailed(fourVideos, "brief", "16:9"), {
+    ok: false,
+    reason: "VIDEO_SHOT_COUNT",
+    index: 3,
+  });
+  assert.deepEqual(
+    parseCreationPlanDetailed(JSON.stringify({ shots: Array.from({ length: 7 }, (_, i) => ({
+      id: "s" + (i + 1), kind: "still", seconds: 2, description: "still " + i,
+    })) }), "brief", "16:9"),
+    { ok: false, reason: "SHOT_COUNT" },
+  );
+});
+
+test("legacy drafts without kind normalize <6s to still and keep video shots bounded", () => {
+  const previous: Draft = {
+    revision: 1,
+    brief: "旧草稿",
+    aspectRatio: "9:16",
+    shots: [
+      { id: "s1", seconds: 3, description: "旧短镜" },
+      { id: "s2", seconds: 6, description: "旧长镜" },
+    ],
+  };
+  const edited = parseCreationPlan(
+    '{"shots":[{"id":"s2","kind":"video","seconds":8,"description":"改长镜"}]}',
+    "ignored",
+    "9:16",
+    previous,
+    "s2",
+  );
+  assert.deepEqual(edited?.shots, [
+    { id: "s1", kind: "still", seconds: 3, description: "旧短镜" },
+    { id: "s2", kind: "video", seconds: 8, description: "改长镜" },
+  ]);
 });
