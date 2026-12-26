@@ -693,3 +693,17 @@ Which document governs what, and what wins when two disagree.
 **Conflict rule**: the document that tracks the code wins on *facts* (schema, endpoints, paths) —
 but the conflict MUST be reconciled in the same change. Never leave two documents asserting
 different conclusions about the same behaviour.
+
+
+## 13. 媒体模型切换与对话式出片 MVP 边界（2026-12-27 定稿）
+
+> Scope lock for the current MVP; requirement wording is in `docs/PRD.md` §3.2.5 and `docs/capsule-conversation-implementation.md` §16. Any change outside this scope MUST be treated as a new requirement and confirmed first.
+
+- The MVP MUST stay limited to four items: T0 (`/videos/{id}/content` + byte-safe media forwarding), server-issued `video` config on `/api/llm/media/config` passed through to studio process env, conversational `capsule_params.video_engine` taken from the server-issued value, and single-model validation plus H3 V2 relay routes.
+- Media parameters MUST come from the server (`ocbot.aixifs.com`); the desktop and studio MUST NOT read, write or add `.env` / environment parameter files, and MUST NOT hardcode placeholder models or V2 paths. Process-scoped env injection for the studio child is the only allowed transport; missing server fields MUST fall back to the old single-model behaviour.
+- Media forwarding MUST be byte-safe (`arrayBuffer` → `Buffer`); `response.text()` MUST NOT be used for video/download responses.
+- `capsule_params.video_engine` MUST use the server-issued `video.engine`; the legacy `gateway-minimax-hailuo-2.3` constant MUST NOT remain the active selection path (legacy fallback only when the server omits `video`).
+- Shared interfaces MUST be additive only: existing `/api/llm/media/config` and relay response fields MUST be preserved; V2 loopback paths MUST follow the server-issued `video.h3` paths.
+- The MVP MUST NOT introduce: a multi-model allowlist, `provider_runtime_media_apps`, new admin endpoints/UI, packaged-shell budget unlock, D1/D2-lite/D3b work, billing hold/settle, async task storage, streaming download, `capsule-cinema` changes, `octop_blender` behaviour changes, or `MEDIA_PROVIDER_PRESETS` / `MediaProviderName` renames/removals.
+- Model switching MUST remain single-default-model (`provider.video_model`); selectable models MUST be limited to the studio's three engine families (`gateway-minimax-hailuo-2.3`, `gateway-seedance2.0`, `gateway-minimax-h3`).
+

@@ -311,6 +311,25 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
   `still` → `still_image`），字段、校验与旧草稿兼容策略见
   [对话式制作实现 §15.2](./capsule-conversation-implementation.md#152-分镜规划的资源能力边界2026-12-26)。
 
+#### 3.2.5 对话式出片与视频模型切换 MVP（2026-12-27 定稿）
+
+> 状态：**口径已定·实现待做**。后台侧对应口径见 octop_server `docs/PRD.md`；实施落点见 [胶囊对话实施文档 §16](./capsule-conversation-implementation.md#16-对话式出片与视频模型切换-mvp2026-12-27-定稿)。
+
+**目标**：未打包开发版的对话式制作端到端产出可下载 MP4；视频模型可按后台配置切换——当前默认 `MiniMax-Hailuo-2.3`，之后可改为 `MiniMax-H3-Max` / `MiniMax-H3` 等 new-api 支持的模型。
+
+**范围（仅四项，不得扩展）**：
+
+1. **T0 下载通路**：loopback 放行 `GET /videos/{id}/content`；媒体转发按字节（`arrayBuffer` → `Buffer`）透传，不得再用 `response.text()` 处理视频响应。
+2. **参数后台下发**：`GET /api/llm/media/config` 增字段 `video`（model / engine / H3 路径与允许模型）；桌面只解析并透传，不读写 `.env` 或环境参数文件、不硬编码占位默认值；后台缺该字段时走旧行为。
+3. **对话式生产跟随后台引擎**：`capsule-create-production.ts` 的 `capsule_params.video_engine` 取后台下发的 `video.engine`，不再固定 `gateway-minimax-hailuo-2.3`（仅旧后台缺字段时回退旧值）。
+4. **单模型校验 + H3 V2 中继**：`/videos` 维持当前 `video_model` 的等值校验；新增 `POST /v2/video_generation`、`GET /v2/query/video_generation/{task_id}` 占位转发，同样校验当前 `video_model`（V2 同时校验顶层 `model` 与 `metadata.model` 一致）；桌面 loopback 的 V2 路径由后台下发，不写死；后台管理端「拉取模型」的 newapi 分类补 H3/Seedance 等 token。
+
+**明确不做**：多模型允许列表、`provider_runtime_media_apps`、新管理接口、前端 UI、打包版解除 `TASK_BUDGET_UNAVAILABLE`、流式下载/Range、D1（agent 网关 adapter 契约修复）、D2-lite（探测参数合法化）、D3b（octop-harness 加 model 入参）、计费 hold/settle、异步任务库、影棚 `capsule-cinema` 代码、`octop_blender` 行为变更、`MEDIA_PROVIDER_PRESETS` / `MediaProviderName` 改动。
+
+**模型边界**：可选模型限于影棚现有三类引擎：`gateway-minimax-hailuo-2.3`（HL2.3 家族）、`gateway-seedance2.0`（Seedance 2.0）、`gateway-minimax-h3`（H3 系列，含 H3-Max/Highspeed/Lite）。kling/vidu/pixverse 等其他 new-api 模型需要新增影棚引擎，不在本次。
+
+**验收**：T0 二进制字节逐字节一致；HL2.3 对话式出片得到可播放 MP4；后台把 `video_model` 改为 `MiniMax-H3-Max` 后新任务走 `gateway-minimax-h3` 引擎并完成提交/轮询；`octop_blender` 无回归；旧桌面与新后台、新桌面与旧后台均兼容。
+
 ### 3.3 连接与自动化
 - IM 通道：飞书、钉钉、QQ、微信、企业微信、Telegram、Discord 等
 - 连接器（OAuth + MCP）、知识库 RAG、插件系统

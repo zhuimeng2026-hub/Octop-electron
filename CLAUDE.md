@@ -114,6 +114,10 @@ Layering and hard bans are defined in `AGENTS.md` §5; the short version — dep
 | `.githooks/pre-commit` | Local commit gate: `make format` + `lint` + `typecheck` + `test-smoke` + `restore-lock`（**还原必须在刷新暂存区之前**，失败即中止提交）；dashboard build only when `dashboard/` changed. Only root `README*.md`-only commits skip the code checks — a `docs/**`-only commit **still runs** the full backend gate (bypass: `SKIP_PRECOMMIT=1`, emergencies only)。**刷新暂存区（re-stage）必须是最后一步**——排在 prettier 之前的话，prettier 的改写只落在工作区、进不了索引，HEAD 永远不是 prettier-clean 的 |
 | `src/octop/dashboard/` | **Build artifact** — edit `dashboard/` and rebuild, never this directory |
 
+## 媒体模型切换与对话式出片 MVP（2026-12-27 定稿）
+
+当前迭代的 MVP 范围与硬约束见 `AGENTS.md` §13、`docs/PRD.md` §3.2.5、`docs/capsule-conversation-implementation.md` §16。动手前先读这三处，不得超出四项范围（T0 下载通路与字节安全、后台下发 `video` 参数经进程 env 透传、`capsule_params.video_engine` 跟随后台下发值、单模型校验 + H3 V2 占位路由）。参数不得落 `.env`/环境参数文件，桌面不得硬编码占位默认值与 V2 路径；不做多模型允许列表、新管理接口/UI、计费、D1/D2-lite/D3b、影棚或 `octop_blender` 改动。
+
 ## Where to look first
 
 - How is a message processed → `infra/gateway/processor.py`

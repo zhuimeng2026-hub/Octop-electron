@@ -543,3 +543,36 @@ B 启动提示词：
 | export | projectId、jobId | 仅已完成版本，通过本机保存对话框导出 MP4，不接受任意源路径 |
 
 遇 BUSY 不重复提交。遇 RECONCILE_REQUIRED 显示任务号和待核对提示，不重新扣费。TASK_BUDGET_UNAVAILABLE 表示打包版累计预算合约未就绪。所有响应按账号、项目、请求序号过滤。B 线不要将复刻的 videoPath、breakdown、workspace_dir 传给该桥，也不要从复刻历史恢复原创项目。A 线的成功检查包含文件头和分镜摘要，不等同于完整解码、视觉一致性或供应商计费验证。
+
+## 16. 对话式出片与视频模型切换 MVP（2026-12-27 定稿）
+
+> 状态：**口径已定·实现待做**。本节只覆盖 MVP 范围，不新增多模型允许列表、管理新接口或前端 UI。
+
+### 16.1 范围（仅四项）
+
+1. **T0 下载通路**：`loopback-adaptor.ts` 放行 `GET /videos/{id}/content`；`relay-client.ts` 的 `forwardMedia` 改为 `arrayBuffer()` → `Buffer` 字节透传，`loopback-adaptor.ts` 以 `res.end(forwarded.body)` 写回；`service.ts` 类型同步。**不改后台**（后台 `GET /api/llm/media/videos/{task_id}/content` 已存在且按字节返回）。
+2. **参数后台下发**：`GET /api/llm/media/config` 增 `video` 字段（服务端口径见 octop_server `docs/PRD.md` §1）：
+
+   ```jsonc
+   "video": {
+     "model": "MiniMax-Hailuo-2.3",
+     "engine": "gateway-minimax-hailuo-2.3",
+     "h3": { "allowed_models": ["MiniMax-H3-Max"], "submit_path": "/v2/video_generation", "query_path": "/v2/query/video_generation/{task_id}" }
+   }
+   ```
+
+   `billing-contract.ts` / `relay-client.ts` 只解析并校验无凭据字段；字段缺失（旧后台）走旧行为。`adaptorEnv` 只把后台下发的值通过进程 env 透传给影棚进程（`NEW_API_MINIMAX_VIDEO_MODEL` / `NEW_API_SEEDANCE_VIDEO_MODEL` / `NEW_API_H3_VIDEO_MODEL` / `NEW_API_H3_ALLOWED_MODELS` / `NEW_API_H3_SUBMIT_PATH` / `NEW_API_H3_QUERY_PATH`），不写任何 env 文件，桌面不硬编码占位默认值或 V2 路径；loopback 模型校验保持单模型，V2 路径按后台下发匹配。
+3. **对话式生产跟随后台引擎**：`desktop/src/main/video/capsule-create-production.ts` 的 `capsule_params.video_engine` 取 `mediaConfig.video.engine`（旧后台缺字段才回退旧固定值）；`image_engine` 与 `MINIMAX_IMAGE_MODEL` 链路保持不变。
+4. **单模型切换**：默认模型仍由后台 `media_generation` 的 `video_model` 决定（当前 `MiniMax-Hailuo-2.3`）；管理面板「拉取模型」的 newapi 分类补 H3/Seedance token 后，可把 `video_model` 切到 `MiniMax-H3-Max` / `MiniMax-H3`，新任务自动走 `gateway-minimax-h3` 引擎与其 V2 路径。
+
+### 16.2 明确不做
+
+多模型允许列表 / `provider_runtime_media_apps` / 新管理接口 / 前端 UI；打包版解除 `TASK_BUDGET_UNAVAILABLE`；流式下载；D1、D2-lite、D3b；计费 hold/settle 与 `credit_budget_prices`；异步任务库；影棚 `capsule-cinema` 改动；`octop_blender` 行为变更；`MEDIA_PROVIDER_PRESETS` / `MediaProviderName` 改动。可选模型仅限影棚三类引擎（HL2.3、Seedance 2.0、H3 系列），其他 new-api 模型需新影棚引擎，不在本次。
+
+### 16.3 验收
+
+- T0：`/v1/<ticket>/v1/videos/{id}/content` 经 loopback 返回的字节与上游逐字节一致（含非 UTF-8 字节），`status`/`content-type`/请求计数正确；
+- 旧行为不回归：`/videos/{id}` 轮询、`/images/generations`、`/videos`、chat 转发、请求数上限；
+- 新字段解析与缺失兼容（旧后台无 `video` 走旧引擎）；`adaptorEnv` 仅注入后台值且不含凭据；
+- 后台 `video_model` 切到 `MiniMax-H3-Max` 后，开发版对话式出片走 H3 引擎并完成提交/轮询；`octop_blender` 无回归。
+
