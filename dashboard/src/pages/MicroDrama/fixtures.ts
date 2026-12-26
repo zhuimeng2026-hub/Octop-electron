@@ -11,6 +11,7 @@ import {
   type DramaSeries,
   type DramaSpecTemplate,
 } from "./types";
+import { CURRENT_POLICY_VERSION } from "./validation";
 
 const DEMO_DIALOGUE: Array<[string, string]> = [
   ["我想了解办理条件。", "我们先核对一下材料。"],
@@ -120,6 +121,7 @@ export function samplePolicyFacts(): DramaPolicyFact[] {
       id: "f1",
       assertion: "申请人可按服务指南列明的材料清单准备材料。",
       source_fingerprint: "fixture://policy-service-guide-v1#sha256:5c1e9d7a",
+      source_version: CURRENT_POLICY_VERSION,
       quote: "申请人应当按照政务服务事项服务指南列明的材料清单准备申请材料。",
       scope: "本市各级政务服务大厅",
       effective_date: "2026-01-01",
@@ -131,6 +133,7 @@ export function samplePolicyFacts(): DramaPolicyFact[] {
       id: "f2",
       assertion: "办理时限以服务指南公布的信息为准。",
       source_url: "fixture://policy-service-guide-v1#time-limit",
+      source_version: CURRENT_POLICY_VERSION,
       quote: "政务服务事项办理时限以服务指南公布的内容为准。",
       scope: "本市各级政务服务大厅",
       effective_date: "2026-01-01",

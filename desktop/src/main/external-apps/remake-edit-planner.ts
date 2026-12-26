@@ -3,8 +3,10 @@ import type {
   LocalRemakeEditPlan,
   LocalRemakeDraft,
 } from "../../shared/ipc-contract";
+import type { LlmMessage } from "../../shared/billing-contract";
 import { extractJsonObject } from "./capsule-agent-llm";
 import { namesEveryShot } from "./capsule-agent";
+import type { LlmCallCredentials } from "./llm-completion";
 
 /**
  * Planning the wording changes a change card shows.
@@ -31,12 +33,8 @@ export interface RemakeEditPlanInput {
   shots: RemakeEditSummaryShot[];
 }
 
-/** The credentials the relay is reached with. */
-export interface RemakeEditCredentials {
-  baseUrl: string;
-  apiKey: string;
-  model: string;
-}
+/** The relay completer and validated model id; never a provider key. */
+export type RemakeEditCredentials = LlmCallCredentials;
 
 const PLAN_TIMEOUT_MS = 120_000;
 const MAX_CAPTION = 300;
@@ -122,6 +120,14 @@ function clampText(value: unknown, limit: number): string {
   return value.trim().slice(0, limit);
 }
 
+/** The exact messages quoted and sent for one remake wording plan. */
+export function buildRemakeEditMessages(input: RemakeEditPlanInput): LlmMessage[] {
+  return [
+    { role: "system", content: "You answer with one JSON object and nothing else." },
+    { role: "user", content: buildEditSummaryPrompt(input) },
+  ];
+}
+
 /**
  * Ask the model to plan the wording changes.
  *
@@ -131,37 +137,27 @@ function clampText(value: unknown, limit: number): string {
 export async function planRemakeEditsWithModel(
   credentials: RemakeEditCredentials,
   input: RemakeEditPlanInput,
-  options: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+  options: { timeoutMs?: number; onFailure?: (code: string) => void } = {},
 ): Promise<LocalRemakeEditPlan | null> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const endpoint = `${credentials.baseUrl.replace(/\/+$/, "")}/chat/completions`;
   let content: string;
   try {
-    const response = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${credentials.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: credentials.model,
-        messages: [
-          { role: "system", content: "You answer with one JSON object and nothing else." },
-          { role: "user", content: buildEditSummaryPrompt(input) },
-        ],
-        temperature: 0.2,
-        max_tokens: 2048,
-      }),
-      signal: AbortSignal.timeout(options.timeoutMs ?? PLAN_TIMEOUT_MS),
+    const result = await credentials.complete({
+      messages: buildRemakeEditMessages(input),
+      maxTokens: 2048,
+      timeoutMs: options.timeoutMs ?? PLAN_TIMEOUT_MS,
+      purpose: "remake-edit-plan",
     });
-    if (!response.ok) return null;
-    const body = (await response.json()) as {
-      choices?: Array<{ message?: { content?: unknown } }>;
-    };
-    const raw = body.choices?.[0]?.message?.content;
-    content = typeof raw === "string" ? raw : "";
-    if (!content.trim()) return null;
+    if (!result.ok) {
+      options.onFailure?.(result.code);
+      return null;
+    }
+    content = result.content;
+    if (!content.trim()) {
+      options.onFailure?.("empty_answer");
+      return null;
+    }
   } catch {
+    options.onFailure?.("unreachable");
     return null;
   }
   const parsed = extractJsonObject(content);

@@ -30,6 +30,17 @@ const RELEASE_DIR = "release";
 /** How deep under `output/` a workspace may sit. */
 const MAX_DEPTH = 3;
 
+/** Locked original projects are private to the creation bridge, never remake inputs. */
+export async function isCreationWorkspace(path: string): Promise<boolean> {
+  const data = await fs.readFile(join(path, STORYBOARD_FILE), "utf8").catch(() => "");
+  if (!data) return false;
+  try {
+    const doc = JSON.parse(data);
+    return typeof doc?.octop_creation_id === "string" ||
+      /[\\/]capsule-create[\\/]runs[\\/]/.test(doc?.locked_input?.source_path ?? "");
+  } catch { return false; }
+}
+
 /**
  * Whether a directory is a workspace the studio can re-render.
  *
@@ -44,7 +55,7 @@ export async function isCapsuleWorkspace(
   const storyboard = await fs
     .stat(join(workspacePath, STORYBOARD_FILE))
     .catch(() => null);
-  return Boolean(storyboard?.isFile());
+  return Boolean(storyboard?.isFile()) && !(await isCreationWorkspace(workspacePath));
 }
 
 /**
@@ -81,6 +92,7 @@ export async function listCapsuleWorkspaces(
         await walk(child, depth + 1);
         continue;
       }
+      if (storyboard?.isFile() && await isCreationWorkspace(child)) continue;
       const stat = await fs.stat(child).catch(() => null);
       const release = await fs
         .stat(remake ? join(child, RELEASE_DIR, "local-remake.mp4") : join(child, RELEASE_DIR))

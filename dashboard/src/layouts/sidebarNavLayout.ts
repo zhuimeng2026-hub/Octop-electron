@@ -95,6 +95,8 @@ function defaultKeyOrder(state: SidebarNavEditorState): string[] {
 export const NEWLY_ADDED_NAV_KEYS = [
   "micro-drama",
   "video-wizard",
+  "capsule-create",
+  "capsule-conversation",
   "video-rerender",
   "video-breakdown",
   "video-narration",

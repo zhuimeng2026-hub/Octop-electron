@@ -30,8 +30,8 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-LAUNCHER = REPO_ROOT / "utils" / "nightly" / "run-from-develop.sh"
-SCAN = REPO_ROOT / "utils" / "nightly" / "upstream-scan" / "run-scan.sh"
+LAUNCHER = REPO_ROOT / "scripts" / "nightly" / "run-from-develop.sh"
+SCAN = REPO_ROOT / "scripts" / "nightly" / "upstream-scan" / "run-scan.sh"
 
 needs_bash = pytest.mark.skipif(
     shutil.which("bash") is None, reason="the nightly entry points are bash scripts"

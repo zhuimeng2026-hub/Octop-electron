@@ -2,6 +2,18 @@
  * Shared IPC contract between main and preload. The renderer only ever sees the
  * typed ``window.octopDesktop`` bridge; raw ``ipcRenderer`` is never exposed.
  */
+import type { BillingCallInfo, TaskBudgetAck } from "./billing-contract";
+
+export type { BillingCallInfo };
+
+/** Budget acknowledgement fields a user confirms before a paid model call. */
+export interface CapsuleBillingAck {
+  taskId: string;
+  callId: string;
+  quoteId: string;
+  pricingVersion: number;
+  ackQuota: number;
+}
 
 export interface ClientSettings {
   /** Launch at login / open at login. */
@@ -70,7 +82,7 @@ export interface OutputDirectorySettings {
  * meet in the middle. Bump this only when an IPC channel is added or its
  * semantics change — a pure internal refactor must not move it.
  */
-export const SHELL_CONTRACT_VERSION = 4;
+export const SHELL_CONTRACT_VERSION = 6;
 
 export interface PlatformInfo {
   platform: "darwin" | "win32" | "linux";
@@ -191,18 +203,24 @@ export interface LibraryBridge {
  * The `dramaV1` desktop bridge for the政务 AI micro-drama (T-008, B group).
  *
  * A owns the page-side definition (`dashboard/src/utils/desktopBridge.ts`) and
- * simulates this bridge; B implements it in the shell. The shape below mirrors
- * A's `DramaV1Bridge` exactly: five method-style calls, each resolving to a
- * `DramaResponse<T>` envelope (success payload OR `{error:{code,message,
+ * simulates this bridge; B implements it in the shell. Each method resolves to
+ * a `DramaResponse<T>` envelope (success payload OR `{error:{code,message,
  * retryable,trace_id}}`). No token is passed — the shell resolves the account
- * from its own device session.
+ * from its own device session. R2 adds capabilities/generateStory/pause/resume/
+ * preview/deliver while keeping the original five methods compatible.
  */
 export interface DramaBridge {
+  capabilities(): Promise<unknown>;
+  generateStory(key: { project: unknown; question: string }): Promise<unknown>;
   save(project: unknown): Promise<unknown>;
   load(key: { project_id: string; episode_id: string }): Promise<unknown>;
   submit(project: unknown): Promise<unknown>;
   getJob(key: { job_id: string }): Promise<unknown>;
   cancel(key: { job_id: string }): Promise<unknown>;
+  pause(key: { job_id: string }): Promise<unknown>;
+  resume(key: { job_id: string }): Promise<unknown>;
+  preview(key: { job_id: string; revision: number }): Promise<unknown>;
+  deliver(key: { job_id: string; revision: number }): Promise<unknown>;
 }
 
 export interface ExternalAppConfig {
@@ -602,6 +620,13 @@ export interface ExternalAppInvokeOptions {
    * reaches the tool.
    */
   token?: string;
+  /**
+   * Explicit user confirmation of the cumulative task credit budget.
+   *
+   * Paid tools (Capsule Cinema / rea-video) only receive a loopback model
+   * adaptor when this is present; without it their model calls stay disabled.
+   */
+  taskBudget?: TaskBudgetAck;
 }
 
 /** Outcome of invoking an external application. */
@@ -647,6 +672,8 @@ export interface CapsuleAgentPlanResult {
   status: string;
   data?: unknown;
   issues: string[];
+  /** Billing outcome of the planner model call, independent from the plan result. */
+  billing?: BillingCallInfo;
 }
 
 /**
@@ -712,6 +739,8 @@ export interface CapsuleChangeCardsResult {
    * not the rules' doing.
    */
   source?: "model" | "rules";
+  /** Billing outcome of the planner model call, independent from the cards. */
+  billing?: BillingCallInfo;
 }
 
 /**
@@ -918,6 +947,14 @@ export const IPC_CHANNELS = {
   reaVideoStart: "octop:rea-video:start",
   reaVideoStatus: "octop:rea-video:status",
   reaVideoCancel: "octop:rea-video:cancel",
+  /** OCTOP-APP-1 unified LLM relay and credits channels (main-process billing only). */
+  llmConfigGet: "octop:llm:config:get",
+  creditsBalanceGet: "octop:credits:balance:get",
+  creditsQuote: "octop:credits:quote",
+  llmComplete: "octop:llm:complete",
+  creditsCallGet: "octop:credits:call:get",
+  creditsUsageList: "octop:credits:usage:list",
+  appActivityReport: "octop:app:activity:report",
 } as const;
 export interface LocalRemakeDraft {
   aspect: "9:16" | "16:9" | "1:1";
@@ -1061,7 +1098,7 @@ export interface LocalRemakeEditorState {
 }
 
 export type LocalRemakeEditorResult =
-  | { status: "ready"; state: LocalRemakeEditorState; picked?: true; plan?: LocalRemakeEditPlan }
+  | { status: "ready"; state: LocalRemakeEditorState; picked?: true; plan?: LocalRemakeEditPlan; planBilling?: BillingCallInfo }
   | {
       status: "missingProject" | "invalidDraft" | "missingMedia" | "missingRuntime" | "busy" | "failed";
       /**

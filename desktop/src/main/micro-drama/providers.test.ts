@@ -51,10 +51,19 @@ test("fake adapters produce deterministic output ids and hash identically", () =
   );
 });
 
-test("multi-voice dubbing emits one track per speaking character", async () => {
+test("multi-voice dubbing emits one ordered track with supplier task id per character", async () => {
   const dub = await adapterFor("minimax").dub(input);
-  assert.deepEqual(dub.tracks, [
-    { character_id: "c1", voice_id: "voice_a" },
-    { character_id: "c2", voice_id: "voice_b" },
+  assert.equal(dub.tracks.length, 2);
+  assert.deepEqual(dub.tracks.map((t) => [t.character_id, t.voice_id]), [
+    ["c1", "voice_a"],
+    ["c2", "voice_b"],
   ]);
+  assert.ok(dub.tracks.every((t) => t.supplier_task_id?.startsWith("tts_")));
+});
+
+test("live mode without an authorized relay returns ADAPTER_UNAVAILABLE (no live billing)", () => {
+  assert.throws(
+    () => adapterFor("minimax", { mode: "live" }),
+    (e) => e instanceof DramaError && e.code === "ADAPTER_UNAVAILABLE",
+  );
 });

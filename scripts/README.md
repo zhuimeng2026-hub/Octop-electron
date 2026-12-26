@@ -1,6 +1,15 @@
 # Scripts
 
-在**仓库根目录**运行以下命令。
+运维脚本统一目录，在**仓库根目录**运行以下命令。
+
+> **Windows 运维脚本**（构建 / 发行 / 启动 / 环境自举，原 `utils/*.ps1`、`*.cmd`）已于
+> 2026-12-21 迁入本目录，使用手册见 **[README-windows.md](./README-windows.md)**。
+> 目录规范与变更记录见 [docs/nightly-jobs.md §8](../docs/nightly-jobs.md#8-脚本目录规范运维脚本统一到-scripts)。
+> `utils/` 现只保留 Linux 侧自测工具、夜间定时作业（`utils/nightly/`）与
+> Win10 桌面端全量测试（`utils/windows-desktop/`）。
+
+> 运维与自测脚本（绿色包打包、夜间定时作业、桌面开发热加载、发布前预检）原在 `utils/`，
+> 2026-12-22 合并进本目录，说明见 [README-ops.md](./README-ops.md)。
 
 ## 安装 Octop（终端用户）
 

@@ -82,8 +82,8 @@ GitHub 侧合并后的功能分支会被自动删除（`git ls-remote --heads gi
 **未清理、需要人确认的两处**：
 
 1. 主工作树 `D:/Octop-electron` 上有**不属于本会话**的未提交改动（`docs/cnb-*.md`、
-   `scripts/cnb_npc_token.py`、`utils/publish-green-release.ps1` 等，含 `.review-PR56.md`、
-   `issue_body*.md`、`utils/cleanup-stale-video-components.ps1` 等新文件）。这些改动属于另一条
+   `scripts/cnb_npc_token.py`、`scripts/publish-green-release.ps1` 等，含 `.review-PR56.md`、
+   `issue_body*.md`、`scripts/cleanup-stale-video-components.ps1` 等新文件）。这些改动属于另一条
    工作线（cnb 发布与 issue bot），**不要**在未确认归属前提交或丢弃。
 2. `.worktrees/octop-video` 是另一个 Claude 会话（`octop-video-12`）的工作目录。该会话的
    功能分支已合入 develop（PR #56），但会话进程仍在，等它关闭后再删工作树与本地分支。

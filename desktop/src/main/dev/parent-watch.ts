@@ -1,7 +1,7 @@
 /**
  * Parent-process watchdog for unpackaged dev runs.
  *
- * The Windows launcher (`utils/dev-hot.ps1`) spawns this shell and owns the
+ * The Windows launcher (`scripts/dev-hot.ps1`) spawns this shell and owns the
  * source watcher plus the rebuild loop. If the launcher disappears — console
  * window closed, Ctrl+C, killed from Task Manager, crashed — the shell must not
  * keep running: it would hold port 5173 and the single-instance lock with no

@@ -125,7 +125,7 @@ else:
 
 | # | 内容 | 落点 |
 |---|---|---|
-| D1 | 确认并保证受管组件版本锁 `f3665d0` 对应的**发布清单**里带 `install_extras`；本机已装目录是 `7a623e9`，说明**分发链路没把新组件发出去，或装的时候没装对版本** | `docs/distribution-single-release.md`、`utils/publish-video-components.ps1` |
+| D1 | 确认并保证受管组件版本锁 `f3665d0` 对应的**发布清单**里带 `install_extras`；本机已装目录是 `7a623e9`，说明**分发链路没把新组件发出去，或装的时候没装对版本** | `docs/distribution-single-release.md`、`scripts/publish-video-components.ps1` |
 | D2 | 组件升级后**旧版本目录是否要清理**：现在 `data/components/rea-video/` 下按版本号平铺，升级会残留旧目录；确认保留策略并在文档写明 | `desktop/src/main/external-apps/managed-components.ts:45` |
 | D3 | 把「组件版本 vs 版本锁」的自检做成**可执行脚本**，避免再次出现「装的是旧版却没人知道」 | `scripts/`（参考既有 `scripts/verify-dist-release.py`） |
 

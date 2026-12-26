@@ -23,14 +23,28 @@ function desktopMinimalBridge(): boolean {
   return bridge?.version === 1 && bridge.minimalMode !== false;
 }
 
+const DESKTOP_MINIMAL_PATHS = new Set([
+  DESKTOP_MINIMAL_LANDING,
+  "/local-library",
+  "/video-environment",
+  "/product-library/video-wizard",
+  "/micro-drama",
+  "/micro-drama/review",
+]);
+
+/**
+ * Query strings, hashes and trailing slashes do not change which page the
+ * router matches, so path checks ignore them too.
+ */
+export function normalizeDesktopMinimalPath(pathname: string): string {
+  const [pathPart] = pathname.split(/[?#]/, 1);
+  const path = pathPart || "/";
+  return path.length > 1 ? path.replace(/\/+$/, "") || "/" : path;
+}
+
 /** True for the entry points supported by the customer-facing desktop shell. */
 export function isDesktopMinimalPath(pathname: string): boolean {
-  return (
-    pathname === DESKTOP_MINIMAL_LANDING ||
-    pathname === "/local-library" ||
-    pathname === "/video-environment" ||
-    pathname === "/product-library/video-wizard"
-  );
+  return DESKTOP_MINIMAL_PATHS.has(normalizeDesktopMinimalPath(pathname));
 }
 
 /**

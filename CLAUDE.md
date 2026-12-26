@@ -106,7 +106,7 @@ Layering and hard bans are defined in `AGENTS.md` §5; the short version — dep
 | `plugins/` | Example plugin packages (`demo-toolkit`, `bilibili-anime`, `server-status`, …) — plugin authoring reference |
 | `desktop/` | Electron desktop client shell + portable/green packaging (distinct from `infra/desktop/`, which is remote-screen streaming). `desktop/sso-host/` holds the **Go/Wails WebView2 auth host** for WeChat quick login (see `docs/wechat-webview2-sso-bridge.md`) |
 | `fnos/` | fnOS (飞牛) `.fpk` packaging and install scripts |
-| `scripts/` | Install scripts, CI helpers, release link generation |
+| `scripts/` | Install scripts, CI helpers, release link generation, **plus the ops/self-test tooling that used to live in `utils/`** (green-package build entry, `nightly/` cron jobs, `release_preflight.py`) — see `scripts/README-ops.md` |
 | `remotion/` | Remotion video renderer sources; the wheel force-includes them as `octop/infra/product_library/render_template/` (see `pyproject.toml` `[tool.hatch.build.targets.wheel.force-include]`) |
 | `bootstrap/` | Lightweight GUI download bootstrapper (`Octop-Bootstrap.cmd/.ps1`, `bootstrap.sh`) — no Python runtime bundled |
 | `skills/remotion-video/` | Bundled skill that turns assets into `script.json` for local Remotion rendering |

@@ -112,7 +112,8 @@ export interface NavItem {
 
 > **公共后台边界（T-008，2026-12-22 记录）**：第 4 处 `src/octop/infra/users/preferences.py` 属于公共后台。
 > T-008 A 组 PR #85 曾为 `/micro-drama` 侧栏项在该文件 `SIDEBAR_NAV_KEYS` 增加 `"micro-drama"` 一行；
-> 该例外已在 `feature/t008-integration` 回退：侧栏布局改为前端本机存储，公共后台不再包含该 key。
+> `feature/t008-integration` 已把侧栏布局改为前端本机存储，该白名单随之**冻结**：既有条目（含 `"micro-drama"`）
+> 保留供旧版远程布局读出并一次性迁移，但**不再为新侧栏 key 增加条目**。
 > 后续新增侧栏项只同步前三处；确需改动第 4 处须先与公共后台归属方 `octop_blender` 确认。
 > 详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
 

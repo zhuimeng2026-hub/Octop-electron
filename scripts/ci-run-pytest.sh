@@ -7,10 +7,10 @@
 #
 #   | 环境 | 跑什么 | 为什么
 #   |---|---|---|
-#   | **夜间机器**（utils/nightly/） | 全量三件套（后端 + Dashboard + 桌面壳），
+#   | **夜间机器**（scripts/nightly/） | 全量三件套（后端 + Dashboard + 桌面壳），
 #     签发机器可读门禁证据（run_id / 被测 SHA / scope=full / conclusion=pass） | 唯一权威。
 #     推进 main 只认这份证据（orchestrate/promote.py：没有证据 / 不是完整范围 /
-#     不是 pass → 不推），发版预检（utils/release_preflight.py）也只认它
+#     不是 pass → 不推），发版预检（scripts/release_preflight.py）也只认它
 #   | **CI**（本脚本，CNB + GitHub） | 快速档：`not live and not slow` | 只做快速反馈。
 #     全量套件（185 个测试文件）跑不完 CI 的 10 分钟静默超时，跑也是白跑
 #
@@ -24,7 +24,7 @@
 #   文件，CNB 一个字都看不到，必然触发静默超时。tee 一边写文件一边把内容
 #   打到标准输出，CNB 能看到进度就不会判定超时。
 #
-#   夜间任务 utils/nightly/full-test/run-full-test.sh 用的是同一个手法
+#   夜间任务 scripts/nightly/full-test/run-full-test.sh 用的是同一个手法
 #   （| tee -a "$RUN_LOG"），口径一致。
 #
 # ★ 为什么是 "not live and not slow"

@@ -12,13 +12,20 @@ import {
   Typography,
 } from "antd";
 import { useTranslation } from "react-i18next";
-import type {
-  LocalRemakeDraft,
-  LocalRemakeEditorAction,
-  LocalRemakeEditorResult,
-  LocalRemakeEditorState,
-  LocalRemakeEditPlan,
+import {
+  getBillingBridge,
+  type BillingCallInfo,
+  type CapsuleBillingAck,
+  type LocalRemakeDraft,
+  type LocalRemakeEditorAction,
+  type LocalRemakeEditorResult,
+  type LocalRemakeEditorState,
+  type LocalRemakeEditPlan,
 } from "../utils/desktopBridge";
+import { getAuthToken } from "../api/request";
+import BillingPanel from "./BillingPanel";
+import BillingQuoteConfirm from "./BillingQuoteConfirm";
+import BillingStatus from "./BillingStatus";
 import VideoEditChatPanel from "./VideoEditChatPanel";
 import CapsuleEditDialog from "./CapsuleEditDialog";
 import VideoPreviewOverlay from "./VideoPreviewOverlay";
@@ -38,6 +45,7 @@ export default function LocalRemakeEditor({
   onClose: () => void;
   request: (
     action: LocalRemakeEditorAction,
+    billing?: CapsuleBillingAck,
   ) => Promise<LocalRemakeEditorResult>;
   /**
    * The project the studio can edit, when there is one.
@@ -58,6 +66,15 @@ export default function LocalRemakeEditor({
   const [errorDetail, setErrorDetail] = useState("");
   const [notice, setNotice] = useState("");
   const [plan, setPlan] = useState<LocalRemakeEditPlan | null>(null);
+  /** Billing outcome of the planner call; separate from the edit plan. */
+  const [planBilling, setPlanBilling] = useState<BillingCallInfo | null>(null);
+  const [planIntent, setPlanIntent] = useState("");
+  const [billingOpen, setBillingOpen] = useState(false);
+  const [activePlanCall, setActivePlanCall] = useState<{
+    taskId: string;
+    callId: string;
+  } | null>(null);
+  const [cancellingPlan, setCancellingPlan] = useState(false);
   const [appliedVersion, setAppliedVersion] = useState<number | undefined>(
     undefined,
   );
@@ -213,14 +230,23 @@ export default function LocalRemakeEditor({
     await submit({ action: "applyAndRender", draft: { ...draft, shots } });
   };
 
-  const submit = async (action: LocalRemakeEditorAction) => {
+  const submit = async (
+    action: LocalRemakeEditorAction,
+    billing?: CapsuleBillingAck,
+  ) => {
     if (busy) return;
     setBusy(action.action);
     setNotice("");
     setError("");
     setErrorDetail("");
+    if (action.action === "plan") {
+      setPlanIntent(action.intent);
+      if (!billing) setPlanBilling(null);
+      if (billing)
+        setActivePlanCall({ taskId: billing.taskId, callId: billing.callId });
+    }
     try {
-      const result = await request(action);
+      const result = billing ? await request(action, billing) : await request(action);
       if (result.status !== "ready") {
         setError(result.status);
         // The shell names the tool and the place it looked; showing it turns
@@ -230,7 +256,8 @@ export default function LocalRemakeEditor({
       }
       if (action.action === "plan") {
         // A plan changes nothing on its own; it only offers the wording to
-        // confirm.
+        // confirm. The billing row stays independent from the plan.
+        setPlanBilling(result.planBilling ?? null);
         setPlan(result.plan ?? null);
         setAppliedVersion(undefined);
         return;
@@ -294,8 +321,29 @@ export default function LocalRemakeEditor({
       setError("failed");
     } finally {
       setBusy(null);
+      if (action.action === "plan") setActivePlanCall(null);
     }
   };
+
+  // Cancel a confirmed planner call; the original call id is kept so the
+  // main process can reconcile it read-only instead of retrying.
+  const cancelActivePlan = useCallback(async () => {
+    if (!activePlanCall) return;
+    const billingBridge = getBillingBridge();
+    const token = getAuthToken();
+    if (!billingBridge || !token) return;
+    setCancellingPlan(true);
+    try {
+      await billingBridge.complete(token, {
+        taskId: activePlanCall.taskId,
+        callId: activePlanCall.callId,
+        messages: [],
+        cancel: true,
+      });
+    } finally {
+      setCancellingPlan(false);
+    }
+  }, [activePlanCall]);
 
   return (
     <Modal
@@ -337,6 +385,9 @@ export default function LocalRemakeEditor({
             onClick={() => draft && void submit({ action: "render", draft })}
           >
             {t(`${key}.render`)}
+          </Button>
+          <Button disabled={Boolean(busy)} onClick={() => setBillingOpen(true)}>
+            {t("billing.open")}
           </Button>
         </Space>
       }
@@ -412,10 +463,45 @@ export default function LocalRemakeEditor({
             busy={Boolean(busy)}
             plan={plan}
             appliedVersion={appliedVersion}
-            onPlan={(intent) => void submit({ action: "plan", intent })}
+            onPlan={(intent) =>
+              void submit({
+                action: "plan",
+                intent,
+                token: getAuthToken() || undefined,
+              })
+            }
             onApply={() => void applyPlan()}
           />
         )}
+        {planBilling && planBilling.status === "payment_required" && (
+          <BillingQuoteConfirm
+            billing={planBilling}
+            busy={Boolean(busy)}
+            cancelling={cancellingPlan}
+            onConfirm={(ack) =>
+              void submit(
+                {
+                  action: "plan",
+                  intent: planIntent,
+                  token: getAuthToken() || undefined,
+                },
+                ack,
+              )
+            }
+            onDismiss={() => setPlanBilling(null)}
+            onCancelCall={() => void cancelActivePlan()}
+          />
+        )}
+        {planBilling && planBilling.status !== "payment_required" && (
+          <BillingStatus
+            billing={planBilling}
+            onOpenPanel={() => setBillingOpen(true)}
+          />
+        )}
+        <BillingPanel
+          open={billingOpen}
+          onClose={() => setBillingOpen(false)}
+        />
         {studioWorkspaceDir && (
           <Space direction="vertical" size={4} style={{ width: "100%" }}>
             <Button

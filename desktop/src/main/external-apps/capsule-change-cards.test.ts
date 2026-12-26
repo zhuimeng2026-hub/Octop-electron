@@ -33,11 +33,16 @@ const snapshot: CapsuleSnapshot = {
 
 const shots: CapsuleChangeShot[] = changeShotsFromSnapshot(snapshot);
 
-function reply(content: string): Response {
-  return new Response(
-    JSON.stringify({ choices: [{ message: { content } }] }),
-    { status: 200, headers: { "Content-Type": "application/json" } },
-  );
+function credentialsFor(content: string) {
+  return {
+    model: "m-1",
+    complete: async () => ({
+      ok: true as const,
+      content,
+      finishReason: "stop",
+      billingStatus: "settled",
+    }),
+  };
 }
 
 test("the prompt carries the shots, the wording and the intent", () => {
@@ -142,13 +147,11 @@ test("a card that changes nothing is dropped", () => {
 
 test("an unreachable model yields no plan, so the rules can take over", async () => {
   const plan = await planChangeCardsWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
-    { intent: "把第三个镜头的角色修一下", shots },
     {
-      fetchImpl: async () => {
-        throw new Error("network down");
-      },
+      model: "m-1",
+      complete: async () => ({ ok: false as const, code: "NETWORK_ERROR", message: "network down" }),
     },
+    { intent: "把第三个镜头的角色修一下", shots },
   );
   assert.equal(plan, null);
 
@@ -162,9 +165,8 @@ test("an unreachable model yields no plan, so the rules can take over", async ()
 
 test("a reply the studio could not execute yields no plan", async () => {
   const plan = await planChangeCardsWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    credentialsFor("I am not sure what you mean."),
     { intent: "把第三个镜头的角色修一下", shots },
-    { fetchImpl: async () => reply("I am not sure what you mean.") as never },
   );
   assert.equal(plan, null);
 });
@@ -331,36 +333,37 @@ test("a request that names no shot yields no card", () => {
   assert.equal(plan.issues.length, 1);
 });
 
-test("the model request carries the model, the token and the prompt", async () => {
-  // A holder object rather than a plain variable: the assignment happens in a
-  // callback, and TypeScript narrows a plain `let` to `null` after the
-  // declaration, which makes every later read a type error.
+test("the card planner sends messages through the main completer, never a credential", async () => {
   const seen: {
-    value: { url: string; auth: string | null; body: Record<string, unknown> } | null;
+    value: { model: string; purpose?: string; maxTokens?: number; messages: Array<{ role: string; content: unknown }> } | null;
   } = { value: null };
   const plan = await planChangeCardsWithModel(
-    { baseUrl: "https://relay.example/v1/", apiKey: "sk-secret", model: "m-1" },
-    { intent: "把第三个镜头的角色修一下", shots },
     {
-      fetchImpl: async (url: string | URL | Request, init?: RequestInit) => {
+      model: "m-1",
+      complete: async (request) => {
         seen.value = {
-          url: String(url),
-          auth: new Headers(init?.headers).get("Authorization"),
-          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+          model: "m-1",
+          purpose: request.purpose,
+          maxTokens: request.maxTokens,
+          messages: request.messages.map((message) => ({ role: message.role, content: message.content })),
         };
-        return reply(
-          JSON.stringify({
+        return {
+          ok: true,
+          content: JSON.stringify({
             cards: [{ shot_id: "shot_003", image_prompt_after: "修复角色手部变形" }],
           }),
-        ) as never;
+          finishReason: "stop",
+          billingStatus: "settled",
+        };
       },
     },
+    { intent: "把第三个镜头的角色修一下", shots },
   );
-
   assert.ok(seen.value);
-  assert.equal(seen.value.url, "https://relay.example/v1/chat/completions");
-  assert.equal(seen.value.auth, "Bearer sk-secret");
-  assert.equal(seen.value.body.model, "m-1");
+  assert.equal(seen.value.model, "m-1");
+  assert.equal(seen.value.purpose, "capsule-change-cards");
+  assert.equal(seen.value.maxTokens, 2048);
+  assert.ok(seen.value.messages.some((message) => typeof message.content === "string" && message.content.includes("把第三个镜头的角色修一下")));
   assert.equal(plan?.source, "model");
   assert.equal(plan?.cards.length, 1);
 });
@@ -402,12 +405,12 @@ test("a request that asks for a uniform wording covers every shot", () => {
 test("the model path says why it could not plan", async () => {
   const offline: { value: string | null } = { value: null };
   const unreachable = await planChangeCardsWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    {
+      model: "m-1",
+      complete: async () => ({ ok: false as const, code: "NETWORK_ERROR", message: "network down" }),
+    },
     { intent: "把第三个镜头的角色修一下", shots },
     {
-      fetchImpl: async () => {
-        throw new Error("network down");
-      },
       onFailure: (reason) => {
         offline.value = reason;
       },
@@ -418,10 +421,12 @@ test("the model path says why it could not plan", async () => {
 
   const errored: { value: string | null } = { value: null };
   const rejected = await planChangeCardsWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    {
+      model: "m-1",
+      complete: async () => ({ ok: false as const, code: "SERVER_ERROR", message: "boom" }),
+    },
     { intent: "把第三个镜头的角色修一下", shots },
     {
-      fetchImpl: async () => new Response("boom", { status: 500 }) as never,
       onFailure: (reason) => {
         errored.value = reason;
       },
@@ -432,10 +437,9 @@ test("the model path says why it could not plan", async () => {
 
   const garbled: { value: string | null } = { value: null };
   const unreadable = await planChangeCardsWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    credentialsFor("I am not sure what you mean."),
     { intent: "把第三个镜头的角色修一下", shots },
     {
-      fetchImpl: async () => reply("I am not sure what you mean.") as never,
       onFailure: (reason) => {
         garbled.value = reason;
       },
@@ -447,17 +451,13 @@ test("the model path says why it could not plan", async () => {
 
 test("a model that cannot pick the shots says why", async () => {
   const plan = await planChangeCardsWithModel(
-    { baseUrl: "https://relay.example/v1", apiKey: "sk-secret", model: "m-1" },
+    credentialsFor(
+      JSON.stringify({
+        cards: [],
+        note: "字幕与对白里没有「天使」，认不出哪些镜头带天使。",
+      }),
+    ),
     { intent: "带天使的镜头统一加上字幕", shots },
-    {
-      fetchImpl: async () =>
-        reply(
-          JSON.stringify({
-            cards: [],
-            note: "字幕与对白里没有「天使」，认不出哪些镜头带天使。",
-          }),
-        ) as never,
-    },
   );
   assert.ok(plan);
   assert.equal(plan.ok, false);

@@ -15,6 +15,9 @@ import {
 } from "./mcp-client";
 import { McpHttpClient } from "./mcp-http-client";
 import { spawnExternal } from "./spawn";
+import { buildChildEnv } from "../billing/child-env";
+import { tokenDigest } from "../billing/app-session";
+import type { TaskBudgetAck } from "../../shared/billing-contract";
 import { PRESET_APPS, resolvePreset } from "./preset-paths";
 import { ExternalAppStore } from "./store";
 import { isPhysicalInside, resolveCommand, resolveCwd, validateEntry } from "./validate";
@@ -38,6 +41,9 @@ const silentLogger: ExternalAppLogger = {
   warn: () => {},
   error: () => {},
 };
+
+const briefLog = (value: string | undefined, max = 200) =>
+  (value ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 /** One check in a connection diagnostic report. */
 export interface ExternalAppDiagnosisCheck {
@@ -72,6 +78,7 @@ export interface ExternalAppManagerOptions {
   envForEntry?: (
     entry: ExternalAppConfig,
     token: string,
+    taskBudget?: TaskBudgetAck,
   ) => Promise<Record<string, string> | undefined>;
   /**
    * The directory that holds the application executable.
@@ -82,6 +89,11 @@ export interface ExternalAppManagerOptions {
    */
   applicationDirectory?: string;
   strictGreenRoot?: string;
+  /**
+   * Called when a live MCP session is closed or dropped, so task-scoped
+   * loopback adaptors opened for that entry can be revoked with it.
+   */
+  onSessionClosed?: (entryId: string) => void;
 }
 
 /**
@@ -99,10 +111,12 @@ export class ExternalAppManager {
   private readonly envForEntry?: (
     entry: ExternalAppConfig,
     token: string,
+    taskBudget?: TaskBudgetAck,
   ) => Promise<Record<string, string> | undefined>;
   /** The directory that holds the application executable. */
   private readonly applicationDirectory: string;
   private readonly strictGreenRoot?: string;
+  private readonly onSessionClosed?: (entryId: string) => void;
   /**
    * Live MCP sessions, one per entry.
    *
@@ -120,7 +134,16 @@ export class ExternalAppManager {
    * It is read when the environment is resolved and dropped right after, so
    * it does not outlive the call that carried it.
    */
-  private pendingToken = "";
+  /**
+   * What environment context each cached session was started with.
+   *
+   * A paid task confirmation or an account change must not silently reuse a
+   * session started with another context. Token is stored only as a digest.
+   */
+  private readonly sessionContexts = new Map<
+    string,
+    { tokenDigest: string; taskId: string | null; maxCredits: string | null }
+  >();
 
   constructor(options: ExternalAppManagerOptions) {
     this.store = options.store;
@@ -130,6 +153,7 @@ export class ExternalAppManager {
     this.envForEntry = options.envForEntry;
     this.applicationDirectory = options.applicationDirectory ?? "";
     this.strictGreenRoot = options.strictGreenRoot;
+    this.onSessionClosed = options.onSessionClosed;
   }
 
   /**
@@ -153,6 +177,8 @@ export class ExternalAppManager {
       // The process may already have exited; dropping it is what matters.
     }
     this.sessions.delete(id);
+    this.sessionContexts.delete(id);
+    this.notifySessionClosed(id);
     this.logger.info(`[external-apps] mcp session closed entry=${id}`);
     return true;
   }
@@ -172,7 +198,17 @@ export class ExternalAppManager {
       }
     }
     this.sessions.clear();
+    this.sessionContexts.clear();
     this.httpClients.clear();
+  }
+
+  /** Tell the shell a session is gone so its loopback adaptor is revoked. */
+  private notifySessionClosed(entryId: string): void {
+    try {
+      this.onSessionClosed?.(entryId);
+    } catch {
+      // A notification failure must not resurrect a closed session.
+    }
   }
 
   /** Every configured entry, each with its live validation state. */
@@ -304,6 +340,8 @@ export class ExternalAppManager {
       cliArgs?: string[];
       /** The caller's access token, used to read the server's active model. */
       token?: string;
+      /** Explicit user-confirmed cumulative task budget for paid tools. */
+      taskBudget?: TaskBudgetAck;
     },
   ): Promise<ExternalAppInvokeResult> {
     const overrideError = this.developerOverrideError(id);
@@ -337,17 +375,94 @@ export class ExternalAppManager {
 
     // The token is only needed while a session is being opened, so it is
     // held for that moment and dropped afterwards.
-    this.pendingToken = args?.token ?? "";
-    try {
-      return entry.kind === "mcp"
-        ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs)
-        : this.invokeCli(entry, args?.cliArgs);
-    } finally {
-      this.pendingToken = "";
-    }
+    const token = args?.token ?? "";
+    const taskBudget = args?.taskBudget;
+    return entry.kind === "mcp"
+      ? this.invokeMcp(entry, args?.tool, args?.payload ?? {}, args?.timeoutMs, token, taskBudget)
+      : this.invokeCli(entry, args?.cliArgs, token, taskBudget);
   }
 
   /** List the tools of an MCP-backed entry. */
+  /** Creation jobs must never borrow or close the remake editor's session. */
+  async withCreationStudio<T>(
+    token: string,
+    budget: TaskBudgetAck,
+    run: (tools: ExternalAppTool[], call: (tool: "produce_video" | "repair_scene" | "reassemble_workspace",
+      args: Record<string, unknown>) => Promise<ExternalAppInvokeResult>) => Promise<T>,
+  ): Promise<T | null> {
+    const id = "managed-capsule-cinema";
+    const taskRef = budget.taskId.slice(0, 8);
+    const unavailable = (reason: string, extra = ""): null => {
+      this.logger.warn(`[external-apps] creation studio unavailable task=${taskRef} reason=${reason}${extra}`);
+      return null;
+    };
+    const overrideError = this.developerOverrideError(id);
+    if (overrideError) return unavailable("developer_override", ` code=${overrideError.code}`);
+    const entry = this.resolveEntry(id);
+    if (!entry) return unavailable("entry_missing");
+    if (!entry.enabled) return unavailable("entry_disabled");
+    if (entry.kind !== "mcp" || entry.transport === "streamable_http") {
+      return unavailable(
+        "entry_unsupported",
+        ` kind=${entry.kind} transport=${entry.transport ?? "stdio"}`,
+      );
+    }
+    const validation = validateEntry(entry, { strictGreenRoot: this.strictGreenRoot });
+    if (!validation.ok) {
+      return unavailable(
+        "entry_invalid",
+        ` code=${validation.code ?? "-"} message=${briefLog(validation.message)}`,
+      );
+    }
+    const key = "capsule-create-" + budget.taskId;
+    const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
+    let session: McpSession | undefined;
+    try {
+      const overrides = await this.envFor({ ...entry, id: key }, token, budget);
+      if (!overrides || !Object.keys(overrides).length) return unavailable("env_unavailable");
+      const started = await startMcpSession(entry, overrides, {
+        command, cwd: resolveCwd(entry), env: this.childEnv(command, overrides),
+      });
+      if ("error" in started) {
+        return unavailable(
+          "mcp_handshake_failed",
+          ` code=${started.error.code} message=${briefLog(started.error.message)}`,
+        );
+      }
+      session = started.session;
+      this.logger.info(`[external-apps] creation studio opened task=${taskRef}`);
+      const tools = await listMcpTools(session);
+      return await run(tools, (tool, payload) => {
+        const startedAt = Date.now();
+        this.logger.info(`[external-apps] creation studio call task=${taskRef} tool=${tool}`);
+        return callMcpTool(started.session, tool, payload, 3_660_000).then((result) => {
+          const elapsedMs = Date.now() - startedAt;
+          if (result.ok) {
+            this.logger.info(
+              `[external-apps] creation studio tool ok task=${taskRef} tool=${tool} ms=${elapsedMs}`,
+            );
+          } else {
+            this.logger.warn(
+              `[external-apps] creation studio tool failed task=${taskRef} tool=${tool} code=${result.code || "-"} ms=${elapsedMs} message=${briefLog(result.message)}`,
+            );
+          }
+          return result;
+        });
+      });
+    } catch (error) {
+      this.logger.warn(
+        `[external-apps] creation studio failed task=${taskRef} error=${briefLog(
+          error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+        )}`,
+      );
+      throw error;
+    } finally {
+      session?.close();
+      if (session) this.logger.info(`[external-apps] creation studio closed task=${taskRef}`);
+      this.notifySessionClosed(key);
+    }
+  }
+
   async listTools(id: string): Promise<ExternalAppTool[]> {
     const overrideError = this.developerOverrideError(id);
     if (overrideError) {
@@ -378,7 +493,7 @@ export class ExternalAppManager {
       );
     }
 
-    const session = await this.sessionFor(entry);
+    const session = await this.sessionFor(entry, "", undefined);
     if (!session) {
       throw new McpSessionError("MCP_HANDSHAKE_FAILED", "MCP 服务启动失败");
     }
@@ -393,10 +508,12 @@ export class ExternalAppManager {
   private async invokeCli(
     entry: ExternalAppConfig,
     cliArgs?: string[],
+    token = "",
+    taskBudget?: TaskBudgetAck,
   ): Promise<ExternalAppInvokeResult> {
     const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
     const cwd = resolveCwd(entry);
-    const overrides = await this.envFor(entry);
+    const overrides = await this.envFor(entry, token, taskBudget);
     const env = this.childEnv(command, overrides);
     return new Promise<ExternalAppInvokeResult>((resolve) => {
       let stdout = "";
@@ -479,6 +596,8 @@ export class ExternalAppManager {
     tool: string | undefined,
     payload: Record<string, unknown>,
     timeoutMs?: number,
+    token = "",
+    taskBudget?: TaskBudgetAck,
   ): Promise<ExternalAppInvokeResult> {
     if (!tool) {
       return {
@@ -496,7 +615,7 @@ export class ExternalAppManager {
       await client.notifyInitialized();
       return client.callTool(tool, payload, timeoutMs);
     }
-    const session = await this.sessionFor(entry);
+    const session = await this.sessionFor(entry, token, taskBudget);
     if (!session) {
       return {
         ok: false,
@@ -513,6 +632,8 @@ export class ExternalAppManager {
       // invocation starts a fresh one.
       if (!session.alive) {
         this.sessions.delete(entry.id);
+        this.sessionContexts.delete(entry.id);
+        this.notifySessionClosed(entry.id);
       }
     }
     return result;
@@ -527,10 +648,12 @@ export class ExternalAppManager {
    */
   private async envFor(
     entry: ExternalAppConfig,
+    token: string,
+    taskBudget?: TaskBudgetAck,
   ): Promise<Record<string, string> | undefined> {
     if (!this.envForEntry) return undefined;
     try {
-      return await this.envForEntry(entry, this.pendingToken);
+      return await this.envForEntry(entry, token, taskBudget);
     } catch (error) {
       this.logger.warn(
         `[external-apps] env resolution failed entry=${entry.id}: ${String(error)}`,
@@ -548,13 +671,21 @@ export class ExternalAppManager {
    */
   private async sessionFor(
     entry: ExternalAppConfig,
+    token: string,
+    taskBudget?: TaskBudgetAck,
   ): Promise<McpSession | null> {
     const cached = this.sessions.get(entry.id);
-    if (cached?.alive) return cached;
-    if (cached) this.sessions.delete(entry.id);
+    if (cached?.alive && this.canReuseSession(entry.id, token, taskBudget)) return cached;
+    if (cached) {
+      // A changed account or a new task budget must not inherit the old
+      // process environment (and its loopback adaptor).
+      this.closeSession(entry.id);
+    } else if (this.sessions.has(entry.id)) {
+      this.sessions.delete(entry.id);
+    }
 
     const command = resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot });
-    const overrides = await this.envFor(entry);
+    const overrides = await this.envFor(entry, token, taskBudget);
     const started = await startMcpSession(entry, overrides, {
       command,
       cwd: resolveCwd(entry),
@@ -567,10 +698,35 @@ export class ExternalAppManager {
       return null;
     }
     this.sessions.set(entry.id, started.session);
+    this.sessionContexts.set(entry.id, {
+      tokenDigest: tokenDigest(token),
+      taskId: taskBudget?.taskId ?? null,
+      maxCredits: taskBudget?.maxCredits ?? null,
+    });
     this.logger.info(
-      `[external-apps] mcp session opened entry=${entry.id}`,
+      `[external-apps] mcp session opened entry=${entry.id} budget=${taskBudget ? "confirmed" : "none"}`,
     );
     return started.session;
+  }
+
+  /**
+   * Decide whether the cached session's startup environment still matches the
+   * current call. Same account only; a paid call additionally requires the
+   * same task id and confirmed ceiling. Calls without a budget (polling,
+   * cancel) reuse the same account's session so background jobs survive.
+   */
+  private canReuseSession(entryId: string, token: string, taskBudget?: TaskBudgetAck): boolean {
+    const context = this.sessionContexts.get(entryId);
+    if (!context) return false;
+    const digest = tokenDigest(token);
+    if (context.tokenDigest !== digest) return false;
+    // A task-scoped environment may contain a live loopback adaptor. Never
+    // let an unbudgeted call inherit that paid session.
+    if (!taskBudget) return context.taskId === null && context.maxCredits === null;
+    return (
+      context.taskId === taskBudget.taskId &&
+      context.maxCredits === taskBudget.maxCredits
+    );
   }
 
   /** Get (or create) the cached remote client for an entry. */
@@ -663,7 +819,7 @@ export class ExternalAppManager {
 
     // A fresh session for diagnosis: never touch the cached one, and never
     // leave a server running because of a diagnostic call.
-    const overrides = await this.envFor(entry);
+    const overrides = await this.envFor(entry, "", undefined);
     const started = await startMcpSession(entry, overrides, {
       command: resolveCommand(entry, { strictGreenRoot: this.strictGreenRoot }),
       cwd: resolveCwd(entry),
@@ -711,8 +867,10 @@ export class ExternalAppManager {
   }
 
   private childEnv(command: string, overrides?: Record<string, string>): NodeJS.ProcessEnv {
-    if (!this.strictGreenRoot) return overrides ? { ...process.env, ...overrides } : process.env;
-    const env = { ...process.env, ...overrides };
+    // Explicit allowlist: never spread the shell's full environment into a
+    // tool process. Legacy provider credentials cannot leak through this path.
+    const env = buildChildEnv(process.env, overrides);
+    if (!this.strictGreenRoot) return env;
     for (const key of Object.keys(env)) {
       if (["PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV", "NODE_PATH", "ELECTRON_RUN_AS_NODE", "PATH"].includes(key.toUpperCase())) delete env[key];
     }

@@ -42,7 +42,7 @@
 | 事实 | 证据 |
 |---|---|
 | 壳**不托管后台** | `desktop/src/main/windows/chrome.ts:140-146` 注释：*"The green build hosts no backend of its own: its API and WebSocket traffic goes to this external service."* |
-| 后台地址**构建期烘焙** | `desktop/src/electron.vite.config.ts:40` 注入 `BACKEND_URL`；`utils/build-green.ps1:10` 默认 `https://ocbot.aixifs.com/videogen` |
+| 后台地址**构建期烘焙** | `desktop/src/electron.vite.config.ts:40` 注入 `BACKEND_URL`；`scripts/build-green.ps1:10` 默认 `https://ocbot.aixifs.com/videogen` |
 | 壳**只换前端静态资源** | 热更目录 `<OCTOP_HOME>/dashboard/<channel>/<version>/`，origin 仍是 `octop://app` |
 
 **因此**：
@@ -374,7 +374,7 @@ GET /videogen/api/desktop/dashboard-manifest?channel=stable
 
 ### 5.3 打包链路的连带确认
 
-- `utils/build-green.ps1` 的六项验收已加了一条"包内 `build-info.json` 的 `contractVersion` 与
+- `scripts/build-green.ps1` 的六项验收已加了一条"包内 `build-info.json` 的 `contractVersion` 与
   `out/main/index.js` 里的 `SHELL_CONTRACT_VERSION` 一致"（规格 §11）—— **需在 Windows 打包机上实测**
   （本机未执行 `build-green.ps1`）
 - 绿色版**必须始终带完整内置前端**（离线可启动是底线）；热更新是运行期行为，不是打包开关

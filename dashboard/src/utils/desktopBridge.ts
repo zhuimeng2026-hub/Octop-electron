@@ -284,6 +284,7 @@ export interface ExternalAppsBridge {
     intent: string,
     selectedShotId?: string,
     token?: string,
+    billing?: CapsuleBillingAck,
   ): Promise<CapsuleAgentPlanResult>;
   /**
    * Read-only multi-shot change-card planning.
@@ -296,6 +297,7 @@ export interface ExternalAppsBridge {
     workspaceDir: string,
     intent: string,
     token?: string,
+    billing?: CapsuleBillingAck,
   ): Promise<CapsuleChangeCardsResult>;
   /** What the studio can do on this machine; read-only and free. */
   capsuleStudioProfile?(appId: string): Promise<CapsuleStudioProfile>;
@@ -446,6 +448,8 @@ export interface CapsuleAgentPlanResult {
     source?: "model" | "rules";
   };
   issues: string[];
+  /** Billing outcome of the planner call, independent from the plan itself. */
+  billing?: BillingCallInfo;
 }
 
 /**
@@ -513,6 +517,8 @@ export interface CapsuleChangeCardsResult {
    * not the rules' doing.
    */
   source?: "model" | "rules";
+  /** Billing outcome of the planner call, independent from the cards. */
+  billing?: BillingCallInfo;
 }
 
 /** One recipe the studio can run. */
@@ -771,9 +777,14 @@ export type DramaReviewDecision = "approved" | "rejected" | "changes_requested";
 export type DramaJobStatus =
   | "queued"
   | "rendering"
+  | "paused"
+  | "reconciling"
   | "rendered"
   | "cancelled"
   | "failed";
+
+export type DramaCapabilityMode = "live" | "mock" | "unavailable";
+export type DramaPurpose = "sample" | "production";
 
 export interface DramaCharacter {
   id: string;
@@ -803,6 +814,8 @@ export interface DramaScene {
   action?: string;
   camera?: string;
   subtitle?: string;
+  /** R2: policy fact ids backing this scene, returned by generateStory. */
+  fact_ids?: string[];
 }
 
 export interface DramaPolicyFact {
@@ -810,6 +823,8 @@ export interface DramaPolicyFact {
   assertion: string;
   source_url?: string;
   source_fingerprint?: string;
+  /** R2/A6: policy version the source belongs to. */
+  source_version?: string;
   quote: string;
   scope: string;
   effective_date: string;
@@ -836,6 +851,12 @@ export interface DramaReviewRecord {
   /** Set when a later revision makes this sign-off obsolete. */
   stale?: boolean;
   scene_ids?: string[];
+  /** R2/A4: sample version and rendered output the sign-off is bound to. */
+  sample_version?: number;
+  sample_job_id?: string;
+  sample_output_id?: string;
+  /** R2/A4: production output bound to a release sign-off. */
+  output_id?: string;
 }
 
 export interface DramaChecklistItem {
@@ -861,6 +882,8 @@ export interface DramaRender {
   status?: DramaJobStatus;
   progress?: number;
   output_id?: string | null;
+  failed_scene_ids?: string[];
+  mode?: DramaCapabilityMode;
 }
 
 export interface DramaCost {
@@ -868,6 +891,99 @@ export interface DramaCost {
   /** null means unknown — never treat it as free. */
   quoted: number | null;
   actual: number | null;
+}
+
+export interface DramaCapabilities {
+  mode: DramaCapabilityMode;
+  /** Stable non-credential account identifier; empty when unauthenticated. */
+  account_scope: string;
+  story: boolean;
+  video: boolean;
+  tts: boolean;
+  compose: boolean;
+  probe: boolean;
+}
+
+export interface DramaGenerateStoryInput {
+  project: DramaProject;
+  question: string;
+}
+
+export interface DramaGenerateStoryResult {
+  revision: number;
+  outline: DramaOutline;
+  scenes: DramaScene[];
+}
+
+export type DramaStoryValidationResult = "valid" | "invalid";
+
+/** R2/A6: provenance recorded for every generated policy script. */
+export interface DramaStoryGeneration {
+  mode: DramaCapabilityMode;
+  generated_at: string;
+  source_url?: string;
+  source_fingerprint?: string;
+  source_version: string;
+  validation_result: DramaStoryValidationResult;
+  validation_reason?: string;
+}
+
+/** R2/A4: rendered sample binding for the current script revision. */
+export interface DramaSampleRecord {
+  job_id: string;
+  revision: number;
+  sample_version: number;
+  output_id: string;
+  produced_at: string;
+}
+
+/** R2/A7: auditable job/output history for preview and failure states. */
+export interface DramaOutputRecord {
+  job_id: string;
+  output_id: string | null;
+  revision: number;
+  purpose: DramaPurpose;
+  sample_version?: number;
+  status: DramaJobStatus;
+  created_at: string;
+  updated_at?: string;
+  failed_scene_ids?: string[];
+  error?: string;
+}
+
+/** R2/A4: traceable delivery credential back to sample, reviews and version. */
+export interface DramaDeliveryReceipt {
+  manifest_id: string;
+  files: string[];
+  job_id: string;
+  output_id: string;
+  revision: number;
+  sample_job_id: string;
+  sample_version: number;
+  sample_output_id: string;
+  review_record_ids: string[];
+  delivered_at: string;
+  receipt_hash: string;
+}
+
+export interface DramaPreviewKey {
+  job_id: string;
+  revision: number;
+}
+
+export interface DramaPreview {
+  playback_url: string;
+  output_id: string;
+}
+
+export interface DramaDeliverKey {
+  job_id: string;
+  revision: number;
+}
+
+export interface DramaDeliverResult {
+  manifest_id: string;
+  files: string[];
 }
 
 export interface DramaProject {
@@ -894,6 +1010,21 @@ export interface DramaProject {
   confirmed_checklist?: DramaChecklistItem[];
   rework_scene_ids?: string[];
   packaging?: DramaPackaging;
+  /** R2: sample or production submission purpose. */
+  purpose?: DramaPurpose;
+  /** R2/A4: sample generation version and rendered sample binding. */
+  sample_version?: number;
+  last_sample?: DramaSampleRecord;
+  /** R2/A4: approved sample linked by a production submission. */
+  sample_job_id?: string;
+  sample_revision?: number;
+  sample_output_id?: string;
+  /** R2/A6: generated story provenance. */
+  story_generation?: DramaStoryGeneration;
+  /** R2/A7: job/output audit records. */
+  outputs?: DramaOutputRecord[];
+  /** R2/A4: final delivery credential. */
+  delivery_receipt?: DramaDeliveryReceipt;
 }
 
 export interface DramaJob {
@@ -902,6 +1033,11 @@ export interface DramaJob {
   revision: number;
   progress: number;
   output_id: string | null;
+  /** R2: live/mock capability mode and failed scene ids. */
+  mode?: DramaCapabilityMode;
+  failed_scene_ids?: string[];
+  purpose?: DramaPurpose;
+  sample_version?: number;
 }
 
 export interface DramaLoadKey {
@@ -920,6 +1056,15 @@ export interface DramaV1Bridge {
   submit(project: DramaProject): Promise<DramaResponse<DramaJob>>;
   getJob(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
   cancel(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
+  /** R2 contract additions (optional for older shells; mock implements all). */
+  capabilities?(): Promise<DramaResponse<DramaCapabilities>>;
+  generateStory?(
+    input: DramaGenerateStoryInput,
+  ): Promise<DramaResponse<DramaGenerateStoryResult>>;
+  pause?(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
+  resume?(key: DramaJobKey): Promise<DramaResponse<DramaJob>>;
+  preview?(key: DramaPreviewKey): Promise<DramaResponse<DramaPreview>>;
+  deliver?(key: DramaDeliverKey): Promise<DramaResponse<DramaDeliverResult>>;
 }
 
 export interface OctopDesktopBridge {
@@ -1021,6 +1166,7 @@ export interface OctopDesktopBridge {
       outDir: string,
       request: LocalRemakeEditorAction,
       capsuleAppId?: string,
+      billing?: CapsuleBillingAck,
     ): Promise<LocalRemakeEditorResult>;
     open(
       appId: string,
@@ -1119,9 +1265,79 @@ export interface OctopDesktopBridge {
   installUpdate(): Promise<void>;
 }
 
+/* --------------------------------------------------------------------------
+ * Capsule conversation v1 bridge (window.octopCapsuleConversation).
+ *
+ * The desktop build owns its own copy of this contract; the Dashboard
+ * declares the shapes locally and never imports across build units. The
+ * bridge is optional: older shells and browsers do not expose it, so every
+ * call is feature-detected.
+ * ------------------------------------------------------------------------- */
+
+export type CapsuleConversationAspectRatio = "9:16" | "16:9";
+
+export type CapsuleConversationShot = {
+  id: string;
+  seconds: number;
+  description: string;
+};
+
+export type CapsuleConversationDraft = {
+  revision: number;
+  brief: string;
+  aspectRatio: CapsuleConversationAspectRatio;
+  shots: CapsuleConversationShot[];
+};
+
+export type CapsuleConversationRequestV1 =
+  | {
+      op: "draft";
+      brief: string;
+      aspectRatio: CapsuleConversationAspectRatio;
+    }
+  | {
+      op: "edit";
+      draft: CapsuleConversationDraft;
+      expectedRevision: number;
+      sceneId: string;
+      text: string;
+    };
+
+export type CapsuleConversationErrorCode =
+  | "INVALID_INPUT"
+  | "STALE_REVISION"
+  | "SCENE_NOT_FOUND";
+
+export type CapsuleConversationReplyV1 =
+  | { ok: true; simulation: true; draft: CapsuleConversationDraft }
+  | { ok: false; code: CapsuleConversationErrorCode };
+
+/** The minimal v1 preload bridge registered on the fixed IPC channel. */
+export interface CapsuleConversationBridge {
+  invoke(
+    request: CapsuleConversationRequestV1,
+  ): Promise<CapsuleConversationReplyV1>;
+}
+
 declare global {
   interface Window {
     octopDesktop?: OctopDesktopBridge;
+    /**
+     * Versioned OCTOP-APP-1 billing bridge (preload exposes version 1).
+     * Absent in a browser and on shells before this bridge existed, so every
+     * call is feature-detected.
+     */
+    octopDesktopBilling?: OctopDesktopBillingBridge;
+    /**
+     * Capsule conversation v1 bridge (preload exposes `invoke`).
+     * Absent in a browser and on older shells: feature-detected.
+     */
+    octopCapsuleConversation?: CapsuleConversationBridge;
+    /**
+     * Capsule creation v2 bridge (preload exposes `invoke`). Absent in a
+     * browser and on older shells: feature-detected.
+     */
+    octopCapsuleCreate?: CapsuleCreateBridge;
   }
 }
 
@@ -1146,6 +1362,113 @@ export function isLinuxDesktopShell(
 export function getDesktopBridge(): OctopDesktopBridge | null {
   return isDesktopShell() ? window.octopDesktop! : null;
 }
+
+/** The billing bridge when the shell exposes version 1; null otherwise. */
+export function getBillingBridge(): OctopDesktopBillingBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = window.octopDesktopBilling;
+  return bridge && bridge.version === 1 ? bridge : null;
+}
+
+/**
+ * The capsule conversation bridge when the shell exposes v1; null otherwise.
+ *
+ * The renderer never talks to the fixed IPC channel directly: it only calls
+ * this optional preload surface, and the page supplies a dev-only sample
+ * when the bridge is missing outside production.
+ */
+export function getCapsuleConversationBridge(): CapsuleConversationBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = window.octopCapsuleConversation;
+  return bridge && typeof bridge.invoke === "function" ? bridge : null;
+}
+
+/* --------------------------------------------------------------------------
+ * Capsule creation v2 bridge (window.octopCapsuleCreate).
+ *
+ * Original-video planning/production bridge exposed by the desktop shell.
+ * It is deliberately separate from the v1 simulation bridge and from the
+ * reference-video remake flow. The renderer only calls this optional preload
+ * surface; the main process owns auth, billing, workspaces and exports.
+ * ------------------------------------------------------------------------- */
+
+export type CapsuleCreateSelection = {
+  productId: string;
+  assetIds: string[];
+  mainImageId: string;
+};
+
+export type CapsuleCreateJobStatus =
+  | "running"
+  | "unknown"
+  | "completed"
+  | "blocked";
+
+export type CapsuleCreateJob = {
+  id: string;
+  revision: number;
+  status: CapsuleCreateJobStatus;
+  code?: string;
+};
+
+export type CapsuleCreateTurn = {
+  text: string;
+  draft: CapsuleConversationDraft;
+  sceneId?: string;
+  billing?: BillingCallInfo;
+};
+
+export type CapsuleCreateProject = {
+  id: string;
+  turns: CapsuleCreateTurn[];
+  selection?: CapsuleCreateSelection;
+  uncertain?: Record<string, unknown> | null;
+  jobs: CapsuleCreateJob[];
+};
+
+export type CapsuleCreateRequest =
+  | { op: "list" }
+  | { op: "read"; projectId: string }
+  | {
+      op: "quote";
+      projectId?: string;
+      expectedRevision: number;
+      text: string;
+      aspectRatio: CapsuleConversationAspectRatio;
+      selection?: CapsuleCreateSelection;
+      sceneId?: string;
+    }
+  | {
+      op: "confirm";
+      projectId: string;
+      expectedRevision: number;
+      quoteId: string;
+      confirmed: true;
+    }
+  | {
+      op: "produce";
+      projectId: string;
+      expectedRevision: number;
+      confirmed: true;
+      maxCredits: string;
+    }
+  | { op: "export"; projectId: string; jobId: string }
+  | {
+      op: "reconcile";
+      projectId: string;
+      action: "check" | "abandon";
+    };
+
+export interface CapsuleCreateBridge {
+  invoke(token: string, request: CapsuleCreateRequest): Promise<unknown>;
+}
+
+export function getCapsuleCreateBridge(): CapsuleCreateBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = window.octopCapsuleCreate;
+  return bridge && typeof bridge.invoke === "function" ? bridge : null;
+}
+
 export interface LocalRemakeDraft {
   aspect: "9:16" | "16:9" | "1:1";
   resolution: 720 | 1080;
@@ -1279,6 +1602,8 @@ export type LocalRemakeEditorResult =
       state: LocalRemakeEditorState;
       picked?: true;
       plan?: LocalRemakeEditPlan;
+      /** Billing outcome of the planner call, independent from the plan. */
+      planBilling?: BillingCallInfo;
     }
   | {
       status:
@@ -1298,3 +1623,261 @@ export type LocalRemakeEditorResult =
        */
       detail?: string;
     };
+
+/* --------------------------------------------------------------------------
+ * OCTOP-APP-1 billing types exposed to the renderer.
+ *
+ * These mirror the shared contract in desktop/src/shared/billing-contract.ts
+ * in the dashboard bridge shape. The renderer never sees the app ticket, the
+ * relay URL or any upstream credential: it submits its own JWT to the main
+ * process and renders the structured answer.
+ * ------------------------------------------------------------------------- */
+
+/** Budget acknowledgement fields a user confirms before a paid model call. */
+export interface CapsuleBillingAck {
+  taskId: string;
+  callId: string;
+  quoteId: string;
+  pricingVersion: number;
+  ackQuota: number;
+}
+
+/** Structured failure shared by every billing IPC method. */
+export interface BillingFailure {
+  ok: false;
+  code: string;
+  status: number | null;
+  message: string;
+  retryable: boolean;
+  /** Present on completion failures when the call may have reached billing. */
+  billingUncertain?: boolean;
+  taskId?: string;
+  callId?: string;
+  budget?: Record<string, unknown>;
+  local?: BillingPendingCall | null;
+}
+
+export type BillingResponse<T extends object> =
+  | ({ ok: true } & T)
+  | BillingFailure;
+
+/** Read-only budget quote (POST /api/credits/budget/quote). */
+export interface BillingBudgetQuote {
+  control: string;
+  status: string;
+  quoteId: string;
+  model: string;
+  effectiveMaxTokens: number | null;
+  pricingVersion: number | null;
+  quotaPerCredit: number | null;
+  estimatedQuota: number | null;
+  estimatedCredits: string | null;
+  availableQuota: number | null;
+  availableCredits: string | null;
+  walletCredits: string | null;
+  appLimitRemainingCredits: string | null;
+  heldCredits: string | null;
+  shortfallQuota: number | null;
+  shortfallCredits: string | null;
+  shortfallScope: string | null;
+  sufficient: boolean;
+  asOf: string | null;
+  submittable: boolean;
+}
+
+/** Paired metadata attached to business results for the UI billing row. */
+export interface BillingCallInfo {
+  taskId: string | null;
+  callId: string | null;
+  status: string;
+  code?: string;
+  message?: string;
+  quote?: BillingBudgetQuote | null;
+  netCredits?: string | null;
+  finishReason?: string | null;
+  truncated?: boolean;
+  billingUncertain?: boolean;
+}
+
+/** Wallet and application credit snapshot (GET /api/credits/balance). */
+export interface BillingCreditsBalance {
+  checkId: string;
+  reason: string;
+  mode: string;
+  status: string;
+  walletCredits: string | null;
+  appLimitRemaining: string | null;
+  availableCredits: string | null;
+  gatewayAvailableCredits: string | null;
+  heldCredits: string | null;
+  shadowAvailableCredits: string | null;
+  asOf: string | null;
+}
+
+/** Minimal pending tuple persisted by main (no prompt, path, token or key). */
+export interface BillingPendingCall {
+  userId: string | null;
+  appId: string;
+  taskId: string;
+  callId: string;
+  startedAt: number;
+  lastStatus: string;
+}
+
+export interface BillingBalanceResult {
+  balance: BillingCreditsBalance;
+  capabilities: string[];
+  /** Reconcile-only pending tuples restored after a restart or left unresolved. */
+  pending: BillingPendingCall[];
+}
+
+/** One entry of the usage page (GET /api/credits/usage). */
+export interface BillingUsageItem {
+  appId: string;
+  taskId: string;
+  callId: string;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  netCredits: string | null;
+  status: string;
+  budgetState: string | null;
+  reservedCredits: string | null;
+  createdAt: string;
+}
+
+export interface BillingUsagePage {
+  items: BillingUsageItem[];
+  nextCursor: string | null;
+}
+
+/** Read-only call lookup (GET /api/credits/calls/{call_id}). */
+export interface BillingCallRecord {
+  taskId: string;
+  callId: string;
+  status: string;
+  netCredits: string | null;
+}
+
+export interface BillingCallStatusResult {
+  call: BillingCallRecord;
+  local: BillingPendingCall | null;
+}
+
+export interface BillingCompleteRequest {
+  taskId: string;
+  callId: string;
+  model?: string;
+  messages: Array<{
+    role: "system" | "developer" | "user" | "assistant";
+    content: unknown;
+  }>;
+  maxTokens?: number;
+  stream?: boolean;
+  reasoningEffort?: string;
+  budget?: { quoteId: string; pricingVersion: number; ackQuota: number };
+  /** Abort an in-flight completion with this callId (same channel, no charge). */
+  cancel?: boolean;
+}
+
+export interface BillingCompleteResult {
+  outcome:
+    | {
+        kind: "result";
+        taskId: string;
+        callId: string;
+        content: string;
+        thinking: string;
+        finishReason: string | null;
+        billingStatus: string;
+        usage: Record<string, unknown> | null;
+      }
+    | { kind: "status"; taskId: string; callId: string; billingStatus: string }
+    | {
+        kind: "unknown";
+        taskId: string;
+        callId: string;
+        reason: "stream_eof" | "network" | "timeout" | "aborted";
+        billingStatus: string | null;
+      };
+}
+
+/** The versioned billing bridge exposed as window.octopDesktopBilling. */
+export interface OctopDesktopBillingBridge {
+  version: 1;
+  getLlmConfig(token: string): Promise<
+    BillingResponse<{
+      config: unknown;
+      capabilities: string[];
+      reserveCapable: boolean;
+    }>
+  >;
+  getBalance(token: string): Promise<BillingResponse<BillingBalanceResult>>;
+  quote(
+    token: string,
+    request: {
+      taskId?: string;
+      callId?: string;
+      model?: string;
+      maxTokens?: number;
+      messages: Array<{
+        role: "system" | "developer" | "user" | "assistant";
+        content: unknown;
+      }>;
+    },
+  ): Promise<
+    BillingResponse<{
+      quote: BillingBudgetQuote;
+      taskId: string;
+      callId: string;
+      model: string;
+    }>
+  >;
+  complete(
+    token: string,
+    request: BillingCompleteRequest,
+  ): Promise<BillingResponse<BillingCompleteResult>>;
+  getCallStatus(
+    token: string,
+    callId: string,
+  ): Promise<BillingResponse<BillingCallStatusResult>>;
+  listUsage(
+    token: string,
+    request?: { cursor?: string; limit?: number },
+  ): Promise<BillingResponse<BillingUsagePage>>;
+  reportActivity(
+    token: string,
+    event: {
+      eventId: string;
+      eventType: string;
+      taskId?: string;
+      occurredAt?: string;
+    },
+  ): Promise<BillingResponse<{ accepted: true }>>;
+}
+
+/**
+ * Turn a payment_required billing record into the acknowledgement the main
+ * process expects. Returns null unless the quote is submittable, so a card
+ * can never confirm an incomplete or insufficient quote.
+ */
+export function billingAckFromInfo(
+  billing: BillingCallInfo | null | undefined,
+): CapsuleBillingAck | null {
+  const quote = billing?.quote;
+  if (!billing?.taskId || !billing.callId) return null;
+  if (!quote || !quote.submittable) return null;
+  if (
+    quote.estimatedQuota === null ||
+    quote.pricingVersion === null ||
+    !quote.quoteId
+  )
+    return null;
+  return {
+    taskId: billing.taskId,
+    callId: billing.callId,
+    quoteId: quote.quoteId,
+    pricingVersion: quote.pricingVersion,
+    ackQuota: quote.estimatedQuota,
+  };
+}

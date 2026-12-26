@@ -39,8 +39,8 @@
 - **MCP 扩展架构 E1–E9**：扩展 manifest 格式与通用注册表、远程 MCP 传输与连接诊断 IPC，前端按 manifest id 查找应用，注册表去应用名分支；配套 PRD 与接入手册（`docs/design/extensions/` 系列）
 - **受管视频组件分发**：桌面端新增受管组件注册表、下载器、安装器与版本化组件解析，主控制台接入组件安装与视频工具链接入；注册 capsule-cinema、rea-video 的 pin 版本 manifest，组件与渲染器下载坐标由端点下发
 - **改文案只回灌 audio 的配音 MVP**：后端 `POST/GET /api/product-library/projects/{id}/narration` 按已确认分镜草稿逐镜出配音，`narration_clips.py` 走 new-api 的 OpenAI 兼容 `/v1/audio/speech`（缺配置回落到服务端既有 TTS 并标记 degraded）；桌面 `renderLocal` 载荷新增 `narrationClips[]`，写入 `assets/` 与 `audio.json`，`script.json` 不变、画面逐像素不变；侧栏新增「修改配音」动作行（PR #16，issue #13）。new-api 契约仍为占位，剩余项见 backlog B-010
-- **00:30 无人值守编排**：把凌晨作业从「只检查」推进成「集成已批准 PR → 临时工作树解冲突 → 全量测试 → 只快进到通过测试的 SHA」一条线；`run-full-test.sh` 新增 `--full` / `--emit-gate` 签发机器可读门禁证据（run_id / 被测 SHA / scope / conclusion / 五阶段 rc），口径集中在 `utils/nightly/orchestrate/gate.py`；runner 可插拔（codebuddy / claude / luna），默认 `PUSH=0` + `PROMOTE_MODE=never` 只演练，正式启用由维护者补配置（PR #15，issue #14）
-- **一键绿色构建入口**：新增 `utils/build-green.cmd`，双击即可从当前 checkout 重建免安装绿色包；不引入 Dashboard 硬性前置检查（见下方变更）
+- **00:30 无人值守编排**：把凌晨作业从「只检查」推进成「集成已批准 PR → 临时工作树解冲突 → 全量测试 → 只快进到通过测试的 SHA」一条线；`run-full-test.sh` 新增 `--full` / `--emit-gate` 签发机器可读门禁证据（run_id / 被测 SHA / scope / conclusion / 五阶段 rc），口径集中在 `scripts/nightly/orchestrate/gate.py`；runner 可插拔（codebuddy / claude / luna），默认 `PUSH=0` + `PROMOTE_MODE=never` 只演练，正式启用由维护者补配置（PR #15，issue #14）
+- **一键绿色构建入口**：新增 `scripts/build-green.cmd`，双击即可从当前 checkout 重建免安装绿色包；不引入 Dashboard 硬性前置检查（见下方变更）
 
 ### 变更
 - **Python 分片运行时改从 CNB 私有仓库拉取**：运行时分片地址切到 CNB 私有仓库，增加鉴权与 tar.gz 解包（配套 pnpm-lock 补齐 tar 直接依赖）
@@ -53,7 +53,7 @@
 ## [1.5.5] - 2026-12-03
 
 ### 新增
-- Win10 桌面端一键全量测试脚本（`utils/windows-desktop/win_full_test.py`）：一键跑完 Win10 桌面端全量测试，本机后端默认关闭；配套的 CI 映射表见 `utils/windows-desktop/README.md`
+- Win10 桌面端一键全量测试脚本（`scripts/windows-desktop/win_full_test.py`）：一键跑完 Win10 桌面端全量测试，本机后端默认关闭；配套的 CI 映射表见 `scripts/windows-desktop/README.md`
 
 ### 修复
 - pre-commit 门禁的步骤顺序：把「刷新暂存区（re-stage）」从 `make restore-lock` 之后移到**所有格式化之后**（含前端 prettier）。原先 re-stage 排在 prettier 之前，于是 prettier 对 dashboard 源码的改写只落在工作区、进不了索引 —— commit 存的仍是 prettier 之前的形态，HEAD 永远不是 prettier-clean 的，下一个碰这些文件的 commit 又会被 prettier 改一遍（「格式化跑步机」）。`make restore-lock` 仍保持在 re-stage 之前（私网索引 URL 不得进 commit，失败即中止提交）。回归测试见 `tests/unit/test_precommit_hook.py`
@@ -66,7 +66,7 @@
 ### 新增
 - 桌面端一律连外部后台、禁用本机后台（S7 收口）；绿色版接入微信 SSO 桌面桥，并把打包入口收敛为一条；桌面配置改为写入应用运行目录，支撑绿色版整体搬迁
 - 视频能力：Electron 视频桥补齐 8 个渲染任务动作；侧栏新增可配置的外部应用调用入口与「重新渲染视频」入口（调用胶囊影棚 MCP 重新渲染）；素材库补齐识别客户端与渲染桥接（G2/G2d）；聊天附件支持拖放（Electron 侧）
-- 工程工具：新增 Linux 全量测试 + 默认 LLM 复核脚本（`utils/linux_full_test_llm_review.py`）；新增发布就绪预检（`utils/release_preflight.py`），按候选提交核对全量测试证据；新增一键自举脚本（`utils/bootstrap-local.ps1`）、进程清理脚本（`utils/kill-octop.ps1`）与一键构建当前代码可用 exe 的 `scripts/build-current.ps1`
+- 工程工具：新增 Linux 全量测试 + 默认 LLM 复核脚本（`scripts/linux_full_test_llm_review.py`）；新增发布就绪预检（`scripts/release_preflight.py`），按候选提交核对全量测试证据；新增一键自举脚本（`scripts/bootstrap-local.ps1`）、进程清理脚本（`scripts/kill-octop.ps1`）与一键构建当前代码可用 exe 的 `scripts/build-current.ps1`
 - 夜间 01:15 的「上游移植批次」改成「上游增量巡检」（只查不改）：算出上游还差哪几个提交、接进来撞什么，出一份报告供人决策
 
 ### 修复
@@ -82,7 +82,7 @@
 
 ### 变更
 - Windows 桌面客户端**只交付免安装绿色包，不再产出 NSIS 安装器**：`electron-builder.config.ts` 的 `win.target` 由 `["nsis"]` 改为 `["zip"]`，`nsis` 配置块与 `desktop/src/build/installer.nsh`（189 行）整条删除，CI 删掉手工装 NSIS 的步骤（Chocolatey 社区源连日 503/504，之前只是"装不上就告警"，现在是彻底不需要）。NSIS 安装器违反 PRD §4.1 S5——它要走安装向导、写 Program Files 与注册表，未签名的安装器正是 SmartScreen 拦截的对象；现在改为交付整个应用目录的 zip，解压到任意可写目录双击 `Octop.exe` 即用。这条链此前还带来一连串 CI 故障，一并收口：slim 制品上传步骤一次命中两个文件而失败（`upload-artifact` 在 `archive: false` 下只接受单个文件，而通配 `Octop-desktop-slim-<plat>-<ver>.*` 同时命中 slim 安装器 `.exe` 与 slim 绿色包 `.zip`，Windows 两个作业正是在这一步报「Found 2 files」）；slim 绿色包写出的是 thin 的文件名（go-task 的 `vars` 取值规则：脚本自己声明的 `vars` 优先于调用方传入的值，slim 变体因此写出 `Octop-desktop-windows-<arch>-<ver>.zip`，上传步骤找不到 `Octop-desktop-slim-windows-<arch>-<ver>.zip` 直接失败）。现在 CI 的「打包 slim」「上传 slim」两步与整个 NSIS 依赖一并删除，产物名统一为 `Octop-desktop-windows-<arch>-<version>.zip`（此前 slim/full 两种 `.exe` 全部停掉），下载页、发布说明与 Gitee 上传脚本的中英文模板一并改名。另删 `scripts/pack_green_client.py`（193 行，Python 打的裸 exe 绿色包，职责被 `pack-green-desktop.ps1` 取代）——删后两者在代码与 CI 中均无残留引用。绿色包目录新增 `Unblock.bat`：zip 解压出来的文件仍带"来自互联网"标记（Mark of the Web），双击 `Octop.exe` 会弹「Windows 已保护你的电脑」，需先运行它或手动解除锁定。**注意**：绿色包打的是整个 Electron 应用目录（含内嵌 Dashboard 静态资源约 50 MB），体积需在 CI 产物上实测——超过 Gitee 单附件 100 MB 上限时，下载页回退到 GitHub Release 外链（`scripts/gitee/assets.py` 的 `is_small`）。收口清单见 [docs/desktop-go-removal-checklist.md](./docs/desktop-go-removal-checklist.md)，分发口径见 [RELEASE-MATRIX §1.2](./docs/RELEASE-MATRIX.md)
-- 夜间定时作业的脚本收进仓库 `utils/nightly/`（唯一出处），并删掉已退役的「上游移植批次」（入口 `scripts/nightly_port_upstream.sh`、三段机械动作 `scripts/port_upstream_*.py`、提示词 `scripts/port_prompt_b1.md`、手册 `docs/port-upstream-1.0.3b8.md` 归档到 `docs/archive/`、以及它的回归用例 `tests/unit/test_port_upstream_acceptance.py`）。老路把上游**整分支**合进二开线，产出的候选树相对二开 tip 是 158 文件 / 1797 增 / 15791 删（删掉的正是二开自己的 `utils/` 与测试），验收的「零回归」是假绿——候选树与基线树**都**不含二开的新工作；它也回答不了「上游还差哪几个」。现在 01:15 跑**上游增量巡检**（只查不改），02:00 跑全量测试 + LLM 复核，02:30 预热 PyPI 镜像缓存。三条作业的脚本都在仓库里，crond 经启动器（`utils/nightly/run-from-develop.sh`）从 `cnb/develop` 的工作树调起——被测版本永远是最新的 develop，且不受主工作区当前分支影响。设计原理见 [docs/nightly-jobs.md](./docs/nightly-jobs.md)
+- 夜间定时作业的脚本收进仓库 `scripts/nightly/`（唯一出处），并删掉已退役的「上游移植批次」（入口 `scripts/nightly_port_upstream.sh`、三段机械动作 `scripts/port_upstream_*.py`、提示词 `scripts/port_prompt_b1.md`、手册 `docs/port-upstream-1.0.3b8.md` 归档到 `docs/archive/`、以及它的回归用例 `tests/unit/test_port_upstream_acceptance.py`）。老路把上游**整分支**合进二开线，产出的候选树相对二开 tip 是 158 文件 / 1797 增 / 15791 删（删掉的正是二开自己的 `utils/` 与测试），验收的「零回归」是假绿——候选树与基线树**都**不含二开的新工作；它也回答不了「上游还差哪几个」。现在 01:15 跑**上游增量巡检**（只查不改），02:00 跑全量测试 + LLM 复核，02:30 预热 PyPI 镜像缓存。三条作业的脚本都在仓库里，crond 经启动器（`scripts/nightly/run-from-develop.sh`）从 `cnb/develop` 的工作树调起——被测版本永远是最新的 develop，且不受主工作区当前分支影响。设计原理见 [docs/nightly-jobs.md](./docs/nightly-jobs.md)
 - 打包链全面切换到 Electron：活跃打包脚本与 CI 的桌面壳步骤都走 Electron，桌面壳绿色包剥离 Python runtime
 
 ### 移除

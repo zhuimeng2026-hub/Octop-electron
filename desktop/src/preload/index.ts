@@ -1,3 +1,4 @@
+import { CAPSULE_CONVERSATION_CHANNEL, type RequestV1, type ReplyV1 } from "../shared/capsule-conversation";
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   IPC_CHANNELS,
@@ -35,7 +36,22 @@ import {
   type VideoBridgeInfo,
   type WindowChromeTheme,
   type WsRelayEndpoint,
+  type CapsuleBillingAck,
 } from "../shared/ipc-contract";
+import type {
+  ActivityEvent,
+  BillingBalanceResult,
+  BillingCallStatusResult,
+  BillingCompleteRequest,
+  BillingCompleteResult,
+  BillingConfigResult,
+  BillingQuoteRequest,
+  BillingQuoteResult,
+  BillingResponse,
+  BillingUsageRequest,
+  OctopDesktopBillingBridge,
+  UsagePage,
+} from "../shared/billing-contract";
 
 /**
  * Minimal, typed bridge exposed to the sandboxed renderer as ``window.octopDesktop``.
@@ -144,8 +160,8 @@ const bridge = {
     ) {
       return ipcRenderer.invoke(IPC_CHANNELS.reaVideoRemakeProject, { appId, jobId, outDir, action, product });
     },
-    localRemake(appId: string, jobId: string, outDir: string, request: LocalRemakeEditorAction, capsuleAppId?: string): Promise<LocalRemakeEditorResult> {
-      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoLocalRemake, { appId, jobId, outDir, request, capsuleAppId });
+    localRemake(appId: string, jobId: string, outDir: string, request: LocalRemakeEditorAction, capsuleAppId?: string, billing?: CapsuleBillingAck): Promise<LocalRemakeEditorResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.reaVideoLocalRemake, { appId, jobId, outDir, request, capsuleAppId, billing });
     },
   },
   onBackendReady(callback: (ready: { ok: boolean }) => void): () => void {
@@ -275,8 +291,8 @@ const bridge = {
     capsuleEdit(appId: string, workspaceDir: string, request: CapsuleEditAction): Promise<CapsuleEditResult> {
       return ipcRenderer.invoke(IPC_CHANNELS.capsuleEdit, { appId, workspaceDir, request });
     },
-    capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string, token?: string): Promise<CapsuleAgentPlanResult> {
-      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId, token });
+    capsuleAgentPlan(appId: string, workspaceDir: string, intent: string, selectedShotId?: string, token?: string, billing?: CapsuleBillingAck): Promise<CapsuleAgentPlanResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentPlan, { appId, workspaceDir, intent, selectedShotId, token, billing });
     },
     /**
      * Read-only multi-shot change-card planning.
@@ -284,8 +300,8 @@ const bridge = {
      * Never invokes a paid tool: it only reads the project and asks the
      * model what should change.
      */
-    capsuleAgentChangeCards(appId: string, workspaceDir: string, intent: string, token?: string): Promise<CapsuleChangeCardsResult> {
-      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentChangeCards, { appId, workspaceDir, intent, token });
+    capsuleAgentChangeCards(appId: string, workspaceDir: string, intent: string, token?: string, billing?: CapsuleBillingAck): Promise<CapsuleChangeCardsResult> {
+      return ipcRenderer.invoke(IPC_CHANNELS.capsuleAgentChangeCards, { appId, workspaceDir, intent, token, billing });
     },
     /** What the studio can do on this machine; read-only and free. */
     capsuleStudioProfile(appId: string): Promise<CapsuleStudioProfile> {
@@ -391,6 +407,12 @@ const bridge = {
   // its local mock). Each method maps to one IPC method call; the shell
   // resolves the account internally and returns a DramaResponse envelope.
   dramaV1: {
+    capabilities(): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "capabilities");
+    },
+    generateStory(key: { project: unknown; question: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "generateStory", key);
+    },
     save(project: unknown): Promise<unknown> {
       return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "save", project);
     },
@@ -406,6 +428,18 @@ const bridge = {
     cancel(key: { job_id: string }): Promise<unknown> {
       return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "cancel", key);
     },
+    pause(key: { job_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "pause", key);
+    },
+    resume(key: { job_id: string }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "resume", key);
+    },
+    preview(key: { job_id: string; revision: number }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "preview", key);
+    },
+    deliver(key: { job_id: string; revision: number }): Promise<unknown> {
+      return ipcRenderer.invoke(IPC_CHANNELS.dramaV1Request, "deliver", key);
+    },
   },
   // WeChat SSO (S7). This must be the ONLY exposeInMainWorld("octopDevSso")
   // call: Electron throws on a duplicate key and keeps the FIRST API bound,
@@ -419,8 +453,47 @@ const bridge = {
 
 export type OctopDesktopBridge = typeof bridge;
 
+contextBridge.exposeInMainWorld("octopCapsuleCreate", {
+  invoke(token: string, request: unknown): Promise<unknown> {
+    return ipcRenderer.invoke("octop:capsule-create:v2", token, request);
+  },
+});
+contextBridge.exposeInMainWorld("octopCapsuleConversation", {
+  invoke(request: RequestV1): Promise<ReplyV1> {
+    return ipcRenderer.invoke(CAPSULE_CONVERSATION_CHANNEL, request);
+  },
+});
 contextBridge.exposeInMainWorld("octopDesktop", bridge);
 contextBridge.exposeInMainWorld("octopDevSso", bridge.octopDevSso);
+
+// OCTOP-APP-1 billing surface. Versioned separately from the shell bridge: the
+// ticket, the relay and all billing rules live in main, the page only submits
+// business messages with its own JWT and renders the structured result.
+const billingBridge: OctopDesktopBillingBridge = {
+  version: 1,
+  getLlmConfig(token: string): Promise<BillingResponse<BillingConfigResult>> {
+    return ipcRenderer.invoke(IPC_CHANNELS.llmConfigGet, token);
+  },
+  getBalance(token: string): Promise<BillingResponse<BillingBalanceResult>> {
+    return ipcRenderer.invoke(IPC_CHANNELS.creditsBalanceGet, token);
+  },
+  quote(token: string, request: BillingQuoteRequest): Promise<BillingResponse<BillingQuoteResult>> {
+    return ipcRenderer.invoke(IPC_CHANNELS.creditsQuote, token, request);
+  },
+  complete(token: string, request: BillingCompleteRequest): Promise<BillingResponse<BillingCompleteResult>> {
+    return ipcRenderer.invoke(IPC_CHANNELS.llmComplete, token, request);
+  },
+  getCallStatus(token: string, callId: string): Promise<BillingResponse<BillingCallStatusResult>> {
+    return ipcRenderer.invoke(IPC_CHANNELS.creditsCallGet, token, callId);
+  },
+  listUsage(token: string, request?: BillingUsageRequest): Promise<BillingResponse<UsagePage>> {
+    return ipcRenderer.invoke(IPC_CHANNELS.creditsUsageList, token, request ?? {});
+  },
+  reportActivity(token: string, event: ActivityEvent): Promise<BillingResponse<{ accepted: true }>> {
+    return ipcRenderer.invoke(IPC_CHANNELS.appActivityReport, token, event);
+  },
+};
+contextBridge.exposeInMainWorld("octopDesktopBilling", billingBridge);
 
 // The dashboard's video page calls this bridge directly. Keep its shape stable
 // with the retired Go shell: version + environmentVersion + request(action).

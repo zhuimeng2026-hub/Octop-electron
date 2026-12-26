@@ -24,7 +24,8 @@
 **最近一次修订（2026-12-22）**：新增 **§4.1.1.3 双机开发任务的公共后台边界（T-008）**，并落地对应收口——
 A 组 PR #85 曾为 `/micro-drama` 侧栏入口在 `src/octop/infra/users/preferences.py` 增加 `"micro-drama"` 一行；
 `feature/t008-integration` 已将侧栏布局改为**前端本机存储**（`sidebarNavStorage.ts`，按用户 id 隔离），
-并回退该后台白名单行。公共后台不再包含该 key；后续跨入公共后台的改动仍须先确认归属。
+后端那份白名单**冻结为旧版远程布局的兼容读**（保留既有条目，不再为新侧栏 key 增加条目）。
+后续跨入公共后台的改动仍须先确认归属。
 
 **上次修订（2026-12-03）**：新增 **§4.1 S8「只引用当前目录内的资源，不依赖机器环境」**（红线级）——
 绿色版运行时只允许引用应用目录内的资源，外部工具（ffmpeg / ffprobe）、字体、组件、运行时、
@@ -66,7 +67,7 @@ A 组 PR #85 曾为 `/micro-drama` 侧栏入口在 `src/octop/infra/users/prefer
 | 2026-12-02 | 补充 §3.8 账号归属口径：额度绑后台 `users.id`，微信扫码建号/绑定与 JWT→configurable.user 链路，明确跨设备共享、换 openid 独立、非微信专属 | §3.8 |
 | 2026-12-03 | 新增 §4.1 S8「只引用当前目录内的资源，不依赖机器环境」红线：绿色版只用应用目录内资源（工具/字体/组件/运行时/缓存/日志），并记录同批代码修复 | §4.1 |
 | 2026-12-22 | 记录 T-008 公共后台边界例外：PR #85 为 `/micro-drama` 侧栏 key 修改 `src/octop/infra/users/preferences.py` 一行（`SIDEBAR_NAV_KEYS` 加 `"micro-drama"`）；重申公共后台原则上不修改，此为个例 | §4.1.1.3 |
-| 2026-12-22 | 解决 T-008 公共后台例外：侧栏布局改为前端本机存储（按用户 id 隔离），回退 `preferences.py` 的 `"micro-drama"` 白名单行；新侧栏 key 不再依赖后端校验 | §4.1.1.3 |
+| 2026-12-22 | 解决 T-008 公共后台例外：侧栏布局改为前端本机存储（按用户 id 隔离）；`preferences.py` 的 `SIDEBAR_NAV_KEYS` 冻结为旧版远程布局兼容读（保留既有条目，不再为新侧栏 key 增加条目） | §4.1.1.3 |
 
 ---
 
@@ -294,6 +295,22 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 - **后台接入**：Octop 负责协调任务，现有后台提供图生视频，胶囊影棚负责本机合成。首版先验证并接通一条模型路线，核对已部署的任务提交、状态查询、视频取回以及规格与计费信息。通用对话接口提供制作指令，实际视频生成以后台已部署的专用接口为准。片段按项目、分镜版本和镜头绑定，成功片段可复用。某个镜头失败时仅重试失败镜头，或由用户明确选择静态图替代后继续合成。
 - **验收**：从实际拆解结果进入对话，修改字幕和配音，从本地素材库选图替换镜头，并在同一版加入一个后台图生视频镜头和一个已有本机视频镜头。用户确认一次后，在完整 MP4 中看见并听见对应改动。原始拆解和旧版成片可回看，失败时可按同一版本重试并复用已成功的片段。
 
+#### 3.2.4 图生视频资源边界与静帧补齐（2026-12-26 补入）
+
+> 状态：**产品硬约束（2026-12-26 定）**。适用于对话式制作与锁定分镜生产；不改变 §3.2 的
+> 「产品与素材 / 营销方案 / 分镜生产 / 输出交付」四阶段模型（不得改名或扩成五阶段）。
+
+- **单镜时长**：图生视频（`gateway-minimax-hailuo-2.3`）单镜 **6–10 秒**，最低 6 秒；
+  **不得**把 2–3 秒镜头规划为视频镜头。
+- **每日配额**：上游每天最多 **3 个真实视频镜头**；一份分镜方案中的 `video` 镜头数不得超过 3，
+  且须在一天内可执行。
+- **静帧补齐**：其余时长由 `still` 镜头（文生图静帧 + 静态片段）补齐，不占视频额度、
+  不调用付费视频引擎；显式静帧镜头不等同于视频引擎失败后的静帧兜底，不得混淆或关掉兜底检测充数。
+- **15 秒示例**：`2 × 6s video + 1 × 3s still`（合计 15 秒，消耗 2/3 当日视频额度）。
+- **实现映射**：`Shot.kind` → `LockedScene.video_generation_type`（`video` → `image_to_video`、
+  `still` → `still_image`），字段、校验与旧草稿兼容策略见
+  [对话式制作实现 §15.2](./capsule-conversation-implementation.md#152-分镜规划的资源能力边界2026-12-26)。
+
 ### 3.3 连接与自动化
 - IM 通道：飞书、钉钉、QQ、微信、企业微信、Telegram、Discord 等
 - 连接器（OAuth + MCP）、知识库 RAG、插件系统
@@ -304,6 +321,49 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 - 多用户 JWT、管理员角色、首次运行向导
 - SSO（微信开放平台扫码等）、LDAP、邀请码
 - 工具审批、shell 命令护栏、PII 脱敏、按页签权限勾选
+
+### 3.4.1 本地视频工具的凭据下发：禁止 `.env` 存上游密钥（2026-12-25 定）
+
+**规范性结论（对所有本地视频工具：Capsule Cinema、rea-video 及其封装）**：
+
+> **本地工具的上游 LLM 凭据 MUST NOT 存放于本机 `.env` / 明文配置文件。**
+> 凭据 MUST 由统一后台在登录后下发，经任务级 loopback 适配器中转。
+> 本机文件易泄漏、易随打包/备份/同步外流，故不得作为凭据载体。
+
+**这条禁令的适用范围**：凡**规划、分镜、文案、审核等 LLM 能力**所需的
+`CREW_API_KEY` / `CREW_BASE_URL` / `CREW_MODEL_NAME`（及 rea-video 的
+`REA_VLM_*` 同类变量），一律走下发链路，**不得**写入本机 `.env`。
+
+**不在禁令范围内的**（媒体供应商原生通道）：`ARK_API_KEY` / `AGNES_API_KEY` /
+`MINIMAX_API_KEY` / `NEW_API_TOKEN` 等**生图、生视频、TTS 供应商凭据**由
+后台的媒体 provider 统一持有与调用，不下发给本机工具——见
+[共用后台归一](design/video-production-workbench/shared-backend-merge.md) 与
+octop_blender 仓的 `NewApiGatewayMediaProvider`。
+
+**已实现的机制（客户端侧，勿重复造）**：
+
+| 环节 | 位置 | 行为 |
+|---|---|---|
+| 凭据获取 | `desktop/src/main/billing/app-session.ts` | 登录后向 `/api/auth/app-session` 申请**应用票据**（`app_id=octop_electron`） |
+| 模型坐标 | `GET /api/llm/config` | 返回 `provider_name` / `model` / `protocol` / `max_tokens` / `input_modities`（不含上游密钥） |
+| 工具可用性判定 | `desktop/src/main/external-apps/runtime-model.ts` `planToolModel()` | 按 `appId` / `protocol` / `vision` 能力决定工具是否启用，不满足即禁用而非回退到别的端点 |
+| 中转 | `desktop/src/main/billing/loopback-adaptor.ts` | 起本机 `127.0.0.1` 回环服务；**任务级随机票据**（`randomBytes(24)`）作为子进程看到的 `CREW_API_KEY` |
+| 环境装配 | `desktop/src/main/billing/child-env.ts` `buildChildEnv()` | 白名单合并：`BASE_ENV_ALLOWLIST`（仅 OS 变量）+ `OVERRIDE_ENV_ALLOWLIST`（仅适配器变量） |
+| 泄漏防护 | 同上 `LEGACY_UPSTREAM_KEYS` | `NEW_API_TOKEN` / `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` 等上游密钥名**即使调用方传入也强制删除** |
+
+**关键语义**：下发给子进程的 `CREW_API_KEY` 是**任务级随机票据**，指向本机
+loopback，**不是上游密钥**。子进程永远拿不到上游凭据，也就不存在本地文件泄漏面。
+
+**因此**：Capsule Cinema 的 `.env` 在桌面壳场景下**无需**配置 `CREW_*`；
+只在本机脱离桌面壳直跑（开发调试）时才需要，且那是开发者本机的一次性配置，
+不得进入任何交付物或仓库。
+
+**后台侧前置条件（2026-12-25 已完成）**：客户端要拿到票据，后台必须
+**登记该应用**并**按用户授权**。缺失时表现为
+`RUNTIME_APP_NOT_CONFIGURED`（应用未登记）或 `APP_ACCESS_DENIED`（用户未授权）。
+登记与授权的接口与步骤见 octop_blender 仓
+[共用后台归一](design/video-production-workbench/shared-backend-merge.md) 与
+`docs/runtime-model-access.md`。
 
 ### 3.5 多端入口
 - Web 控制台、原生桌面客户端（**当前发布仅 Windows x64**，macOS / Linux 未发布）、CLI、
@@ -771,7 +831,13 @@ Windows 只交付免安装绿色包，不再有安装向导与 sidecar 解压逻
 | 当时改动原因 | 后端保存侧栏布局时按 `SIDEBAR_NAV_KEYS` 校验，不改会抛 `unknown sidebar nav item`；对应 [桌面端外部应用接入手册](./desktop-external-apps-mcp.md)「改侧栏必须同步的四处」第 4 条 |
 | 当时改动范围 | 仅该一行白名单；无后端 API、数据库、依赖或业务逻辑改动 |
 | 性质 | 该改动实际随 A 组 PR #85 合入，与「两个开发分支不改公共后台」的约定不一致，属**跨入公共后台的例外** |
-| 处理结果 | `feature/t008-integration` 已将侧栏布局改为前端本机存储并移除该白名单行；公共后台恢复不含 `"micro-drama"`，T-008 不再需要修改 `src/octop/` |
+| 处理结果 | `feature/t008-integration` 已将侧栏布局改为前端本机存储；后端白名单**保留** `"micro-drama"`，但冻结为旧版远程布局的兼容读，不再为新侧栏 key 增加条目 |
+
+> **为何保留而不是删除该行**：老客户端可能已把含 `"micro-drama"` 的布局存进后台。
+> `get_sidebar_nav_from_json()` 对校验失败是**吞异常返回 None**——一旦把该 key 从白名单移除，
+> 这条历史布局读不出来，前端的一次性迁移拿不到旧值，老用户的自定义侧栏（隐藏项、分组顺序）
+> 会被**静默重置为默认**。实测：移除后读取含 `micro-drama` 的历史布局返回 `None`；保留后正常读出。
+> 保留它不违背「后台不再为侧栏负责」——布局的写入方已完全是前端，后端这份只是读兼容。
 
 **与后台职责设计的关系**：按产品设计口径，后台只承担用户认证、LLM 转发与计费，不涉及前端功能。
 侧栏布局（`sidebar_nav`）属于前端 UI 偏好，现改为前端本机持久化；后端 `preferences.py` 的 `sidebar_nav` /
@@ -787,7 +853,7 @@ Windows 只交付免安装绿色包，不再有安装向导与 sidecar 解压逻
 
 **后续约束**：
 
-1. 公共后台后续无需保留 `"micro-drama"`；若重新引入远程侧栏布局或后端 key 校验，须重新与 `octop_blender` 确认，不得由 T-008 分支直接修改。
+1. 后端 `SIDEBAR_NAV_KEYS` **冻结**：既有条目保留（供旧版远程布局读出并迁移），不再为新侧栏 key 增加条目；若重新引入远程侧栏布局或后端 key 校验，须重新与 `octop_blender` 确认，不得由 T-008 分支直接修改。
 2. 同一微信账号的侧栏布局改为跟随设备本机存储，不再跨设备同步；旧远程保存的布局只做一次迁移读取。
 3. 联调分支 `feature/t008-integration` 及后续 T-008 工作需要后台配合时，先确认归属并把改动单独列在进度与 PR 中。
 

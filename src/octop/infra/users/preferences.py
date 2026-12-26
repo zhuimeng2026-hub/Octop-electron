@@ -19,7 +19,10 @@ PREFERENCES_KEY_TIMEZONE = "timezone"
 PREFERENCES_KEY_SIDEBAR_NAV = "sidebar_nav"
 PREFERENCES_KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 
-# Keep in sync with dashboard/src/layouts/sidebarNav.tsx SIDEBAR_NAV_KEYS.
+# Legacy remote-layout compatibility only. Sidebar layout now persists locally
+# per user (dashboard/src/layouts/sidebarNavStorage.ts); this copy exists so a
+# layout saved by an older client still validates and can be migrated once.
+# Do NOT add new sidebar keys here — see AGENTS.md "Touching the desktop sidebar".
 SIDEBAR_NAV_KEYS = frozenset(
     {
         "chat",
@@ -37,6 +40,7 @@ SIDEBAR_NAV_KEYS = frozenset(
         "workbench",
         "remote-desktop",
         "acp",
+        "micro-drama",
         "video-wizard",
         "video-rerender",
         "video-breakdown",

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ManagedComponentManifest } from "../../shared/ipc-contract";
 import { resolveManagedComponentPaths } from "./managed-components";
@@ -22,6 +22,24 @@ export interface ManagedComponentInstallResult {
 }
 
 const ACTIVE_FILE = "active.json";
+
+/** Remove .env / .env.* injection files from an installed component tree. */
+export async function stripDotEnvFiles(root: string): Promise<void> {
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    const full = join(root, entry.name);
+    if (entry.isDirectory()) {
+      await stripDotEnvFiles(full);
+      continue;
+    }
+    if (!entry.isFile()) continue;
+    const lower = entry.name.toLowerCase();
+    if (lower === ".env.example" || lower === ".env.sample") continue;
+    if (lower === ".env" || lower.startsWith(".env.")) {
+      await rm(full, { force: true }).catch(() => undefined);
+    }
+  }
+}
 
 /**
  * Local-only installer for already available component files.
@@ -77,6 +95,10 @@ export class ManagedComponentInstaller {
     try {
       await mkdir(dirname(stagingDirectory), { recursive: true });
       await cp(sourceDirectory, stagingDirectory, { recursive: true });
+      // A component must not carry a .env file that injects an upstream
+      // provider key or token into its own process. Remove every .env and
+      // .env.* from the staged copy; .env.example stays as documentation.
+      await stripDotEnvFiles(stagingDirectory);
       await mkdir(dirname(finalDirectory), { recursive: true });
 
       // Never replace an existing version in place. It may be the active one.

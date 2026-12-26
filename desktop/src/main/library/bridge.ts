@@ -17,6 +17,13 @@ import { readFile } from "node:fs/promises";
 import { LibraryError, type AssetMeta, type LocalArchiveGroup } from "./library-types";
 import { LocalLibraryStore } from "./store";
 import {
+  claimLegacyRoot,
+  listLegacyRoots,
+  userLibraryRoot,
+  userVideoJobsRoot,
+} from "../storage/user-data-root";
+import { runCapsuleConversationLibrary } from "../video/capsule-conversation-library";
+import {
   collectImagePaths,
   libraryPathsPayload,
   mimeTypeFor,
@@ -41,7 +48,10 @@ export type LibraryAction =
   | "renderLocal"
   | "saveLocal"
   | "saveLocalBatch"
-  | "jobStatus";
+  | "jobStatus"
+  | "listLegacyRoots"
+  | "claimLegacyRoot"
+  | "capsuleDraft";
 
 /**
  * The pieces of the shell this module needs. Declared structurally so the
@@ -162,6 +172,9 @@ export async function libraryAction(
     case "listProducts":
       return store.listProducts();
 
+    case "capsuleDraft":
+      return runCapsuleConversationLibrary(store, payload);
+
     case "productAssets": {
       const id = stringPayload(payload, "id");
       if (!id) throw new LibraryError("LIBRARY_INVALID");
@@ -212,6 +225,46 @@ export async function libraryAction(
       const id = stringPayload(payload, "id");
       if (!id) throw new LibraryError("LIBRARY_INVALID");
       return deps.render.jobStatus(store, id);
+    }
+
+    // Legacy roots whose owner is uncertain: list read-only, then copy one
+    // into the signed-in user's opaque root only after an explicit claim.
+    case "listLegacyRoots":
+      return listLegacyRoots(deps.octopHome);
+
+    case "claimLegacyRoot": {
+      const body = asRecord(payload["body"]);
+      const kind = body["kind"] === "video-jobs"
+        ? "video-jobs"
+        : body["kind"] === "library"
+          ? "library"
+          : null;
+      const legacyDir = asString(body["path"]);
+      const base = deps.apiBaseURL();
+      if (!kind || !legacyDir || !base) throw new LibraryError("LIBRARY_INVALID");
+      const targetDir = kind === "library"
+        ? userLibraryRoot(deps.octopHome, owner, base)
+        : userVideoJobsRoot(deps.octopHome, owner, base);
+      try {
+        return await claimLegacyRoot({
+          baseDir: deps.octopHome,
+          userId: owner,
+          kind,
+          legacyDir,
+          targetDir,
+        });
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        if (
+          code === "LEGACY_ROOT_OUTSIDE_BASE" ||
+          code === "LEGACY_ROOT_MISSING" ||
+          code === "TARGET_OUTSIDE_USER_ROOT" ||
+          code === "USER_ID_REQUIRED"
+        ) {
+          throw new LibraryError("LIBRARY_INVALID");
+        }
+        throw new LibraryError("LIBRARY_IO");
+      }
     }
 
     default:
