@@ -113,6 +113,30 @@ window.octopDesktopVideo = {
 链路的其余细节（stdio JSON-RPC、握手、路径守卫落在哪一层、失败语义、打包坑）见
 [桌面端外部应用接入手册](../desktop-external-apps-mcp.md)，那份是这条链的权威说明。
 
+### 2.4 拆解结果桥（`window.octopDesktop.reaVideoResult`）
+
+这是**第三个** preload 对象，与 §2.1 的 `window.octopDesktopVideo`、§2.3 的
+`window.octopDesktop.externalApps` 都不是一回事。它承载「拆解 → 复刻 → 重渲染」这条链。
+
+`localRemake(appId, jobId, outDir, request, capsuleAppId?)` 的 `request.action` 白名单：
+
+| action | 载荷 | 作用 |
+|---|---|---|
+| `load` | — | 读草稿与项目状态 |
+| `open` | — | 用系统默认程序打开成片 |
+| `pick` | `{kind:"video"\|"voice", shotId}` / `{kind:"music"}` | 选本机素材并导入项目 |
+| `save` | `{draft}` | 保存草稿 |
+| `render` | `{draft}` | 按草稿渲染（覆盖写 `release/local-remake.mp4`） |
+| `plan` | `{intent, token?}` | **只读**：把一句自然语言规划成逐镜头的文案前后对照；不写任何文件 |
+| `applyAndRender` | `{draft, version?}` | 把改动落到草稿并渲染为**新版本**；`version` 省略时取下一个版本号 |
+
+两条硬约束：
+
+1. `plan` 是只读的。它返回的改动卡在用户确认前**不触碰**草稿，模型不可达时回落到本地规则。
+2. `applyAndRender` 产出独立版本（`release/v<N>/local-remake.mp4`），**不覆盖**上一版；
+   渲染失败时版本号仍在，重试复用同一版本号。版本模型的完整说明见
+   [桌面端外部应用接入手册](../desktop-external-apps-mcp.md) §4.6.1。
+
 ## 3. 数据形状与状态机
 
 `VideoJob`：

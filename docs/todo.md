@@ -18,9 +18,10 @@
 | T-002 | 真实微信扫码→远程回调→桌面会话恢复→授权只读业务 API 复验 | 隔离测试账号 + 可扫码环境 | ⏳ 待安排 | [PRD.md §4.2](./PRD.md#42-桌面端开发模式developer-mode) |
 | T-003 | 生产环境部署来源切到 `main` 的 `v*` tag（口径按选项 B 收口） | 生产服务器 `ocdev.aixifs.com:13122` | ✅ 已完成 | [wip-branch-workflow.md §5.1](./wip-branch-workflow.md) |
 | T-004 | 清理 WIP 分支 `wip/product-library-batch-import`（三处 ref + 文档回写） | 生产服务器 + GitHub/CNB 仓库权限 | ✅ 已完成 | [wip-branch-workflow.md §5/§7](./wip-branch-workflow.md) |
-| T-005 | 修复 fork 的 Actions「Mirror to CNB」令牌过期，并复核镜像链路 | CNB 访问令牌 + fork 仓库设置权限 | 🚧 进行中（人处理令牌） | [cnb-openapi.md](./cnb-openapi.md) |
+| T-005 | 修复 fork 的 Actions「Mirror to CNB」令牌过期，并复核镜像链路 | CNB 访问令牌 + fork 仓库设置权限 | ✅ 已完成（2026-12-10 复核：令牌已更换，镜像连续成功，两侧 develop 一致） | [cnb-openapi.md](./cnb-openapi.md) |
 | T-006 | 前端产物重建：替换线上「手工改前缀」的产物 | 前端构建环境（Windows / Node） | ✅ 已完成 | [deployment-pitfalls.md §1.1](./deployment-pitfalls.md) |
 | T-007 | 后端 Docker 发布与桌面包 COS 分发（冻结，不阻塞 Windows 前端发包） | GitHub Actions + 发布渠道配置权限 | ⏳ 待安排（冻结） | [PRD.md §5](./PRD.md#5-交付形态产品视角)、[发布矩阵](./RELEASE-MATRIX.md) |
+| T-008 | 政务 AI 微短剧双机开发与验收 | 华为笔记本 A + 台式机 B | ⏳ R2 待认领 | [第二轮任务与口令](#r2-双机并行整改与生产接入) |
 
 ---
 
@@ -364,7 +365,7 @@ systemctl restart octop.service
 
 ## T-005 · 修复 fork 的 Actions「Mirror to CNB」令牌过期
 
-**状态**：🚧 进行中（令牌由人更换，2026-11-24 登记）
+**状态**：✅ 已完成（2026-11-24 登记；2026-12-10 复核：令牌已更换，镜像恢复）
 
 ### 现象
 
@@ -384,6 +385,16 @@ fork 的 Actions secret `CNB_TOKEN` 最后更新于 **2026-10-27**，已过期�
 - `feat/video-production-workbench` 与缺失的标签 `video-workbench-2026-11-24` 已补推到 CNB；
 - `wip/product-library-batch-import` 也推了一份到 fork；
 - 当前两侧一致：分支 8 = 8、标签 8 = 8（仅 CNB 自有的 `ci/reports` 按工作流规则排除）。
+
+### 复核结果（2026-12-10）
+
+1. fork 的 secret `CNB_TOKEN` 已更换：`Mirror to CNB` 连续四次 success（最近一次 run
+   [48381357000](https://github.com/zhuimeng2026-hub/Octop-electron/actions/runs/48381357000)，
+   2026-12-10 19:03 UTC）。
+2. 两侧一致：GitHub 与 cnb.cool 的 `develop` 同为 `08fb25de`（`git ls-remote` 实测）。
+   refs 的差异只剩 CNB 自有的 `ci/reports`，以及镜像**不删目标端多余 ref** 的既有设计留下
+   的 `feat/video-agent-ui`（清理需人工确认）。
+3. 下一步（已无需人工换令牌）：把本次结论回写 [cnb-openapi.md](./cnb-openapi.md) 踩坑记录第 0 条。
 
 ### 待办
 
@@ -506,3 +517,199 @@ bash scripts/deploy-dashboard.sh
 ### 完成后回写
 
 - 分别记录两个渠道的启用决定及验收链接；如交付口径改变，回写 [发布矩阵](./RELEASE-MATRIX.md)。
+
+---
+
+## T-008 政务 AI 微短剧双机开发与验收
+
+**2026-12-22 · 第二轮待认领**　第一轮 [B #84](https://github.com/zhuimeng2026-hub/Octop-electron/pull/84) 和 [A #85](https://github.com/zhuimeng2026-hub/Octop-electron/pull/85) 已合并，评审基线 `f3515dbe`。下文保留首轮记录。**本轮只执行 [R2 双机任务](#r2-双机并行整改与生产接入)**，分支、开工指令和审核顺序以 R2 为准。
+
+**首轮设计 · 2026-12-22**　起点领航对接方案。先做政务服务大厅双角色样片，内部试验值为 60 秒、10 镜、普通话、1080×1920 MP4。商务条件待确认。两台 Windows 设备分别验证交互和本地渲染，服务器无法代替真机验收。
+
+### 0. 先冻结 v1 契约
+
+本节即两机共同基线，开工无需等待另一分支。以下为 12 秒双人接口样例，扩展到样片时改为 10 个各 6 秒的镜头，镜头时长之和必须等于总时长。
+
+```json
+{
+  "project_id": "prj_demo_001",
+  "series_id": "ser_demo_001",
+  "episode_id": "ep_001",
+  "kind": "episode",
+  "title": "政策服务一分钟",
+  "aspect_ratio": "9:16",
+  "duration_sec": 12,
+  "characters": [
+    {
+      "id": "c1",
+      "name": "小周",
+      "voice_id": "voice_a"
+    },
+    {
+      "id": "c2",
+      "name": "李老师",
+      "voice_id": "voice_b"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "s1",
+      "duration_sec": 12,
+      "location": "服务大厅",
+      "dialogue": [
+        {
+          "character_id": "c1",
+          "text": "我想了解办理条件。"
+        },
+        {
+          "character_id": "c2",
+          "text": "我们先核对一下材料。"
+        }
+      ]
+    }
+  ],
+  "status": "draft",
+  "render": {
+    "provider": "minimax",
+    "job_id": null,
+    "attempt": 0
+  },
+  "cost": {
+    "currency": "CNY",
+    "quoted": null,
+    "actual": null
+  },
+  "revision": 1,
+  "width": 1080,
+  "height": 1920,
+  "fps": 25
+}
+```
+
+独立短片用 `kind=standalone` 和空 `series_id`，系列共用角色库及包装，逐集审核。主流程为  `draft → fact_pending → script_pending → review_pending → approved → queued → rendering → rendered → final_review → delivered`，另有 `rejected/cancelled/failed`。局部返工必须回到指定场景的 `script_pending`  并递增 `revision`，使旧审核失效，禁止静默重渲全片。错误码至少冻结 `INVALID_CONTRACT`、`FACT_UNVERIFIED`、`REVIEW_REQUIRED`、`ADAPTER_UNAVAILABLE`、`QUEUE_BUSY`、`DUPLICATE_CHARGE_GUARD`、`RENDER_FAILED`、`ASSET_LICENSE_REQUIRED`、`DELIVERY_FAILED`；响应统一含稳定 `code/message/retryable/trace_id`，日志不得含密钥、token 或客户敏感资料。
+
+A 模拟、B 实现同名桌面桥 `dramaV1`。约定 `save(project)`、`load({project_id,episode_id})` 返回上述对象，`submit(project)`、`getJob({job_id})`、`cancel({job_id})` 返回 `{job_id,status,revision,progress,output_id}`，进度 0～1，产物可空。失败返回 `{error:{code,message,retryable,trace_id}}`。草稿提交应返回 REVIEW_REQUIRED。模拟通过时把样例设为 approved 并附已确认清单、审核记录，真实入口由主进程复核保存的版本与批准状态。报价未知用 null，禁止当免费。
+
+### 1. 两台机器分工和所有权
+
+**A＝华为笔记本**，负责独立入口、政策事实追溯、剧本、角色/场景、系列/部集、审核和 UI。要有来源 URL 或文件指纹、引用片段、核验人/时间；事实未确认只能停在 `fact_pending`，不能排渲染。A 不假定后端已有政策库、真实渲染服务或登录能力，先接本地 fixture/mock。
+
+**B＝台式机**，负责桌面生产、MiniMax/Capsule 适配、持久化队列、单渲染槽、不重复付费、局部返工、成本和交付，并负责专业机/真机联调。队列记录 job/attempt/event，断电可恢复；同一设备同时仅一个真实渲染。
+
+公共后台归 `octop_blender`，两个开发分支不改公共后台；远程后端只按已确认 API 调用，本地绿色版只用已存在能力。未提交代码、未确认 endpoint 和参考文档都不能写成“已上线”。
+
+> **公共后台边界执行记录（2026-12-22）**：A 组 PR #85 曾为 `/micro-drama` 侧栏入口在公共后台 `src/octop/infra/users/preferences.py` 的 `SIDEBAR_NAV_KEYS` 中增加 `"micro-drama"` 一行（合并提交 `076952b3`）。该例外已在 `feature/t008-integration` 收口：侧栏布局改为前端本机存储（按用户 id 隔离，`sidebarNavStorage.ts`），后端白名单**冻结为旧版远程布局兼容读**——保留既有条目（含 `"micro-drama"`）以便历史布局能被读出并一次性迁移，但不再为新侧栏 key 增加条目。后续 T-008 工作不得直接修改公共后台，确需配合须先与 `octop_blender` 确认。详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
+
+| 编号 | 唯一负责人和文件范围 | 独立完成标准 |
+|---|---|---|
+| A1 | A · `dashboard/src/pages/MicroDrama/`、路由、侧栏、双语 locales | 新入口可选独立片或系列，保存规格模板，原商品向导不变 |
+| A2 | A · 同页内容编辑器、模拟桥和示例数据 | 从群众问题写故事，输出提纲、分集对白和镜头。政策断言关联来源、适用范围、生效日期及原文，不能自行补金额或期限。角色锁定参考图、服装和音色，镜头关联场景、动作、运镜与字幕 |
+| A3 | A · 审核页及 `dashboard/src/utils/desktopBridge.ts` | 业务口径、剧本分镜、样片、发布版逐级签核，记录版本、意见、轮次和签字时间。模拟拒绝、修改、重审，样片未通过禁批量。模拟模式仅用于开发 |
+| B1 | B · `desktop/src/main/micro-drama/`、main 注册、preload、`desktop/src/shared/ipc-contract.ts` | 本机便携数据目录按账号隔离，保存项目版本和任务。模拟器重启恢复，复用 `video/render-slot.ts`，槽忙排队，支持暂停、取消、续作 |
+| B2 | B · 同目录供应商适配和计费记录 | 模拟首帧比例校验、图生视频、多音色配音、Capsule 分镜传递与合成。按供应商限流，单镜头失败不拖累其他集 |
+| B3 | B · 同目录交付与质检 | 按集导出成片、字幕、封面、预告及清单，检查码率、分辨率、音画同步和授权。指定对白返工只更新相关音轨、字幕及受影响的合成 |
+
+A 负责维护本文接口定义，B 独占桌面类型及实现。A 在页面内隔离模拟桥，B 直接使用上方样例。公共模型中转及非 LLM 计费分别核验，缺接口时标为阻塞，禁止把密钥写入客户端。付费操作以账号、项目、集、镜头、步骤及输入版本作为稳定去重键，落盘后再发请求。超时先按供应商任务号对账，无法确认时暂停人工核对，禁止盲重发。相同输入复用缓存，按镜头、集、系列汇总预估和实付。
+
+### 2. 原始 6+8 项改成门禁
+
+**样片前 P0**　①画幅和首帧像素，②单集时长与镜头数（28 秒、38 秒、2 分 25 秒为案例），③普通话或方言、配音角色及音色试听，④交付分辨率和码率，⑤按集或分钟报价、结算及超轮返工费用，⑥审核节点、轮次上限及签字人。先明确 30～50 部独立作品还是同系列 30～50 集，确认全 AI 或实拍混剪。未定只做内部模拟。
+
+**样片定稿后 P1**　⑦字幕字体、字号、双语与烧录方式，⑧配乐来源与授权，⑨实拍占比和拍摄排期，⑩预告条数与长度，⑪封面数量与尺寸，⑫水印和统一片头片尾，⑬素材归属与二次使用权，⑭文件格式与传输方式。每项记录确认值或不适用及确认人，批量制作前锁定并可导出。
+
+### 3. 分支、合并和依赖
+
+A 用 `feature/t008-content`，B 用 `feature/t008-production`。A1→A2→A3 与 B1→B2→B3 并行。B 的桌面桥先通过独立验收并合入 develop，A 再同步 develop，切换真实桥并通过 PR 合入。B 从合并后的 develop 拉出 `feature/t008-integration` 完成联调与验收回写，问题按文件归属交回。两机不直接向 develop 推送业务代码。
+
+### 双机认领与断点续作
+
+每台机器只启动一个负责本组的 LLM。按下面的设备口令认领，设备身份由操作者指定。两机无需互相等待，也无需共享本地盘符。下面两段分别发送，连同本节规则一起执行。
+
+**华为笔记本 · A 组**
+
+> 你在华为笔记本，认领 Octop-electron 的 T-008 A 组。先从 GitHub 读取最新 develop 的 docs/todo.md 中 T-008 全文，按“双机认领与断点续作”登记并执行。只做 A 组，先用固定样例和模拟接口跑通剧本、分镜及审核界面。按任务顺序持续推进，遇到 B 组依赖就记录并继续独立项。每阶段推送本组分支，完成后提 PR 到 develop，汇报验收结果与未验证项。
+
+**台式机 · B 组**
+
+> 你在台式机，认领 Octop-electron 的 T-008 B 组。先从 GitHub 读取最新 develop 的 docs/todo.md 中 T-008 全文，按“双机认领与断点续作”登记并执行。只做 B 组，直接用固定样例驱动生产和恢复流程，无需等待界面。先模拟供应商，不发起未获授权的付费调用。每阶段推送本组分支，完成后提 PR 到 develop，按合并顺序负责真机联调并报告结果。
+
+**两组都执行以下规则**
+
+1. 核对 origin 仓库名，执行 `git fetch origin`。首次从含 T-008 的 `origin/develop` 新建本组分支，当前目录有其他改动时另建干净 worktree。已有分支先读远端进度，确认是自己续作再继续，遇其他执行者占用时停下核对。禁止强推、重置他人工作或改另一组分支。
+2. A 只写 `docs/progress/T008-A.md`，B 只写 `docs/progress/T008-B.md` 记录进度。首次提交仅登记认领并推送本组分支，远端可见才算认领成功。两机不同时勾改本 TODO。查看对方进度读对方远端分支，不能只看 develop。
+3. 进度格式为「设备 / 分支 / 基线 SHA / 任务编号 / 状态 / 已完成及验证证据 / 阻塞与接口请求 / 下一步 / 更新时间」。中断后按本组进度和最近提交恢复。接口变更先在本组进度写清差异，双方确认后由契约负责人统一更新。联调通过后由 B 汇总验收记录，统一回写 T-008。
+
+
+### 4. 检查点与验收
+
+CP0：契约 JSON、错误表、fixture、敏感字段脱敏通过。CP1：60 秒双角色竖屏样片从事实卡进入剧本、审核、排队、渲染、交付，并能恢复。CP2：重试、断电恢复、取消、失败重放不重复付费；局部返工只重做指定场景并留下 revision。CP3：MiniMax/Capsule 各自通过独立 fake 验收，再用沙箱凭证做一次最小真实调用；不可用时归一为 `failed`。CP4：专业机验收看证据包：政策引用、审核记录、输入输出 hash、字幕/音频/画面规格、费用流水、job event、可下载且可复现的交付文件。
+
+本机只做编译检查。A 在 `dashboard` 运行 `npx tsc -b`，B 在 `desktop/src` 运行 `pnpm exec tsc --noEmit`。功能场景交专业机验证，不在后台构建 Dashboard。真实调用须有授权及预算。B 回写样片版本、审核结论、耗时、费用、脱敏证据位置和未通过项。
+
+### 5. 产能与风险
+
+以实测而非宣传并发数评估：记录每集准备/审核时间、场景渲染 P50/P95、失败率、人工返工比例、每集 API 成本、单槽吞吐和交付成功率。原案例为 10 集合计 15 分钟，另有 50 件馆藏每集约 3 分钟。假设 50 集 × 90 秒 ÷ 5 秒/镜 × 平均 1.5 次生成，共 1,350 次，10 个工作日每天需完成 135 次。用连续多集试产对照审核、供应商和本地合成三个环节的实际吞吐，材料、规格、审核未定前不承诺 1～2 周。
+
+政策过期/引用不全、模型幻觉、角色一致性、口型和字幕错位、BGM/肖像权、供应商限流、网络抖动、回调丢失、重复扣费、单槽卡死、磁盘不足和专业机编码差异都必须有日志、重试、人工接管和回滚路径。业务方需逐项确认 P0/P1、样片画面和交付规格；未确认项保持待办，不得用“预计完成”替代验收。
+
+### R2 双机并行整改与生产接入
+
+第一轮 PR #84、#85 已合并，但第一轮仅完成模拟链路，不能视为生产接入或真实设备验收。第二轮由两台设备在同一轮次独立进行代码修复与功能研发：华为笔记本执行内容与审核侧，台式机执行生产与交付侧。两边都以当前 T-008 约定为基线，复用已有组件、状态模型、日志和凭证结构，禁止各自另起一套实现。真机接入、真实账号和最终合并后的端到端验收统一放到两边成果合并之后进行；在此之前不得把模拟通过写成真实可用。
+
+#### A：华为笔记本 / `feature/t008-r2-content`
+
+A 负责内容审核、账号隔离和真实剧本来源，文件所有权集中在现有 `dashboard/src/pages/MicroDrama/`、页面 hooks 与 locales、`dashboard/src/utils/desktopBridge.ts` 及直接测试；不得侵入 B 所有的 `desktop/src/main/micro-drama/`、渲染队列、媒体适配器和交付工具。A 只写 Dashboard 类型，桌面共享类型由 B 独占维护，不能以页面私有字段绕过主进程校验。
+
+- A4 审核顺序：必须先生成样片，再允许签审；签审绑定样片版本、脚本 revision、审核人和时间。改版或重新生成后旧审核立即失效，不能沿用旧签名。最终交付必须带可追溯的交付凭证，能回到最终样片、审核记录和版本。
+- A5 账号隔离：每个账号的项目、审核状态和 localStorage 命名空间必须隔离；切换账号时清理或重建相关缓存。异步请求返回时校验账号、项目和 revision，旧账号或旧版本响应不得覆盖当前页面，尤其覆盖快速切换、重复打开和失败重试。
+- A6 真实 LLM：政策剧本必须记录来源 URL 或文件指纹、生成时间、来源版本和校验结果；来源缺失、不可验证或与当前政策版本不符时只能停留在 `fact_pending`，不得进入审核或渲染。模拟供应商只用于开发，不能伪造真实政策来源。
+- A7 真实预览：接入真实生成结果后，预览必须播放实际输出并显示对应版本、时长、比例和状态；禁止用占位图、旧缓存或成功文本冒充真实预览。失败、取消和过期结果要明确呈现，并能回到可审计的 job/output 记录。
+- A8 批量业务操作：批量提交、审核、改版、取消和导出必须逐项返回结果，部分失败不能被汇总成全部成功；每项均带项目/集数、revision、状态和可重试原因。重复点击应幂等，批量操作不得跨账号或跨版本串写。
+
+A 的独立验收是逐项验收 A4—A8：每项均需有可重复的页面操作、成功与失败证据、账号/版本边界证据和测试记录。A 只确认内容侧行为，不替 B 代验真实渲染、Capsule 合成或 MP4 交付。
+
+#### B：台式机 / `feature/t008-r2-production`
+
+B 负责主进程生产链、队列、供应商适配、合成、恢复和媒体质检，文件所有权集中在 `desktop/src/main/micro-drama/`、main/preload、视频队列与媒体工具、`desktop/src/shared/ipc-contract.ts` 及直接测试；不得改写 A 的页面业务规则、审核 UI 或账号缓存。B 应复用现有 render-slot、job/event、资产记录和输出校验组件，所有生产状态仍由主进程持有。
+
+- B4 单槽控制：同一设备同一生产槽只允许一个有效作业。取消、暂停、恢复要有明确状态转换和可恢复边界；取消后不得被迟到回调改回渲染中，暂停后只能从已保存检查点恢复。停止执行后才释放槽，暂停不得丢队列项。任一必要镜头失败，整集标 failed 并保留成功片段；全部成功且整集合成通过才能标 rendered。禁止把最后一镜当整集。
+- B5 并发与对账：用唯一键原子占用，禁止先查再异步写。同版重复提交返回已有 job，失败后可对账续作。提交、取消、重试和恢复均须幂等；超时要进入对账流程，不能直接重复扣费或重复创建 job。对账结果必须区分未知、失败、已完成和可重试，并以同一版本的事件恢复状态。进程重启后按 job/attempt/event 恢复，禁止用内存默认值覆盖持久化状态。
+- B6 MiniMax 视频与多角色配音：真实适配需保留角色、声线、片段顺序、时长和供应商 job 标识，失败时按角色/片段定位；模拟适配只用于开发，不能声称已完成真实供应商接入。只记录脱敏的任务标识、费用和错误，禁止记录凭证及响应原文。
+- B7 Capsule 整集合成与局部返工：支持全片合成和单场景/单片段返工，局部返工只能更新目标资产及其依赖，不能悄悄改变已审核的其他版本。合成前校验素材版本、授权、音画时长和字幕轨；合成失败必须保留中间产物与可重试信息。
+- B8 真实交付质检：真实输出至少包括 MP4、封面、预告和 SRT，并用 ffprobe 检查容器、编码、分辨率、帧率、时长、音轨，另解析 SRT 检查序号、时间轴及文本。质检不通过不得进入 delivered；交付凭证记录文件 hash、尺寸、版本、job event 和失败原因，不能以文件存在代替内容有效。
+
+B 的独立验收是逐项验收 B4—B8：每项分别提供状态转移、重启/超时/部分失败证据、模拟调用轨迹与待联调项，以及产物质检结果。B 不替 A 认定政策事实、审核顺序或账号隔离通过。
+
+#### 共同边界与生产接入门槛
+
+两机同轮开发期间只使用模拟供应商、fixture 或本地假数据；模拟通过仅说明代码和功能可开发，明确不等于已接入真实 MiniMax、Capsule、LLM、真实账号或真实设备。凡缺少供应商授权、endpoint、账号、策略来源或设备条件，必须登记为阻塞项，不得硬编码密钥、伪造 job、伪造政策来源或把假输出包装成交付物。B 在本仓库实现 generateStory 的 IPC 与授权中转调用、视频和配音适配及本地合成，A 负责 LLM 提示、结构校验和编辑回填。公共后台和密钥由 `octop_blender` 维护，本仓库不复制后台实现，也不绕过其授权边界。
+
+B 在本轮编码时就要在提交与交付入口复核三类事实：运行版本与项目版本是否一致，审核签名是否对应最终样片和 revision，账号/项目/输出是否在正确租户范围内。任一复核失败都不得进入真实设备验收。最终真机验收必须覆盖双账号隔离、改版失效、取消暂停恢复、超时对账、重启恢复、局部返工以及 音视频探测、封面解码和字幕校验，并保留可回放的 job event、审核和交付凭证。不因本轮任务顺手重构无关代码、替换现有组件或修改其他工作区内容。
+
+#### 两组共同的接口约定
+
+沿用 `window.octopDesktop.dramaV1` 及原错误信封。旧的五个方法继续兼容。以下为本轮新增约定，A 在页面内写开发用模拟实现，B 按相同输入独立实现主进程与 preload。任何字段变更先同步两组进度记录。
+
+| 调用 | 成功返回与约束 |
+|---|---|
+| `capabilities()` | `{mode,account_scope,story,video,tts,compose,probe}`，mode 为 live/mock/unavailable，后五项为布尔值。账号范围为不含凭据的稳定标识，未认证时为空。界面分别显示连接状态和真实能力 |
+| `generateStory({project,question})` | `{revision,outline,scenes}`，镜头附 `fact_ids`。仅回填当前账号、项目、集和版本的草稿，过时结果丢弃 |
+| `submit(project)` | 新增 `project.purpose` 为 sample 或 production。脚本审核通过可生成样片，同系列量产须关联已签样片的 `sample_job_id` 和相同规格版本。批量按集逐一调用，返回沿用原任务结构。旧客户端缺 purpose 只能走样片且须复核脚本签核 |
+| `getJob({job_id})` | 增补 `mode,failed_scene_ids`。运行状态增加 paused、reconciling，沿用 cancel，新增 `pause({job_id})`、`resume({job_id})`，均返回任务。对账未明时禁重发 |
+| `preview({job_id,revision})`、`deliver({job_id,revision})` | 前者返回 `{playback_url,output_id}`，只读授权播放地址。后者要求发布签核和质检通过，返回 `{manifest_id,files}`，files 为相对文件名数组。无真实交付凭证不得置 delivered |
+
+独立联调用第一轮 12 秒样例。分别覆盖剧本已签但样片未签、量产未签样片、第二镜失败、重启后账单未知、交付缺文件。第二镜失败用例把原镜头拆为两个不同 ID 的 6 秒镜头。预期依次为允许生成样片、拒绝量产、整集失败、仅对账、拒绝交付。两边各自提交契约测试，模拟数据不计入真机通过记录。
+
+#### 认领口令与合并安排
+
+**华为笔记本直接发送**
+
+> 在 Octop-electron 读取最新 origin/develop 的 docs/todo.md 中 T-008 的 R2 全文。你是华为笔记本 A，认领 A4–A8，在 feature/t008-r2-content 按本轮规则登记，独立完成修复和开发。用开发模拟桥先行，按阶段更新 docs/progress/T008-A.md 并推送，完成后提 PR 到 develop。遇外部阻塞继续其他独立项，列明未验证项。
+
+**台式机直接发送**
+
+> 在 Octop-electron 读取最新 origin/develop 的 docs/todo.md 中 T-008 的 R2 全文。你是台式机 B，认领 B4–B8，在 feature/t008-r2-production 按本轮规则登记，独立完成修复和真实适配代码。用固定输入及替身先行，按阶段更新 docs/progress/T008-B.md 并推送，完成后提 PR 到 develop。合并后负责联调，未获授权不发起付费调用。
+
+1. 两台机器先 fetch，确认基线含 R2。新分支从最新 origin/develop 建，脏目录另开干净 worktree。已有同名分支核对认领记录后续作。首次仅向本组原进度文件追加 R2、设备、基线 SHA 和任务状态，推送可见即认领，不覆盖首轮记录。两组不同时编辑 TODO。
+2. 各阶段记录提交、编译结果、阻塞及下一步。A 在 dashboard 跑 `npx tsc -b`，B 在 desktop/src 跑 `pnpm exec tsc --noEmit`。本机只编译，测试用例交专业机执行。两边可同时提 PR，先合 B，再由 A 同步 develop 核对接口后合入。禁止沿用首轮免审授权。
+3. 两组均合并后，B 从最新 develop 开 `feature/t008-r2-integration`。先验证账号切换、取消、异常重启、重复提交与失败恢复，再在授权预算内跑 60 秒双角色样片、单镜返工和多集试产。记录实际文件、探测结果、任务轨迹、耗时与费用，回写 T-008。缺凭据、额度或外部服务的项目标待验证，不据此承诺产能或发布。

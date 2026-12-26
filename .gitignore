@@ -44,9 +44,9 @@ ENV/
 # Test / coverage
 .pytest_cache/
 .pytest-tmp/
-# utils/linux_full_test_llm_review.py 的报告与日志（每次跑都会生成）
-utils/.test-reports/
-# utils/windows-desktop/win_full_test.py 的报告与日志（固定落在 latest/）
+# scripts/linux_full_test_llm_review.py 的报告与日志（每次跑都会生成）
+scripts/.test-reports/
+# scripts/windows-desktop/win_full_test.py 的报告与日志（固定落在 latest/）
 .win-desktop-test-reports/
 .testmondata*
 .mypy_cache/
@@ -211,3 +211,7 @@ edge-H.html
 /capsule-cinema/
 /capsule-cinema-cnb/
 /rea-video/
+
+# 分发产物暂存区：scripts/publish-dist-release.py 下载/改写清单的中间文件。
+# 只在本地用，不入库（产物本身走 CNB Release 附件分发）。
+/.dist-staging/

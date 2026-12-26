@@ -69,20 +69,22 @@ Bot 在 CNB 侧完成**。本地不重复实现已在 Issue 里交付的功能�
 
 `resolve_cnb_token()` 认得下面几种写法，命中任一即可：
 
-| 形式 | 例子 | 出处 |
+| 形式 | 例子（占位值） | 出处 |
 |---|---|---|
-| `cnb:` 前缀（git 凭据） | `cnb:ay0MJXIiUYf10894X9rjqNba6fD` | `~/.cnb_token`（与 `readCnbToken()` 一致，取冒号后的密码段） |
-| `令牌:` / `Token:` 标签 | `Token: ay0MJXIiUYf10894X9rjqNba6fD` | CNB 网页复制出的文本块 |
-| 裸值 | `ay0MJXIiUYf10894X9rjqNba6fD` | 单值文件 |
-| `CNB_TOKEN=` | `CNB_TOKEN=ay0MJXIiUYf10894X9rjqNba6fD` | KEY=VALUE 文件 |
+| `cnb:` 前缀（git 凭据） | `cnb:<27位令牌>` | `~/.cnb_token`（与 `readCnbToken()` 一致，取冒号后的密码段） |
+| `令牌:` / `Token:` 标签 | `Token: <27位令牌>` | CNB 网页复制出的文本块 |
+| 裸值 | `<27位令牌>` | 单值文件 |
+| `CNB_TOKEN=` | `CNB_TOKEN=<27位令牌>` | KEY=VALUE 文件 |
 
 > [!NOTE]
 > 一个文件里有多段令牌（如 `octop-electron-three-git-repo-npc-start` 与
-> `octop-deploy-key` 并列）时，解析器**取第一个**。本机的多令牌布局在
-> `~/.ssh/cnb.cool.txt`，用 `CNB_TOKEN_FILE` 指向它即可：
+> `octop-deploy-key` 并列）时，`resolve_cnb_token()` **取第一个**；要取指定那一段用
+> `resolve_named_cnb_token("<令牌名>")`。本机（2026-12-09 起）多令牌布局在
+> `~/.ssh/.cnb_token`，第一段就是 `octop-electron-three-git-repo-npc-start`，默认解析即命中，
+> 无需再设 `CNB_TOKEN_FILE`；仅当凭据在别处时才用它指路：
 >
 > ```bash
-> export CNB_TOKEN_FILE="$HOME/.ssh/cnb.cool.txt"
+> export CNB_TOKEN_FILE="$HOME/.ssh/.cnb_token"
 > ```
 
 所以取令牌必须**按标签取值**，不能 `cat` 整个文件：

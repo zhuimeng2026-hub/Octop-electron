@@ -222,7 +222,33 @@ wails3 task package ARCH=amd64 VERSION=1.4.4 \
 > 旧文档里的 `Octop-video-components-*.exe` 直链是早期单文件安装器格式，代码已改为
 > `manifest.json` + `parts[]` 分片下载（带断点续传与 SHA256），填 `.exe` 会解析失败。
 > manifest URL **支持逗号分隔多节点**（主 + 镜像容灾），取不到时 `environment_install`
-> 返回 `NO_INSTALLER`。线上可用地址见 `scripts/release-video-components.sh` 输出。
+> 返回 `NO_INSTALLER`。
+
+> ★ **2026-12-09 口径变更：分发已切到 CNB 私有仓，不再用 `dw.mengxa.com` 多节点**。
+> `dw.mengxa.com` 已冻结（客户端不再从它下载），它现在的角色是
+> **Remotion / runtime 产物的取货源**。
+>
+> **当前烘焙值**（`desktop/src/electron.vite.config.ts` 的构建期兜底，
+> 与后端下发的坐标一致）：
+>
+> ```bash
+> OCTOP_DESKTOP_VIDEO_COMPONENTS_URL="https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest.json"
+> OCTOP_DESKTOP_REMOTION_COMPONENTS_URL="https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest-remotion.json"
+> OCTOP_DESKTOP_RUNTIME_MANIFEST_URL="https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest-runtime.json"
+> ```
+>
+> - **私有仓 → 必须带 Bearer token**（客户端从后端 `/api/providers/component-download`
+>   拿到 `component_download_token` 后附加到清单与每个分片请求）。
+>   构建期兜底只在**后端不可用**时生效，那时靠 `~/.cnb_token`。
+> - **CNB 附件走 CDN**（302 到 `asset.cnb.cool`），支持 **Range**（实测 206）
+>   → 并行分块下载机制完整可用。
+> - **不再需要烘焙多节点 URL**：单 URL 即可，多 URL 仅作镜像容灾（`manifestURLs()` 支持逗号分隔）。
+> - ⚠️ **换 Release tag 要同步改三处**：后端 settings、本节的环境变量、
+>   三份清单里的 `urls`。漏一处就断链。
+>   权威说明见 [distribution-single-release.md](./distribution-single-release.md)。
+
+<details>
+<summary>历史：`dw.mengxa.com` 多节点实测记录（2026-11-20，通道已冻结）</summary>
 
 > ★ **2026-11-20 实测：manifest URL 必须烘焙多节点**。`dw.mengxa.com` 的 DNS 轮询到
 > 四个 IP，各节点的 TLS/站点配置**并不一致**（实测复核结论）：
@@ -255,6 +281,9 @@ wails3 task package ARCH=amd64 VERSION=1.4.4 \
 > **探测按 (host, scheme) 分别进行**：只探 HTTPS 会把「只服务 HTTP」的好节点误判为死节点，
 > 白丢一半带宽；客户端因此按 `host|scheme` 分组探测，并**按端口维护可用节点列表** ——
 > HTTP-only 的节点不会被派给 :443 连接（它的 TLS 从未验证过）。
+
+</details>
+
 >
 > **part 下载会并行开多个 Range 连接**（默认 4 路，见 `videoComponentConnections`），
 > 连接轮询分配到不同的可达 IP，**各个分片轮流使用 part 的不同镜像**（两个镜像往往是两台不同的机器，

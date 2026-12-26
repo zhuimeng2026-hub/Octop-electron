@@ -49,15 +49,20 @@ export default defineConfig({
       // one entry per component). The Remotion renderer ships a second catalog
       // (schema octop-desktop-video-components/1) that the server hands over
       // through remotion_manifest_url — the two are not interchangeable.
+      //
+      // All three catalogs now live in ONE release (tag dist-2026-12-09) and
+      // are told apart by attachment name. The shell fetches them by the full
+      // URL the server hands over; these build-time values are the fallback
+      // for a shell that gets no server answer.
       VIDEO_COMPONENTS_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_VIDEO_COMPONENTS_URL ??
-          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/components-v2/manifest.json",
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest.json",
       ),
       // The Remotion renderer catalog, used when the server does not hand one
-      // down. Same repository and token, a separate release.
+      // down. Same repository, same release, a different attachment name.
       REMOTION_COMPONENTS_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_REMOTION_COMPONENTS_URL ??
-          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/video-components-1.4.4/manifest.json",
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest-remotion.json",
       ),
       // Python runtime shard manifest. Version-decoupled: the manifest carries
       // its own version. The shards live in the same private CNB repository as
@@ -66,7 +71,7 @@ export default defineConfig({
       // for a shell that has no server answer.
       RUNTIME_MANIFEST_URL: JSON.stringify(
         process.env.OCTOP_DESKTOP_RUNTIME_MANIFEST_URL ??
-          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/runtime-shards-1.4.0/manifest.json",
+          "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest-runtime.json",
       ),
     },
     plugins: [externalizeDepsPlugin()],

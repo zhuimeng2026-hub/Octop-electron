@@ -53,7 +53,7 @@ mcp 2.3.0  → ModuleNotFoundError: No module named 'mcp.server.fastmcp'
 
 POSIX 下分别是 `runtime/python/bin/python3` 与 `runtime/python-rea-video/bin/python`。
 
-`utils/fix-green-capsule-cinema.ps1` 负责建好这两套运行时（它用便携解释器当基座
+`scripts/fix-green-capsule-cinema.ps1` 负责建好这两套运行时（它用便携解释器当基座
 `uv venv`，而不是用组件自带的 `.venv` —— 后者是 Python 3.13，与便携运行时的 3.12
 二进制扩展不兼容，会报 `cannot import name 'ArgsKwargs' from 'pydantic_core._pydantic_core'`）。
 
@@ -102,7 +102,7 @@ executable: process.platform === "win32"
 
 ### 2.1 附带确认：cnb.cool 凭据可用
 
-`~/.ssh/cnb.cool.txt` 里的 token **有效**：
+`~/.ssh/.cnb_token` 里的 token **有效**：
 
 ```
 带认证访问 https://cnb.cool/mengxa.com/rea-video.git/info/refs  → 200

@@ -38,7 +38,7 @@
 | `desktop/src/main/dev/dashboard-dev-server.ts` | 管理 Dashboard 的 Vite 开发服务器与端口 |
 | `desktop/src/scripts/dev-process.mjs` | POSIX 侧进程树监管（Windows 不适用，见 §5） |
 | `desktop/src/scripts/run-dev.sh` | POSIX 默认入口，exec 到 `dev-watch.mjs` |
-| `utils/dev-hot.ps1` / `utils/dev-hot.cmd` | Windows 默认入口，最终同样调用 `dev-watch.mjs` |
+| `scripts/dev-hot.ps1` / `scripts/dev-hot.cmd` | Windows 默认入口，最终同样调用 `dev-watch.mjs` |
 | `docs/desktop-development-hot-reload.md` | 权威规格：目标、范围、6 条验收要求 |
 
 ---

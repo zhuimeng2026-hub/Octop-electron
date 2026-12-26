@@ -1,6 +1,6 @@
 # 打包产物排除清单：哪些目录**不该**进发布版本
 
-> 面向维护 Windows 绿色包（`utils/build-exe.ps1` → electron-builder）的开发者与
+> 面向维护 Windows 绿色包（`scripts/build-exe.ps1` → electron-builder）的开发者与
 > 后续接手的 LLM。**这份清单是踩坑沉淀，不是风格偏好**——每一条都对应一次
 > 实测出来的产物膨胀或构建失败。
 >
@@ -31,8 +31,8 @@
 
 | 路径 | 实测体积 | 文件数 | 为什么会在包里 | 排除方式 |
 |---|---|---|---|---|
-| `desktop/src/node_modules/electron/dist/data/` | **1287.5 MB** | 35,983 | Electron 把运行时 userData 写在了 dist 里；electron-builder 复用 `electronDist` 时整目录 copyDir 进产物 | `utils/clean-build-residue.ps1` 删除 |
-| `desktop/src/release/video-components/` | **1716.7 MB** | 34,408 | `-WithVideoComponents` 的落点，默认构建不跑那个分支；目录建过就一直留着，而配置用 `existsSync` 判断要不要打进包 | `utils/clean-build-residue.ps1` 删除 |
+| `desktop/src/node_modules/electron/dist/data/` | **1287.5 MB** | 35,983 | Electron 把运行时 userData 写在了 dist 里；electron-builder 复用 `electronDist` 时整目录 copyDir 进产物 | `scripts/clean-build-residue.ps1` 删除 |
+| `desktop/src/release/video-components/` | **1716.7 MB** | 34,408 | `-WithVideoComponents` 的落点，默认构建不跑那个分支；目录建过就一直留着，而配置用 `existsSync` 判断要不要打进包 | `scripts/clean-build-residue.ps1` 删除 |
 
 ### 1.2 按需排除 —— 按构建目标决定
 
@@ -65,7 +65,7 @@
 ### 2.1 `emptyDir` 只清输出目录，**不清源目录**
 
 ```
-utils/build-exe.ps1        设 OCTOP_ELECTRON_DIST = node_modules/electron/dist
+scripts/build-exe.ps1        设 OCTOP_ELECTRON_DIST = node_modules/electron/dist
         ↓
 electron-builder.config.ts  electronDist ← OCTOP_ELECTRON_DIST
         ↓
@@ -93,7 +93,7 @@ extraFiles: [
 | 目录 | 用途 | 谁消费 |
 |---|---|---|
 | `release/video-components` | 装进绿色包 `data\`（离线内网包） | electron-builder（`extraFiles`） |
-| `release/video-components-dist` | 打成 ZIP + 清单（按需下载，**正式路径**） | `utils/zip-video-components.ps1`、`utils/publish-video-components.ps1` |
+| `release/video-components-dist` | 打成 ZIP + 清单（按需下载，**正式路径**） | `scripts/zip-video-components.ps1`、`scripts/publish-video-components.ps1` |
 
 **只删前者。删后者会破坏分发链路。**
 
@@ -119,7 +119,7 @@ runtime  components  components-data  video-runtime  portable-cache  tools
 
 ### 3.1 默认流程（已经接好了）
 
-`utils/build-exe.ps1` 的**第 3.1 步**会自动调用清理脚本：
+`scripts/build-exe.ps1` 的**第 3.1 步**会自动调用清理脚本：
 
 ```
 阶段 0   路径与版本
@@ -230,7 +230,7 @@ electron-builder --config.win.compression=store
 | `build-exe.ps1` 阶段 4 的 `Remove-Item -LiteralPath $dashboardDest -Recurse -Force` | `.build-exe-verify.log` 里那次构建就死在这：`Remove-Item : 无法删除项 ...\assets\diagram-5GNKFQAL.CbFP0YyR.js` |
 | 清理 `dist/data`（35,983 文件）、组件树（34,408 文件） | 整树 `Remove-Item` / `robocopy /MIR` 都会被拦 |
 
-**正确做法**（`utils/clean-build-residue.ps1` 的实现）：
+**正确做法**（`scripts/clean-build-residue.ps1` 的实现）：
 
 - **深度优先 + 小批量**：逐个目录处理，目录里的文件按 **40 个一批**删
   （低于阈值 50），删空后再删目录本身；
@@ -259,8 +259,8 @@ electron-builder --config.win.compression=store
 
 | 文件 | 作用 |
 |---|---|
-| `utils/clean-build-residue.ps1` | 清理脚本（本清单的执行者） |
-| `utils/build-exe.ps1` | 打包主脚本，阶段 3.1 接入清理，暴露 `-ZipCompressionLevel` / `-SkipResidueClean` |
+| `scripts/clean-build-residue.ps1` | 清理脚本（本清单的执行者） |
+| `scripts/build-exe.ps1` | 打包主脚本，阶段 3.1 接入清理，暴露 `-ZipCompressionLevel` / `-SkipResidueClean` |
 | `desktop/src/electron-builder.config.ts` | electron-builder 配置：`electronLanguages`、`extraFiles`、`files` 排除规则 |
 | `docs/desktop-build-perf-analysis.md` | 完整性能分析（三组对照实测数据） |
 | `docs/desktop-windows-build.md` | Windows 构建总说明 |

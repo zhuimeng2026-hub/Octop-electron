@@ -9,6 +9,14 @@
 - 新下载的渲染组件放在 `data/video-runtime/`，旧版本已在 EXE 同级的合法 `video-runtime/` 可以复用。必须使用组件内的 Node、Remotion、Chromium。缺失时给出下载或修复提示。基础包解压即开，渲染仍由用户主动按需下载。远程 HTTPS 登录、AI 和资源分发属于联网功能，微信快捷确认继续依赖已登录的本机微信。
 - Windows 绿色包的应用内更新入口必须避免运行 EXE/MSI 安装器和写系统临时目录。在目录式 ZIP 更新实现前，本轮使用明确的手动 ZIP 更新说明，并保留原 `data/`。显式导出到用户选择的文件路径属于用户操作。
 - **外部工具与字体必须取自应用目录**（PRD §4.1 S8）。ffmpeg / ffprobe 与中文字体只允许从**应用目录内**取到：运行时分片装到 `data/tools/`，离线内网包可随包放 `tools/`。壳在应用目录里先找它们，找不到才退回系统 `PATH`（仅开发机兜底）。系统 `PATH` 上的 ffmpeg 可能只是一个裁剪版 shim（例如工具链自带的那版没有 `pad` / `drawtext` 滤镜），把它的能力不足报成「本机没有 FFmpeg」会让用户误判。**默认不随包分发**这两个工具——完整版 ffmpeg + ffprobe 约 320MB，会撑破绿色包体积预算，违背 S6；正式包走「登录后按需下载」，需要离线内网包时用 `build-exe.ps1 -WithMediaTools`。缺工具时界面报出**具体缺哪个、在哪找过**。
+- **受管视频组件（rea-video / capsule-cinema）也必须装在应用目录内**。落点是
+  `<Octop 应用数据目录>/components/<id>/<version>/`（分发清单里每个分片的 `target`），该组件自带的 Python 运行时
+  在同一版本目录下的 `python/`。应用数据目录的解析规则：绿色版 = `Octop.exe` 同级的 `data/`
+  （`resolveAppDataDir()`：应用目录可写就用 `<exeDir>/data`，否则才回退 `<userData>/data`；正式包要求可写，
+  不可写时明确提示并退出）。组件路径由 `resolveManagedComponentPaths()` 用 `resolveWithin` 守卫解析，
+  **拒绝任何落到该根之外的目标或联接**。因此绿色版全程不写系统目录、不写 `%APPDATA%`；
+  只有开发版才允许用本机源码 checkout 代替下载件（`OCTOP_DEV_REA_VIDEO_DIR` / `OCTOP_DEV_CAPSULE_CINEMA_DIR`
+  及其 `*_PYTHON`，打包版忽略这些变量，见 [portable-video-components/PRD.md §11](./design/portable-video-components/PRD.md)）。
 
 ## Windows 依赖安装与运行写入审计（2026-12-03）
 
@@ -16,7 +24,7 @@
 
 | 检查范围 | 本轮发现 | 修正要求 |
 | --- | --- | --- |
-| `setup-local-deps.ps1` 和 `utils/bootstrap-local.ps1` | uv 原先可以安装到用户目录。Python、包管理器和浏览器的缓存各有默认位置。Node 的旧安装入口会调用 `winget`，初始化还可能把新目录联接到旧的 `~/.octop`。 | 必须使用仓库内的 `.tools/`、`.venv/` 和构建目录。下载安装、缓存和临时目录必须一并指定。启动器可以设置当前进程及其子进程的环境变量。旧目录和旧联接的目标必须保留原样。 |
+| `setup-local-deps.ps1` 和 `scripts/bootstrap-local.ps1` | uv 原先可以安装到用户目录。Python、包管理器和浏览器的缓存各有默认位置。Node 的旧安装入口会调用 `winget`，初始化还可能把新目录联接到旧的 `~/.octop`。 | 必须使用仓库内的 `.tools/`、`.venv/` 和构建目录。下载安装、缓存和临时目录必须一并指定。启动器可以设置当前进程及其子进程的环境变量。旧目录和旧联接的目标必须保留原样。 |
 | 本机构建和启动脚本 | 从新 PowerShell 启动时，部分脚本仍从系统 `PATH` 查找工具。部分打包验收会注册 Windows 计划任务。 | 桌面构建入口必须能从仓库内调用工具。验收启动必须直接运行刚构建的 EXE。 |
 | 正式 Windows 桌面、渲染和 MCP | 正式壳已有 `data/`、日志和 Chromium 存储隔离。运行时下载、子进程环境和手工组件配置仍需分别核对。 | 必须在应用目录内解析执行程序、组件工作目录、缓存与临时文件。具有目录外目标的联接不得作为受管安装位置。发现依赖缺失时必须报告缺件，并提供应用内的下载或修复入口。 |
 
@@ -28,7 +36,7 @@
 
 | 操作 | 通过条件 |
 | --- | --- |
-| 从其他工作目录运行 `utils/bootstrap-local.ps1 -Check` 和 `setup-local-deps.ps1 -CheckNode` | 按脚本位置解析仓库，检查本地工具，检查本身不创建目录、不执行安装。 |
+| 从其他工作目录运行 `scripts/bootstrap-local.ps1 -Check` 和 `setup-local-deps.ps1 -CheckNode` | 按脚本位置解析仓库，检查本地工具，检查本身不创建目录、不执行安装。 |
 | 在没有全局 Node、Python、uv 或 pnpm 的 Windows 上执行 `setup-local-deps.ps1 -NoBuild` | 工具及安装缓存落在 `.tools/`，开发 Python 环境落在 `.venv/`，包依赖落在各自的 `node_modules/`。用指定到外部目录的缓存和 Python 环境变量复验，工具仍写入本仓库。 |
 | 使用以前运行过的工作区重新安装 | 受管目录若指向外部联接，必须中止并显示路径。原目录中的数据和旧联接目标保持原样。 |
 | 执行打包后的启动验证 | 直接启动新产物的 EXE 并跟踪返回的进程，无 Windows 计划任务记录。 |
@@ -54,6 +62,7 @@ Windows 最低验收要用全新可写目录和干净用户配置。用其他工
 | --- | --- |
 | 首次启动 | 解压到普通用户可写的含空格或中文目录，从不同工作目录运行。界面可打开，执行一次远程 HTTPS 登录。日志从启动阶段写到 `data/logs/desktop/desktop.log`，登录前无需下载渲染组件。 |
 | 运行时下载与修复 | 无外置 Node 或浏览器时，按需下载到 `data/video-runtime/` 并输出 MP4。移开随组件交付的浏览器，环境检查应报告缺件，即便系统装有浏览器。 |
+| 受管视频组件 | 从界面安装 rea-video / capsule-cinema 后核对：组件落在 `data/components/<id>/<version>/`，自带 `python/` 运行时在同一版本目录内；用写入跟踪确认全程没有写 `%APPDATA%`、`Program Files` 或其它系统目录；把整个应用目录搬到新位置后组件仍可用。 |
 | 环境隔离 | 给 `OCTOP_HOME`、`OCTOP_LOG_DIR`、`OCTOP_DESKTOP_DATA_DIR`、`OCTOP_DESKTOP_VIDEO_RUNTIME` 和 `REMOTION_BROWSER_EXECUTABLE` 设置指向目录外的值。正式包仍使用包内路径，有效的开发态覆盖另行验证。 |
 | 无写权限 | 当普通用户无法写入应用目录时，清晰提示并退出。使用文件与进程跟踪核对 Octop 管理的日志、缓存、临时文件与组件均未写入外部用户目录。 |
 | 搬移和更新 | 退出后把整目录移动到新位置，复测设置、素材、日志和组件。更新时把新 ZIP 解压到新目录，从旧目录复制 `data/`，旧版同级运行时可以随目录复制。换机登录允许重新授权。 |

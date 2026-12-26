@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import httpx
@@ -164,6 +165,49 @@ def test_disabled_media_generation_does_not_build_harness_config(
     )
 
     assert media.harness_config() is None
+
+
+def test_incomplete_newapi_route_is_disabled_without_fallback(
+    store: tuple[MediaGenerationSettingsStore, SettingsRepo, SecretRepo],
+) -> None:
+    media, settings, _ = store
+    provider = MediaProviderUpdate(
+        id="gateway-main",
+        provider="newapi",
+        display_name="Gateway",
+        enabled=True,
+        base_url="https://gateway.invalid/v1",
+        image_enabled=True,
+        video_enabled=True,
+        image_model="custom-image-model",
+        video_model="custom-video-model",
+        api_key="gateway-test-key",
+    )
+    media.save(
+        enabled=True,
+        providers=[provider, _provider("ark-main", "volcengine", api_key="ark-test-key")],
+        default_image_provider="gateway-main",
+        default_video_provider="ark-main",
+    )
+
+    saved = json.loads(settings.get("media_generation_config_v2") or "{}")
+    saved["providers"][0]["base_url"] = ""
+    saved["providers"][0]["image_model"] = ""
+    saved["providers"][0]["video_model"] = ""
+    settings.set("media_generation_config_v2", json.dumps(saved))
+
+    view = media.load()
+    assert view.providers[0].base_url == ""
+    assert view.providers[0].image_model == ""
+    assert view.providers[0].video_model == ""
+
+    config = media.harness_config()
+
+    assert config is not None
+    assert config.default_image_provider is None
+    assert config.default_video_provider == "ark-main"
+    assert all(not item.image_enabled for item in config.providers)
+    assert [item.id for item in config.providers] == ["ark-main"]
 
 
 @pytest.mark.parametrize(

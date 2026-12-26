@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   Monitor,
   MessageSquareText,
+  MessagesSquare,
   // Timer,          // hidden: 自动化入口（见 buildNavSections）
   SlidersHorizontal,
   Waypoints,
@@ -22,6 +23,7 @@ import {
   PanelsTopLeft,
   Wrench,
   Clapperboard,
+  Film,
   RefreshCw,
   ScanLine,
   Mic,
@@ -90,7 +92,7 @@ export interface NavSection {
   items: NavItem[];
 }
 
-/** Every nav item key the sidebar can show. Keep in sync with `SIDEBAR_NAV_KEYS` in `octop.infra.users.preferences`. */
+/** Every nav item key the sidebar can show. Layout persistence is local; the backend `SIDEBAR_NAV_KEYS` copy in `octop.infra.users.preferences` is legacy-only. */
 export const SIDEBAR_NAV_KEYS = [
   "chat",
   "product-library",
@@ -107,7 +109,10 @@ export const SIDEBAR_NAV_KEYS = [
   "workbench",
   "remote-desktop",
   "acp",
+  "micro-drama",
   "video-wizard",
+  "capsule-create",
+  "capsule-conversation",
   "video-rerender",
   "video-breakdown",
   "video-narration",
@@ -174,7 +179,10 @@ export const SIDEBAR_GROUPED_NAV_KEYS = [
   "workbench",
   "remote-desktop",
   "acp",
+  "micro-drama",
   "video-wizard",
+  "capsule-create",
+  "capsule-conversation",
   "video-rerender",
   "video-breakdown",
   "video-narration",
@@ -285,10 +293,33 @@ export function buildNavSections(
   const videoItems: NavItem[] = [];
   {
     videoItems.push({
+      key: "micro-drama",
+      path: "/micro-drama",
+      icon: <Film size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.microDrama",
+    });
+    videoItems.push({
       key: "video-wizard",
       path: isDesktop ? "/local-video-wizard" : "/product-library/video-wizard",
       icon: <Clapperboard size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.videoProduction",
+    });
+    // The original-video workbench: quote → confirm → produce → export,
+    // driven by the shared backend. A route row, not an action row — it
+    // opens a page.
+    videoItems.push({
+      key: "capsule-create",
+      path: "/capsule-create",
+      icon: <Sparkles size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.capsuleCreate",
+    });
+    // The conversational (simulated) surface: same dual-column shape as
+    // the workbench, but it never spends credits.
+    videoItems.push({
+      key: "capsule-conversation",
+      path: "/capsule-conversation",
+      icon: <MessagesSquare size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.capsuleConversation",
     });
     // Action row: it re-renders through the Capsule Cinema MCP server
     // instead of opening a route.

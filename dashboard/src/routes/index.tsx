@@ -24,6 +24,11 @@ const PersonalizationPage = lazy(
 const ACPPage = lazy(() => import("../pages/Agent/ACP"));
 const TokenUsagePage = lazy(() => import("../pages/Control/TokenUsage"));
 const VideoEnvironmentPage = lazy(() => import("../pages/VideoEnvironment"));
+const MicroDramaPage = lazy(() => import("../pages/MicroDrama"));
+const CapsuleCreatePage = lazy(() => import("../pages/CapsuleCreateRoute"));
+const CapsuleConversationPage = lazy(
+  () => import("../pages/CapsuleConversationRoute"),
+);
 
 // Lazy-loaded pages — Control
 const RemoteDesktopPage = lazy(() => import("../pages/Control/RemoteDesktop"));
@@ -78,7 +83,11 @@ export const pathToKey: Record<string, string> = {
   "/local-library": "local-library",
   "/local-video-wizard": "video-wizard",
   "/product-library/video-wizard": "video-wizard",
+  "/capsule-create": "capsule-create",
+  "/capsule-conversation": "capsule-conversation",
   "/video-environment": "video-environment",
+  "/micro-drama": "micro-drama",
+  "/micro-drama/review": "micro-drama",
   "/bridge": "bridge",
   "/personalization": "personalization",
   "/personalization/skills": "personalization",
@@ -192,6 +201,13 @@ export const routeConfigs: RouteConfig[] = [
     element: <ProductVideoWizardPage />,
   },
   { path: "/video-environment", element: <VideoEnvironmentPage /> },
+  { path: "/micro-drama", element: <MicroDramaPage /> },
+  { path: "/capsule-create", element: <CapsuleCreatePage /> },
+  { path: "/capsule-conversation", element: <CapsuleConversationPage /> },
+  {
+    path: "/micro-drama/review",
+    element: <MicroDramaPage initialTab="review" />,
+  },
   { path: "/bridge", element: <BridgePage /> },
   {
     path: "/personalization/acp",

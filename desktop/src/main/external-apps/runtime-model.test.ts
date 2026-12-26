@@ -1,143 +1,59 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "node:test";
 
+import type { LlmConfig } from "../../shared/billing-contract";
 import {
-  fetchRuntimeModelEnv,
+  ELECTRON_APP_ID,
   isCapsuleCinemaEntry,
   isReaVideoEntry,
-  reaVideoVlmEnv,
-  studioGatewayEnv,
+  planToolModel,
+  supportsImageInput,
 } from "./runtime-model";
 
-function jsonResponse(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
+const baseConfig: LlmConfig = {
+  appId: "octop_electron",
+  providerName: "newapi",
+  model: "gpt-4o-mini",
+  protocol: "openai",
+  maxTokens: 4096,
+  timeoutMs: 30000,
+  inputModalities: ["text"],
+  visionModels: [],
+};
 
-test("the active model's coordinates become the studio's environment", async () => {
-  const seen: Array<{ url: string; auth: string | null }> = [];
-  const env = await fetchRuntimeModelEnv("https://octop.example/", "tok-1", {
-    fetchImpl: async (input: string | URL | Request, init?: RequestInit) => {
-      seen.push({
-        url: String(input),
-        auth: new Headers(init?.headers).get("Authorization"),
-      });
-      return jsonResponse({
-        provider_name: "openai",
-        model: "gpt-4o",
-        base_url: "https://api.openai.com/v1/",
-        api_key: "sk-secret",
-      });
-    },
-  } as never);
-
-  assert.ok(env);
-  assert.equal(env.CREW_MODEL_NAME, "gpt-4o");
-  assert.equal(env.CREW_API_KEY, "sk-secret");
-  // The trailing slash is dropped: the studio appends paths to the base.
-  assert.equal(env.CREW_BASE_URL, "https://api.openai.com/v1");
-  assert.equal(seen[0]?.url, "https://octop.example/api/providers/runtime-model");
-  assert.equal(seen[0]?.auth, "Bearer tok-1");
+test("electron app id is the octop app id", () => {
+  assert.equal(ELECTRON_APP_ID, "octop_electron");
 });
 
-test("an incomplete answer yields no environment", async () => {
-  const missingKey = await fetchRuntimeModelEnv("https://octop.example", "tok-1", {
-    fetchImpl: async () =>
-      jsonResponse({
-        provider_name: "openai",
-        model: "gpt-4o",
-        base_url: "https://api.openai.com/v1",
-        api_key: "",
-      }),
-  } as never);
-  assert.equal(missingKey, null);
-
-  const denied = await fetchRuntimeModelEnv("https://octop.example", "tok-1", {
-    fetchImpl: async () => jsonResponse({ detail: "forbidden" }, 403),
-  } as never);
-  assert.equal(denied, null);
+test("entry classification matches capsule and rea-video", () => {
+  assert.equal(isCapsuleCinemaEntry({ name: "Capsule Cinema", path: "/apps/x" }), true);
+  assert.equal(isCapsuleCinemaEntry({ name: "胶囊", path: "/apps/x" }), true);
+  assert.equal(isCapsuleCinemaEntry({ name: "Other", path: "/apps/capsule-cinema" }), true);
+  assert.equal(isCapsuleCinemaEntry({ name: "rea-video", path: "/apps/rea-video" }), false);
+  assert.equal(isReaVideoEntry({ id: "managed-rea-video", name: "x", path: "/x" }), true);
+  assert.equal(isReaVideoEntry({ name: "rea-video", path: "/x" }), true);
+  assert.equal(isReaVideoEntry({ name: "x", path: "/apps/rea-video" }), true);
 });
 
-test("no backend or no token means no lookup at all", async () => {
-  let called = false;
-  const fetchImpl = async () => {
-    called = true;
-    return jsonResponse({});
-  };
-  assert.equal(await fetchRuntimeModelEnv(null, "tok-1", { fetchImpl } as never), null);
-  assert.equal(await fetchRuntimeModelEnv("https://octop.example", "", { fetchImpl } as never), null);
-  assert.equal(called, false);
+test("capsule planning accepts the configured model and output cap", () => {
+  const plan = planToolModel("capsule", baseConfig);
+  assert.deepEqual(plan, { purpose: "capsule", model: "gpt-4o-mini", maxTokens: 4096 });
 });
 
-test("the studio is recognised by its directory or its name", () => {
-  assert.equal(
-    isCapsuleCinemaEntry({ name: "anything", path: "D:\\capsule-cinema" }),
-    true,
+test("rea-video requires image input support", () => {
+  assert.equal(supportsImageInput(baseConfig), false);
+  assert.equal(planToolModel("rea-video", baseConfig), null);
+  assert.equal(supportsImageInput({ ...baseConfig, inputModalities: ["text", "image"] }), true);
+  assert.deepEqual(
+    planToolModel("rea-video", { ...baseConfig, inputModalities: ["text", "image"] }),
+    { purpose: "rea-video", model: "gpt-4o-mini", maxTokens: 4096 },
   );
-  assert.equal(
-    isCapsuleCinemaEntry({ name: "胶囊影棚", path: "D:\\apps\\studio" }),
-    true,
-  );
-  assert.equal(
-    isCapsuleCinemaEntry({ name: "Capsule Cinema", path: "D:\\apps\\studio" }),
-    true,
-  );
-  assert.equal(
-    isCapsuleCinemaEntry({ name: "rea-video", path: "D:\\rea-video" }),
-    false,
-  );
+  assert.equal(supportsImageInput({ ...baseConfig, visionModels: ["gpt-4o-mini"] }), true);
 });
 
-test("rea-video is recognised by managed id, name or path", () => {
-  assert.equal(
-    isReaVideoEntry({ id: "managed-rea-video", name: "Video", path: "D:\\tools\\octop" }),
-    true,
-  );
-  assert.equal(isReaVideoEntry({ name: "rea-video", path: "D:\\tools\\octop" }), true);
-  assert.equal(isReaVideoEntry({ name: "Video", path: "D:\\apps\\rea-video" }), true);
-  assert.equal(
-    isReaVideoEntry({ id: "managed-capsule-cinema", name: "Studio", path: "D:\\capsule-cinema" }),
-    false,
-  );
-});
-
-test("only a vision model becomes the rea-video VLM environment", () => {
-  const info = {
-    provider_name: "newapi",
-    model: "MiniMax-M2.5",
-    base_url: "https://aikey4k.mengxa.com:8443/v1",
-    api_key: "sk-secret",
-    vision_models: ["MiniMax-M3.1-Flash-Preview"],
-  };
-  const env = reaVideoVlmEnv(info);
-  assert.deepEqual(env, {
-    REA_VLM_BASE_URL: "https://aikey4k.mengxa.com:8443/v1",
-    REA_VLM_API_KEY: "sk-secret",
-    REA_VLM_MODEL: "MiniMax-M3.1-Flash-Preview",
-  });
-
-  const textOnly = reaVideoVlmEnv({ ...info, vision_models: [] });
-  assert.equal(textOnly, undefined);
-});
-
-test("gateway media credentials are injected only for the gateway provider", () => {
-  const info = {
-    provider_name: "newapi",
-    model: "MiniMax-M2.5",
-    base_url: "https://aikey4k.mengxa.com:8443/v1",
-    api_key: "sk-secret",
-    vision_models: [],
-  };
-
-  const gatewayEnv = studioGatewayEnv(info);
-  assert.equal(gatewayEnv.NEW_API_BASE, "https://aikey4k.mengxa.com:8443/v1");
-  assert.equal(gatewayEnv.NEW_API_TOKEN, "sk-secret");
-  assert.equal(gatewayEnv.CREW_BASE_URL, "https://aikey4k.mengxa.com:8443/v1");
-
-  const officialEnv = studioGatewayEnv({ ...info, provider_name: "minimax" });
-  assert.equal(officialEnv.NEW_API_BASE, undefined);
-  assert.equal(officialEnv.NEW_API_TOKEN, undefined);
-  assert.equal(officialEnv.CREW_MODEL_NAME, "MiniMax-M2.5");
+test("missing or foreign configs never plan a model", () => {
+  assert.equal(planToolModel("capsule", null), null);
+  assert.equal(planToolModel("capsule", { ...baseConfig, appId: "other_app" }), null);
+  assert.equal(planToolModel("capsule", { ...baseConfig, model: "  " }), null);
+  assert.equal(planToolModel("capsule", { ...baseConfig, maxTokens: null })?.maxTokens, null);
 });

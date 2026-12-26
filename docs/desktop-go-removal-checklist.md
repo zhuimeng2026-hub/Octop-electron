@@ -29,7 +29,7 @@
 | 补齐功能缺口 | `0389b05b` | 聊天附件拖放移植到 Electron（`desktop/src/main/drop/`） |
 | 清理失效探测 | `707beb17` | Dashboard 侧 `DesktopWindowControls` / `utils/desktopExternalLinks.ts` / `octopDesktopShell` 标记位 |
 | 同步活跃引用 | `707beb17`、后续提交 | `.gitignore`、`desktop/src/.gitignore`、CODEOWNERS 注释、两个桌面 workflow 注释、`AGENTS.md` 本地验证表、`desktop/README.md`、`desktop/portable/AGENT_ELECTRON_INTEGRATION.md` |
-| 打包入口收敛 | `8dd6d313` | 绿色版接入微信 SSO 桌面桥，`utils/build-green.ps1` 成为绿色执行版唯一入口 |
+| 打包入口收敛 | `8dd6d313` | 绿色版接入微信 SSO 桌面桥，`scripts/build-green.ps1` 成为绿色执行版唯一入口 |
 
 **本轮（`feature/desktop-go-removal`，基于 `cnb/develop`）要补的**——CNB 侧明确把 NSIS→绿色包 判为
 「产品口径变更（PRD §4.1.1.1），不在本轮清理范围内」，现已拍板，故由本轮执行：

@@ -2,7 +2,7 @@
 
 背景
 ----
-`utils/nightly/full-test/run-full-test.sh` 结束时会把被测 SHA 写进
+`scripts/nightly/full-test/run-full-test.sh` 结束时会把被测 SHA 写进
 ``$STATE_DIR/last-tested-rev``，下游拿它当「上一版测过、且是绿的」的凭据。
 
 原来的写入条件是 ``if [ "$FINAL_RC" != 2 ]``，也就是「只要不是阻塞就写」。
@@ -30,7 +30,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = REPO_ROOT / "utils" / "nightly" / "full-test" / "run-full-test.sh"
+SCRIPT = REPO_ROOT / "scripts" / "nightly" / "full-test" / "run-full-test.sh"
 
 needs_bash = pytest.mark.skipif(
     shutil.which("bash") is None, reason="the nightly entry point is a bash script"

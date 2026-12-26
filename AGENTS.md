@@ -455,6 +455,12 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
   release notes and the README never need to name it. Say "已部署好的 Octop 服务" /
   "the deployed Octop server" instead. This applies to `scripts/cnb-release/REPO_README*.md`,
   release bodies, the packaged `README.txt` and any other text a downloader reads.
+- **Do not plan or charge sub-6s image-to-video shots, and do not confuse explicit still shots with
+  static fallback.** Hailuo 2.3 clips are 6–10s and upstream allows at most 3 real video clips per day;
+  use `kind: "still"` / `video_generation_type: "still_image"` for the remaining duration and never
+  disable fallback detection to pass QA. See
+  [PRD §3.2.4](./docs/PRD.md#324-图生视频资源边界与静帧补齐2026-12-26补入) and
+  [capsule-conversation-implementation §15.2](./docs/capsule-conversation-implementation.md#152-分镜规划的资源能力边界2026-12-26).
 
 ## 9. Where to look
 
@@ -527,10 +533,12 @@ here and both look like "the feature was never implemented":
   it is *fresh*. After editing `dashboard/`, run `cd dashboard && npm run build` **before**
   packaging, then prove the artifact carries the change:
   `grep -c "<feature marker>" desktop/src/release/win-unpacked/resources/portable/packages/octop/dashboard/assets/*.js`.
-- **A new sidebar key must be synced in four places** (`SIDEBAR_NAV_KEYS` and
+- **A new sidebar key must be synced in three frontend places** (`SIDEBAR_NAV_KEYS` and
   `SIDEBAR_GROUPED_NAV_KEYS` in `dashboard/src/layouts/sidebarNav.tsx`, `NEWLY_ADDED_NAV_KEYS`
-  in `sidebarNavLayout.ts`, and `SIDEBAR_NAV_KEYS` in `src/octop/infra/users/preferences.py`).
-  Miss `NEWLY_ADDED_NAV_KEYS` and every existing user's saved sidebar layout hides the new row.
+  in `sidebarNavLayout.ts`). Sidebar layout now persists locally per user (`sidebarNavStorage.ts`),
+  so the `SIDEBAR_NAV_KEYS` copy in `src/octop/infra/users/preferences.py` is legacy remote-layout
+  compatibility only — do not edit it for new sidebar keys. Miss `NEWLY_ADDED_NAV_KEYS` and every
+  existing user's saved sidebar layout hides the new row.
 - External-app configuration lives in the **Electron userData** directory
   (`%APPDATA%\octop-desktop\external-apps.json`), **not** in the repo and **not** in `~/.octop/`.
   It is per-machine and never shipped with the installer.

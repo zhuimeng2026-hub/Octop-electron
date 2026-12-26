@@ -92,7 +92,9 @@ export interface NavItem {
 }
 ```
 
-### ⚠️ 改侧栏必须同步的四处
+### ⚠️ 改侧栏必须同步的位置（当前布局本机存储）
+
+当前侧栏布局由前端本机按用户保存（`dashboard/src/layouts/sidebarNavStorage.ts`，`localStorage`，键 `octop:sidebar-nav-layout:v1:<userId>`），新增侧栏项只需同步下面前三处。第 4 处是旧版远程 `sidebar_nav` 接口的兼容白名单，当前前端不再提交 `sidebar_nav`，**不要为新侧栏 key 修改第 4 处**。
 
 漏掉任何一处，入口都可能「存在但看不见」：
 
@@ -101,12 +103,19 @@ export interface NavItem {
 | 1 | `dashboard/src/layouts/sidebarNav.tsx` → `SIDEBAR_NAV_KEYS` | 侧栏自定义器不认识该 key |
 | 2 | 同上 → `SIDEBAR_GROUPED_NAV_KEYS` | 分组归属判定失败 |
 | 3 | 同上 → `NEWLY_ADDED_NAV_KEYS` | **老用户保存过的布局会把新 key 当成"用户删掉的项"而隐藏** |
-| 4 | `src/octop/infra/users/preferences.py` → `SIDEBAR_NAV_KEYS` | 后端保存布局时抛 `unknown sidebar nav item` |
+| 4 | `src/octop/infra/users/preferences.py` → `SIDEBAR_NAV_KEYS`（旧版兼容） | 仅旧版前端仍走 `PATCH /api/preferences` 的 `sidebar_nav` 时相关；当前前端已改为本机存储 |
 
 > **第 3 条是最隐蔽的**：`sidebarNavLayout.ts` 的 `editorFromCatalog()` 把「存储的布局里没提到的
 > key」一律视为隐藏。**新版本新增的 key 必须显式加进 `NEWLY_ADDED_NAV_KEYS`**，
 > 才会回落到默认位置而不是消失。
 > 现成例子：`export const NEWLY_ADDED_NAV_KEYS = ["video-wizard", "video-rerender", "video-breakdown", "video-narration"] as const;`
+
+> **公共后台边界（T-008，2026-12-22 记录）**：第 4 处 `src/octop/infra/users/preferences.py` 属于公共后台。
+> T-008 A 组 PR #85 曾为 `/micro-drama` 侧栏项在该文件 `SIDEBAR_NAV_KEYS` 增加 `"micro-drama"` 一行；
+> `feature/t008-integration` 已把侧栏布局改为前端本机存储，该白名单随之**冻结**：既有条目（含 `"micro-drama"`）
+> 保留供旧版远程布局读出并一次性迁移，但**不再为新侧栏 key 增加条目**。
+> 后续新增侧栏项只同步前三处；确需改动第 4 处须先与公共后台归属方 `octop_blender` 确认。
+> 详见 [PRD §4.1.1.3](./PRD.md#41113-双机开发任务的公共后台边界t-0082026-12-22-记录)。
 
 ### ⚠️ 临时隐藏名单
 
@@ -337,6 +346,68 @@ MCP 层与 CLI 层用**同一套 envelope**（`ok` / `status` / `data` / `issues
 
 复刻编辑器通过 `octopDesktop.reaVideoResult.localRemake` 载入及保存 `local-draft.json`、选择本机素材和渲染。草稿包含镜头顺序、时长、字幕、画幅、分辨率和适配方式。镜头可以使用原片对应片段或本机导入的素材。每个镜头可编辑对白台词并独立选择对白音轨，整片单独选择背景配乐。拆解包有分离产物时，编辑器提供人声 `stems/vocals.wav` 和伴奏 `stems/music.wav`，保持参考时间轴。用户也可导入自己的对白音频和配乐。编辑台词只保存文本，音频由所选音轨提供。提交后由本机 FFmpeg 生成 `release/local-remake.mp4`，校验非空成片后提供桌面预览。原片复用由用户选择，渲染无需付费模型。
 
+#### 4.6.1 渲染版本
+
+复刻项目的每次「应用并渲染」产出**独立版本**，不覆盖上一版：
+
+```
+<project>/local-draft.json              # 当前工作草稿
+<project>/local-draft.v<N>.json          # 第 N 版草稿快照
+<project>/release/local-remake.mp4       # 兼容路径：最新一版的副本
+<project>/release/v<N>/local-remake.mp4  # 第 N 版成片
+```
+
+- 版本号 `N` 从 1 起**单调递增**；渲染失败时版本号仍在，重试**复用同一版本号**，不新建版本。
+- 旧版本成片保留可回看；渲染失败**不覆盖**已成片（渲染在暂存目录完成，非空校验通过后才落到版本路径）。
+- 兼容路径 `release/local-remake.mp4` 是**副本**而非硬链，两份文件各有时间戳，「这次渲染是不是刚才那次」仍可用指纹判断。
+- 草稿快照是改动卡「修改前」的唯一来源：草稿本身被覆盖后，原始文案只存在于版本快照与 `inputs/reference_sheet.json` 里。
+
+#### 4.6.2 对话改片（改动卡）
+
+编辑器内置对话面板：用户用自然语言描述修改，桌面端规划出**逐镜头的文案前后对照**（改动卡），用户确认后应用到草稿并渲染为新版本。
+
+- 规划走中转站 LLM（凭据取自后台当前模型），请求体**只由分镜摘要构造**——镜头号、字幕文本、配音文案文本。不含本机路径、素材库内容或缩略图；边界由请求体结构保证，不依赖提示词自律。
+- 改动卡的「修改前」取自项目当前状态，**不取模型自述**——模型记错旧文案也不会让卡片说谎。
+- 字幕改后**烧录进画面**，成片立即可见；配音文案只记录进草稿与版本，声音仍由所选音轨决定（本机渲染管线不读台词文本）。
+- 模型不可达时回落到本地规则：按序数（「第一个镜头」）或被引用的原文定位镜头。
+
+#### 4.6.3 胶囊影棚的改动卡（多镜头多字段）
+
+影棚编辑面板（`CapsuleAgentPanel.tsx`）另有一条**改动卡**链路：用户用自然语言描述修改，桌面端规划出**逐镜头、逐字段的改动前后对照**，用户逐张确认后交给影棚执行。
+
+它与 4.6.2 的复刻改动卡**不是同一条链**，也不要互相复用代码：
+
+| | 复刻项目（4.6.2） | 胶囊影棚（本节） |
+|---|---|---|
+| 改什么 | 字幕 / 配音文案两个纯文本字段 | 结构化 edit kind：`image_region` / `video` / `voice` / `voice_captions` |
+| 一张卡的形状 | 固定两个文案字段 | `changes: {field, before, after}[]`，字段可为字幕 / 对白 / 画面提示词 |
+| 执行动作 | 写回本地草稿 + 本机 ffmpeg 渲染 | 走影棚 MCP `preview_edit`，**可能付费** |
+| 面板 | `LocalRemakeEditor.tsx` | `CapsuleAgentPanel.tsx` |
+
+链路与不变量：
+
+- **通道独立**：影棚走 `octop:capsule-agent:change-cards`（`capsuleAgentChangeCards`），与单 edit 提案的 `octop:capsule-agent:plan`（`capsuleAgentPlan`）**各走各的**。后者回答「该跑哪一次编辑」，前者回答「每个镜头现在是什么、改完是什么」。
+- **共用校验链**：两个通道的工作区读取与全部校验（entry 存在/启用/是影棚/`validation.ok`、`kind=mcp`、工作区在 `output` 内、`read_editable_project` 可用）走同一个 `readCapsuleProjectSnapshot()`，**不复制两份**——改动卡不可能被规划到一个单 edit 路径会拒绝的工作区上。
+- **数据边界**：发给模型的请求体**只由分镜摘要构造**——镜头 id、标签、字幕文本、对白文本。不含 `snapshot.assets[].path`、不含任何本机路径或缩略图；边界由请求体结构保证，不依赖提示词自律。
+- **「修改前」取自 snapshot**：字幕取 `snapshot.captions`、对白取 `snapshot.dialogue`，按镜头 id 对齐。**模型给的 before 字段一律丢弃**——模型记错旧文案也不会让卡片说谎。
+- **画面提示词没有「修改前」**：影棚保存的是画面本身，不是生成它的提示词，所以这一栏**按「新增画面描述」呈现，不画删除线**（画一条空白删除线会让用户以为数据丢了）。字幕与对白仍是真实的删除线前后对照。
+- **模型优先、规则兜底**：模型不可达时回落到本地规则；规则**改不了文案**，此时卡片如实标注「没有改写文案」，不假装改写成功。
+- **逐张采纳，不批量执行**：影棚的 `preview_edit` / `repair_scene` 可能调用付费视频供应商，因此每张卡单独确认后才可能产生付费调用，**不提供「一键批量执行」入口**。一张卡若同时要求改文案和改画面，影棚一次只跑一种 kind，因此拆成两个采纳动作。
+
+实现落点：
+
+| 文件 | 角色 |
+|---|---|
+| `desktop/src/main/external-apps/capsule-change-cards.ts` | 改动卡规划器（prompt 构造、归一化、model / rules 两条路） |
+| `desktop/src/main/index.ts` | `capsuleAgentChangeCards` handler + 共用的 `readCapsuleProjectSnapshot()` |
+| `desktop/src/shared/ipc-contract.ts` | 通道与 `CapsuleChangeField` / `CapsuleChangeCard` / `CapsuleChangeCardsResult` 类型 |
+| `desktop/src/preload/index.ts` | 暴露 `capsuleAgentChangeCards(appId, workspaceDir, intent, token?)` |
+| `dashboard/src/components/CapsuleChangeCardList.tsx` | 改动卡渲染与逐张采纳 |
+| `dashboard/src/components/CapsuleAgentPanel.tsx` | 「生成改动卡（只读）」入口 |
+
+实施规格与分阶段验收见 [design/video-production-workbench/capsule-multi-change-card-ticket.md](./design/video-production-workbench/capsule-multi-change-card-ticket.md)。
+
+
 ## 5. 打包：最容易踩的坑（务必读）
 
 ### 5.1 ⚠️ `build-exe.ps1` **不构建前端**
@@ -438,7 +509,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
   ├─ 检查 NEWLY_ADDED_NAV_KEYS 是否含该 key
   │    └─ 不含 → 老用户布局会隐藏它 → 加进去
   │
-  ├─ 检查四处 SIDEBAR_NAV_KEYS 是否同步
+  ├─ 检查前三处侧栏 key 是否同步（布局已本机存储；后台白名单仅兼容旧客户端）
   │    └─ 漏 → 按 §2 的表补齐
   │
   └─ 入口在但点了报错
@@ -495,7 +566,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\build-exe.ps1
 | 桌面端 MCP 代理 | `desktop/src/main/external-apps/mcp-client.ts`、`manager.ts` |
 | 配置校验 / 存储 | `desktop/src/main/external-apps/validate.ts`、`store.ts` |
 | IPC 契约 | `desktop/src/shared/ipc-contract.ts` |
-| 后端侧栏键 | `src/octop/infra/users/preferences.py` |
+| 后端侧栏键（旧版远程布局兼容） | `src/octop/infra/users/preferences.py` |
 | 打包脚本 | `build-exe.ps1`（**注意不构建前端**） |
 | 外部应用自身文档 | `D:\capsule-cinema\docs\mcp.md` |
 

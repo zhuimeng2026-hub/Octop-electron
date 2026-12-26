@@ -24,18 +24,31 @@ const artifactName = process.env.OCTOP_PLATFORM
 const productName = "Octop";
 
 // Windows artifact set. `zip` stays the default so CI and other callers that
-// load this config directly keep producing exactly one artifact. utils/build-exe.ps1
+// load this config directly keep producing exactly one artifact. scripts/build-exe.ps1
 // sets OCTOP_WIN_TARGETS from -Target so a single build can emit both the green
 // zip and the single-file portable exe (no installer wizard, no registry writes).
-const winTargets = (process.env.OCTOP_WIN_TARGETS ?? "zip")
+// Only no-install targets are allowed; reject nsis/nsis-web/msi/etc. so an
+// environment override cannot bring the installer back.
+const winTargetAllowlist = new Set(["zip", "portable", "dir"]);
+const requestedWinTargets = (process.env.OCTOP_WIN_TARGETS ?? "zip")
   .split(",")
   .map((target) => target.trim())
   .filter(Boolean);
+const disabledWinTargets = requestedWinTargets.filter((target) => !winTargetAllowlist.has(target));
+if (disabledWinTargets.length > 0) {
+  throw new Error(
+    `Windows installer targets are disabled: ${disabledWinTargets.join(", ")}. Octop only ships green targets (${[...winTargetAllowlist].join(", ")}).`,
+  );
+}
+const winTargets = requestedWinTargets.length > 0 ? requestedWinTargets : ["zip"];
 
 export default {
   extraMetadata: { version: electronVersion },
   artifactName,
-  appId: "com.tencent.octop",
+  // Distinct from the Blender Octop app (com.tencent.octop) and its remote
+  // shell (com.tencent.octop.remote) so both installs can run side by side
+  // with separate userData, locks, caches and update channels.
+  appId: "com.tencent.octop.video",
   productName,
   // extraResources places the Dashboard tree outside asar. S7: the shell is a
   // pure client — this tree holds ONLY static frontend files under
@@ -151,15 +164,16 @@ export default {
   },
   linux: {
     target: ["deb", "rpm"],
-    executableName: "octop",
+    executableName: "octop-video",
     icon: "resources/icon.png",
     category: "Utility",
     maintainer: "Octop",
   },
   deb: {
-    // package.json name is octop-desktop. fpm package names live on the target,
-    // not on linux (LinuxConfiguration rejects packageName).
-    packageName: "octop",
+    // package.json name is octop-video. fpm package names live on the target,
+    // not on linux (LinuxConfiguration rejects packageName); the package name
+    // stays distinct from the Blender Octop package so both can be installed.
+    packageName: "octop-video",
     // Neither apt nor rpm has a finish page. The install script places a
     // desktop icon for the account that ran the install (or each normal
     // account when the installer is only root). A later upgrade refreshes an
@@ -168,7 +182,7 @@ export default {
     afterRemove: "build/linux-after-remove.sh",
   },
   rpm: {
-    packageName: "octop",
+    packageName: "octop-video",
     afterInstall: "build/linux-after-install.sh",
     afterRemove: "build/linux-after-remove.sh",
   },

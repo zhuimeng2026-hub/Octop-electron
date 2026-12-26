@@ -30,6 +30,7 @@ import {
   loadReaVideoEntry,
   exportReaVideoStoryboard,
   isStudioStoryboardPath,
+  type StoryboardExportProduct,
 } from "./reaVideo";
 
 /**
@@ -224,6 +225,34 @@ export async function handoffBreakdownToStudio(
 }
 
 /**
+ * What a breakdown hands over to the re-render dialog.
+ *
+ * The remake project is the executable artifact: it carries the source
+ * video, so the dialog opens the local editor and renders it there without
+ * a paid call. The studio's shot list is the fallback — it plans a new
+ * video from the breakdown, but it carries no clips until they are
+ * generated, so it can only be rendered after that.
+ */
+export interface BreakdownHandoff {
+  /** Which artifact was handed over. */
+  kind: "remake" | "studio";
+  /** The directory the re-render dialog should open. */
+  workspaceDir: string;
+}
+
+/** Pick the artifact a breakdown leaves to the re-render dialog. */
+export function pickBreakdownHandoff(
+  remakeDirectory: string,
+  studioWorkspaceDir: string,
+): BreakdownHandoff | null {
+  const remake = remakeDirectory.trim();
+  if (remake) return { kind: "remake", workspaceDir: remake };
+  const studio = studioWorkspaceDir.trim();
+  if (studio) return { kind: "studio", workspaceDir: studio };
+  return null;
+}
+
+/**
  * Hand a breakdown over to the studio and report the new workspace.
  *
  * The studio may not be configured at all; that is reported as a failed
@@ -241,6 +270,12 @@ export async function handoffBreakdown(input: {
   breakdownDir?: string;
   /** Pre-exported storyboard path; skips the export step. */
   storyboardPath?: string;
+  /**
+   * The product a commerce remake is built around. It travels with the
+   * breakdown so the studio binds the product to every shot instead of
+   * inventing one.
+   */
+  product?: StoryboardExportProduct;
 }): Promise<CapsuleHandoffResult> {
   const entry = await loadCapsuleCinemaEntry();
   if (!entry) {
@@ -258,6 +293,7 @@ export async function handoffBreakdown(input: {
         const exported = await exportReaVideoStoryboard(
           reaEntry,
           input.breakdownDir,
+          input.product,
         );
         // Only a path the studio will accept is worth sending. Everything
         // else — an older rea-video without the tool, a tool that wrote

@@ -3,8 +3,6 @@ import { Button, Drawer, Input, Popconfirm } from "antd";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, GripVertical, Plus, Trash2 } from "lucide-react";
 import { message } from "../utils/antdMessage";
-import { apiErrorMessage } from "../utils/apiError";
-import { preferencesApi } from "../api/modules/preferences";
 import {
   builtinNavGroupLabelKey,
   type NavItem,
@@ -29,6 +27,8 @@ import {
   type SidebarNavItemZone,
   type SidebarNavLayout,
 } from "./sidebarNavLayout";
+import { saveSidebarNavLayout } from "./sidebarNavStorage";
+import { logClientEvent } from "../utils/clientLog";
 import styles from "./SidebarNavCustomizer.module.less";
 
 type DragPayload =
@@ -42,12 +42,14 @@ function allowDrop(event: DragEvent) {
 
 export default function SidebarNavCustomizer({
   open,
+  userId,
   catalog,
   layout,
   onClose,
   onSaved,
 }: {
   open: boolean;
+  userId: number | null;
   catalog: NavSection[];
   layout: SidebarNavLayout | null;
   onClose: () => void;
@@ -60,7 +62,6 @@ export default function SidebarNavCustomizer({
   );
   const [preserved, setPreserved] = useState<SidebarNavItemPlacement[]>([]);
   const [cleared, setCleared] = useState(false);
-  const [saving, setSaving] = useState(false);
   const dragRef = useRef<DragPayload | null>(null);
   const wasOpen = useRef(false);
 
@@ -109,9 +110,25 @@ export default function SidebarNavCustomizer({
     setCleared(true);
   };
 
-  const save = async () => {
+  const save = () => {
     if (!cleared && groupNameMissing(draft)) {
+      logClientEvent({
+        scope: "sidebar-nav",
+        step: "customizer.save_rejected",
+        level: "error",
+        detail: "group name missing",
+      });
       message.error(t("nav.groupNameRequired"));
+      return;
+    }
+    if (userId === null) {
+      logClientEvent({
+        scope: "sidebar-nav",
+        step: "customizer.save_rejected",
+        level: "error",
+        detail: "no signed-in user",
+      });
+      message.error(t("nav.saveFailed"));
       return;
     }
     const baseline = layoutFromEditor(editorFromCatalog(catalog, null));
@@ -120,16 +137,24 @@ export default function SidebarNavCustomizer({
       preserved.length === 0 &&
       JSON.stringify(next) === JSON.stringify(baseline);
     const payload = cleared || isDefault ? null : next;
-    setSaving(true);
-    try {
-      await preferencesApi.patch({ sidebar_nav: payload });
-      onSaved(payload);
-      onClose();
-    } catch (error) {
-      message.error(apiErrorMessage(error, t("nav.saveFailed"), t));
-    } finally {
-      setSaving(false);
+    if (!saveSidebarNavLayout(userId, payload)) {
+      logClientEvent({
+        scope: "sidebar-nav",
+        step: "customizer.save_rejected",
+        level: "error",
+        detail: "local storage unavailable",
+        data: { user_id: userId },
+      });
+      message.error(t("nav.saveFailed"));
+      return;
     }
+    logClientEvent({
+      scope: "sidebar-nav",
+      step: "customizer.saved",
+      data: { user_id: userId, is_default: payload === null },
+    });
+    onSaved(payload);
+    onClose();
   };
 
   return (
@@ -156,7 +181,7 @@ export default function SidebarNavCustomizer({
           </Popconfirm>
           <div className={styles.footerActions}>
             <Button onClick={onClose}>{t("common.cancel")}</Button>
-            <Button type="primary" loading={saving} onClick={() => void save()}>
+            <Button type="primary" onClick={save}>
               {t("common.save")}
             </Button>
           </div>

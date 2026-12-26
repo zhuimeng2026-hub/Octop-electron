@@ -76,12 +76,17 @@ def test_categories_match_nav_groups() -> None:
         "skill_packages",
         "knowledge_bases",
         "bridge",
+        "runtime_model",
     }
     assert not PERMISSIONS["connectors"].assignable
     assert "connectors" not in BASELINE_PERMISSIONS
     assert "connector_enabled" in BASELINE_PERMISSIONS
     assert "skill_builtin" in BASELINE_PERMISSIONS
     assert "bridge" in BASELINE_PERMISSIONS
+    # The desktop shell reads the active model's credentials as an ordinary
+    # user, so the key is a default-on setting, not an admin one.
+    assert "runtime_model" in BASELINE_PERMISSIONS
+    assert PERMISSIONS["runtime_model"].category == "settings"
     assert PERMISSIONS["skills"].page == "personalization"
     assert PERMISSIONS["agent_plugins"].page == "personalization"
     assert {k for k, p in PERMISSIONS.items() if p.category == "control"} == {
