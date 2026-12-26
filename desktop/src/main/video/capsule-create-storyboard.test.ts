@@ -13,8 +13,8 @@ const draft: Draft = {
   brief: "商品短片",
   aspectRatio: "9:16",
   shots: [
-    { id: "s1", seconds: 5, description: "展示商品" },
-    { id: "s2", seconds: 4, description: "突出卖点" },
+    { id: "s1", kind: "video", seconds: 6, description: "展示商品" },
+    { id: "s2", kind: "still", seconds: 4, description: "突出卖点" },
   ],
 };
 
@@ -26,6 +26,7 @@ test("lockedDocument emits the expected planning shape without an anchor", () =>
   assert.equal(document.storyboard[0]?.scene_id, 1);
   assert.equal(document.storyboard[0]?.index, 1);
   assert.equal(document.storyboard[0]?.video_generation_type, "image_to_video");
+  assert.equal(document.storyboard[1]?.video_generation_type, "still_image");
   assert.equal(document.storyboard[0]?.use_style_reference, false);
   assert.equal(document.storyboard[0]?.needs_reference, undefined);
   assert.equal(document.planning_results.reference_result, document.reference_design);

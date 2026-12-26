@@ -1,7 +1,12 @@
 import type { LlmMessage } from "../../shared/billing-contract";
-import type { CapsuleLibraryContext, Draft, Shot } from "../../shared/capsule-conversation";
+import type { CapsuleLibraryContext, Draft, Shot, ShotKind } from "../../shared/capsule-conversation";
 
-const MAX_SHOTS = 30;
+/** Hailuo 2.3 image-to-video produces 6-10s clips; upstream allows 3 real video clips per day. */
+export const MIN_VIDEO_SECONDS = 6;
+export const MAX_VIDEO_SECONDS = 10;
+export const MAX_VIDEO_SHOTS = 3;
+/** Still shots do not consume the daily video quota, but the whole plan stays bounded. */
+export const MAX_SHOTS = 6;
 const MAX_SECONDS = 300;
 const MAX_TEXT = 4_000;
 const MAX_CONTEXT_TEXT = 600;
@@ -13,7 +18,10 @@ export type CreationPlanFailure =
   | "MISSING_SHOTS"
   | "SHOT_COUNT"
   | "SHOT_ID"
+  | "SHOT_KIND"
   | "SHOT_SECONDS"
+  | "SHOT_VIDEO_SECONDS"
+  | "VIDEO_SHOT_COUNT"
   | "SHOT_DESCRIPTION"
   | "TOTAL_SECONDS"
   | "INVALID_BASE";
@@ -72,8 +80,14 @@ export function creationMessages(
     ? "Revise the complete storyboard while preserving the original brief unless the user explicitly changed it."
     : "Create an original storyboard and copy only; do not reproduce or decompose a reference work.";
   const user = [
-    "Use the user's language. Create 1 to 30 original shots ordered s1, s2, ... with positive seconds totaling at most 300. For a targeted change keep the target ID.",
-    'Return JSON only with exactly this shape: {"shots":[{"id":"s1","seconds":5,"description":"..."}]}',
+    "Use the user's language. Create 1 to " +
+      MAX_SHOTS +
+      " original shots ordered s1, s2, ... with positive seconds totaling at most 300.",
+    "Each shot has kind \"video\" or \"still\": a \"video\" shot must be 6 to 10 seconds and at most " +
+      MAX_VIDEO_SHOTS +
+      " video shots are allowed per day (upstream quota / Hailuo 2.3 minimum); a \"still\" shot uses a text-to-image still frame plus static hold, has positive seconds and does not consume video quota. Include at least one video shot. Never plan 2-3 second video shots.",
+    "Example for a 15-second video: two 6-second video shots plus one 3-second still shot.",
+    'Return JSON only with exactly this shape: {"shots":[{"id":"s1","kind":"video","seconds":6,"description":"..."},{"id":"s2","kind":"still","seconds":3,"description":"..."}]}',
     "Brief: " + boundedText(brief, MAX_TEXT),
     "Aspect ratio: " + aspectRatio,
     targetInstruction,
@@ -156,13 +170,45 @@ function extractJsonObject(content: string): { ok: true; value: unknown } | { ok
   return { ok: false, reason: "INVALID_JSON" };
 }
 
+/** Legacy drafts without kind: shorter than the 6s video minimum can only be a still. */
+export function normalizeShotKind(shot: Pick<Shot, "seconds"> & { kind?: ShotKind }): ShotKind {
+  return shot.kind ?? (shot.seconds >= MIN_VIDEO_SECONDS ? "video" : "still");
+}
+
+function parseShotKind(raw: Record<string, unknown>): { ok: true; kind?: ShotKind } | { ok: false } {
+  const value = firstValue(raw, ["kind", "shot_kind", "type"]);
+  if (value === undefined) return { ok: true };
+  if (value === "video" || value === "image_to_video") return { ok: true, kind: "video" };
+  if (value === "still" || value === "still_image") return { ok: true, kind: "still" };
+  return { ok: false };
+}
+
+function validateShots(
+  shots: Shot[],
+): { ok: true } | { ok: false; reason: CreationPlanFailure; index?: number } {
+  let total = 0;
+  let videoCount = 0;
+  for (let index = 0; index < shots.length; index += 1) {
+    const shot = shots[index]!;
+    const kind = normalizeShotKind(shot);
+    if (kind === "video") {
+      videoCount += 1;
+      if (shot.seconds < MIN_VIDEO_SECONDS || shot.seconds > MAX_VIDEO_SECONDS)
+        return { ok: false, reason: "SHOT_VIDEO_SECONDS", index };
+      if (videoCount > MAX_VIDEO_SHOTS) return { ok: false, reason: "VIDEO_SHOT_COUNT", index };
+    }
+    total += shot.seconds;
+    if (!Number.isFinite(total) || total > MAX_SECONDS) return { ok: false, reason: "TOTAL_SECONDS", index };
+  }
+  return { ok: true };
+}
+
 function parseShots(
   value: unknown,
   target?: string,
 ): { ok: true; shots: Shot[] } | { ok: false; reason: CreationPlanFailure; index?: number } {
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_SHOTS) return { ok: false, reason: "SHOT_COUNT" };
   const shots: Shot[] = [];
-  let total = 0;
   for (let index = 0; index < value.length; index += 1) {
     const raw = value[index];
     if (!isRecord(raw)) return { ok: false, reason: "SHOT_ID", index };
@@ -172,6 +218,8 @@ function parseShots(
     const idNumber = /(\d+)\s*$/.exec(idText.trim());
     const expectedNumber = target ? /(\d+)\s*$/.exec(target)?.[1] : String(index + 1);
     if (!idNumber || idNumber[1] !== expectedNumber) return { ok: false, reason: "SHOT_ID", index };
+    const parsedKind = parseShotKind(raw);
+    if (!parsedKind.ok) return { ok: false, reason: "SHOT_KIND", index };
     const rawSeconds = firstValue(raw, ["seconds", "duration", "duration_seconds", "durationSeconds"]);
     const seconds = typeof rawSeconds === "string" ? Number(rawSeconds.trim()) : rawSeconds;
     if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0)
@@ -183,11 +231,12 @@ function parseShots(
       description.length > MAX_TEXT
     )
       return { ok: false, reason: "SHOT_DESCRIPTION", index };
-    total += seconds;
-    if (!Number.isFinite(total) || total > MAX_SECONDS) return { ok: false, reason: "TOTAL_SECONDS", index };
-    shots.push({ id: expectedId, seconds, description: description.trim() });
+    const shot: Shot = { id: expectedId, seconds, description: description.trim() };
+    const kind = parsedKind.kind ?? normalizeShotKind(shot);
+    shots.push({ ...shot, kind });
   }
-  return { ok: true, shots };
+  const valid = validateShots(shots);
+  return valid.ok ? { ok: true, shots } : valid;
 }
 function validDraftBase(brief: string, aspectRatio: Draft["aspectRatio"]): boolean {
   return (
@@ -228,13 +277,14 @@ export function parseCreationPlanDetailed(
   if (!Number.isSafeInteger(previous.revision) || previous.revision < 1) return { ok: false, reason: "INVALID_BASE" };
   const revision = previous.revision + 1;
   if (!Number.isSafeInteger(revision)) return { ok: false, reason: "INVALID_BASE" };
+  const baseShots = previous.shots.map((shot) => ({ ...shot, kind: normalizeShotKind(shot) }));
   if (sceneId) {
-    if (shots.length !== 1 || shots[0]?.id !== sceneId || !previous.shots.some((shot) => shot.id === sceneId))
+    if (shots.length !== 1 || shots[0]?.id !== sceneId || !baseShots.some((shot) => shot.id === sceneId))
       return { ok: false, reason: "SHOT_ID" };
     const replacement = shots[0]!;
-    const nextShots = previous.shots.map((shot) => (shot.id === sceneId ? { ...replacement } : { ...shot }));
-    const total = nextShots.reduce((sum, shot) => sum + shot.seconds, 0);
-    if (!Number.isFinite(total) || total > MAX_SECONDS) return { ok: false, reason: "TOTAL_SECONDS" };
+    const nextShots = baseShots.map((shot) => (shot.id === sceneId ? { ...replacement } : { ...shot }));
+    const valid = validateShots(nextShots);
+    if (!valid.ok) return valid;
     return {
       ok: true,
       draft: { revision, brief: previous.brief, aspectRatio: previous.aspectRatio, shots: nextShots },

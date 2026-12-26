@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { ExternalAppInvokeResult } from "../../shared/ipc-contract";
 import type { Draft } from "../../shared/capsule-conversation";
+import { normalizeShotKind } from "./capsule-create-planner";
 
 export type LockedScene = {
   scene_id: number;
@@ -12,7 +13,9 @@ export type LockedScene = {
   duration: number;
   image_prompt_chinese: string;
   video_prompt_chinese: string;
-  video_generation_type: "image_to_video";
+  video_generation_type: "image_to_video" | "still_image";
+  existing_video_path?: string;
+  existing_image_path?: string;
   use_style_reference: false;
   needs_reference?: true;
   reference_type?: "object";
@@ -66,7 +69,7 @@ export function lockedDocument(
       duration: shot.seconds,
       image_prompt_chinese: shot.description,
       video_prompt_chinese: shot.description,
-      video_generation_type: "image_to_video",
+      video_generation_type: normalizeShotKind(shot) === "still" ? "still_image" : "image_to_video",
       use_style_reference: false,
       ...(anchor
         ? {
