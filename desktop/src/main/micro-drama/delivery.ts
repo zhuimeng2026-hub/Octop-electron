@@ -27,6 +27,7 @@ import {
 } from "./contract";
 import { detectFfprobe, fileSize, parseSrt, probeMediaFile, sha256File, type MediaProbe } from "./media";
 import type { DramaJobRecord, DramaSceneAsset } from "./store";
+import { logDrama } from "./drama-log";
 
 export type { MediaProbe };
 
@@ -231,6 +232,10 @@ export async function deliver(params: {
   const manifestId = `dlm_${fnv1a(`${job.job_id}|${job.revision}|${job.output_id ?? ""}|${Date.now()}`)}`;
   const dir = join(outputDir, "micro-drama", job.project_id, `${job.episode_id}_r${job.revision}`);
   if (job.status !== "rendered") {
+    logDrama("error", "delivery.not_rendered", undefined, {
+      job_id: job.job_id,
+      status: job.status,
+    });
     throw new DramaError("DELIVERY_FAILED", "job is not rendered", true);
   }
   if (mode === "live" && !(await detectFfprobe())) {
@@ -261,10 +266,19 @@ export async function deliver(params: {
     : undefined;
   const qa = runQa(probe, { ...spec, duration_sec: job.project.duration_sec }, licenses, srt, requiredFiles);
   if (qa.licenseRequired.length > 0) {
+    logDrama("error", "delivery.license_required", undefined, {
+      job_id: job.job_id,
+      unlicensed: qa.licenseRequired.length,
+    });
     throw new DramaError("ASSET_LICENSE_REQUIRED", "used assets lack a licence", false);
   }
   if (!qa.ok) {
-    throw new DramaError("DELIVERY_FAILED", `QA gates failed: ${qa.checks.filter((c) => !c.ok).map((c) => c.name).join(", ")}`, true);
+    const failedChecks = qa.checks.filter((c) => !c.ok).map((c) => c.name);
+    logDrama("error", "delivery.qa_failed", undefined, {
+      job_id: job.job_id,
+      failed_checks: failedChecks.join(", ") || "unknown",
+    });
+    throw new DramaError("DELIVERY_FAILED", `QA gates failed: ${failedChecks.join(", ")}`, true);
   }
 
   await mkdir(dir, { recursive: true });
@@ -371,6 +385,11 @@ export function reworkScene(params: {
   const next = cloneProject(params.project);
   const scene = next.scenes.find((s) => s.id === params.sceneId);
   if (!scene) {
+    logDrama("error", "delivery.rework_scene_missing", undefined, {
+      project_id: params.project.project_id,
+      episode_id: params.project.episode_id,
+      scene_id: params.sceneId,
+    });
     throw new DramaError("INVALID_CONTRACT", `scene ${params.sceneId} not found`, false);
   }
   scene.dialogue = params.dialogue.map((d) => ({ character_id: d.character_id, text: d.text }));

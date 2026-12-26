@@ -24,6 +24,7 @@ import type {
   DramaPurpose,
   DramaStatus,
 } from "./contract";
+import { logDrama } from "./drama-log";
 
 /** Hash a scope (account) into a directory name; the raw id never hits disk. */
 function accountHash(account: string): string {
@@ -175,7 +176,16 @@ export class DramaStore {
       project: clone(project),
       savedAt: Date.now(),
     };
-    await writeFileAtomic(this.versionPath(account, version), JSON.stringify(version, null, 2));
+    try {
+      await writeFileAtomic(this.versionPath(account, version), JSON.stringify(version, null, 2));
+    } catch (error) {
+      logDrama("error", "store.save_project_failed", error, {
+        project_id: project.project_id,
+        episode_id: project.episode_id,
+        revision: project.revision,
+      });
+      throw error;
+    }
     return version;
   }
 
@@ -185,7 +195,13 @@ export class DramaStore {
     let names: string[];
     try {
       names = await readdir(dir);
-    } catch {
+    } catch (error) {
+      if (!isEnoent(error)) {
+        logDrama("error", "store.project_dir_failed", error, {
+          project_id: projectId,
+          episode_id: episodeId,
+        });
+      }
       return null;
     }
     let latest: DramaProjectVersion | null = null;
@@ -194,7 +210,12 @@ export class DramaStore {
       let v: DramaProjectVersion;
       try {
         v = JSON.parse(await readFile(join(dir, name), "utf8")) as DramaProjectVersion;
-      } catch {
+      } catch (error) {
+        logDrama("error", "store.project_file_corrupt", error, {
+          project_id: projectId,
+          episode_id: episodeId,
+          file: name,
+        });
         continue;
       }
       if (v.episode_id !== episodeId) continue;
@@ -205,15 +226,32 @@ export class DramaStore {
 
   /** Persist a job record atomically. */
   async saveJob(record: DramaJobRecord): Promise<void> {
-    await writeFileAtomic(this.jobPath(record.account, record.job_id), JSON.stringify(record, null, 2));
+    try {
+      await writeFileAtomic(this.jobPath(record.account, record.job_id), JSON.stringify(record, null, 2));
+    } catch (error) {
+      logDrama("error", "store.save_job_failed", error, {
+        job_id: record.job_id,
+        status: record.status,
+      });
+      throw error;
+    }
   }
 
   /** Read one job by id within an account. */
   async loadJob(account: string, jobId: string): Promise<DramaJobRecord | null> {
+    let raw: string;
     try {
-      const raw = await readFile(this.jobPath(account, jobId), "utf8");
+      raw = await readFile(this.jobPath(account, jobId), "utf8");
+    } catch (error) {
+      if (!isEnoent(error)) {
+        logDrama("error", "store.job_read_failed", error, { job_id: jobId });
+      }
+      return null;
+    }
+    try {
       return JSON.parse(raw) as DramaJobRecord;
-    } catch {
+    } catch (error) {
+      logDrama("error", "store.job_file_corrupt", error, { job_id: jobId });
       return null;
     }
   }
@@ -224,7 +262,10 @@ export class DramaStore {
     let names: string[];
     try {
       names = await readdir(dir);
-    } catch {
+    } catch (error) {
+      if (!isEnoent(error)) {
+        logDrama("error", "store.job_dir_failed", error);
+      }
       return [];
     }
     const out: DramaJobRecord[] = [];
@@ -232,7 +273,8 @@ export class DramaStore {
       if (!name.endsWith(".json")) continue;
       try {
         out.push(JSON.parse(await readFile(join(dir, name), "utf8")) as DramaJobRecord);
-      } catch {
+      } catch (error) {
+        logDrama("error", "store.job_file_corrupt", error, { file: name });
         continue;
       }
     }
@@ -351,6 +393,11 @@ export class DramaStore {
         this.pushEvent(job, "failed", "interrupted by restart; retryable from checkpoint", "RECOVERY_RESTART");
       }
       await this.saveJob(job);
+      logDrama("info", "store.job_recovered", undefined, {
+        job_id: job.job_id,
+        project_id: job.project_id,
+        episode_id: job.episode_id,
+      });
       recovered += 1;
     }
     return recovered;
@@ -426,4 +473,12 @@ function safeName(value: string): string {
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function isEnoent(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as NodeJS.ErrnoException).code === "ENOENT"
+  );
 }

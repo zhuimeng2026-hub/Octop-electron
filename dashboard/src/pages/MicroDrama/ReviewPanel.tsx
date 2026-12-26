@@ -53,6 +53,7 @@ import {
   validateContract,
   validatePolicyContent,
 } from "./validation";
+import { logClientError, logClientEvent } from "../../utils/clientLog";
 
 const { Text } = Typography;
 
@@ -180,34 +181,61 @@ export default function ReviewPanel({
     };
     let disposed = false;
     const timer = window.setTimeout(() => {
-      void bridge.getJob({ job_id: jobId }).then((result) => {
-        if (disposed || !mountedRef.current) return;
-        const current = projectRef.current;
-        if (
-          isStaleDramaResponse(expected, {
-            accountKey,
-            projectKey: projectKey(current),
-            revision: current.revision,
-            jobId: current.render.job_id,
-          })
-        ) {
-          return;
-        }
-        if (isDramaError(result)) {
-          setLastError(result.error);
-          if (result.error.retryable && !disposed) {
-            window.setTimeout(() => {
-              if (!disposed) setPollTick((value) => value + 1);
-            }, 1500);
+      void bridge
+        .getJob({ job_id: jobId })
+        .then((result) => {
+          if (disposed || !mountedRef.current) return;
+          const current = projectRef.current;
+          if (
+            isStaleDramaResponse(expected, {
+              accountKey,
+              projectKey: projectKey(current),
+              revision: current.revision,
+              jobId: current.render.job_id,
+            })
+          ) {
+            return;
           }
-          return;
-        }
-        if (result.job_id !== jobId || result.revision !== current.revision) {
-          return;
-        }
-        const updated = applyJobResult(current, result);
-        if (updated !== current) onChange(updated, current.revision);
-      });
+          if (isDramaError(result)) {
+            logClientEvent({
+              scope: "micro-drama",
+              step: "review.job_poll_failed",
+              level: "error",
+              detail: `${result.error.code}: ${result.error.message}`,
+              data: { job_id: jobId },
+            });
+            setLastError(result.error);
+            if (result.error.retryable && !disposed) {
+              window.setTimeout(() => {
+                if (!disposed) setPollTick((value) => value + 1);
+              }, 1500);
+            }
+            return;
+          }
+          if (result.job_id !== jobId || result.revision !== current.revision) {
+            return;
+          }
+          if (result.status !== status) {
+            logClientEvent({
+              scope: "micro-drama",
+              step: "review.job_status",
+              data: {
+                job_id: jobId,
+                from: status,
+                to: result.status,
+                progress: result.progress,
+              },
+            });
+          }
+          const updated = applyJobResult(current, result);
+          if (updated !== current) onChange(updated, current.revision);
+        })
+        .catch((error) => {
+          logClientError("micro-drama", "review.job_poll_threw", error, {
+            job_id: jobId,
+          });
+          throw error;
+        });
     }, 700);
     return () => {
       disposed = true;
@@ -324,6 +352,18 @@ export default function ReviewPanel({
       labelFor: (key) => t(key),
     });
     if ("error" in result) {
+      logClientEvent({
+        scope: "micro-drama",
+        step: "review.decision_rejected",
+        level: "error",
+        detail: `${result.error.code}: ${result.error.message}`,
+        data: {
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+          stage,
+          decision,
+        },
+      });
       setLastError(result.error);
       message.error(`${result.error.code}: ${result.error.message}`);
       return;
@@ -332,6 +372,17 @@ export default function ReviewPanel({
     setComments((prev) => ({ ...prev, [stage]: "" }));
     setSelectedScenes([]);
     onChange(result.project, current.revision);
+    logClientEvent({
+      scope: "micro-drama",
+      step: "review.recorded",
+      data: {
+        project_id: project.project_id,
+        episode_id: project.episode_id,
+        stage,
+        decision,
+        revision: result.project.revision,
+      },
+    });
     message.success(t("microDrama.review.recorded"));
   };
 
@@ -353,6 +404,17 @@ export default function ReviewPanel({
       const saved = await bridge.save(prepared.project);
       if (!stillCurrent(expected)) return;
       if (isDramaError(saved)) {
+        logClientEvent({
+          scope: "micro-drama",
+          step: "review.submit_save_rejected",
+          level: "error",
+          detail: `${saved.error.code}: ${saved.error.message}`,
+          data: {
+            project_id: project.project_id,
+            episode_id: project.episode_id,
+            revision: project.revision,
+          },
+        });
         setLastError(saved.error);
         message.error(`${saved.error.code}: ${saved.error.message}`);
         return;
@@ -360,6 +422,17 @@ export default function ReviewPanel({
       const result = await bridge.submit(prepared.project);
       if (!stillCurrent(expected)) return;
       if (isDramaError(result)) {
+        logClientEvent({
+          scope: "micro-drama",
+          step: "review.submit_rejected",
+          level: "error",
+          detail: `${result.error.code}: ${result.error.message}`,
+          data: {
+            project_id: project.project_id,
+            episode_id: project.episode_id,
+            revision: project.revision,
+          },
+        });
         setLastError(result.error);
         message.error(`${result.error.code}: ${result.error.message}`);
         return;
@@ -367,6 +440,16 @@ export default function ReviewPanel({
       const current = projectRef.current;
       if (current.revision !== base.revision) return;
       setLastError(null);
+      logClientEvent({
+        scope: "micro-drama",
+        step: "review.submitted",
+        data: {
+          project_id: prepared.project.project_id,
+          episode_id: prepared.project.episode_id,
+          job_id: result.job_id,
+          revision: prepared.project.revision,
+        },
+      });
       onChange(
         {
           ...prepared.project,
@@ -384,6 +467,12 @@ export default function ReviewPanel({
         },
         base.revision,
       );
+    } catch (error) {
+      logClientError("micro-drama", "review.submit_threw", error, {
+        project_id: project.project_id,
+        episode_id: project.episode_id,
+      });
+      throw error;
     } finally {
       if (mountedRef.current) setBusy(false);
     }
@@ -430,6 +519,17 @@ export default function ReviewPanel({
       }
       if (!stillCurrent(expected)) return;
       if (isDramaError(result)) {
+        logClientEvent({
+          scope: "micro-drama",
+          step: "review.cancel_rejected",
+          level: "error",
+          detail: `${result.error.code}: ${result.error.message}`,
+          data: {
+            project_id: project.project_id,
+            episode_id: project.episode_id,
+            job_id: jobId,
+          },
+        });
         setLastError(result.error);
         message.error(`${result.error.code}: ${result.error.message}`);
         return;
@@ -446,7 +546,25 @@ export default function ReviewPanel({
       const current = projectRef.current;
       const updated = applyJobResult(current, result);
       setLastError(null);
+      if (action === "cancel") {
+        logClientEvent({
+          scope: "micro-drama",
+          step: "review.cancelled",
+          data: {
+            project_id: project.project_id,
+            episode_id: project.episode_id,
+            job_id: jobId,
+          },
+        });
+      }
       if (updated !== current) onChange(updated, current.revision);
+    } catch (error) {
+      logClientError("micro-drama", "review.cancel_threw", error, {
+        project_id: project.project_id,
+        episode_id: project.episode_id,
+        job_id: jobId,
+      });
+      throw error;
     } finally {
       if (mountedRef.current) setBusy(false);
     }

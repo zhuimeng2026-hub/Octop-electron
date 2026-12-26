@@ -49,6 +49,7 @@ import {
   type SceneRenderInput,
 } from "./providers";
 import { DramaStore, type DramaJobRecord, type DramaSceneAsset } from "./store";
+import { logDrama } from "./drama-log";
 
 /** Callback fired after a job's status changes; the bridge uses it to notify the page. */
 export type JobUpdated = (job: DramaJobRecord) => void;
@@ -125,6 +126,7 @@ export class DramaScheduler {
     job.generation += 1;
     this.executions.set(jobId, job.generation);
     this.paused.add(jobId);
+    logDrama("info", "scheduler.pause_requested", undefined, { job_id: jobId });
     job.status = "paused";
     job.updatedAt = Date.now();
     this.deps.store.pushEvent(job, "paused", "paused at saved checkpoint");
@@ -154,6 +156,7 @@ export class DramaScheduler {
       throw new DramaError("RENDER_FAILED", `required scene(s) failed: ${fresh.failed_scene_ids.join(", ")}`, true);
     }
     this.paused.delete(jobId);
+    logDrama("info", "scheduler.resume_requested", undefined, { job_id: jobId });
     fresh.status = "queued";
     fresh.updatedAt = Date.now();
     this.deps.store.pushEvent(fresh, "queued", "resumed from checkpoint");
@@ -180,7 +183,10 @@ export class DramaScheduler {
   /** Cancel a job idempotently. A late in-flight callback cannot undo it. */
   async cancel(jobId: string, reason = "cancelled by user"): Promise<DramaJobRecord> {
     const job = await this.deps.store.loadJob(this.deps.account, jobId);
-    if (!job) throw new DramaError("INVALID_CONTRACT", `job ${jobId} not found`, false);
+    if (!job) {
+      logDrama("error", "scheduler.cancel_not_found", undefined, { job_id: jobId });
+      throw new DramaError("INVALID_CONTRACT", `job ${jobId} not found`, false);
+    }
     if (job.status === "cancelled") return job;
     if (job.status === "rendered" || job.status === "delivered" || job.status === "failed") return job;
     job.generation += 1;
@@ -199,6 +205,10 @@ export class DramaScheduler {
     }
     this.deps.store.pushEvent(job, "cancelled", reason);
     await this.deps.store.saveJob(job);
+    logDrama("info", "scheduler.cancelled", undefined, {
+      job_id: jobId,
+      reason,
+    });
     this.deps.onUpdated?.(job);
     // Release the slot ONLY after the active execution has stopped.
     if (!this.active.has(jobId)) {
@@ -375,6 +385,11 @@ export class DramaScheduler {
     }
     this.deps.store.pushEvent(job, "failed", `${e.code}: ${redactErrorText(e.message)}`, e.trace_id);
     await this.deps.store.saveJob(job);
+    logDrama("error", "scheduler.job_failed", redactErrorText(e.message), {
+      job_id: job.job_id,
+      code: e.code,
+      trace_id: e.trace_id,
+    });
     this.deps.onUpdated?.(job);
   }
 
@@ -395,6 +410,12 @@ export class DramaScheduler {
         job.status = "paused";
         this.deps.store.pushEvent(job, "paused", "paused between scenes at checkpoint");
         await this.persistIfCurrent(job, generation);
+        logDrama("info", "scheduler.paused_between_scenes", undefined, {
+          job_id: job.job_id,
+          scene_id: scene.id,
+          succeeded: job.checkpoint.completed_scene_ids.length,
+          total,
+        });
         return;
       }
       if (job.checkpoint.completed_scene_ids.includes(scene.id)) continue;
@@ -471,6 +492,14 @@ export class DramaScheduler {
       }
       this.deps.store.pushEvent(job, "rendered", `${total}/${total} scenes + composite passed`);
       await this.persistIfCurrent(job, generation);
+      logDrama("info", "scheduler.job_rendered", undefined, {
+        job_id: job.job_id,
+        project_id: project.project_id,
+        episode_id: project.episode_id,
+        succeeded: job.checkpoint.completed_scene_ids.length,
+        total,
+        output_id: job.output_id ?? "none",
+      });
     } catch (error) {
       this.ensureCurrent(job, generation);
       const e = error instanceof DramaError ? error : new DramaError("RENDER_FAILED", "composite failed", true);
@@ -662,6 +691,14 @@ export class DramaScheduler {
         `scene ${sceneId} -> ${redactIdentifier(asset.output_id)} (chars ${asset.voice_tracks.map((t) => t.character_id).join(",")}, ${scene.duration_sec}s)`,
       );
       await this.persistIfCurrent(job, generation);
+      logDrama("info", "scheduler.scene_rendered", undefined, {
+        job_id: job.job_id,
+        scene_id: sceneId,
+        provider: adapter.name,
+        cached: !fresh,
+        output_id: redactIdentifier(asset.output_id) ?? "none",
+        progress: job.progress,
+      });
       return "ok";
     } catch (error) {
       if (error instanceof ExecutionAborted) {
@@ -696,6 +733,13 @@ export class DramaScheduler {
       if (!job.failed_scene_ids.includes(sceneId)) job.failed_scene_ids.push(sceneId);
       this.deps.store.pushEvent(job, "rendering", `scene ${sceneId} failed: ${e.code} (${redactErrorText(e.message)})`, e.trace_id);
       await this.persistIfCurrent(job, generation);
+      logDrama("error", "scheduler.scene_failed", redactErrorText(e.message), {
+        job_id: job.job_id,
+        scene_id: sceneId,
+        provider: job.provider,
+        code: e.code,
+        trace_id: e.trace_id,
+      });
       return "failed";
     }
   }

@@ -31,6 +31,7 @@ import {
   type DramaSpecTemplate,
 } from "./types";
 import { sampleCharacters, samplePackaging } from "./fixtures";
+import { logClientEvent } from "../../utils/clientLog";
 
 const { Text } = Typography;
 
@@ -159,6 +160,16 @@ export default function ProjectPanel({
 
   const saveTemplate = () => {
     if (!templateValid) {
+      logClientEvent({
+        scope: "micro-drama",
+        step: "template.save_rejected",
+        level: "error",
+        detail: "invalid template",
+        data: {
+          duration_sec: draft.duration_sec,
+          shot_count: draft.shot_count,
+        },
+      });
       message.error(t("microDrama.project.templateInvalid"));
       return;
     }
@@ -170,6 +181,13 @@ export default function ProjectPanel({
     const title =
       standaloneTitle.trim() || t("microDrama.project.standalonePlaceholder");
     if (!templateValid) {
+      logClientEvent({
+        scope: "micro-drama",
+        step: "project.create_rejected",
+        level: "error",
+        detail: "invalid template",
+        data: { kind: "standalone" },
+      });
       message.error(t("microDrama.project.templateInvalid"));
       return;
     }
@@ -179,10 +197,24 @@ export default function ProjectPanel({
 
   const createEpisode = () => {
     if (!selectedSeries) {
+      logClientEvent({
+        scope: "micro-drama",
+        step: "project.create_rejected",
+        level: "error",
+        detail: "series required",
+        data: { kind: "episode" },
+      });
       message.error(t("microDrama.project.seriesRequired"));
       return;
     }
     if (!templateValid) {
+      logClientEvent({
+        scope: "micro-drama",
+        step: "project.create_rejected",
+        level: "error",
+        detail: "invalid template",
+        data: { kind: "episode" },
+      });
       message.error(t("microDrama.project.templateInvalid"));
       return;
     }
@@ -200,6 +232,13 @@ export default function ProjectPanel({
     const id = newSeriesId.trim();
     const title = newSeriesTitle.trim();
     if (!id || !title) {
+      logClientEvent({
+        scope: "micro-drama",
+        step: "series.save_rejected",
+        level: "error",
+        detail: "series id and title required",
+        data: { has_id: Boolean(id), has_title: Boolean(title) },
+      });
       message.error(t("microDrama.project.seriesRequired"));
       return;
     }

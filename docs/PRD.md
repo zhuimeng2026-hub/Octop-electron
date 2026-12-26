@@ -2,7 +2,7 @@
 标题: Octop 产品需求文档（PRD）
 类型: 需求
 状态: 活文档
-最新核实: 2026-12-02
+最新核实: 2026-12-22
 代码基线: /opt/Octop @ develop
 代码核对日期: 2026-11-30
 飞书文档: https://my.feishu.cn/docx/UEaUdKWvhogGGKxDdp6cjRYinoh
@@ -11,7 +11,7 @@
 # Octop 产品需求文档（PRD）
 
 > 文档类型：产品需求文档（Product Requirements Document）
-> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-12-02
+> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-12-22
 > 代码基线：分支 `develop`（版本口径见 [交付矩阵 §4](./RELEASE-MATRIX.md)）
 >
 > 本文回答「产品是什么、为谁服务、要做什么、做到什么程度算完成」。
@@ -21,7 +21,13 @@
 > 专题规格与步骤模型见 [视频生产工作台 PRD](./design/video-production-workbench/PRD.md)，
 > 桌面桥接动作与错误码见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)。
 
-**最近一次修订（2026-12-03）**：新增 **§4.1 S8「只引用当前目录内的资源，不依赖机器环境」**（红线级）——
+**最近一次修订（2026-12-22）**：新增 **§4.1.1.3 双机开发任务的公共后台边界（T-008）**，并落地对应收口——
+A 组 PR #85 曾为 `/micro-drama` 侧栏入口在 `src/octop/infra/users/preferences.py` 增加 `"micro-drama"` 一行；
+`feature/t008-integration` 已将侧栏布局改为**前端本机存储**（`sidebarNavStorage.ts`，按用户 id 隔离），
+后端那份白名单**冻结为旧版远程布局的兼容读**（保留既有条目，不再为新侧栏 key 增加条目）。
+后续跨入公共后台的改动仍须先确认归属。
+
+**上次修订（2026-12-03）**：新增 **§4.1 S8「只引用当前目录内的资源，不依赖机器环境」**（红线级）——
 绿色版运行时只允许引用应用目录内的资源，外部工具（ffmpeg / ffprobe）、字体、组件、运行时、
 缓存与日志一律取自或落在应用目录内，不得依赖系统 `PATH`、注册表、全局安装工具或用户目录。
 同批完成代码侧修复：ffmpeg / ffprobe 在正式绿色版只从应用目录查找（新增 `main/external-apps/tool-paths.ts`，
@@ -60,6 +66,8 @@
 | 2026-12-01 | 复核用户积分体系：确认无积分/余额体系，已有 Token 配额与用量账本并已关联 LLM 调用；记录补齐积分所需的账户、流水、预扣与旁路覆盖 | §3.8 |
 | 2026-12-02 | 补充 §3.8 账号归属口径：额度绑后台 `users.id`，微信扫码建号/绑定与 JWT→configurable.user 链路，明确跨设备共享、换 openid 独立、非微信专属 | §3.8 |
 | 2026-12-03 | 新增 §4.1 S8「只引用当前目录内的资源，不依赖机器环境」红线：绿色版只用应用目录内资源（工具/字体/组件/运行时/缓存/日志），并记录同批代码修复 | §4.1 |
+| 2026-12-22 | 记录 T-008 公共后台边界例外：PR #85 为 `/micro-drama` 侧栏 key 修改 `src/octop/infra/users/preferences.py` 一行（`SIDEBAR_NAV_KEYS` 加 `"micro-drama"`）；重申公共后台原则上不修改，此为个例 | §4.1.1.3 |
+| 2026-12-22 | 解决 T-008 公共后台例外：侧栏布局改为前端本机存储（按用户 id 隔离）；`preferences.py` 的 `SIDEBAR_NAV_KEYS` 冻结为旧版远程布局兼容读（保留既有条目，不再为新侧栏 key 增加条目） | §4.1.1.3 |
 
 ---
 
@@ -804,6 +812,50 @@ Windows 只交付免安装绿色包，不再有安装向导与 sidecar 解压逻
 `packages/octop/dashboard`（50.1 MB 静态资源）。打包细节见
 [桌面 Windows 构建 §7.4](./desktop-windows-build.md#74-桌面壳起了本机后台违反-s7)。
 
+#### 4.1.1.3 双机开发任务的公共后台边界（T-008，2026-12-22 记录）
+
+> 状态：**公共后台改动已回退；侧栏布局改为前端本机存储（`feature/t008-integration`，待合入 develop）**。
+> T-008 任务全文见 [todo.md T-008](./todo.md#t-008-政务-ai-微短剧双机开发与验收)。
+
+**原则（不因本次记录而改变）**：T-008 的两条开发分支（A `feature/t008-content`、B `feature/t008-production`）
+原则上**不修改公共后台**（共同后台）`src/octop/`。公共后台归 `octop_blender`，远程后端只按已确认 API 调用，
+本地绿色版只用已存在能力。前端与桌面侧改动不在此限；确需后台配合的，应先确认归属与接口，
+不把「只加一行」当作默认可行的改动。
+
+**曾发生的例外（PR #85，已处理）**：
+
+| 项目 | 内容 |
+|---|---|
+| 合并记录 | PR #85（`feature/t008-content` → `develop`，合并提交 `076952b3`） |
+| 当时后台改动 | `src/octop/infra/users/preferences.py`：`SIDEBAR_NAV_KEYS` 增加 `"micro-drama"` 一行（A1 提交 `9f7d4269`） |
+| 当时改动原因 | 后端保存侧栏布局时按 `SIDEBAR_NAV_KEYS` 校验，不改会抛 `unknown sidebar nav item`；对应 [桌面端外部应用接入手册](./desktop-external-apps-mcp.md)「改侧栏必须同步的四处」第 4 条 |
+| 当时改动范围 | 仅该一行白名单；无后端 API、数据库、依赖或业务逻辑改动 |
+| 性质 | 该改动实际随 A 组 PR #85 合入，与「两个开发分支不改公共后台」的约定不一致，属**跨入公共后台的例外** |
+| 处理结果 | `feature/t008-integration` 已将侧栏布局改为前端本机存储；后端白名单**保留** `"micro-drama"`，但冻结为旧版远程布局的兼容读，不再为新侧栏 key 增加条目 |
+
+> **为何保留而不是删除该行**：老客户端可能已把含 `"micro-drama"` 的布局存进后台。
+> `get_sidebar_nav_from_json()` 对校验失败是**吞异常返回 None**——一旦把该 key 从白名单移除，
+> 这条历史布局读不出来，前端的一次性迁移拿不到旧值，老用户的自定义侧栏（隐藏项、分组顺序）
+> 会被**静默重置为默认**。实测：移除后读取含 `micro-drama` 的历史布局返回 `None`；保留后正常读出。
+> 保留它不违背「后台不再为侧栏负责」——布局的写入方已完全是前端，后端这份只是读兼容。
+
+**与后台职责设计的关系**：按产品设计口径，后台只承担用户认证、LLM 转发与计费，不涉及前端功能。
+侧栏布局（`sidebar_nav`）属于前端 UI 偏好，现改为前端本机持久化；后端 `preferences.py` 的 `sidebar_nav` /
+`SIDEBAR_NAV_KEYS` 仅作为旧版远程偏好接口兼容保留，不再为新侧栏 key 维护白名单。
+
+**本机存储落点与验证（2026-12-22）**：
+
+- `dashboard/src/layouts/sidebarNavStorage.ts`：按用户 id 在 `localStorage` 存取 `SidebarNavLayout`（键 `octop:sidebar-nav-layout:v1:<userId>`），区分「尚无本机记录」与「显式使用默认布局」；
+- `dashboard/src/layouts/Sidebar.tsx`：优先读本机布局；无本机记录时从 `GET /api/preferences` 读取一次旧 `sidebar_nav` 并写入本机，之后不再回写后台；
+- `dashboard/src/layouts/SidebarNavCustomizer.tsx`：保存与重置改为写本机，不再调用 `PATCH /api/preferences` 的 `sidebar_nav`；
+- `dashboard/src/pages/Admin/Users/UsersListPanel.tsx` 的 `PermissionCheckboxPicker`：改为读取本机布局；
+- 验证：`dashboard` 下 `npx tsc -b --force` 退出码 0；`sidebarNavStorage` / `sidebarNav` / `sidebarNavLayout` / `PermissionCheckboxPicker` 共 4 个测试文件、22 项测试通过。
+
+**后续约束**：
+
+1. 后端 `SIDEBAR_NAV_KEYS` **冻结**：既有条目保留（供旧版远程布局读出并迁移），不再为新侧栏 key 增加条目；若重新引入远程侧栏布局或后端 key 校验，须重新与 `octop_blender` 确认，不得由 T-008 分支直接修改。
+2. 同一微信账号的侧栏布局改为跟随设备本机存储，不再跨设备同步；旧远程保存的布局只做一次迁移读取。
+3. 联调分支 `feature/t008-integration` 及后续 T-008 工作需要后台配合时，先确认归属并把改动单独列在进度与 PR 中。
 
 ### 4.2 桌面端开发模式（Developer Mode）
 

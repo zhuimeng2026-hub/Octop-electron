@@ -21,6 +21,7 @@ import {
   dramaAccountKey,
   isStaleDramaResponse,
 } from "./account";
+import { logClientError, logClientEvent } from "../../utils/clientLog";
 import type { DramaSeries, DramaSpecTemplate, DramaWorkspace } from "./types";
 import { findProject, projectKey } from "./types";
 
@@ -119,23 +120,37 @@ function MicroDramaWorkspaceView({
         projectKey: key,
         revision: project.revision,
       };
-      void bridge.save(project).then((result) => {
-        if (!mountedRef.current) return;
-        const current = findProject(workspaceRef.current.projects, key);
-        if (!current) return;
-        if (
-          isStaleDramaResponse(expected, {
-            accountKey,
-            projectKey: key,
-            revision: current.revision,
-          })
-        ) {
-          return;
-        }
-        if (isDramaError(result)) {
-          message.error(`${result.error.code}: ${result.error.message}`);
-        }
-      });
+      void bridge
+        .save(project)
+        .then((result) => {
+          if (!mountedRef.current) return;
+          const current = findProject(workspaceRef.current.projects, key);
+          if (!current) return;
+          if (
+            isStaleDramaResponse(expected, {
+              accountKey,
+              projectKey: key,
+              revision: current.revision,
+            })
+          ) {
+            return;
+          }
+          if (isDramaError(result)) {
+            logClientEvent({
+              scope: "micro-drama",
+              step: "bridge.save_failed",
+              level: "error",
+              detail: `${result.error.code}: ${result.error.message}`,
+            });
+            message.error(`${result.error.code}: ${result.error.message}`);
+          }
+        })
+        .catch((error) => {
+          logClientError("micro-drama", "bridge.save_threw", error, {
+            project_id: project.project_id,
+            episode_id: project.episode_id,
+          });
+        });
     },
     [accountKey, bridge],
   );
@@ -191,7 +206,18 @@ function MicroDramaWorkspaceView({
   );
 
   const reportBridgeError = useCallback(
-    (result: { error: { code: string; message: string } }) => {
+    (
+      step: string,
+      result: { error: { code: string; message: string } },
+      data?: Record<string, string | number | boolean | null | undefined>,
+    ) => {
+      logClientEvent({
+        scope: "micro-drama",
+        step,
+        level: "error",
+        detail: `${result.error.code}: ${result.error.message}`,
+        data,
+      });
       message.error(`${result.error.code}: ${result.error.message}`);
     },
     [],
@@ -201,7 +227,15 @@ function MicroDramaWorkspaceView({
     (key: string) => {
       const currentWorkspace = workspaceRef.current;
       const target = findProject(currentWorkspace.projects, key);
-      if (!target) return;
+      if (!target) {
+        logClientEvent({
+          scope: "micro-drama",
+          step: "project.select_missing",
+          level: "error",
+          data: { key },
+        });
+        return;
+      }
       const nextWorkspace = { ...currentWorkspace, activeKey: key };
       workspaceRef.current = nextWorkspace;
       setWorkspace(nextWorkspace);
@@ -232,7 +266,12 @@ function MicroDramaWorkspaceView({
             return;
           }
           if (isDramaError(result)) {
-            if (current.revision === target.revision) reportBridgeError(result);
+            if (current.revision === target.revision) {
+              reportBridgeError("bridge.load_failed", result, {
+                project_id: target.project_id,
+                episode_id: target.episode_id,
+              });
+            }
             return;
           }
           if (
@@ -249,6 +288,12 @@ function MicroDramaWorkspaceView({
           const updated = { ...latest, projects };
           workspaceRef.current = updated;
           setWorkspace(updated);
+        })
+        .catch((error) => {
+          logClientError("micro-drama", "bridge.load_threw", error, {
+            project_id: target.project_id,
+            episode_id: target.episode_id,
+          });
         });
     },
     [accountKey, bridge, reportBridgeError],
@@ -257,6 +302,14 @@ function MicroDramaWorkspaceView({
   const handleSaveTemplate = useCallback(
     (template: DramaSpecTemplate) => {
       commit({ ...workspaceRef.current, template });
+      logClientEvent({
+        scope: "micro-drama",
+        step: "template.saved",
+        data: {
+          duration_sec: template.duration_sec,
+          shot_count: template.shot_count,
+        },
+      });
     },
     [commit],
   );
@@ -273,6 +326,11 @@ function MicroDramaWorkspaceView({
           )
         : [...current.series, nextSeries];
       commit({ ...current, series });
+      logClientEvent({
+        scope: "micro-drama",
+        step: "series.saved",
+        data: { series_id: nextSeries.series_id },
+      });
     },
     [commit],
   );
@@ -314,6 +372,15 @@ function MicroDramaWorkspaceView({
         template: input.template,
         projects: [...current.projects, project],
         activeKey: projectKey(project),
+      });
+      logClientEvent({
+        scope: "micro-drama",
+        step: "project.created",
+        data: {
+          kind: project.kind,
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+        },
       });
       persistProject(project);
     },

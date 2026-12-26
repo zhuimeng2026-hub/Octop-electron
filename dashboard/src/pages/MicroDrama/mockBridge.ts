@@ -15,6 +15,7 @@ import {
   type DramaDeliverResult,
   type DramaV1Bridge,
 } from "../../utils/desktopBridge";
+import { logClientEvent, logClientError } from "../../utils/clientLog";
 import {
   ANONYMOUS_ACCOUNT_KEY,
   dramaStorageKey,
@@ -59,6 +60,20 @@ function bridgeKey(
   return `${project.project_id}::${project.episode_id}`;
 }
 
+function logRejected(
+  step: string,
+  error: { code: string; message: string },
+  data?: Record<string, string | number | boolean | null | undefined>,
+): void {
+  logClientEvent({
+    scope: "micro-drama",
+    step,
+    level: "error",
+    detail: `${error.code}: ${error.message}`,
+    data,
+  });
+}
+
 function readStore(accountKey: string): MockStore {
   if (typeof window === "undefined") {
     let store = memoryStores.get(accountKey);
@@ -89,7 +104,8 @@ function readStore(accountKey: string): MockStore {
     };
     memoryStores.set(accountKey, store);
     return store;
-  } catch {
+  } catch (error) {
+    logClientError("micro-drama", "mock.store_read_failed", error);
     return memoryStores.get(accountKey) ?? emptyStore();
   }
 }
@@ -102,8 +118,9 @@ function writeStore(accountKey: string, store: MockStore): void {
       mockBridgeStorageKey(accountKey),
       JSON.stringify(store),
     );
-  } catch {
+  } catch (error) {
     // ignore unavailable storage; memory store remains authoritative for this tab
+    logClientError("micro-drama", "mock.store_write_failed", error);
   }
 }
 
@@ -240,7 +257,14 @@ export function createMockDramaBridge(
 
     async save(project: DramaProject): Promise<DramaResponse<DramaProject>> {
       const contractIssue = validateContract(project);
-      if (contractIssue) return { error: contractIssue };
+      if (contractIssue) {
+        logRejected("mock.save_rejected", contractIssue, {
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+          revision: project.revision,
+        });
+        return { error: contractIssue };
+      }
       const store = readStore(accountKey);
       const key = bridgeKey(project);
       const existing = store.projects[key];
@@ -260,7 +284,16 @@ export function createMockDramaBridge(
       const store = readStore(accountKey);
       const found = store.projects[`${key.project_id}::${key.episode_id}`];
       if (!found) {
-        return makeDramaError("INVALID_CONTRACT", "Project not found", false);
+        const { error } = makeDramaError(
+          "INVALID_CONTRACT",
+          "Project not found",
+          false,
+        );
+        logRejected("mock.load_not_found", error, {
+          project_id: key.project_id,
+          episode_id: key.episode_id,
+        });
+        return { error };
       }
       return clone(found);
     },
@@ -305,16 +338,37 @@ export function createMockDramaBridge(
       const store = readStore(accountKey);
       const saved = store.projects[bridgeKey(project)];
       if (!saved || saved.revision !== project.revision) {
-        return makeDramaError(
+        const { error } = makeDramaError(
           "REVIEW_REQUIRED",
           "Submit must match the saved approved revision",
           false,
         );
+        logRejected("mock.submit_revision_mismatch", error, {
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+          revision: project.revision,
+          saved_revision: saved?.revision ?? "none",
+        });
+        return { error };
       }
       const contractIssue = validateContract(project);
-      if (contractIssue) return { error: contractIssue };
+      if (contractIssue) {
+        logRejected("mock.submit_rejected", contractIssue, {
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+          revision: project.revision,
+        });
+        return { error: contractIssue };
+      }
       const policyIssue = validatePolicyContent(project);
-      if (policyIssue) return { error: policyIssue };
+      if (policyIssue) {
+        logRejected("mock.submit_rejected", policyIssue, {
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+          revision: project.revision,
+        });
+        return { error: policyIssue };
+      }
       const purpose = project.purpose ?? "sample";
       if (purpose === "sample") {
         if (!hasStageApproval(project, "script")) {
@@ -341,11 +395,17 @@ export function createMockDramaBridge(
       }
       const activeJob = Object.values(store.jobs).find(isActiveJob);
       if (activeJob) {
-        return makeDramaError(
+        const { error } = makeDramaError(
           "QUEUE_BUSY",
           "The single render slot is busy",
           true,
         );
+        logRejected("mock.submit_queue_busy", error, {
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+          active_job_id: activeJob.job_id,
+        });
+        return { error };
       }
       const effectiveSampleVersion =
         purpose === "sample"
@@ -360,11 +420,17 @@ export function createMockDramaBridge(
           job.status === "rendered",
       );
       if (duplicate) {
-        return makeDramaError(
+        const { error } = makeDramaError(
           "DUPLICATE_CHARGE_GUARD",
           "This revision, purpose and sample version already produced an output",
           false,
         );
+        logRejected("mock.submit_duplicate", error, {
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+          revision: project.revision,
+        });
+        return { error };
       }
       const now = nowIso();
       const job: MockJob = {
@@ -387,6 +453,16 @@ export function createMockDramaBridge(
       };
       store.jobs[job.job_id] = job;
       writeStore(accountKey, store);
+      logClientEvent({
+        scope: "micro-drama",
+        step: "mock.submit_enqueued",
+        data: {
+          job_id: job.job_id,
+          project_id: project.project_id,
+          episode_id: project.episode_id,
+          revision: project.revision,
+        },
+      });
       return clone(publicJob(job));
     },
 
@@ -394,7 +470,13 @@ export function createMockDramaBridge(
       const store = readStore(accountKey);
       const job = store.jobs[key.job_id];
       if (!job) {
-        return makeDramaError("INVALID_CONTRACT", "Job not found", false);
+        const { error } = makeDramaError(
+          "INVALID_CONTRACT",
+          "Job not found",
+          false,
+        );
+        logRejected("mock.job_not_found", error, { job_id: key.job_id });
+        return { error };
       }
       if (job.status === "queued") {
         job.status = "rendering";
@@ -459,19 +541,32 @@ export function createMockDramaBridge(
       const store = readStore(accountKey);
       const job = store.jobs[key.job_id];
       if (!job) {
-        return makeDramaError("INVALID_CONTRACT", "Job not found", false);
+        const { error } = makeDramaError(
+          "INVALID_CONTRACT",
+          "Job not found",
+          false,
+        );
+        logRejected("mock.cancel_not_found", error, { job_id: key.job_id });
+        return { error };
       }
       if (job.status === "cancelled") return clone(publicJob(job));
       if (job.status === "rendered") {
-        return makeDramaError(
+        const { error } = makeDramaError(
           "RENDER_FAILED",
           "A rendered job cannot be cancelled",
           false,
         );
+        logRejected("mock.cancel_rejected", error, { job_id: key.job_id });
+        return { error };
       }
       job.status = "cancelled";
       job.updated_at = nowIso();
       writeStore(accountKey, store);
+      logClientEvent({
+        scope: "micro-drama",
+        step: "mock.job_cancelled",
+        data: { job_id: key.job_id },
+      });
       return clone(publicJob(job));
     },
 
@@ -598,8 +693,18 @@ export function resolveDramaBridge(
 ): ResolvedDramaBridge {
   const desktopBridge = getDesktopBridge()?.dramaV1;
   if (desktopBridge) {
+    logClientEvent({
+      scope: "micro-drama",
+      step: "bridge.resolved",
+      data: { mode: "desktop" },
+    });
     return { bridge: desktopBridge, mode: "desktop" };
   }
+  logClientEvent({
+    scope: "micro-drama",
+    step: "bridge.resolved",
+    data: { mode: "mock" },
+  });
   return { bridge: createMockDramaBridge(accountKey), mode: "mock" };
 }
 

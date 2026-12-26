@@ -49,6 +49,7 @@ import {
 import { DramaScheduler, jobResult } from "./scheduler";
 import { DramaStore, type DramaJobRecord } from "./store";
 import type { ProviderRelay } from "./providers";
+import { logDrama } from "./drama-log";
 
 /** Authorized LLM relay for `generateStory` (B implements IPC + relay only). */
 export type StoryRelay = (payload: {
@@ -110,28 +111,36 @@ export class DramaBridge {
   /** The object mounted as `window.octopDesktop.dramaV1`. */
   get methods(): DramaV1Methods {
     return {
-      capabilities: () => this.guard(() => this.capabilitiesFor()),
-      generateStory: (key) => this.guard(() => this.generateStoryFor(key)),
-      save: (project) => this.guard(() => this.saveFor(undefined, project)),
-      load: (key) => this.guard(() => this.loadFor(undefined, key)),
-      submit: (project) => this.guard(() => this.submitFor(undefined, project)),
-      getJob: (key) => this.guard(() => this.getJobFor(undefined, key)),
-      cancel: (key) => this.guard(() => this.cancelFor(undefined, key)),
-      pause: (key) => this.guard(() => this.pauseFor(key)),
-      resume: (key) => this.guard(() => this.resumeFor(key)),
-      preview: (key) => this.guard(() => this.previewFor(key)),
-      deliver: (key) => this.guard(() => this.deliverFor(key)),
+      capabilities: () => this.guard("capabilities", () => this.capabilitiesFor()),
+      generateStory: (key) => this.guard("generateStory", () => this.generateStoryFor(key)),
+      save: (project) => this.guard("save", () => this.saveFor(undefined, project)),
+      load: (key) => this.guard("load", () => this.loadFor(undefined, key)),
+      submit: (project) => this.guard("submit", () => this.submitFor(undefined, project)),
+      getJob: (key) => this.guard("getJob", () => this.getJobFor(undefined, key)),
+      cancel: (key) => this.guard("cancel", () => this.cancelFor(undefined, key)),
+      pause: (key) => this.guard("pause", () => this.pauseFor(key)),
+      resume: (key) => this.guard("resume", () => this.resumeFor(key)),
+      preview: (key) => this.guard("preview", () => this.previewFor(key)),
+      deliver: (key) => this.guard("deliver", () => this.deliverFor(key)),
     };
   }
 
   /** Wrap a core call so it never rejects: failures become the error envelope. */
-  private async guard<T>(fn: () => Promise<T>): Promise<DramaResponse<T>> {
+  private async guard<T>(op: string, fn: () => Promise<T>): Promise<DramaResponse<T>> {
     try {
       return await fn();
     } catch (error) {
       const drama = error instanceof DramaError
         ? error
         : new DramaError("RENDER_FAILED", `internal drama error: ${redactErrorText(String(error))}`, true);
+      const detail = redactErrorText(
+        error instanceof Error && error.message ? error.message : drama.message,
+      );
+      logDrama("error", `bridge.${op}_failed`, detail, {
+        code: drama.code,
+        retryable: drama.retryable,
+        trace_id: drama.trace_id,
+      });
       return { error: drama.toBody() };
     }
   }
@@ -341,6 +350,13 @@ export class DramaBridge {
     }
     const scheduler = this.schedulerFor(account, mode);
     await scheduler.enqueue(job);
+    logDrama("info", "bridge.submitted", undefined, {
+      job_id: job.job_id,
+      project_id: saved.project_id,
+      episode_id: saved.episode_id,
+      revision: saved.revision,
+      provider: job.provider,
+    });
     return jobResult(job);
   }
 
@@ -457,27 +473,55 @@ export class DramaBridge {
     sceneId: string,
     rawDialogue: unknown,
   ): Promise<DramaProject> {
-    if (!sceneId) throw new DramaError("INVALID_CONTRACT", "scene_id required", false);
-    if (!Array.isArray(rawDialogue)) throw new DramaError("INVALID_CONTRACT", "dialogue must be an array", false);
-    const dialogue = rawDialogue.map((d) => {
-      const r = d && typeof d === "object" ? (d as Record<string, unknown>) : {};
-      return { character_id: asString(r["character_id"]), text: asString(r["text"]) };
-    });
-    const account = await this.account();
-    const saved = await this.deps.store.loadProject(account, project.project_id, project.episode_id);
-    if (!saved || saved.revision !== project.revision) {
-      throw new DramaError("INVALID_CONTRACT", "rework must target the saved revision", false);
+    try {
+      if (!sceneId) throw new DramaError("INVALID_CONTRACT", "scene_id required", false);
+      if (!Array.isArray(rawDialogue)) throw new DramaError("INVALID_CONTRACT", "dialogue must be an array", false);
+      const dialogue = rawDialogue.map((d) => {
+        const r = d && typeof d === "object" ? (d as Record<string, unknown>) : {};
+        return { character_id: asString(r["character_id"]), text: asString(r["text"]) };
+      });
+      const account = await this.account();
+      const saved = await this.deps.store.loadProject(account, project.project_id, project.episode_id);
+      if (!saved || saved.revision !== project.revision) {
+        throw new DramaError("INVALID_CONTRACT", "rework must target the saved revision", false);
+      }
+      const result = reworkScene({ project: saved, sceneId, dialogue });
+      await this.deps.store.saveProject(account, result.project);
+      logDrama("info", "bridge.reworked", undefined, {
+        project_id: result.project.project_id,
+        episode_id: result.project.episode_id,
+        scene_id: sceneId,
+        revision: result.project.revision,
+      });
+      return result.project;
+    } catch (error) {
+      logDrama("error", "bridge.rework_failed", error, {
+        project_id: project.project_id,
+        episode_id: project.episode_id,
+        scene_id: sceneId,
+      });
+      throw error;
     }
-    const result = reworkScene({ project: saved, sceneId, dialogue });
-    await this.deps.store.saveProject(account, result.project);
-    return result.project;
   }
 
   /** B-only extension: export + QA a rendered job. */
   async deliveryFor(jobId: string): Promise<DeliveryPackage> {
-    if (!jobId) throw new DramaError("INVALID_CONTRACT", "job_id required", false);
-    const job = await this.scopedJob(jobId);
-    return this.deliverJob(job, await this.resolveMode());
+    try {
+      if (!jobId) throw new DramaError("INVALID_CONTRACT", "job_id required", false);
+      const job = await this.scopedJob(jobId);
+      const pkg = await this.deliverJob(job, await this.resolveMode());
+      logDrama("info", "bridge.delivered", undefined, {
+        job_id: jobId,
+        project_id: pkg.project_id,
+        episode_id: pkg.episode_id,
+        files: pkg.files.length,
+        qa_ok: pkg.qa.ok,
+      });
+      return pkg;
+    } catch (error) {
+      logDrama("error", "bridge.delivery_failed", error, { job_id: jobId });
+      throw error;
+    }
   }
 
   /** Wait for all schedulers to become idle (deterministic test helper). */
@@ -487,9 +531,16 @@ export class DramaBridge {
 
   /** Recover interrupted jobs for the current account at startup. */
   async recover(): Promise<number> {
-    const account = await this.account();
-    const unresolved = new Set((await this.deps.billing.unresolved(account)).map((e) => e.dedupKey));
-    return this.deps.store.recover(account, unresolved);
+    try {
+      const account = await this.account();
+      const unresolved = new Set((await this.deps.billing.unresolved(account)).map((e) => e.dedupKey));
+      const recovered = await this.deps.store.recover(account, unresolved);
+      logDrama("info", "bridge.recovered", undefined, { recovered });
+      return recovered;
+    } catch (error) {
+      logDrama("error", "bridge.recover_failed", error);
+      throw error;
+    }
   }
 
   /** Production-entry check 3: tenant scope for every job access. */

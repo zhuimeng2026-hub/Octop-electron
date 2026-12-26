@@ -78,11 +78,10 @@ import {
   userRoleLabel,
   type UserRole,
 } from "../../../api/modules/userRoles";
-import { preferencesApi } from "../../../api/modules/preferences";
-import type { SidebarNavLayout } from "../../../layouts/sidebarNavLayout";
+import { loadSidebarNavLayout } from "../../../layouts/sidebarNavStorage";
 import { buildPermissionPickerGroups } from "./permissionPickerLayout";
 import { useCardTableView } from "../../../hooks/useCardTableView";
-import { useSetCurrentUser } from "../../../hooks/useCurrentUser";
+import { useCurrentUser, useSetCurrentUser } from "../../../hooks/useCurrentUser";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import { apiErrorMessage } from "../../../utils/apiError";
@@ -1151,31 +1150,16 @@ export function PermissionCheckboxPicker({
   disabled,
 }: PermissionCheckboxPickerProps) {
   const { t } = useTranslation();
+  const currentUser = useCurrentUser();
   const selected = value ?? [];
   const selectedSet = useMemo(() => new Set(selected), [selected]);
-  const [navLayout, setNavLayout] = useState<SidebarNavLayout | null>(null);
-  const [navReady, setNavReady] = useState(false);
+  const navLayout = useMemo(
+    () => loadSidebarNavLayout(currentUser?.id) ?? null,
+    [currentUser?.id],
+  );
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    void preferencesApi
-      .get()
-      .then((prefs) => {
-        if (!cancelled) setNavLayout(prefs.sidebar_nav ?? null);
-      })
-      .catch(() => {
-        // Keep the default groups when preferences cannot be loaded.
-      })
-      .finally(() => {
-        if (!cancelled) setNavReady(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const groups = useMemo(
     () => buildPermissionPickerGroups(catalog, navLayout, t),
@@ -1219,8 +1203,6 @@ export function PermissionCheckboxPicker({
       </div>
     );
   }
-
-  if (!navReady) return null;
 
   return (
     <div

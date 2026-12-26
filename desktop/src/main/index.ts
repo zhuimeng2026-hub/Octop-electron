@@ -3661,6 +3661,9 @@ async function boot(): Promise<void> {
     ),
   });
   registerDramaBridgeIpc(ipcMain, dramaBridge);
+  desktopLog().info(
+    `[micro-drama] dramaV1 bridge registered dataDir=${appDataDir} providers=simulated`,
+  );
   void dramaBridge.recover().then(
     (count) => {
       if (count > 0) desktopLog().info(`drama recovery: ${count} job(s) reconciled from persisted state`);

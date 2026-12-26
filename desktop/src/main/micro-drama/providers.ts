@@ -27,6 +27,7 @@ import {
   type DramaReconcileOutcome,
   type DramaScene,
 } from "./contract";
+import { logDrama } from "./drama-log";
 
 /** The provider name carried in the project's `render.provider`. */
 export type DramaProvider = "minimax" | "capsule" | "fake";
@@ -117,12 +118,22 @@ export interface SceneRenderInput {
 export function checkAspectRatio(input: FirstFrameInput): void {
   const [w, h] = input.aspectRatio.split(":").map((n) => Number(n));
   if (!w || !h || w <= 0 || h <= 0) {
+    logDrama("error", "providers.aspect_ratio_invalid", undefined, {
+      aspect_ratio: input.aspectRatio,
+      width: input.width,
+      height: input.height,
+    });
     throw new DramaError("INVALID_CONTRACT", `aspect_ratio "${input.aspectRatio}" is invalid`, false);
   }
   const declared = w / h;
   const actual = input.width / input.height;
   const tolerance = 0.02;
   if (Math.abs(declared - actual) / declared > tolerance) {
+    logDrama("error", "providers.aspect_ratio_mismatch", undefined, {
+      aspect_ratio: input.aspectRatio,
+      width: input.width,
+      height: input.height,
+    });
     throw new DramaError(
       "INVALID_CONTRACT",
       `first frame ${input.width}x${input.height} does not match ${input.aspectRatio}`,
@@ -140,6 +151,10 @@ export function orderedVoices(input: SceneRenderInput): DubTrack[] {
     seen.add(line.character_id);
     const voiceId = input.voices[line.character_id];
     if (!voiceId) {
+      logDrama("error", "providers.voice_missing", undefined, {
+        scene_id: input.scene.id,
+        character_id: line.character_id,
+      });
       throw new DramaError(
         "INVALID_CONTRACT",
         `scene ${input.scene.id}: no voice for character ${line.character_id}`,
@@ -375,6 +390,10 @@ export function adapterFor(name: string, options: AdapterOptions = {}): Provider
     if (name === "minimax" || name === "capsule" || name === "fake") {
       return new LiveRelayAdapter(name === "fake" ? "minimax" : name, options.relay);
     }
+    logDrama("error", "providers.adapter_unavailable", undefined, {
+      provider: name,
+      mode,
+    });
     throw new DramaError("ADAPTER_UNAVAILABLE", `provider "${name}" is not available`, true);
   }
   switch (name) {
@@ -385,6 +404,9 @@ export function adapterFor(name: string, options: AdapterOptions = {}): Provider
     case "fake":
       return new FakeMiniMaxAdapter();
     default:
+      logDrama("error", "providers.adapter_unavailable", undefined, {
+        provider: name,
+      });
       throw new DramaError("ADAPTER_UNAVAILABLE", `provider "${name}" is not available`, true);
   }
 }

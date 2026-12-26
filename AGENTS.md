@@ -533,10 +533,12 @@ here and both look like "the feature was never implemented":
   it is *fresh*. After editing `dashboard/`, run `cd dashboard && npm run build` **before**
   packaging, then prove the artifact carries the change:
   `grep -c "<feature marker>" desktop/src/release/win-unpacked/resources/portable/packages/octop/dashboard/assets/*.js`.
-- **A new sidebar key must be synced in four places** (`SIDEBAR_NAV_KEYS` and
+- **A new sidebar key must be synced in three frontend places** (`SIDEBAR_NAV_KEYS` and
   `SIDEBAR_GROUPED_NAV_KEYS` in `dashboard/src/layouts/sidebarNav.tsx`, `NEWLY_ADDED_NAV_KEYS`
-  in `sidebarNavLayout.ts`, and `SIDEBAR_NAV_KEYS` in `src/octop/infra/users/preferences.py`).
-  Miss `NEWLY_ADDED_NAV_KEYS` and every existing user's saved sidebar layout hides the new row.
+  in `sidebarNavLayout.ts`). Sidebar layout now persists locally per user (`sidebarNavStorage.ts`),
+  so the `SIDEBAR_NAV_KEYS` copy in `src/octop/infra/users/preferences.py` is legacy remote-layout
+  compatibility only — do not edit it for new sidebar keys. Miss `NEWLY_ADDED_NAV_KEYS` and every
+  existing user's saved sidebar layout hides the new row.
 - External-app configuration lives in the **Electron userData** directory
   (`%APPDATA%\octop-desktop\external-apps.json`), **not** in the repo and **not** in `~/.octop/`.
   It is per-machine and never shipped with the installer.
