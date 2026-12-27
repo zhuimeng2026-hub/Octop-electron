@@ -326,12 +326,13 @@ test("capsule_params.video_engine follows the server-issued video engine", async
       imageEnabled: true,
       videoEnabled: true,
       imageModel: "image-01",
-      videoModel: "MiniMax-H3-Max",
+      videoModel: "MiniMax-H3-Lite",
       video: {
-        model: "MiniMax-H3-Max",
+        model: "MiniMax-H3-Lite",
         engine: "gateway-minimax-h3",
+        resolution: "480P",
         h3: {
-          allowedModels: ["MiniMax-H3-Max"],
+          allowedModels: ["MiniMax-H3-Lite"],
           submitPath: "/v2/video_generation",
           queryPath: "/v2/query/video_generation/{task_id}",
         },
@@ -368,6 +369,7 @@ test("capsule_params.video_engine follows the server-issued video engine", async
   assert.deepEqual(captured[0]?.capsule_params, {
     image_engine: "minimax-image-01",
     video_engine: "gateway-minimax-h3",
+    video_resolution: "480P",
   });
 });
 

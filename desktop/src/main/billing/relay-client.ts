@@ -203,7 +203,11 @@ function parseMediaVideoConfig(value: unknown): MediaVideoConfig | null {
     }
   }
   const duration = parseMediaVideoDuration(record.duration);
-  return { model, engine, h3, ...(duration ? { duration } : {}) };
+  const resolution =
+    typeof record.resolution === "string" && record.resolution.trim()
+      ? record.resolution.trim()
+      : null;
+  return { model, engine, h3, ...(duration ? { duration } : {}), ...(resolution ? { resolution } : {}) };
 }
 
 /** Strictly validate `GET /api/llm/media/config`; credentials never belong here. */

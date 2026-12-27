@@ -20,25 +20,31 @@
 - 新增模型先核对 `allowed_durations` 是否覆盖用户需求的目标秒数，再验证 `new_api_videos.build_payload` 输出的 `seconds` 字段。
 - **提交前按引擎/模型约束拟合场景时长**：`VideoGenerator._fit_duration_for_engine` 会把低于模型下限的分镜抬到下限（例如 H3-Max 4s → 5s），并在配音长于分镜时把付费镜头请求时长抬到下一个合法档（H3/Seedance 连续档取 `ceil(配音+0.2)`；Hailuo 2.3 离散档 6→10），避免先付费生成再被发布校验打回。H3 网关适配器 `_H3GatewayTool._run` 也用 `model=selected_model` 复验并夹取。
 
-### 1.3 网关输出文件必须唯一命名
+### 1.3 分辨率按模型解析，不能用引擎并集
+- 引擎目录里的 `resolutions` 是**该引擎键下所有模型的并集**。H3 网关键同时覆盖 H3（768P/2K）与 H3-Lite / H3-Max / H3-Highspeed（480P/768P），所以按并集末项取默认值会给 H3-Lite 选到它并不拥有的 2K 档。
+- 模型级档位写在 `video_engines.yaml` 的 `model_resolutions` / `model_default_resolution`，由 `VideoEngineSpec.resolutions_for_model()` / `default_resolution_for_model()` 读取；网关适配器按**该模型**校验并夹取档位（`minimax_h3_gateway_video.py` 的 `_default_resolution` 与 `_run`）。
+- 服务端可下发可选档位（`GET /api/llm/media/config` 的 `video.resolution`，设置项 `capsule_video_resolution`）；桌面端 `capsule_params.video_resolution` → 影棚 `resolve_video_resolution` → `flow` → `VideoGenerator` → 批量工具 → 引擎请求体。未下发时由引擎目录按模型决定（H3-Lite 480P、H3 2K）。
+- 只有声明了 `resolutions` 的引擎才接收该参数（`video_generation_tool.py` 的 `_engine_accepts_resolution`），其余引擎按原行为忽略，避免把未知参数塞给不支持的适配器。
+
+### 1.4 网关输出文件必须唯一命名
 - 网关保存文件使用 `{engine}_{unix}_{uuid8}.mp4`（V1 在 `minimax_gateway_video.py`，H3 V2 在 `minimax_h3_gateway_video.py`）。只带秒级时间戳会让并发/同秒的多个镜头写入同一文件，后一个覆盖前一个，表现为「两个镜头共用同一段视频」。
 
-### 1.4 静帧镜头走本地，不调用付费引擎
+### 1.5 静帧镜头走本地，不调用付费引擎
 - 锁定分镜里标为 `video_generation_type: still_image` 的镜头由 `VideoGenerator._generate_still_videos` 用本地 FFmpeg（`ImageToVideoFallbackTool` 的 `static` 模式）生成 `scene_XX_still.mp4`，并从付费引擎的 `missing_indices` 排除；分镜编辑器/卡片用 `shot.kind` 展示「视频 / 静帧」标签（旧草稿无 `kind` 时兼容）。
 - **静帧时长要取 `max(分镜 duration, 配音时长 + 0.2s)`**：配音长于视频会触发发布校验 `scene_audio_fits_video`（容差 0.35s）。配音在 step 2.1 已生成，调用 `generate_videos(..., audio_outputs=audio_outputs)` 即可探测。
 - 画幅按 1080x1920 / 1920x1080 生成；最终拼接会统一到首个视频的分辨率（Hailuo 2.3 实测为 768x1364）。
 
-### 1.5 字幕与配音文本来源（同一个字段两处消费）
+### 1.6 字幕与配音文本来源（同一个字段两处消费）
 - 桌面锁定分镜 `desktop/src/main/video/capsule-create-storyboard.ts` 的 `subtitleTextFor()` 从分镜描述中提取叠字文案，写入 `subtitle_text`：支持 `叠字：` / `文案：` / `字幕：` 前缀，带引号优先取引号内文本，否则取到句末标点，清理引号与句末句号，最多 30 字。
 - 影棚 `post_processor.py` 取字幕文案的顺序：`subtitle_text` → `narration[:30]` → description 兜底并记日志；三者全空才跳过并警告。`generation_summary.subtitles_added` 以 `subtitled_video_result.summary.successful > 0` 为准。
 - **注意**：TTS 读的也是 `narration / subtitle / subtitle_text`（`lib/src/utils/audio_generation_helper.py`）。如果 `subtitle_text` 回退成描述首句（含「9:16竖屏连续跟拍：」这类前缀），配音会变长甚至超过分镜，同时字幕内容也不是用户想看的文案。因此规划器描述建议始终使用 `叠字：` 或 `文案：` 前缀，接入新模型时先检查提取结果。
 
-### 1.6 发布门禁与桌面端状态
+### 1.7 发布门禁与桌面端状态
 - `scripts/validate_edit_plan.py` 检查 `scene_audio_fits_video`（error 级）等；`scripts/release_checkpoint.py` 输出 `release/release_checkpoint.json`（`status: pass | needs_review | blocked`、`release_ready`、`blockers`）。
 - `scripts/run_video.py` 仅在 `result.success` 且 `deliverable is True` 时退出 0，否则退出 1。桌面端把 MCP 非零退出记成 job `unknown / RECONCILE_REQUIRED`，界面用警示气泡与对账横幅提示「核对产物 / 确认放弃」，不会直接展示成失败。
 - 排查「成片明明已生成，界面却显示结果未知」时，先看 `capsule-cinema/output/general_video_*/release/release_checkpoint.json` 的 `blockers`，再看 `edit_plan.json` 的 `scene_map`（`video_duration` vs `audio_duration`）。
 
-### 1.7 依赖与运行时边界
+### 1.8 依赖与运行时边界
 - capsule-cinema 使用 mcp 1.x（`lib/requirements.txt` 锁 `mcp>=1.30.0,<2`；`mcp.server.fastmcp.FastMCP`），rea-video 使用 mcp 2.x，两者各自独立 venv，不可混用。Windows 的 capsule-cinema venv 没有 pip，安装用 `uv pip install --python <venv python>`。
 
 ---
@@ -55,12 +61,16 @@
 | 发布校验失败 `scene_audio_fits_video` | 配音比场景视频长（TTS 读了过长文案，或静帧没按配音延长） | `qa/edit_plan_validation.json` 的 checks、`edit_plan.json` scene_map |
 | 成片已生成但桌面端记 `unknown / RECONCILE_REQUIRED` | `release_checkpoint` 非 pass，`run_video.py` 退出 1 | `release/release_checkpoint.json` 的 `blockers` / `checks` |
 | 报价失败只提示「暂不可用」 | 错误码未列入可解释清单 | 桌面 `EXPLAINED_QUOTE_FAILURES`、Dashboard `ERROR_KEYS` 与 locales |
+| H3-Lite 请求被上游拒为「分辨率不支持」 | 默认档位取了引擎并集末项（2K），而该模型只有 480P/768P | `video_engines.yaml` 的 `model_resolutions` / `model_default_resolution`、`minimax_h3_gateway_video.py` 的 `_default_resolution` |
+| 新模型下发后影 studio 报「网关没有该模型的渠道」 | 服务端 `h3.allowed_models` 未包含该模型 | 服务端设置 `capsule_h3_allowed_models`（缺省跟随当前 `video_model`） |
 
 ---
 
 ## 3. 新增视频模型自检清单
 
 - [ ] 服务端下发引擎/模型，并确认 `duration_range` / `allowed_durations` / `default_duration` 与网关校验一致。
+- [ ] 模型级分辨率档位写入 `model_resolutions` / `model_default_resolution`，并确认默认档属于该模型（不要用引擎并集末项）。
+- [ ] 新模型在服务端无需改代码：白名单跟随当前 `video_model`，必要时用设置项 `capsule_h3_allowed_models` 覆盖。
 - [ ] 场景 `duration` 透传链路有测试（参考 capsule-cinema 本地测试 `tests/test_video_duration_passthrough.py`）。
 - [ ] 网关输出命名不冲突；真实拉取后 `ffprobe` 核对目标时长（Hailuo 2.3：6s 档 5.88s、10s 档 10.125s）。
 - [ ] 静帧镜头不产生 `/videos` 请求，且静帧时长覆盖配音时长（本地测试 `tests/test_video_generator_still_scenes.py`）。
@@ -76,3 +86,4 @@
 - 暴露的新阻断：scene 2 静帧 5.0s、配音 6.6s，`scene_audio_fits_video` 超 1.6s → `release_checkpoint: blocked` → `run_video.py` 退出 1 → 桌面端记 `unknown / RECONCILE_REQUIRED`。
 - 对应修复：桌面端扩展文案提取（取到「新的一天，从从容启程」/「下一站，更靠近理想生活」），影棚静帧时长按配音延长（6.6s → 6.8s）。下一次真实生产需复核完整闭环。
 - H3 / H3-Max 加固（2026-12-27，零额度测试）：H3-Max 模型级下限 5s 在网关适配器与视频生成器两处生效；H3 网关输出文件名加 uuid；付费视频镜头按配音时长预调请求时长（连续档/离散档分别处理）。H3 通路尚未做真实付费验证。
+- H3-Lite 480P 补齐（2026-12-28，零额度测试）：分辨率改为按模型解析，H3-Lite 默认 480P（此前按引擎并集取 2K，模型并不拥有该档）；服务端 `h3.allowed_models` 改为跟随当前 `video_model`（设置项可覆盖），新增 H3 成员不再需要改服务端代码；桌面端支持服务端下发档位并透传到引擎。本地单测 24 项、服务端 31 项、桌面 32 项通过；**H3-Lite 真实付费出片未验证**。

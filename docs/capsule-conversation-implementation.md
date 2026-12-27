@@ -573,9 +573,10 @@ B 启动提示词：
    `duration` 是当前模型单次图生视频的合法秒数（`allowed` 仅在离散档位引擎提供，如 HL2.3 的 6/10s；
    H3-Max 为 `{ "min": 5, "max": 15 }`），供桌面规划器做确定性拆分与分镜校验；服务端取值见
    `capsule-cinema/lib/config/video_engines.yaml`（octop_server 需按当前 `video_model` 下发）。
+   `resolution` 可选，指定本次请求的分辨率档位；缺省时由影棚引擎目录按模型决定（H3-Lite 480P、H3 2K）。
    `billing-contract.ts` / `relay-client.ts` 只解析并校验无凭据字段；字段缺失（旧后台）按引擎目录回退。
    `adaptorEnv` 只把后台下发的值通过进程 env 透传给影棚进程（`NEW_API_MINIMAX_VIDEO_MODEL` / `NEW_API_SEEDANCE_VIDEO_MODEL` / `NEW_API_H3_VIDEO_MODEL` / `NEW_API_H3_ALLOWED_MODELS` / `NEW_API_H3_SUBMIT_PATH` / `NEW_API_H3_QUERY_PATH`），不写任何 env 文件，桌面不硬编码占位默认值或 V2 路径；loopback 模型校验保持单模型，V2 路径按后台下发匹配。
-3. **对话式生产跟随后台引擎**：`desktop/src/main/video/capsule-create-production.ts` 的 `capsule_params.video_engine` 取 `mediaConfig.video.engine`（旧后台缺字段才回退旧固定值）；`image_engine` 与 `MINIMAX_IMAGE_MODEL` 链路保持不变。
+3. **对话式生产跟随后台引擎**：`desktop/src/main/video/capsule-create-production.ts` 的 `capsule_params.video_engine` 取 `mediaConfig.video.engine`（旧后台缺字段才回退旧固定值），`capsule_params.video_resolution` 取 `mediaConfig.video.resolution`（后台下发才带）；`image_engine` 与 `MINIMAX_IMAGE_MODEL` 链路保持不变。
 4. **单模型切换**：默认模型仍由后台 `media_generation` 的 `video_model` 决定（当前 `MiniMax-Hailuo-2.3`）；管理面板「拉取模型」的 newapi 分类补 H3/Seedance token 后，可把 `video_model` 切到 `MiniMax-H3-Max` / `MiniMax-H3`，新任务自动走 `gateway-minimax-h3` 引擎与其 V2 路径。
 
 ### 16.2 明确不做

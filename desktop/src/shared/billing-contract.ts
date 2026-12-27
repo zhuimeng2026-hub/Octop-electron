@@ -156,6 +156,8 @@ export interface MediaVideoConfig {
   h3: MediaVideoH3Config | null;
   /** Missing on older servers — callers fall back to the engine catalog. */
   duration?: MediaVideoDurationConfig | null;
+  /** Requested resolution tier; missing means the engine picks the model's tier. */
+  resolution?: string | null;
 }
 
 /** App-visible media coordinates from `GET /api/llm/media/config`. */

@@ -273,6 +273,9 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
           capsule_params: {
             image_engine: "minimax-image-01",
             video_engine: mediaConfig?.video?.engine ?? "gateway-minimax-hailuo-2.3",
+            ...(mediaConfig?.video?.resolution
+              ? { video_resolution: mediaConfig.video.resolution }
+              : {}),
           },
         });
         if (!result.ok) {
