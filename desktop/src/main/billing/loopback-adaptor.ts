@@ -514,6 +514,7 @@ export class LoopbackAdaptorManager {
     }
     res.writeHead(forwarded.status, {
       "Content-Type": forwarded.contentType,
+      "Content-Length": String(forwarded.body.byteLength),
       "Cache-Control": "no-store",
     });
     res.end(forwarded.body);

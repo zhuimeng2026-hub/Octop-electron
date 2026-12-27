@@ -39,7 +39,19 @@ test("adaptor variables are the only values a caller may merge in", () => {
       CREW_API_KEY: "task-ticket",
       CREW_MODEL_NAME: "gpt-4o-mini",
       REA_VLM_API_KEY: "task-ticket-2",
-      NEW_API_TOKEN: "should-be-dropped",
+      NEW_API_TOKEN: "task-ticket-3",
+      NEW_API_BASE: "http://127.0.0.1:1234/v1/ticket-3",
+      NEW_API_MINIMAX_VIDEO_MODEL: "MiniMax-Hailuo-2.3",
+      NEW_API_SEEDANCE_VIDEO_MODEL: "seedance-2.0",
+      NEW_API_H3_VIDEO_MODEL: "MiniMax-H3-Max",
+      NEW_API_H3_ALLOWED_MODELS: "MiniMax-H3-Max",
+      NEW_API_H3_SUBMIT_PATH: "/v2/video_generation",
+      NEW_API_H3_QUERY_PATH: "/v2/query/video_generation/{task_id}",
+      MINIMAX_API_KEY: "task-ticket-3",
+      MINIMAX_IMAGE_USE_GATEWAY: "1",
+      MINIMAX_IMAGE_BASE_URL: "http://127.0.0.1:1234/v1/ticket-3",
+      MINIMAX_IMAGE_MODEL: "image-01",
+      CAPSULE_CINEMA_DEFAULT_IMAGE_ENGINE: "minimax-image-01",
       OPENAI_API_KEY: "should-be-dropped",
       ARBITRARY: "nope",
     },
@@ -48,7 +60,20 @@ test("adaptor variables are the only values a caller may merge in", () => {
   assert.equal(env.CREW_API_KEY, "task-ticket");
   assert.equal(env.CREW_MODEL_NAME, "gpt-4o-mini");
   assert.equal(env.REA_VLM_API_KEY, "task-ticket-2");
-  assert.equal(env.NEW_API_TOKEN, undefined);
+  // Media relay coordinates and the task ticket they carry reach the tool.
+  assert.equal(env.NEW_API_TOKEN, "task-ticket-3");
+  assert.equal(env.NEW_API_BASE, "http://127.0.0.1:1234/v1/ticket-3");
+  assert.equal(env.NEW_API_MINIMAX_VIDEO_MODEL, "MiniMax-Hailuo-2.3");
+  assert.equal(env.NEW_API_SEEDANCE_VIDEO_MODEL, "seedance-2.0");
+  assert.equal(env.NEW_API_H3_VIDEO_MODEL, "MiniMax-H3-Max");
+  assert.equal(env.NEW_API_H3_ALLOWED_MODELS, "MiniMax-H3-Max");
+  assert.equal(env.NEW_API_H3_SUBMIT_PATH, "/v2/video_generation");
+  assert.equal(env.NEW_API_H3_QUERY_PATH, "/v2/query/video_generation/{task_id}");
+  assert.equal(env.MINIMAX_API_KEY, "task-ticket-3");
+  assert.equal(env.MINIMAX_IMAGE_USE_GATEWAY, "1");
+  assert.equal(env.MINIMAX_IMAGE_BASE_URL, "http://127.0.0.1:1234/v1/ticket-3");
+  assert.equal(env.MINIMAX_IMAGE_MODEL, "image-01");
+  assert.equal(env.CAPSULE_CINEMA_DEFAULT_IMAGE_ENGINE, "minimax-image-01");
   assert.equal(env.OPENAI_API_KEY, undefined);
   assert.equal(env.ARBITRARY, undefined);
 });

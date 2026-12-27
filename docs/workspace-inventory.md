@@ -105,6 +105,19 @@ GitHub 侧合并后的功能分支会被自动删除；本地残留的 remote-tr
    见 §2）不是 12-10 遗留，已按 PR 免审合并到 `develop`；
 2. `.worktrees/octop-video` 已不存在，`.worktrees/` 只剩空目录；`.wt-bot/` 也已按上表清理完毕。
 
+### 6.3 处置记录（2026-12-27 晚，本机 `C:/workspace` 检出）
+
+> 本节记录同一仓库在 `C:/workspace/Octop-electron` 检出上的处置；§2 记录的是 `D:/GitRepos/Octop-electron`
+> 检出，两者互不覆盖。
+
+| 项 | 内容 | 处置 |
+|---|---|---|
+| 主工作树同步 | `develop` 落后 `origin/develop` 10 个提交（至 `b6e3ccc7`），且工作区压着与 `493a9b22` 重叠的未提交实现（`forwardMedia` 的 `text` → `bytes: Uint8Array`） | fast-forward 到 `origin/develop`；被取代的版本以 `stash@{0}` + `.smoke/local-billing-before-sync-fix-2026-12-27.patch` 双备份留存，重叠部分在 PR #100 重做 |
+| 三个残留工作树 | `C:/workspace/Octop-capsule-b`（`feature/capsule-dialog-b`）、`C:/workspace/Octop-t008-B`（`feature/t008-production`）、`C:/workspace/Octop-t1-shot-kind`（`feature/t1-shot-kind`） | `git cherry develop <branch>` 为空 + 工作树干净 + 远端分支已 gone，满足 §5 判据；按 §7 先摘 junction 再删工作树与分支 |
+| Junction 摘链 | `Octop-capsule-b\dashboard\node_modules`、`Octop-capsule-b\desktop\src\node_modules`、`Octop-t1-shot-kind\desktop\src\node_modules`（均指向主工作树的共享依赖） | 按 §7 顺序 `fsutil reparsepoint delete` 摘链；目标目录条目数摘链前后一致（`dashboard/node_modules` 769、`desktop/src/node_modules` 295），无内容损失 |
+| 本地分支 | 删除 `feature/capsule-dialog-b`、`feature/t008-production`、`feature/t1-shot-kind` | 工作树删除后 `git branch -D` |
+| 远端引用 | `origin/feature/{capsule-dialog-b,t008-integration,t1-shot-kind}` 三条 gone 引用 | `git fetch --all --prune` |
+
 ## 7. 踩坑：`git worktree remove` 会跟随 junction 删除目标
 
 多个工作树共用一份 `dashboard/node_modules` 时，常用 junction（`New-Item -ItemType Junction`）

@@ -366,11 +366,14 @@ test("media relay uses server-provided models, task ticket and backend endpoint"
     assert.equal(poll.status, 200);
     assert.equal(h.mediaCalls.length, 3);
 
+    const unauthContent = await fetch(`${base}/v1/videos/remote-task-1/content`);
+    assert.equal(unauthContent.status, 401);
     const content = await fetch(`${base}/v1/videos/remote-task-1/content`, {
       headers: { Authorization: `Bearer ${adaptor.token}` },
     });
     assert.equal(content.status, 200);
     assert.equal(content.headers.get("content-type"), "video/mp4");
+    assert.equal(content.headers.get("content-length"), String(BINARY_VIDEO.byteLength));
     assert.deepEqual(Buffer.from(await content.arrayBuffer()), Buffer.from(BINARY_VIDEO));
     assert.equal(h.mediaCalls.length, 4);
     assert.equal(h.mediaCalls[3]?.url.endsWith("/api/llm/media/videos/remote-task-1/content"), true);

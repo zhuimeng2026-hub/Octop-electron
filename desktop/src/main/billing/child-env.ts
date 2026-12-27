@@ -44,9 +44,9 @@ const BASE_ENV_ALLOWLIST: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Names the shell may inject into a tool process. CREW_API_KEY and
- * REA_VLM_API_KEY appear here only because the loopback adaptor uses them to
- * carry its own task-scoped random ticket — never an upstream credential.
+ * Names the shell may inject into a tool process. The *_API_KEY / *_TOKEN
+ * entries appear here only because the loopback adaptor uses them to carry
+ * its own task-scoped random ticket — never an upstream credential.
  */
 const OVERRIDE_ENV_ALLOWLIST: ReadonlySet<string> = new Set([
   "CREW_MODEL_NAME",
@@ -59,6 +59,28 @@ const OVERRIDE_ENV_ALLOWLIST: ReadonlySet<string> = new Set([
   "OCTOP_LLM_RELAY_TOKEN",
   "OCTOP_LLM_RELAY_MODEL",
   "OCTOP_LLM_RELAY_PURPOSE",
+  // Media relay coordinates (server-issued models and paths, loopback ticket).
+  "MINIMAX_IMAGE_USE_GATEWAY",
+  "MINIMAX_IMAGE_BASE_URL",
+  "MINIMAX_IMAGE_MODEL",
+  "MINIMAX_API_KEY",
+  "NEW_API_BASE",
+  "NEW_API_TOKEN",
+  "NEW_API_MINIMAX_VIDEO_MODEL",
+  "NEW_API_SEEDANCE_VIDEO_MODEL",
+  "NEW_API_H3_VIDEO_MODEL",
+  "NEW_API_H3_ALLOWED_MODELS",
+  "NEW_API_H3_SUBMIT_PATH",
+  "NEW_API_H3_QUERY_PATH",
+  "CAPSULE_CINEMA_DEFAULT_IMAGE_ENGINE",
+]);
+
+/** Ticket-bearing adaptor names whose value is a random task ticket, never a provider secret. */
+const ADAPTOR_TICKET_KEYS: ReadonlySet<string> = new Set([
+  "CREW_API_KEY",
+  "REA_VLM_API_KEY",
+  "NEW_API_TOKEN",
+  "MINIMAX_API_KEY",
 ]);
 
 const LEGACY_UPSTREAM_KEYS: ReadonlySet<string> = new Set([
@@ -102,7 +124,7 @@ export function buildChildEnv(
     for (const [key, value] of Object.entries(overrides)) {
       const upper = key.toUpperCase();
       if (!OVERRIDE_ENV_ALLOWLIST.has(upper)) continue;
-      if (LEGACY_UPSTREAM_KEYS.has(upper) && upper !== "CREW_API_KEY" && upper !== "REA_VLM_API_KEY") continue;
+      if (LEGACY_UPSTREAM_KEYS.has(upper) && !ADAPTOR_TICKET_KEYS.has(upper)) continue;
       env[key] = value;
     }
   }
@@ -110,7 +132,7 @@ export function buildChildEnv(
   // outside the adaptor allowlist may remain under a legacy upstream name.
   for (const key of Object.keys(env)) {
     const upper = key.toUpperCase();
-    if (LEGACY_UPSTREAM_KEYS.has(upper) && upper !== "CREW_API_KEY" && upper !== "REA_VLM_API_KEY") {
+    if (LEGACY_UPSTREAM_KEYS.has(upper) && !ADAPTOR_TICKET_KEYS.has(upper)) {
       delete env[key];
     }
   }
