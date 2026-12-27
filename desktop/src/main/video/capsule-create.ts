@@ -5,7 +5,12 @@ import type { BillingCallInfo, LlmMessage } from "../../shared/billing-contract"
 import type { CapsuleLibraryContext, Draft } from "../../shared/capsule-conversation";
 import type { LlmCompleter } from "../external-apps/llm-completion";
 import { writeFileAtomic } from "../storage/atomic-write";
-import { creationMessages, parseCreationPlanDetailed } from "./capsule-create-planner";
+import {
+  DEFAULT_VIDEO_DURATION,
+  creationMessages,
+  parseCreationPlanDetailed,
+  type VideoDurationSpec,
+} from "./capsule-create-planner";
 
 export type Selection = { productId: string; assetIds: string[]; mainImageId: string };
 type Ack = { taskId: string; callId: string; quoteId: string; pricingVersion: number; ackQuota: number };
@@ -46,6 +51,8 @@ export type CreationDeps = {
   root: string;
   library: (selection: Selection) => Promise<CapsuleLibraryContext | null>;
   prepare: (messages: LlmMessage[], ack: Ack | null) => Promise<Prep>;
+  /** Active engine's single-clip image-to-video duration bounds. */
+  videoSpec?: () => Promise<VideoDurationSpec>;
   exportVideo?: (job: Production) => Promise<boolean>;
   produce: (
     job: Production,
@@ -229,7 +236,8 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       }
       const context = project.selection ? await deps.library(project.selection) : undefined;
       if (context === null) return fail("ASSET_UNAVAILABLE");
-      const messages = creationMessages(input.text, input.aspectRatio, context, previous, input.sceneId);
+      const spec = deps.videoSpec ? await deps.videoSpec() : DEFAULT_VIDEO_DURATION;
+      const messages = creationMessages(input.text, input.aspectRatio, context, previous, input.sceneId, spec);
       if (JSON.stringify(messages).length > 100000) return fail("CONTEXT_TOO_LARGE");
       const prep = await deps.prepare(messages, null);
       if (prep.state !== "quote_required") {
@@ -272,9 +280,10 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       if (!pending || pending.ack.quoteId !== input.quoteId || pending.until <= Date.now())
         return fail("REQUOTE_REQUIRED");
       const ctx = project.selection ? await deps.library(project.selection) : undefined;
+      const spec = deps.videoSpec ? await deps.videoSpec() : DEFAULT_VIDEO_DURATION;
       if (
         ctx === null ||
-        JSON.stringify(creationMessages(pending.text, pending.ratio, ctx, previous, pending.sceneId)) !==
+        JSON.stringify(creationMessages(pending.text, pending.ratio, ctx, previous, pending.sceneId, spec)) !==
           JSON.stringify(pending.messages)
       )
         return fail("REQUOTE_REQUIRED");
@@ -303,7 +312,7 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       delete project.uncertain;
       const parsed =
         result.ok && result.finishReason !== "length"
-          ? parseCreationPlanDetailed(result.content, pending.text, pending.ratio, previous, pending.sceneId)
+          ? parseCreationPlanDetailed(result.content, pending.text, pending.ratio, previous, pending.sceneId, spec)
           : { ok: false as const, reason: "INVALID_JSON" as const, index: undefined };
       if (!parsed.ok) {
         const code = result.ok ? "INVALID_PLAN" : result.code;

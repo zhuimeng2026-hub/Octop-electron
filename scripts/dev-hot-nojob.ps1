@@ -311,7 +311,7 @@ try {
     if ($cmd) { $candidates += $cmd.Source }
 }
 catch { }
-$wbNodes = @(Get-ChildItem "C:\Users\huawei\.workbuddy\binaries\node\versions\*\node.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)
+$wbNodes = @(Get-ChildItem (Join-Path $env:USERPROFILE '.workbuddy\binaries\node\versions\*\node.exe') -ErrorAction SilentlyContinue | Sort-Object FullName -Descending)
 foreach ($n in $wbNodes) { $candidates += $n.FullName }
 $candidates += (Join-Path $repo ".venv\Lib\site-packages\playwright\driver\node.exe")
 foreach ($c in $candidates) {

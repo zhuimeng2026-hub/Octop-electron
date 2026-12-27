@@ -286,6 +286,7 @@ test("parseMediaConfig reads server-issued video config and tolerates legacy or 
     video: {
       model: "MiniMax-H3-Max",
       engine: "gateway-minimax-h3",
+      duration: { min: 5, max: 15 },
       h3: {
         allowed_models: ["MiniMax-H3-Max"],
         submit_path: "/v2/video_generation",
@@ -295,7 +296,17 @@ test("parseMediaConfig reads server-issued video config and tolerates legacy or 
   });
   assert.equal(withVideo?.video?.model, "MiniMax-H3-Max");
   assert.equal(withVideo?.video?.engine, "gateway-minimax-h3");
+  assert.deepEqual(withVideo?.video?.duration, { min: 5, max: 15 });
 
+  const withDiscrete = parseMediaConfig({
+    ...base,
+    video: { model: "MiniMax-Hailuo-2.3", engine: "gateway-minimax-hailuo-2.3", duration: { min: 6, max: 10, allowed: [6, 10] } },
+  });
+  assert.deepEqual(withDiscrete?.video?.duration, { min: 6, max: 10, allowed: [6, 10] });
+  assert.equal(
+    parseMediaConfig({ ...base, video: { model: "x", engine: "e", duration: { min: 10, max: 6 } } })?.video?.duration,
+    undefined,
+  );
   assert.deepEqual(withVideo?.video?.h3?.allowedModels, ["MiniMax-H3-Max"]);
   assert.equal(withVideo?.video?.h3?.submitPath, "/v2/video_generation");
   assert.equal(withVideo?.video?.h3?.queryPath, "/v2/query/video_generation/{task_id}");

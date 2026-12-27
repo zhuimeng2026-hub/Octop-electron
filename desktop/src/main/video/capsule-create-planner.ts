@@ -1,9 +1,10 @@
-import type { LlmMessage } from "../../shared/billing-contract";
+import type { LlmMessage, MediaVideoConfig, MediaVideoDurationConfig } from "../../shared/billing-contract";
 import type { CapsuleLibraryContext, Draft, Shot, ShotKind } from "../../shared/capsule-conversation";
 
-/** Hailuo 2.3 image-to-video produces 6-10s clips; upstream allows 3 real video clips per day. */
-export const MIN_VIDEO_SECONDS = 6;
-export const MAX_VIDEO_SECONDS = 10;
+/** Single-clip image-to-video duration bounds for the active engine/model. */
+export type VideoDurationSpec = MediaVideoDurationConfig;
+
+/** Upstream allows 3 real video clips per day; still shots do not consume that quota. */
 export const MAX_VIDEO_SHOTS = 3;
 /** Still shots do not consume the daily video quota, but the whole plan stays bounded. */
 export const MAX_SHOTS = 6;
@@ -11,6 +12,94 @@ const MAX_SECONDS = 300;
 const MAX_TEXT = 4_000;
 const MAX_CONTEXT_TEXT = 600;
 const ASPECT_RATIOS = new Set<Draft["aspectRatio"]>(["9:16", "16:9"]);
+
+/**
+ * Fallback bounds aligned with `capsule-cinema/lib/config/video_engines.yaml`.
+ * Used only when the server omits `video.duration` on `/api/llm/media/config`.
+ */
+const ENGINE_DURATION_FALLBACK: Record<string, VideoDurationSpec> = {
+  "gateway-minimax-hailuo-2.3": { min: 6, max: 10, allowed: [6, 10] },
+  "minimax-hailuo-2.3": { min: 6, max: 10, allowed: [6, 10] },
+  "gateway-minimax-h3": { min: 4, max: 15 },
+  "minimax-h3": { min: 4, max: 15 },
+  "minimax-h3-max": { min: 5, max: 15 },
+  "minimax-h3-lite": { min: 4, max: 15 },
+  "minimax-h3-highspeed": { min: 4, max: 15 },
+  "gateway-seedance2.0": { min: 4, max: 15 },
+  "seedance2.0": { min: 4, max: 15 },
+  "seedance2.5": { min: 4, max: 30 },
+};
+export const DEFAULT_VIDEO_DURATION: VideoDurationSpec = ENGINE_DURATION_FALLBACK["gateway-minimax-hailuo-2.3"]!;
+
+/** Resolve the active engine's single-clip duration range from server config or catalog fallback. */
+export function videoDurationSpec(config?: MediaVideoConfig | null): VideoDurationSpec {
+  if (config?.duration) return config.duration;
+  const model = (config?.model ?? "").trim().toLowerCase();
+  if (model.includes("h3-max")) return ENGINE_DURATION_FALLBACK["minimax-h3-max"]!;
+  const key = (config?.engine ?? config?.model ?? "").trim().toLowerCase();
+  return ENGINE_DURATION_FALLBACK[key] ?? DEFAULT_VIDEO_DURATION;
+}
+
+export function isValidVideoSeconds(spec: VideoDurationSpec, seconds: number): boolean {
+  if (!Number.isInteger(seconds)) return false;
+  if (spec.allowed?.length) return spec.allowed.includes(seconds);
+  return seconds >= spec.min && seconds <= spec.max;
+}
+
+function durationRule(spec: VideoDurationSpec): string {
+  if (spec.allowed?.length) {
+    return `a "video" shot must be exactly one of ${spec.allowed.join(" or ")} seconds (the engine's discrete duration steps)`;
+  }
+  return `a "video" shot must be an integer from ${spec.min} to ${spec.max} seconds`;
+}
+
+function preferredVideoSeconds(spec: VideoDurationSpec): number {
+  return spec.allowed?.length ? Math.max(...spec.allowed) : spec.max;
+}
+
+/** Parse an explicit target duration (e.g. "15 秒", "15s", "15 seconds") from a brief. */
+export function targetSecondsFromBrief(brief: string): number | null {
+  const match = /(\d+)\s*(?:秒|seconds?|secs?|s\b)/i.exec(brief);
+  if (!match) return null;
+  const seconds = Number(match[1]);
+  return Number.isFinite(seconds) && seconds >= 1 && seconds <= MAX_SECONDS ? seconds : null;
+}
+
+/**
+ * Deterministic split that fills the target with the fewest video calls at the
+ * engine's longest single-clip length, then uses still shots for any remainder.
+ * Returns null when the target cannot contain a legal video shot.
+ */
+export function suggestedShotSplit(
+  targetSeconds: number,
+  spec: VideoDurationSpec,
+): { video: number[]; still: number } | null {
+  if (!Number.isFinite(targetSeconds) || targetSeconds < spec.min || targetSeconds > MAX_SECONDS) return null;
+  const preferred = preferredVideoSeconds(spec);
+  const maxCalls = Math.min(MAX_VIDEO_SHOTS, Math.ceil(targetSeconds / preferred));
+  for (let videoCount = maxCalls; videoCount >= 1; videoCount -= 1) {
+    const beforeLast = (videoCount - 1) * preferred;
+    const last = targetSeconds - beforeLast;
+    if (last > 0 && isValidVideoSeconds(spec, last) && last <= preferred) {
+      const video = Array.from({ length: videoCount }, (_, i) => (i === videoCount - 1 ? last : preferred));
+      return { video, still: 0 };
+    }
+    const covered = videoCount * preferred;
+    if (covered <= targetSeconds) {
+      const still = targetSeconds - covered;
+      if (still > 0 || videoCount === maxCalls) {
+        return { video: Array.from({ length: videoCount }, () => preferred), still };
+      }
+    }
+  }
+  return null;
+}
+
+function splitInstruction(targetSeconds: number, split: { video: number[]; still: number }): string {
+  const parts = split.video.map((seconds, index) => `s${index + 1}: "video" ${seconds}s`);
+  if (split.still > 0) parts.push(`s${split.video.length + 1}: "still" ${split.still}s`);
+  return `Target total duration: ${targetSeconds}s. Use exactly this shot split (computed from the current engine's duration limits, minimizing video calls): ${parts.join(", ")}.`;
+}
 
 export type CreationPlanFailure =
   | "NO_JSON"
@@ -71,6 +160,7 @@ export function creationMessages(
   context: CapsuleLibraryContext | undefined,
   previous?: Draft,
   sceneId?: string,
+  spec: VideoDurationSpec = DEFAULT_VIDEO_DURATION,
 ): LlmMessage[] {
   const targetInstruction = sceneId
     ? "Return exactly one shot with id " +
@@ -79,15 +169,22 @@ export function creationMessages(
     : previous
     ? "Revise the complete storyboard while preserving the original brief unless the user explicitly changed it."
     : "Create an original storyboard and copy only; do not reproduce or decompose a reference work.";
+  const targetSeconds = !sceneId && !previous ? targetSecondsFromBrief(brief) : null;
+  const split = targetSeconds !== null ? suggestedShotSplit(targetSeconds, spec) : null;
   const user = [
     "Use the user's language. Create 1 to " +
       MAX_SHOTS +
       " original shots ordered s1, s2, ... with positive seconds totaling at most 300.",
-    "Each shot has kind \"video\" or \"still\": a \"video\" shot must be 6 to 10 seconds and at most " +
+    "Each shot has kind \"video\" or \"still\": " +
+      durationRule(spec) +
+      "; at most " +
       MAX_VIDEO_SHOTS +
-      " video shots are allowed per day (upstream quota / Hailuo 2.3 minimum); a \"still\" shot uses a text-to-image still frame plus static hold, has positive seconds and does not consume video quota. Include at least one video shot. Never plan 2-3 second video shots.",
-    "Example for a 15-second video: two 6-second video shots plus one 3-second still shot.",
-    'Return JSON only with exactly this shape: {"shots":[{"id":"s1","kind":"video","seconds":6,"description":"..."},{"id":"s2","kind":"still","seconds":3,"description":"..."}]}',
+      " video shots are allowed per day (upstream quota); a \"still\" shot uses a text-to-image still frame plus static hold, has positive seconds and does not consume video quota. Include at least one video shot. Never plan a video shot outside the allowed duration range.",
+    "Resource strategy: prefer the longest single video shot allowed by the current engine to minimize the number of video calls, and fill any remaining duration with still shots. Match the requested total duration when the user states one; otherwise choose a natural duration.",
+    ...(split && targetSeconds !== null ? [splitInstruction(targetSeconds, split)] : []),
+    'Return JSON only with exactly this shape: {"shots":[{"id":"s1","kind":"video","seconds":' +
+      preferredVideoSeconds(spec) +
+      ',"description":"..."},{"id":"s2","kind":"still","seconds":3,"description":"..."}]}',
     "Brief: " + boundedText(brief, MAX_TEXT),
     "Aspect ratio: " + aspectRatio,
     targetInstruction,
@@ -170,9 +267,12 @@ function extractJsonObject(content: string): { ok: true; value: unknown } | { ok
   return { ok: false, reason: "INVALID_JSON" };
 }
 
-/** Legacy drafts without kind: shorter than the 6s video minimum can only be a still. */
-export function normalizeShotKind(shot: Pick<Shot, "seconds"> & { kind?: ShotKind }): ShotKind {
-  return shot.kind ?? (shot.seconds >= MIN_VIDEO_SECONDS ? "video" : "still");
+/** Legacy drafts without kind: shorter than the active engine's minimum can only be a still. */
+export function normalizeShotKind(
+  shot: Pick<Shot, "seconds"> & { kind?: ShotKind },
+  spec: VideoDurationSpec = DEFAULT_VIDEO_DURATION,
+): ShotKind {
+  return shot.kind ?? (shot.seconds >= spec.min ? "video" : "still");
 }
 
 function parseShotKind(raw: Record<string, unknown>): { ok: true; kind?: ShotKind } | { ok: false } {
@@ -185,16 +285,16 @@ function parseShotKind(raw: Record<string, unknown>): { ok: true; kind?: ShotKin
 
 function validateShots(
   shots: Shot[],
+  spec: VideoDurationSpec,
 ): { ok: true } | { ok: false; reason: CreationPlanFailure; index?: number } {
   let total = 0;
   let videoCount = 0;
   for (let index = 0; index < shots.length; index += 1) {
     const shot = shots[index]!;
-    const kind = normalizeShotKind(shot);
+    const kind = normalizeShotKind(shot, spec);
     if (kind === "video") {
       videoCount += 1;
-      if (shot.seconds < MIN_VIDEO_SECONDS || shot.seconds > MAX_VIDEO_SECONDS)
-        return { ok: false, reason: "SHOT_VIDEO_SECONDS", index };
+      if (!isValidVideoSeconds(spec, shot.seconds)) return { ok: false, reason: "SHOT_VIDEO_SECONDS", index };
       if (videoCount > MAX_VIDEO_SHOTS) return { ok: false, reason: "VIDEO_SHOT_COUNT", index };
     }
     total += shot.seconds;
@@ -205,6 +305,7 @@ function validateShots(
 
 function parseShots(
   value: unknown,
+  spec: VideoDurationSpec,
   target?: string,
 ): { ok: true; shots: Shot[] } | { ok: false; reason: CreationPlanFailure; index?: number } {
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_SHOTS) return { ok: false, reason: "SHOT_COUNT" };
@@ -232,10 +333,10 @@ function parseShots(
     )
       return { ok: false, reason: "SHOT_DESCRIPTION", index };
     const shot: Shot = { id: expectedId, seconds, description: description.trim() };
-    const kind = parsedKind.kind ?? normalizeShotKind(shot);
+    const kind = parsedKind.kind ?? normalizeShotKind(shot, spec);
     shots.push({ ...shot, kind });
   }
-  const valid = validateShots(shots);
+  const valid = validateShots(shots, spec);
   return valid.ok ? { ok: true, shots } : valid;
 }
 function validDraftBase(brief: string, aspectRatio: Draft["aspectRatio"]): boolean {
@@ -252,6 +353,7 @@ export function parseCreationPlanDetailed(
   aspectRatio: Draft["aspectRatio"],
   previous?: Draft,
   sceneId?: string,
+  spec: VideoDurationSpec = DEFAULT_VIDEO_DURATION,
 ): CreationPlanResult {
   if (typeof content !== "string" || !validDraftBase(brief, aspectRatio)) return { ok: false, reason: "INVALID_BASE" };
   const extracted = extractJsonObject(content);
@@ -267,7 +369,7 @@ export function parseCreationPlanDetailed(
     }
   }
   if (!isRecord(root)) return { ok: false, reason: "MISSING_SHOTS" };
-  const parsedShots = parseShots(root.shots, sceneId);
+  const parsedShots = parseShots(root.shots, spec, sceneId);
   if (!parsedShots.ok) return parsedShots;
   const { shots } = parsedShots;
   if (!previous) {
@@ -277,13 +379,13 @@ export function parseCreationPlanDetailed(
   if (!Number.isSafeInteger(previous.revision) || previous.revision < 1) return { ok: false, reason: "INVALID_BASE" };
   const revision = previous.revision + 1;
   if (!Number.isSafeInteger(revision)) return { ok: false, reason: "INVALID_BASE" };
-  const baseShots = previous.shots.map((shot) => ({ ...shot, kind: normalizeShotKind(shot) }));
+  const baseShots = previous.shots.map((shot) => ({ ...shot, kind: normalizeShotKind(shot, spec) }));
   if (sceneId) {
     if (shots.length !== 1 || shots[0]?.id !== sceneId || !baseShots.some((shot) => shot.id === sceneId))
       return { ok: false, reason: "SHOT_ID" };
     const replacement = shots[0]!;
     const nextShots = baseShots.map((shot) => (shot.id === sceneId ? { ...replacement } : { ...shot }));
-    const valid = validateShots(nextShots);
+    const valid = validateShots(nextShots, spec);
     if (!valid.ok) return valid;
     return {
       ok: true,
@@ -298,7 +400,8 @@ export function parseCreationPlan(
   aspectRatio: Draft["aspectRatio"],
   previous?: Draft,
   sceneId?: string,
+  spec: VideoDurationSpec = DEFAULT_VIDEO_DURATION,
 ): Draft | null {
-  const result = parseCreationPlanDetailed(content, brief, aspectRatio, previous, sceneId);
+  const result = parseCreationPlanDetailed(content, brief, aspectRatio, previous, sceneId, spec);
   return result.ok ? result.draft : null;
 }

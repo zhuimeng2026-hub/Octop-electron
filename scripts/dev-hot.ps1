@@ -134,10 +134,13 @@ Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
 # The paths must be native Windows absolute paths: the shell rejects a
 # drive-less path with "源码目录必须是完整的绝对路径".
 #
-# The two component repositories are nested inside the repository but are
+# The two component repositories are nested inside this repository but are
 # independent Git repositories, so they are absent from a worktree checkout.
-# The override therefore follows an explicitly configured source directory
-# when one is given, and falls back to the checkout next to this script.
+# Always look for them relative to the repository root derived from this
+# script. An explicit <PREFIX>_DIR override is honoured only when it points to
+# an existing directory; a stale override from another checkout (e.g.
+# D:\Octop-electron\rea-video) is dropped so neither this script nor Electron
+# inherits a broken path.
 $videoComponents = @(
     @{ Prefix = "OCTOP_DEV_REA_VIDEO"; Dir = "rea-video"; Script = "rea_video_mcp.py" },
     @{ Prefix = "OCTOP_DEV_CAPSULE_CINEMA"; Dir = "capsule-cinema"; Script = "mcp_server.py" }
@@ -145,18 +148,34 @@ $videoComponents = @(
 foreach ($component in $videoComponents) {
     $dirVariable = "$($component.Prefix)_DIR"
     $pythonVariable = "$($component.Prefix)_PYTHON"
-    $source = [Environment]::GetEnvironmentVariable($dirVariable, "Process")
+    $override = [Environment]::GetEnvironmentVariable($dirVariable, "Process")
+    $source = $null
+    if ($override) {
+        if (Test-Path -LiteralPath $override -PathType Container) {
+            $source = (Resolve-Path -LiteralPath $override).Path
+        }
+        else {
+            Write-Host "[dev-hot] ignoring stale $dirVariable (missing: $override)" -ForegroundColor Yellow
+            [Environment]::SetEnvironmentVariable($dirVariable, $null, "Process")
+        }
+    }
     if (-not $source) {
         $candidate = Join-Path $repo $component.Dir
         if (Test-Path -LiteralPath $candidate -PathType Container) { $source = (Resolve-Path -LiteralPath $candidate).Path }
     }
     if (-not $source) {
         Write-Host "[dev-hot] no local checkout for $($component.Dir); the managed component stays uninstalled." -ForegroundColor Yellow
+        [Environment]::SetEnvironmentVariable($pythonVariable, $null, "Process")
         continue
     }
-    $source = (Resolve-Path -LiteralPath $source).Path
     [Environment]::SetEnvironmentVariable($dirVariable, $source, "Process")
-    if (-not [Environment]::GetEnvironmentVariable($pythonVariable, "Process")) {
+    $pythonOverride = [Environment]::GetEnvironmentVariable($pythonVariable, "Process")
+    if ($pythonOverride -and -not (Test-Path -LiteralPath $pythonOverride -PathType Leaf)) {
+        Write-Host "[dev-hot] ignoring stale $pythonVariable (missing: $pythonOverride)" -ForegroundColor Yellow
+        [Environment]::SetEnvironmentVariable($pythonVariable, $null, "Process")
+        $pythonOverride = $null
+    }
+    if (-not $pythonOverride) {
         $python = Join-Path $source ".venv\Scripts\python.exe"
         if (Test-Path -LiteralPath $python -PathType Leaf) {
             [Environment]::SetEnvironmentVariable($pythonVariable, $python, "Process")

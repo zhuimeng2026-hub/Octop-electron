@@ -4,7 +4,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { ExternalAppInvokeResult } from "../../shared/ipc-contract";
 import type { Draft } from "../../shared/capsule-conversation";
-import { normalizeShotKind } from "./capsule-create-planner";
+import { DEFAULT_VIDEO_DURATION, normalizeShotKind, type VideoDurationSpec } from "./capsule-create-planner";
 
 export type LockedScene = {
   scene_id: number;
@@ -49,6 +49,7 @@ export type LockedStoryboardDocument = {
 export function lockedDocument(
   draft: Draft,
   anchor?: { path: string; name: string },
+  spec: VideoDurationSpec = DEFAULT_VIDEO_DURATION,
 ): LockedStoryboardDocument {
   const reference_design = anchor
     ? {
@@ -69,7 +70,7 @@ export function lockedDocument(
       duration: shot.seconds,
       image_prompt_chinese: shot.description,
       video_prompt_chinese: shot.description,
-      video_generation_type: normalizeShotKind(shot) === "still" ? "still_image" : "image_to_video",
+      video_generation_type: normalizeShotKind(shot, spec) === "still" ? "still_image" : "image_to_video",
       use_style_reference: false,
       ...(anchor
         ? {
