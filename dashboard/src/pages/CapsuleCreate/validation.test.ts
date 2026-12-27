@@ -108,6 +108,18 @@ describe("capsule create validation", () => {
     ).toBe(false);
   });
 
+  it("validates optional shot kind on real storyboards", () => {
+    const withKind = (kind: unknown) => ({
+      ...makeDraft([{ id: "s1", seconds: 10 }]),
+      shots: [{ id: "s1", seconds: 10, description: "镜头 s1", kind }],
+    });
+    expect(isCreationDraft(withKind("video"))).toBe(true);
+    expect(isCreationDraft(withKind("still"))).toBe(true);
+    expect(isCreationDraft(withKind(undefined))).toBe(true);
+    expect(isCreationDraft(withKind("image_to_video"))).toBe(false);
+    expect(isCreationDraft(withKind("static"))).toBe(false);
+  });
+
   it("validates product selection bounds and main image membership", () => {
     expect(
       isCreationSelection({

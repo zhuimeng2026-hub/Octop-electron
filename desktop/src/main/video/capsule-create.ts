@@ -70,6 +70,22 @@ export type CreationDeps = {
 };
 const busy = new Set<string>();
 const fail = (code: string) => ({ ok: false as const, code });
+// Authorization/billing failures the workbench can explain on its own. Other
+// preparation failures keep the generic QUOTE_UNAVAILABLE so the UI still
+// points at sign-in, balance and model settings.
+const EXPLAINED_QUOTE_FAILURES = new Set([
+  "APP_ACCESS_DENIED",
+  "APP_ACCESS_EXPIRED",
+  "CLIENT_UPGRADE_REQUIRED",
+  "CREDIT_INSUFFICIENT",
+  "APP_QUOTA_EXHAUSTED",
+  "BILLING_UNAVAILABLE",
+  "MODEL_CONFIG_UNAVAILABLE",
+  "MODEL_CONFIG_INVALID",
+]);
+function quoteFailureCode(code: string | undefined): string {
+  return code && EXPLAINED_QUOTE_FAILURES.has(code) ? code : "QUOTE_UNAVAILABLE";
+}
 const record = (x: unknown): x is Record<string, unknown> =>
   !!x && typeof x === "object" && !Array.isArray(x);
 function only(x: Record<string, unknown>, keys: string[]) {
@@ -241,10 +257,11 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       if (JSON.stringify(messages).length > 100000) return fail("CONTEXT_TOO_LARGE");
       const prep = await deps.prepare(messages, null);
       if (prep.state !== "quote_required") {
+        const code = quoteFailureCode("billing" in prep ? prep.billing.code : undefined);
         log?.warn(
-          `[capsule-create] quote unavailable project=${id.slice(0, 8)} code=QUOTE_UNAVAILABLE reason=prepare_${prep.state} billing_code=${"billing" in prep ? prep.billing.code ?? "-" : "-"}`,
+          `[capsule-create] quote unavailable project=${id.slice(0, 8)} code=${code} reason=prepare_${prep.state} billing_code=${"billing" in prep ? prep.billing.code ?? "-" : "-"}`,
         );
-        return fail("QUOTE_UNAVAILABLE");
+        return fail(code);
       }
       const { taskId, callId, quote } = prep.billing;
       if (!taskId || !callId || !quote?.submittable || !quote.pricingVersion || quote.estimatedQuota === null) {
@@ -289,10 +306,11 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
         return fail("REQUOTE_REQUIRED");
       const prep = await deps.prepare(pending.messages, pending.ack);
       if (prep.state !== "ready") {
+        const code = quoteFailureCode(prep.billing.code);
         log?.warn(
-          `[capsule-create] plan unavailable project=${id.slice(0, 8)} code=QUOTE_UNAVAILABLE reason=prepare_${prep.state} billing_code=${prep.billing.code ?? "-"}`,
+          `[capsule-create] plan unavailable project=${id.slice(0, 8)} code=${code} reason=prepare_${prep.state} billing_code=${prep.billing.code ?? "-"}`,
         );
-        return fail("QUOTE_UNAVAILABLE");
+        return fail(code);
       }
       delete project.pending;
       project.uncertain = pending.ack;

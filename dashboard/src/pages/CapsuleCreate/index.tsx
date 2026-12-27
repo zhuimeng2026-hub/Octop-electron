@@ -86,6 +86,14 @@ const ERROR_KEYS: Record<string, string> = {
   REPAIR_CAPABILITY_MISSING: "capsuleCreate.errorRepairUnsupported",
   CONTEXT_TOO_LARGE: "capsuleCreate.errorContextTooLarge",
   QUOTE_UNAVAILABLE: "capsuleCreate.errorQuoteUnavailable",
+  APP_ACCESS_DENIED: "capsuleCreate.errorAppAccessDenied",
+  APP_ACCESS_EXPIRED: "capsuleCreate.errorAppAccessExpired",
+  CLIENT_UPGRADE_REQUIRED: "capsuleCreate.errorClientUpgradeRequired",
+  CREDIT_INSUFFICIENT: "capsuleCreate.errorCreditInsufficient",
+  APP_QUOTA_EXHAUSTED: "capsuleCreate.errorAppQuotaExhausted",
+  BILLING_UNAVAILABLE: "capsuleCreate.errorBillingUnavailable",
+  MODEL_CONFIG_UNAVAILABLE: "capsuleCreate.errorModelConfigUnavailable",
+  MODEL_CONFIG_INVALID: "capsuleCreate.errorModelConfigUnavailable",
   REQUOTE_REQUIRED: "capsuleCreate.errorRequoteRequired",
   RECONCILE_REQUIRED: "capsuleCreate.errorReconcile",
   INVALID_PLAN: "capsuleCreate.errorInvalidPlan",
@@ -839,6 +847,15 @@ export default function CapsuleCreateWorkbench({
               <Typography.Text type="secondary">
                 {t("capsuleCreate.shotMeta", { seconds: shot.seconds })}
               </Typography.Text>
+              {shot.kind && (
+                <Tag color={shot.kind === "video" ? "blue" : "default"}>
+                  {t(
+                    shot.kind === "video"
+                      ? "capsuleCreate.shotKindVideo"
+                      : "capsuleCreate.shotKindStill",
+                  )}
+                </Tag>
+              )}
             </Space>
             <div>{shot.description}</div>
           </button>

@@ -6,6 +6,29 @@ import type { ExternalAppInvokeResult } from "../../shared/ipc-contract";
 import type { Draft } from "../../shared/capsule-conversation";
 import { DEFAULT_VIDEO_DURATION, normalizeShotKind, type VideoDurationSpec } from "./capsule-create-planner";
 
+const SUBTITLE_MAX_LENGTH = 30;
+const OVERLAY_TEXT_PATTERN = /(?:叠字|文案|字幕)\s*[:：]\s*(?:[「『“‘"']([^」』”’"']+)[」』”’"']|([^。！？!?]+))/u;
+
+function cleanSubtitleText(value: string): string {
+  return value
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[「『“"'‘]+/u, "")
+    .replace(/[」』”"'’。.]+$/u, "")
+    .trim();
+}
+
+/** One-line subtitle for a shot: prefer its on-screen copy, else its first sentence. */
+export function subtitleTextFor(description: string): string {
+  const normalized = description.replace(/\s+/g, " ").trim();
+  if (!normalized) return "";
+  const overlayMatch = OVERLAY_TEXT_PATTERN.exec(normalized);
+  const overlay = (overlayMatch?.[1] ?? overlayMatch?.[2] ?? "").trim();
+  const firstSentence = normalized.split(/[。！？!?]/u)[0]?.trim() ?? "";
+  const candidate = cleanSubtitleText(overlay || firstSentence || normalized);
+  return Array.from(candidate).slice(0, SUBTITLE_MAX_LENGTH).join("");
+}
+
 export type LockedScene = {
   scene_id: number;
   index: number;
@@ -14,6 +37,7 @@ export type LockedScene = {
   image_prompt_chinese: string;
   video_prompt_chinese: string;
   video_generation_type: "image_to_video" | "still_image";
+  subtitle_text: string;
   existing_video_path?: string;
   existing_image_path?: string;
   use_style_reference: false;
@@ -71,6 +95,7 @@ export function lockedDocument(
       image_prompt_chinese: shot.description,
       video_prompt_chinese: shot.description,
       video_generation_type: normalizeShotKind(shot, spec) === "still" ? "still_image" : "image_to_video",
+      subtitle_text: subtitleTextFor(shot.description),
       use_style_reference: false,
       ...(anchor
         ? {

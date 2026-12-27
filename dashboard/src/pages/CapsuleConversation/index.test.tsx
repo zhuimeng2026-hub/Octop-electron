@@ -73,9 +73,8 @@ const draftV1 = {
   brief: "做一个 15 秒城市通勤短片",
   aspectRatio: "9:16" as const,
   shots: [
-    { id: "s1", seconds: 3, description: "地铁站晨光" },
-    { id: "s2", seconds: 4, description: "闸机刷卡" },
-    { id: "s3", seconds: 4, description: "车厢侧脸" },
+    { id: "s1", seconds: 10, description: "地铁站晨光", kind: "video" },
+    { id: "s2", seconds: 5, description: "闸机刷卡", kind: "still" },
   ],
 };
 const draftV2 = {
@@ -116,6 +115,7 @@ function submitBrief(brief = "做一个 15 秒城市通勤短片") {
 describe("CapsuleConversation real LLM end-to-end flow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     libraryApi.available = true;
     libraryApi.productAssets.mockResolvedValue([
       { id: "a1", filename: "front.jpg", mediaType: "image/jpeg", usage: "scene" },
@@ -198,6 +198,8 @@ describe("CapsuleConversation real LLM end-to-end flow", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: "确认报价" }));
     expect(await screen.findByText("地铁站晨光")).toBeTruthy();
+    expect(screen.getByText("视频")).toBeTruthy();
+    expect(screen.getByText("静帧")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "选择镜头 s2" }));
     fireEvent.change(screen.getByLabelText("描述这个镜头要改成什么，例如：改成雨天"), {
@@ -291,6 +293,85 @@ describe("CapsuleConversation real LLM end-to-end flow", () => {
     });
     expect(screen.queryByText("确认报价")).toBeNull();
     expect(screen.getByText("分镜预览会在 LLM 生成后显示在这里。")).toBeTruthy();
+  });
+
+  it("shows the account app-access denial instead of the generic quote error", async () => {
+    createInvoke.mockImplementation(async (_token: string, request: Record<string, unknown>) => {
+      if (request.op === "list") return { ok: true, projects: [] };
+      if (request.op === "quote") return { ok: false, code: "APP_ACCESS_DENIED" };
+      return { ok: false, code: "INVALID_INPUT" };
+    });
+    render(<CapsuleConversation accountKey="u1" projectKey="wizard:6" onExit={vi.fn()} />);
+    submitBrief("做一个 16:9 横屏短片");
+    expect(
+      (await screen.findAllByText(/当前账号没有使用本应用的权限/)).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("shows the unknown-task guard as a friendly warning with next steps", async () => {
+    createInvoke.mockImplementation(
+      async (_token: string, request: Record<string, unknown>) => {
+        if (request.op === "list") return { ok: true, projects: [] };
+        if (request.op === "quote")
+          return { ok: false, code: "RECONCILE_REQUIRED" };
+        return { ok: false, code: "INVALID_INPUT" };
+      },
+    );
+    render(
+      <CapsuleConversation
+        accountKey="u1"
+        projectKey="wizard:7"
+        onExit={vi.fn()}
+      />,
+    );
+    submitBrief("做一个 16:9 横屏短片");
+    expect(
+      (await screen.findAllByText(/上一次付费任务的结果还没确认/)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText(/核对产物/).length).toBeGreaterThan(0);
+  });
+
+  it("points to the reconcile banner and disables new actions for an unknown paid job", async () => {
+    localStorage.setItem(
+      "octop.capsule-conversation.last-project.u1",
+      "proj-unknown",
+    );
+    const unknownProject = {
+      id: "proj-unknown",
+      turns: [
+        {
+          text: "做一个 15 秒城市通勤短片",
+          draft: draftV1,
+          billing: { status: "settled" },
+        },
+      ],
+      jobs: [{ id: "job-u", revision: 1, status: "unknown" }],
+      uncertain: { jobId: "job-u" },
+    };
+    createInvoke.mockImplementation(
+      async (_token: string, request: Record<string, unknown>) => {
+        if (request.op === "list")
+          return { ok: true, projects: ["proj-unknown"] };
+        if (request.op === "read")
+          return { ok: true, project: unknownProject };
+        return { ok: false, code: "INVALID_INPUT" };
+      },
+    );
+    render(
+      <CapsuleConversation
+        accountKey="u1"
+        projectKey="wizard:8"
+        onExit={vi.fn()}
+      />,
+    );
+    expect(
+      await screen.findByText("上一次付费任务的结果还没确认"),
+    ).toBeTruthy();
+    expect(screen.getByText(/项目已暂停新操作/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "核对产物" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "确认放弃并继续" }),
+    ).toBeTruthy();
   });
 
   it("shows unavailable when the real bridge is missing", () => {

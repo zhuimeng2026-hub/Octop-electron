@@ -229,3 +229,49 @@ test("explicit abandon releases an unknown job without resubmitting paid work", 
   assert.equal((await creationRequest(deps, { op: "quote", expectedRevision: 1, text: "new", aspectRatio: "9:16", projectId })).ok, true);
   assert.equal(produces, 1);
 });
+
+test("quote and confirm pass explained billing failures through, others stay generic", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-quote-code-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const denied = {
+    state: "fallback" as const,
+    billing: { taskId: null, callId: null, status: "unavailable", code: "APP_ACCESS_DENIED" },
+  };
+  const billing = {
+    taskId: "t",
+    callId: "c",
+    status: "payment_required",
+    quote: { quoteId: "q", pricingVersion: 1, estimatedQuota: 1, submittable: true } as BudgetQuote,
+  };
+  const prepare: CreationDeps["prepare"] = async (_messages, ack) =>
+    ack ? denied : { state: "quote_required", billing };
+  const deps: CreationDeps = {
+    root,
+    library: async () => null,
+    prepare,
+    produce: async (job) => ({ ...job, status: "blocked" }),
+  };
+  const quote = { op: "quote", expectedRevision: 0, text: "brief", aspectRatio: "9:16" };
+  const first = await creationRequest(deps, quote);
+  assert.ok("projectId" in first && first.projectId);
+  const projectId = first.projectId;
+  assert.deepEqual(
+    await creationRequest(deps, {
+      op: "confirm",
+      confirmed: true,
+      projectId,
+      quoteId: "q",
+      expectedRevision: 0,
+    }),
+    { ok: false, code: "APP_ACCESS_DENIED" },
+  );
+  // An unexplained preparation failure keeps the generic quote error.
+  const broken: CreationDeps = {
+    ...deps,
+    prepare: async () => ({
+      state: "fallback",
+      billing: { taskId: null, callId: null, status: "unavailable", code: "HTTP_502" },
+    }),
+  };
+  assert.deepEqual(await creationRequest(broken, quote), { ok: false, code: "QUOTE_UNAVAILABLE" });
+});

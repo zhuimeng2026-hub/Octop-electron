@@ -66,6 +66,13 @@ function isAspectRatio(
 
 function isCreationShot(value: unknown): value is CapsuleConversationShot {
   if (!isRecord(value)) return false;
+  if (
+    value.kind !== undefined &&
+    value.kind !== "video" &&
+    value.kind !== "still"
+  ) {
+    return false;
+  }
   return (
     typeof value.id === "string" &&
     SHOT_ID_PATTERN.test(value.id) &&

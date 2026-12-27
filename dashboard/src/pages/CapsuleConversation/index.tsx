@@ -62,6 +62,14 @@ const ERROR_KEYS: Record<string, string> = {
   LIBRARY_UNAVAILABLE: "capsuleConversation.errorLibraryUnavailable",
   LOCAL_LIBRARY_UNAVAILABLE: "capsuleConversation.errorLibraryUnavailable",
   QUOTE_UNAVAILABLE: "capsuleConversation.errorQuoteUnavailable",
+  APP_ACCESS_DENIED: "capsuleConversation.errorAppAccessDenied",
+  APP_ACCESS_EXPIRED: "capsuleConversation.errorAppAccessExpired",
+  CLIENT_UPGRADE_REQUIRED: "capsuleConversation.errorClientUpgradeRequired",
+  CREDIT_INSUFFICIENT: "capsuleConversation.errorCreditInsufficient",
+  APP_QUOTA_EXHAUSTED: "capsuleConversation.errorAppQuotaExhausted",
+  BILLING_UNAVAILABLE: "capsuleConversation.errorBillingUnavailable",
+  MODEL_CONFIG_UNAVAILABLE: "capsuleConversation.errorModelConfigUnavailable",
+  MODEL_CONFIG_INVALID: "capsuleConversation.errorModelConfigUnavailable",
   REQUOTE_REQUIRED: "capsuleConversation.errorRequoteRequired",
   RECONCILE_REQUIRED: "capsuleConversation.errorReconcile",
   INVALID_PLAN: "capsuleConversation.errorInvalidPlan",
@@ -93,7 +101,7 @@ type TranscriptEntry = {
   id: number;
   role: "assistant" | "user";
   text: string;
-  tone?: "error" | "success";
+  tone?: "error" | "warning" | "success";
 };
 
 type PendingQuote = {
@@ -204,6 +212,25 @@ export default function CapsuleConversation({
     [t],
   );
 
+  const failFromCode = useCallback(
+    (code: string | undefined) => {
+      // An unknown-outcome guard is not a failure: show a friendly warning
+      // bubble and let the reconcile banner carry the next actions.
+      if (code === "RECONCILE_REQUIRED") {
+        setNoticeText("");
+        setErrorText("");
+        appendMessage({
+          role: "assistant",
+          text: errorTextFor(code),
+          tone: "warning",
+        });
+        return;
+      }
+      failWith(errorTextFor(code));
+    },
+    [appendMessage, errorTextFor, failWith],
+  );
+
   const rememberProject = useCallback(
     (projectId: string) => {
       try {
@@ -249,7 +276,7 @@ export default function CapsuleConversation({
           return;
         }
         if (!reply.ok) {
-          failWith(errorTextFor(reply.code));
+          failFromCode(reply.code);
           return;
         }
         setPendingQuote(null);
@@ -269,7 +296,7 @@ export default function CapsuleConversation({
         }
       }
     },
-    [applyProject, errorTextFor, failWith, t],
+    [applyProject, failFromCode, failWith, t],
   );
 
   useEffect(() => {
@@ -431,7 +458,7 @@ export default function CapsuleConversation({
         return;
       }
       if (!reply.ok) {
-        failWith(errorTextFor(reply.code));
+        failFromCode(reply.code);
         return;
       }
       setPendingQuote({
@@ -531,7 +558,9 @@ export default function CapsuleConversation({
         return;
       }
       if (!reply.ok) {
-        failWith(errorTextFor(reply.code));
+        failFromCode(reply.code);
+        if (reply.code === "RECONCILE_REQUIRED")
+          await openProjectInternal(current.id, session, true);
         return;
       }
       setPendingQuote({
@@ -604,7 +633,7 @@ export default function CapsuleConversation({
         return;
       }
       if (reply.project) applyProject(reply.project);
-      failWith(errorTextFor(reply.code));
+      failFromCode(reply.code);
       if (reply.code === "RECONCILE_REQUIRED")
         await openProjectInternal(pending.projectId, session, true);
     } catch {
@@ -672,7 +701,7 @@ export default function CapsuleConversation({
         setNoticeText(t("capsuleConversation.producedNotice"));
         return;
       }
-      failWith(errorTextFor(reply.code));
+      failFromCode(reply.code);
       if (reply.code === "RECONCILE_REQUIRED")
         await openProjectInternal(current.id, session, true);
     } catch {
@@ -727,7 +756,7 @@ export default function CapsuleConversation({
         setNoticeText(t("capsuleConversation.exportCancelled"));
         return;
       }
-      failWith(errorTextFor(reply.code));
+      failFromCode(reply.code);
     } catch {
       if (session === sessionRef.current && seq === seqRef.current)
         failWith(t("capsuleConversation.errorRequestFailed"));
@@ -778,7 +807,7 @@ export default function CapsuleConversation({
         appendMessage({ role: "assistant", text: message });
         return;
       }
-      failWith(errorTextFor(reply.code));
+      failFromCode(reply.code);
     } catch {
       if (session === sessionRef.current && seq === seqRef.current)
         failWith(t("capsuleConversation.errorRequestFailed"));
@@ -830,8 +859,15 @@ export default function CapsuleConversation({
               ? "#e6f4ff"
               : entry.tone === "error"
               ? "#fff2f0"
+              : entry.tone === "warning"
+              ? "#fffbe6"
               : "#f5f5f5",
-          color: entry.tone === "error" ? "#cf1322" : undefined,
+          color:
+            entry.tone === "error"
+              ? "#cf1322"
+              : entry.tone === "warning"
+              ? "#ad6800"
+              : undefined,
         }}
       >
         {entry.text}
@@ -877,6 +913,15 @@ export default function CapsuleConversation({
               <Typography.Text type="secondary">
                 {t("capsuleConversation.shotMeta", { seconds: shot.seconds })}
               </Typography.Text>
+              {shot.kind && (
+                <Tag color={shot.kind === "video" ? "blue" : "default"}>
+                  {t(
+                    shot.kind === "video"
+                      ? "capsuleConversation.shotKindVideo"
+                      : "capsuleConversation.shotKindStill",
+                  )}
+                </Tag>
+              )}
             </Space>
             <div>{shot.description}</div>
           </button>
@@ -1122,8 +1167,12 @@ export default function CapsuleConversation({
                 )
               ) : (
                 <Space direction="vertical" style={{ width: "100%" }}>
-                  <Typography.Text type="secondary">
-                    {selectedShot
+                  <Typography.Text
+                    type={hasUnknownOutcome ? "warning" : "secondary"}
+                  >
+                    {hasUnknownOutcome
+                      ? t("capsuleConversation.reconcileBlockedHint")
+                      : selectedShot
                       ? t("capsuleConversation.selectedContext", {
                           id: selectedShot.id,
                         })

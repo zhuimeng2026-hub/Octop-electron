@@ -1276,10 +1276,14 @@ export interface OctopDesktopBridge {
 
 export type CapsuleConversationAspectRatio = "9:16" | "16:9";
 
+export type CapsuleConversationShotKind = "video" | "still";
+
 export type CapsuleConversationShot = {
   id: string;
   seconds: number;
   description: string;
+  /** Present on real LLM storyboards; video = image-to-video, still = static hold. */
+  kind?: CapsuleConversationShotKind;
 };
 
 export type CapsuleConversationDraft = {
