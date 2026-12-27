@@ -20,7 +20,8 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-ROOT = Path(r"D:\Octop-electron\capsule-cinema")
+# 相对本示例脚本所在仓库推导：docs/capsule-cinema/ -> <repo>/capsule-cinema
+ROOT = Path(__file__).resolve().parents[2] / "capsule-cinema"
 WORKSPACE = str(ROOT / "output" / "mcp-kenburns-verify-20261210")
 PYTHON = ROOT / ".venv" / "Scripts" / "python.exe"
 SERVER = ROOT / "scripts" / "mcp_server.py"

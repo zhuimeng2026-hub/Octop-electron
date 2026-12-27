@@ -491,27 +491,35 @@ B 启动提示词：
 > 产品口径见 [PRD §3.2.4](./PRD.md#324-图生视频资源边界与静帧补齐2026-12-26补入)。
 > 本节优先于 §15 中「每个镜头都是 `image_to_video`」的旧表述。
 
-**能力常量**（`desktop/src/main/video/capsule-create-planner.ts`）：
+**能力常量与动态时长范围**（`desktop/src/main/video/capsule-create-planner.ts`）：
 
-| 常量 | 值 | 含义 |
+| 常量 / 配置 | 值 | 含义 |
 |---|---|---|
-| `MIN_VIDEO_SECONDS` / `MAX_VIDEO_SECONDS` | 6 / 10 | Hailuo 2.3 图生视频单镜时长下限与上限 |
+| `videoDurationSpec(mediaConfig.video)` | `{min, max, allowed?}` | 当前引擎/模型单次图生视频时长范围；优先取后台 `video.duration`，缺字段时按 `capsule-cinema/lib/config/video_engines.yaml` 回退 |
 | `MAX_VIDEO_SHOTS` | 3 | 每日真实视频镜头配额 |
 | `MAX_SHOTS` | 6 | 单份分镜总镜头上限（含静帧） |
 | `MAX_SECONDS` | 300 | 单份分镜总时长上限 |
+
+单次时长按引擎/模型固定：`gateway-minimax-hailuo-2.3` 为离散档位 `[6, 10]`（768P 6/10s，1080P 仅 6s），
+`gateway-minimax-h3` + `MiniMax-H3` 为 `[4, 15]` 整数秒，+ `MiniMax-H3-Max` 为 `[5, 15]` 整数秒，
+`gateway-seedance2.0` 为 `[4, 15]` 整数秒。
 
 **契约与实现映射**：
 
 - `Shot` 增加可选 `kind?: "video" | "still"`（`desktop/src/shared/capsule-conversation.ts`）；
   规划器输出的新 Draft **总是显式写入 `kind`**。
-- `lockedDocument` 按 `normalizeShotKind(shot)` 输出 `LockedScene.video_generation_type`：
-  `video` → `image_to_video`，`still` → `still_image`。
-- 解析新增失败码：`SHOT_KIND`（非法 kind）、`SHOT_VIDEO_SECONDS`（视频镜头不在 6–10s）、
+- `lockedDocument(draft, anchor, spec)` 按 `normalizeShotKind(shot, spec)` 输出
+  `LockedScene.video_generation_type`：`video` → `image_to_video`，`still` → `still_image`。
+- 解析新增失败码：`SHOT_KIND`（非法 kind）、`SHOT_VIDEO_SECONDS`（视频镜头秒数不在当前引擎合法范围/档位）、
   `VIDEO_SHOT_COUNT`（视频镜头超过 3 个）；原有 `SHOT_COUNT` 对应总镜头数 1–6。
-- 旧草稿兼容：无 `kind` 时 `normalizeShotKind` 按安全策略归一——`seconds < 6` 一律视为
-  `still`（不能把 2–3s 当视频消耗额度），`seconds >= 6` 视为 `video`；整版修订与单镜编辑均复查
+- 旧草稿兼容：无 `kind` 时 `normalizeShotKind` 按当前引擎 `spec.min` 归一——`seconds < spec.min`
+  一律视为 `still`，`seconds >= spec.min` 视为 `video`；整版修订与单镜编辑均复查
   视频镜头秒数、数量及总时长。
-- 15 秒示例：`2 × 6s video + 1 × 3s still`，仅消耗 2 个当日视频额度。
+- **可调整拆分与默认资源策略**：规划器不再写死 15 秒拆法。`targetSecondsFromBrief` 解析用户声明的
+  目标时长，`suggestedShotSplit` 按「优先用满当前引擎单镜最大时长、最少视频调用、剩余用 still 补齐」
+  计算确定性拆分并写入规划指令；对话中仍可修改目标时长或逐镜调整。例：15 秒在 HL2.3 下为
+  `10s video + 5s still`（1 次视频调用），在 H3-Max 下为 `1 × 15s video`（1 次视频调用）。
+  该策略是生成期约束，不作为分镜方案的存储字段。
 
 **影棚侧不变式**（`capsule-cinema` `feature/t2-still-scene`）：
 
@@ -557,11 +565,16 @@ B 启动提示词：
    "video": {
      "model": "MiniMax-Hailuo-2.3",
      "engine": "gateway-minimax-hailuo-2.3",
+     "duration": { "min": 6, "max": 10, "allowed": [6, 10] },
      "h3": { "allowed_models": ["MiniMax-H3-Max"], "submit_path": "/v2/video_generation", "query_path": "/v2/query/video_generation/{task_id}" }
    }
    ```
 
-   `billing-contract.ts` / `relay-client.ts` 只解析并校验无凭据字段；字段缺失（旧后台）走旧行为。`adaptorEnv` 只把后台下发的值通过进程 env 透传给影棚进程（`NEW_API_MINIMAX_VIDEO_MODEL` / `NEW_API_SEEDANCE_VIDEO_MODEL` / `NEW_API_H3_VIDEO_MODEL` / `NEW_API_H3_ALLOWED_MODELS` / `NEW_API_H3_SUBMIT_PATH` / `NEW_API_H3_QUERY_PATH`），不写任何 env 文件，桌面不硬编码占位默认值或 V2 路径；loopback 模型校验保持单模型，V2 路径按后台下发匹配。
+   `duration` 是当前模型单次图生视频的合法秒数（`allowed` 仅在离散档位引擎提供，如 HL2.3 的 6/10s；
+   H3-Max 为 `{ "min": 5, "max": 15 }`），供桌面规划器做确定性拆分与分镜校验；服务端取值见
+   `capsule-cinema/lib/config/video_engines.yaml`（octop_server 需按当前 `video_model` 下发）。
+   `billing-contract.ts` / `relay-client.ts` 只解析并校验无凭据字段；字段缺失（旧后台）按引擎目录回退。
+   `adaptorEnv` 只把后台下发的值通过进程 env 透传给影棚进程（`NEW_API_MINIMAX_VIDEO_MODEL` / `NEW_API_SEEDANCE_VIDEO_MODEL` / `NEW_API_H3_VIDEO_MODEL` / `NEW_API_H3_ALLOWED_MODELS` / `NEW_API_H3_SUBMIT_PATH` / `NEW_API_H3_QUERY_PATH`），不写任何 env 文件，桌面不硬编码占位默认值或 V2 路径；loopback 模型校验保持单模型，V2 路径按后台下发匹配。
 3. **对话式生产跟随后台引擎**：`desktop/src/main/video/capsule-create-production.ts` 的 `capsule_params.video_engine` 取 `mediaConfig.video.engine`（旧后台缺字段才回退旧固定值）；`image_engine` 与 `MINIMAX_IMAGE_MODEL` 链路保持不变。
 4. **单模型切换**：默认模型仍由后台 `media_generation` 的 `video_model` 决定（当前 `MiniMax-Hailuo-2.3`）；管理面板「拉取模型」的 newapi 分类补 H3/Seedance token 后，可把 `video_model` 切到 `MiniMax-H3-Max` / `MiniMax-H3`，新任务自动走 `gateway-minimax-h3` 引擎与其 V2 路径。
 

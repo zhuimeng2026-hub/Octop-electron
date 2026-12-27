@@ -455,11 +455,14 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
   release notes and the README never need to name it. Say "已部署好的 Octop 服务" /
   "the deployed Octop server" instead. This applies to `scripts/cnb-release/REPO_README*.md`,
   release bodies, the packaged `README.txt` and any other text a downloader reads.
-- **Do not plan or charge sub-6s image-to-video shots, and do not confuse explicit still shots with
-  static fallback.** Hailuo 2.3 clips are 6–10s and upstream allows at most 3 real video clips per day;
-  use `kind: "still"` / `video_generation_type: "still_image"` for the remaining duration and never
+- **Respect the active engine's single-clip image-to-video duration bounds, and do not confuse explicit
+  still shots with static fallback.** Bounds come from `capsule-cinema/lib/config/video_engines.yaml`
+  (HL2.3: discrete 6/10s; H3: 4–15s; H3-Max: 5–15s; Seedance 2.0: 4–15s) and are issued via
+  `GET /api/llm/media/config` → `video.duration`; upstream allows at most 3 real video clips per day.
+  Shot splitting is adjustable and defaults to filling the longest allowed single clip to minimize
+  video calls, with `kind: "still"` / `video_generation_type: "still_image"` for the remainder; never
   disable fallback detection to pass QA. See
-  [PRD §3.2.4](./docs/PRD.md#324-图生视频资源边界与静帧补齐2026-12-26补入) and
+  [PRD §3.2.4](./docs/PRD.md#324-图生视频时长边界与资源策略2026-12-26-补入2026-12-27-修订) and
   [capsule-conversation-implementation §15.2](./docs/capsule-conversation-implementation.md#152-分镜规划的资源能力边界2026-12-26).
 
 ## 9. Where to look

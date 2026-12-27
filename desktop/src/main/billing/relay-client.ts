@@ -16,6 +16,7 @@ import {
   type LlmMessage,
   type MediaRelayConfig,
   type MediaVideoConfig,
+  type MediaVideoDurationConfig,
   type MediaVideoH3Config,
   type UsageItem,
   type UsagePage,
@@ -148,6 +149,26 @@ function safePath(value: unknown): string {
   return path.startsWith("/") && !path.includes("?") && !path.includes("//") ? path : "";
 }
 
+function parseMediaVideoDuration(value: unknown): MediaVideoDurationConfig | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const min = intOrNull(record.min);
+  const max = intOrNull(record.max);
+  if (min === undefined || max === undefined || min === null || max === null) return null;
+  if (min < 1 || max < min || max > 60) return null;
+  const allowedRaw = record.allowed;
+  let allowed: number[] | undefined;
+  if (allowedRaw !== undefined && allowedRaw !== null) {
+    if (!Array.isArray(allowedRaw) || allowedRaw.length === 0) return null;
+    allowed = [];
+    for (const item of allowedRaw) {
+      if (typeof item !== "number" || !Number.isInteger(item) || item < min || item > max) return null;
+      allowed.push(item);
+    }
+  }
+  return allowed ? { min, max, allowed } : { min, max };
+}
+
 function parseMediaVideoConfig(value: unknown): MediaVideoConfig | null {
   const record = asRecord(value);
   if (!record || hasMediaCredentialField(record)) return null;
@@ -172,7 +193,8 @@ function parseMediaVideoConfig(value: unknown): MediaVideoConfig | null {
       h3 = { allowedModels, submitPath, queryPath };
     }
   }
-  return { model, engine, h3 };
+  const duration = parseMediaVideoDuration(record.duration);
+  return { model, engine, h3, ...(duration ? { duration } : {}) };
 }
 
 /** Strictly validate `GET /api/llm/media/config`; credentials never belong here. */

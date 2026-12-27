@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { CapsuleLibraryContext, Draft } from "../../shared/capsule-conversation";
-import { creationMessages, parseCreationPlan, parseCreationPlanDetailed } from "./capsule-create-planner";
+import {
+  creationMessages,
+  parseCreationPlan,
+  parseCreationPlanDetailed,
+  suggestedShotSplit,
+  videoDurationSpec,
+} from "./capsule-create-planner";
 
 const context: CapsuleLibraryContext = {
   product: {
@@ -147,15 +153,50 @@ test("local edit requires one target shot, locks other shots and original brief"
   );
 });
 
-test("creationMessages states the 6-10s video minimum, 3-clip quota and still-fill rule", () => {
+test("creationMessages states the active engine duration rule, quota and deterministic split", () => {
   const user = creationMessages("15 秒通勤", "16:9", context)[1]?.content as string;
-  assert.match(user, /6 to 10 seconds/);
+  assert.match(user, /one of 6 or 10 seconds/);
   assert.match(user, /at most 3 video shots/);
-  assert.match(user, /two 6-second video shots plus one 3-second still shot/);
+  assert.match(user, /Resource strategy: prefer the longest single video shot/);
+  assert.match(user, /s1: "video" 10s, s2: "still" 5s/);
   assert.match(user, /"kind":"video"/);
+
+  const h3Max = creationMessages("15 秒通勤", "9:16", context, undefined, undefined, { min: 5, max: 15 })[1]
+    ?.content as string;
+  assert.match(h3Max, /integer from 5 to 15 seconds/);
+  assert.match(h3Max, /s1: "video" 15s/);
 });
 
-test("15s plan uses 2x6s video shots plus a 3s still shot", () => {
+test("suggestedShotSplit fills the longest allowed clip with the fewest video calls", () => {
+  const hl23 = { min: 6, max: 10, allowed: [6, 10] };
+  const h3Max = { min: 5, max: 15 };
+  assert.deepEqual(suggestedShotSplit(15, hl23), { video: [10], still: 5 });
+  assert.deepEqual(suggestedShotSplit(15, h3Max), { video: [15], still: 0 });
+  assert.deepEqual(suggestedShotSplit(20, hl23), { video: [10, 10], still: 0 });
+  assert.deepEqual(suggestedShotSplit(25, hl23), { video: [10, 10], still: 5 });
+  assert.deepEqual(suggestedShotSplit(30, h3Max), { video: [15, 15], still: 0 });
+  assert.equal(suggestedShotSplit(4, h3Max), null);
+});
+
+test("video duration validation follows the active engine spec", () => {
+  const hl23 = { min: 6, max: 10, allowed: [6, 10] };
+  const h3Max = { min: 5, max: 15 };
+  assert.deepEqual(
+    parseCreationPlanDetailed('{"shots":[{"id":"s1","kind":"video","seconds":7,"description":"a"}]}', "brief", "16:9", undefined, undefined, hl23),
+    { ok: false, reason: "SHOT_VIDEO_SECONDS", index: 0 },
+  );
+  assert.deepEqual(parseCreationPlan('{"shots":[{"id":"s1","kind":"video","seconds":15,"description":"a"}]}', "brief", "9:16", undefined, undefined, h3Max)?.shots, [
+    { id: "s1", kind: "video", seconds: 15, description: "a" },
+  ]);
+  assert.deepEqual(
+    parseCreationPlanDetailed('{"shots":[{"id":"s1","kind":"video","seconds":4,"description":"a"}]}', "brief", "9:16", undefined, undefined, h3Max),
+    { ok: false, reason: "SHOT_VIDEO_SECONDS", index: 0 },
+  );
+  assert.deepEqual(videoDurationSpec({ model: "MiniMax-H3-Max", engine: "gateway-minimax-h3", h3: null }), h3Max);
+  assert.deepEqual(videoDurationSpec({ model: "MiniMax-Hailuo-2.3", engine: "gateway-minimax-hailuo-2.3", h3: null }), hl23);
+});
+
+test("15s plan can still use 2x6s video shots plus a 3s still shot when chosen", () => {
   const content = JSON.stringify({
     shots: [
       { id: "s1", kind: "video", seconds: 6, description: "出发" },
@@ -213,7 +254,7 @@ test("rejects 2-3s video shots, out-of-range kinds and more than three video sho
   );
 });
 
-test("legacy drafts without kind normalize <6s to still and keep video shots bounded", () => {
+test("legacy drafts without kind normalize below the engine minimum to still and keep video shots bounded", () => {
   const previous: Draft = {
     revision: 1,
     brief: "旧草稿",
@@ -224,7 +265,7 @@ test("legacy drafts without kind normalize <6s to still and keep video shots bou
     ],
   };
   const edited = parseCreationPlan(
-    '{"shots":[{"id":"s2","kind":"video","seconds":8,"description":"改长镜"}]}',
+    '{"shots":[{"id":"s2","kind":"video","seconds":10,"description":"改长镜"}]}',
     "ignored",
     "9:16",
     previous,
@@ -232,6 +273,15 @@ test("legacy drafts without kind normalize <6s to still and keep video shots bou
   );
   assert.deepEqual(edited?.shots, [
     { id: "s1", kind: "still", seconds: 3, description: "旧短镜" },
-    { id: "s2", kind: "video", seconds: 8, description: "改长镜" },
+    { id: "s2", kind: "video", seconds: 10, description: "改长镜" },
   ]);
+  const h3Max = parseCreationPlan(
+    '{"shots":[{"id":"s2","kind":"video","seconds":8,"description":"改长镜"}]}',
+    "ignored",
+    "9:16",
+    previous,
+    "s2",
+    { min: 5, max: 15 },
+  );
+  assert.equal(h3Max?.shots[1]?.seconds, 8);
 });

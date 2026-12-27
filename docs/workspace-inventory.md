@@ -1,6 +1,6 @@
 # 工作树与分支台账
 
-> 状态：**活文档**（最近核实 2026-12-10）
+> 状态：**活文档**（最近核实 2026-12-27 17:30）
 > 用途：记录本仓库当前的工作树与分支状态，以及「什么可以删、什么要留」的判据。
 > 背景：多会话并行开发时，工作树与分支容易堆积；本文件是整理与清理时的唯一落点。
 >
@@ -17,33 +17,45 @@
 - 「干净」指 `git status --porcelain` 为空。
 - 一个工作树被删除前，它的分支才能删；分支被某个会话占用时，工作树不能删。
 
-## 2. 工作树（2026-12-10 收口：只剩主工作树）
+## 2. 工作树（2026-12-27 核实：只剩主工作树）
 
 | 路径 | 分支 | HEAD | 已并入 develop | 状态 | 处置 |
 |---|---|---|---|---|---|
-| `D:/Octop-electron` | `develop` | b328ec18 | — | **有未提交改动**（他人：cnb 发布 / issue bot 线） | 保留：改动不是本会话的；本地落后远端（记录时 12 个提交），因存在他人未提交改动无法 fast-forward；实时差距用 `git rev-list --count develop..github/develop` 查 |
+| `D:/GitRepos/Octop-electron` | `develop` | b6e3ccc7 | — | **干净**（17:30 核实；17:27 时曾为 19 个未提交文件，随后提交并免审合并） | 保留（主线）；与 `github/develop` 同步（0 ahead / 0 behind）；该批改动含「dev-hot 相对路径化」与「分镜时长动态约束」两条线 |
 
-`.worktrees/` **已清空**（本轮收口，见 §6 / §6.1）。删除工作树前必须先摘 junction，流程见 §6.1。
+`git worktree list` 只有上表一条；`.git/worktrees/` 不存在。`.worktrees/` 目录仍在但**为空**
+（已被 `.gitignore` 忽略）。删除工作树前必须先摘 junction，流程见 §7。
 
-## 3. 本地分支（2026-12-10）
+**`.wt-bot/`（05:56 记录为空壳残留）已按 §6.2 / §7 清理完毕**，17:27 复核时目录已不存在。
+
+盘上 `D:/octop-model-wt-renderq` 是**独立仓库**（有自己的 `.git`，Nuxt/Nitro 结构），名字带 `wt`
+但不是本仓库的工作树，**不要**按工作树清理。
+
+## 3. 本地分支（2026-12-27）
 
 | 分支 | HEAD | 上游 | 已并入 develop | 处置 |
 |---|---|---|---|---|
-| `develop` | b328ec18 | `github/develop`（记录时远端 `dd276419`） | — | 保留（主线）；本地落后若干提交，待主工作树的他人改动落地后再同步 |
-| `feat/video-agent-ui` | df04e034 | `github/feat/video-agent-ui`（**gone**） | 是（PR #55） | 可删（长期分支，需先确认无人再推） |
+| `develop` | b6e3ccc7 | `github/develop`（同一提交） | — | 保留（主线） |
 
-## 4. 远端分支（GitHub，2026-12-10）
+12-10 记录里的 `feat/video-agent-ui` 已不存在。`origin/develop`（CNB）落后本地 68 个提交，由
+`Mirror to CNB` 流水线负责同步，本地不直接推 `origin`。
+
+## 4. 远端分支（GitHub，2026-12-27）
 
 | 分支 | HEAD | 说明 |
 |---|---|---|
-| `develop` | dd276419 | 集成分支（PR #67–#70 已合入） |
+| `develop` | b6e3ccc7 | 集成分支（PR #98 后另有直接提交 `493a9b22` / `b6e3ccc7`） |
 | `main` | 90372536 | 发布分支（只接 `v*` tag） |
 | `feature/mcp-extension-registry` | f2f3fc3d | 已并入，但按长期分支保留 |
-| `feature/wechat-webview2-sso-host` | e0d95f16 | 已并入，内容另有 `keep/...` tag 锚定；按长期分支保留 |
+| `feature/wechat-webview2-sso-host` | e0d95f16 | 已并入，内容另有 `keep/...` tag 锚定；受保护分支，按长期分支保留 |
+| `backup/selfhosted-nginx-download` | fd9a2508 | 归档：自有 nginx 多节点并行下载兜底方案（原 stash0 G3 runtime 分片），非工作树占用 |
+| `wip/video-client-20261222` | 28f97c08 | WIP 快照（本机旧版 Windows 脚本迁移），按 [wip-branch-workflow.md](./wip-branch-workflow.md) 处理，**不整体 merge** |
+
+`develop` 和 `feature/wechat-webview2-sso-host` 受分支保护（禁删除、禁 force push，含管理员），
+详见 `AGENTS.md` §10。
 
 cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同步），本地不直接推 `origin`。
-GitHub 侧合并后的功能分支会被自动删除（`git ls-remote --heads github` 只剩上面 4 条），
-本地残留的 remote-tracking ref 用 `git remote prune github` 清掉。
+GitHub 侧合并后的功能分支会被自动删除；本地残留的 remote-tracking ref 用 `git remote prune github` 清掉。
 
 ## 5. 清理判据
 
@@ -72,21 +84,26 @@ GitHub 侧合并后的功能分支会被自动删除（`git ls-remote --heads gi
 | 工作树 `octop-video` / `capsule-cards` | 改动卡选片范围、Agent 全能力等（均已进 develop） | `git cherry` 为空 + 没有会话占用（`claude agents --json` 复核）→ 已删；对应本地分支 `feat/capsule-change-cards` / `fix/capsule-change-card-selection` 一并删除 |
 | 遗留空壳目录 `octop-video-fix2` / `octop-video-fix3` / `octop-video-fix5` / `verify-develop` / `video-relay-agent` | 只剩依赖副本的残留目录（git 已不认） | 摘掉 junction 后用 `mavis-trash` 移到回收站（可恢复） |
 | 本轮 docs 的临时工作树 `hl23-docs` / `ledger-refresh` / `hl23-fix` / `green-docs` / `ledger-final` | 影棚生视频通路核实、绿色目录口径、台账刷新 | 合并后即删（PR #67–#70） |
+| 工作树 `hl23-docs` + 本地分支 `docs/capsule-hailuo2.3-gateway-path` | 影棚生视频通路核实文档（HL2.3 经中转站） | PR #67；合并后即删（已删），远端分支由 GitHub 合并时自动删除（`ls-remote` 核对无残留） |
 
 ### 6.1 删除工作树前必须先摘 junction
 
 删工作树前必须先摘掉里面的 junction，否则会连坐删掉共享依赖的**目标**目录（历史事故：清空主工作树
 `desktop/src/node_modules` 6 万余文件）。**完整安全顺序见 §7**，那里是唯一一份规程，不要重复写。
-| 工作树 `hl23-docs` + 本地分支 `docs/capsule-hailuo2.3-gateway-path` | 影棚生视频通路核实文档（HL2.3 经中转站） | PR #67；合并后即删（已删），远端分支由 GitHub 合并时自动删除（`ls-remote` 核对无残留） |
 
-**未清理、需要人确认的两处**：
+### 6.2 本轮处置记录（2026-12-27）
 
-1. 主工作树 `D:/Octop-electron` 上有**不属于本会话**的未提交改动（`docs/cnb-*.md`、
-   `scripts/cnb_npc_token.py`、`scripts/publish-green-release.ps1` 等，含 `.review-PR56.md`、
-   `issue_body*.md`、`scripts/cleanup-stale-video-components.ps1` 等新文件）。这些改动属于另一条
-   工作线（cnb 发布与 issue bot），**不要**在未确认归属前提交或丢弃。
-2. `.worktrees/octop-video` 是另一个 Claude 会话（`octop-video-12`）的工作目录。该会话的
-   功能分支已合入 develop（PR #56），但会话进程仍在，等它关闭后再删工作树与本地分支。
+| 项 | 内容 | 处置 |
+|---|---|---|
+| `.wt-bot/` 空壳目录 | 只有 `desktop/src/node_modules` 一条 junction → 主工作树 `desktop/src/node_modules`（pnpm 依赖树）；未被 git 跟踪 | 按 §7 安全顺序清理：先 `fsutil reparsepoint delete` 摘链，核对目标目录条目数仍为 291（非隐藏）/ 295（含隐藏），再移回收站。**本机 `mavis-trash` 不可用**，改用 Windows 回收站 API（`Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory`，`RecycleOption.SendToRecycleBin`） |
+| `.worktrees/` | 空目录，`.gitignore` 已忽略 | 保留（可能被后续会话复用），不删 |
+
+**12-10 记录的「未清理、需要人确认的两处」已于 2026-12-27 核实解除**：
+
+1. 主工作树 05:56 时的未提交改动（cnb 发布 / issue bot 线）已落地；此后 develop 前进 3 个提交到
+   `b6e3ccc7`，17:27 复核时的 19 个未提交改动（本轮 dev-hot 相对路径化与分镜时长动态约束两条线，
+   见 §2）不是 12-10 遗留，已按 PR 免审合并到 `develop`；
+2. `.worktrees/octop-video` 已不存在，`.worktrees/` 只剩空目录；`.wt-bot/` 也已按上表清理完毕。
 
 ## 7. 踩坑：`git worktree remove` 会跟随 junction 删除目标
 
@@ -106,7 +123,10 @@ GitHub 侧合并后的功能分支会被自动删除（`git ls-remote --heads gi
   4. 删工作树：`git worktree remove --force <worktree>` → `git worktree prune`
   5. 删分支：`git branch -D <branch>`（先确认 `git cherry develop <branch>` 为空、且没有会话占用）
   6. 删目录级残留：用 `mavis-trash <path>` 移到回收站（可恢复）。**不要**用 `Remove-Item -Recurse`
-     （本机安全策略禁止），也不要退回 `cmd /c rmdir`（本机要求用 PowerShell 语法）
+     （本机安全策略禁止），也不要退回 `cmd /c rmdir`（本机要求用 PowerShell 语法）。
+     **2026-12-27 核实：本机 `mavis-trash` 已不可用**，替代方式是 Windows 回收站 API——
+     `powershell -Command "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('<path>', 'OnlyErrorDialogs', 'SendToRecycleBin')"`，
+     仍是移回收站、可恢复，不是硬删除。
 
 ---
 

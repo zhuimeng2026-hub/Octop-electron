@@ -3,10 +3,10 @@
   重新打包 rea-video / capsule-cinema 视频组件（管理员权限执行）。
 
   用法：
-    1. 打开文件资源管理器，进入 D:\Octop-electron\scripts
+    1. 打开文件资源管理器，进入本仓库的 scripts 目录
     2. 右键 run-component-export-admin.ps1 -> "使用 PowerShell 运行"
-       若右键菜单没有该项：先以管理员身份打开 PowerShell，再执行
-       powershell -NoProfile -ExecutionPolicy Bypass -File "D:\Octop-electron\scripts\run-component-export-admin.ps1"
+       若右键菜单没有该项：先以管理员身份在仓库根目录打开 PowerShell，再执行
+       powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\run-component-export-admin.ps1"
 
   日志固定写到：
     logs\component-export-admin-LATEST.log   （覆盖，便于监控）

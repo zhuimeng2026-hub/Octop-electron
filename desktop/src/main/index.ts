@@ -166,6 +166,7 @@ import { readCapsuleStoryboard } from "./video/storyboard";
 import { resolveSceneMedia } from "./video/scene-media";
 import { listCapsuleShots } from "./video/capsule-shots";
 import { verifiedLibraryOwner } from "./library/owner-cache";
+import { videoDurationSpec } from "./video/capsule-create-planner";
 import { creationProducer, reconcileProduction } from "./video/capsule-create-production";
 import { creationRequest } from "./video/capsule-create";
 import { resolveCreationLibrary } from "./video/capsule-conversation-library";
@@ -3481,6 +3482,12 @@ async function boot(): Promise<void> {
             maxTokens: 4096,
             scope: "capsule-create",
           }),
+        videoSpec: async () => {
+          const result = billingService
+            ? await billingService.getMediaConfig(token).catch(() => null)
+            : null;
+          return videoDurationSpec(result?.ok ? result.video : null);
+        },
         produce: creationProducer({
           root, token, store, studio: externalApps, packaged: app.isPackaged,
           mediaConfig: async () => {
