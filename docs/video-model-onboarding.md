@@ -18,9 +18,10 @@
 - 引擎时长范围定义在 `capsule-cinema/lib/config/video_engines.yaml`（`duration_range` / `allowed_durations` / `default_duration`）与 `capsule-cinema/lib/src/video_engines.py`；网关适配层 `lib/local_channels/minimax_gateway_video.py` 的 `_seconds()` 通过 `get_engine_spec(engine).validate_duration(value, model=model)` 校验。
 - **场景 `duration` 必须从分镜一路传到请求体**：`VideoGenerator._generate_video_batch`（`audio_generator` 之后的 step 2.4）→ `GenerateAllVideosTool.generate` → 单镜工具 `_run` → 网关 `_seconds()`。漏传会静默回落到 `default_duration`：Hailuo 2.3 默认 6 秒档，实测成片 5.88s；补传后 10 秒档实测 **10.125s**（768x1364）。
 - 新增模型先核对 `allowed_durations` 是否覆盖用户需求的目标秒数，再验证 `new_api_videos.build_payload` 输出的 `seconds` 字段。
+- **提交前按引擎/模型约束拟合场景时长**：`VideoGenerator._fit_duration_for_engine` 会把低于模型下限的分镜抬到下限（例如 H3-Max 4s → 5s），并在配音长于分镜时把付费镜头请求时长抬到下一个合法档（H3/Seedance 连续档取 `ceil(配音+0.2)`；Hailuo 2.3 离散档 6→10），避免先付费生成再被发布校验打回。H3 网关适配器 `_H3GatewayTool._run` 也用 `model=selected_model` 复验并夹取。
 
 ### 1.3 网关输出文件必须唯一命名
-- 网关保存文件使用 `{engine}_{unix}_{uuid8}.mp4`（`minimax_gateway_video.py`）。只带秒级时间戳会让并发/同秒的多个镜头写入同一文件，后一个覆盖前一个，表现为「两个镜头共用同一段视频」。
+- 网关保存文件使用 `{engine}_{unix}_{uuid8}.mp4`（V1 在 `minimax_gateway_video.py`，H3 V2 在 `minimax_h3_gateway_video.py`）。只带秒级时间戳会让并发/同秒的多个镜头写入同一文件，后一个覆盖前一个，表现为「两个镜头共用同一段视频」。
 
 ### 1.4 静帧镜头走本地，不调用付费引擎
 - 锁定分镜里标为 `video_generation_type: still_image` 的镜头由 `VideoGenerator._generate_still_videos` 用本地 FFmpeg（`ImageToVideoFallbackTool` 的 `static` 模式）生成 `scene_XX_still.mp4`，并从付费引擎的 `missing_indices` 排除；分镜编辑器/卡片用 `shot.kind` 展示「视频 / 静帧」标签（旧草稿无 `kind` 时兼容）。
@@ -74,3 +75,4 @@
 - 运行 `general_video_20261227_223343_781909`（job `ed9950c2`）：10 秒档实测 10.125s（768x1364）；仅 1 次 `/videos` 付费提交（41 次请求中含轮询与下载）；静帧本地生成 5.0s；字幕成功 2/2。
 - 暴露的新阻断：scene 2 静帧 5.0s、配音 6.6s，`scene_audio_fits_video` 超 1.6s → `release_checkpoint: blocked` → `run_video.py` 退出 1 → 桌面端记 `unknown / RECONCILE_REQUIRED`。
 - 对应修复：桌面端扩展文案提取（取到「新的一天，从从容启程」/「下一站，更靠近理想生活」），影棚静帧时长按配音延长（6.6s → 6.8s）。下一次真实生产需复核完整闭环。
+- H3 / H3-Max 加固（2026-12-27，零额度测试）：H3-Max 模型级下限 5s 在网关适配器与视频生成器两处生效；H3 网关输出文件名加 uuid；付费视频镜头按配音时长预调请求时长（连续档/离散档分别处理）。H3 通路尚未做真实付费验证。
