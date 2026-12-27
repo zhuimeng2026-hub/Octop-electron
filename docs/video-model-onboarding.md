@@ -42,7 +42,8 @@
 ### 1.7 发布门禁与桌面端状态
 - `scripts/validate_edit_plan.py` 检查 `scene_audio_fits_video`（error 级）等；`scripts/release_checkpoint.py` 输出 `release/release_checkpoint.json`（`status: pass | needs_review | blocked`、`release_ready`、`blockers`）。
 - `scripts/run_video.py` 仅在 `result.success` 且 `deliverable is True` 时退出 0，否则退出 1。桌面端把 MCP 非零退出记成 job `unknown / RECONCILE_REQUIRED`，界面用警示气泡与对账横幅提示「核对产物 / 确认放弃」，不会直接展示成失败。
-- 排查「成片明明已生成，界面却显示结果未知」时，先看 `capsule-cinema/output/general_video_*/release/release_checkpoint.json` 的 `blockers`，再看 `edit_plan.json` 的 `scene_map`（`video_duration` vs `audio_duration`）。
+- `deliverable` 的判定：成片存在、编辑计划校验通过、本地视频 QA 通过，且 `release_checkpoint` 不是 `blocked`。`needs_review` 不阻断交付（`deliverable=true`、`run_status=deliverable`），同时输出 `release_review_required=true` 供上层提示待复核；通用路线不生成 `qa/video_quality_score.json` 时 checkpoint 固定落为 `needs_review`，属于正常可交付状态。只有 `blocked`（含 `blockers` 非空或 `quality_status=fail`）或缺少成片/QA/校验证据才退出 1。
+- 排查「成片明明已生成，界面却显示结果未知」时，先看 `capsule-cinema/output/general_video_*/release/release_checkpoint.json` 的 `status` / `blockers` / `checks`，再看 `edit_plan.json` 的 `scene_map`（`video_duration` vs `audio_duration`）。
 
 ### 1.8 依赖与运行时边界
 - capsule-cinema 使用 mcp 1.x（`lib/requirements.txt` 锁 `mcp>=1.30.0,<2`；`mcp.server.fastmcp.FastMCP`），rea-video 使用 mcp 2.x，两者各自独立 venv，不可混用。Windows 的 capsule-cinema venv 没有 pip，安装用 `uv pip install --python <venv python>`。
@@ -59,7 +60,7 @@
 | 所有镜头字幕被跳过 | 分镜缺 `subtitle_text`/`narration` 且 `post_processor` 两者都空即跳过 | `post_processor.py` 的 `add_subtitles`、桌面 `subtitleTextFor` |
 | 字幕显示的是描述前缀（如「9:16竖屏连续跟拍…」） | 描述使用「文案：」但提取正则只认「叠字：」 | `capsule-create-storyboard.ts` 的 `OVERLAY_TEXT_PATTERN` |
 | 发布校验失败 `scene_audio_fits_video` | 配音比场景视频长（TTS 读了过长文案，或静帧没按配音延长） | `qa/edit_plan_validation.json` 的 checks、`edit_plan.json` scene_map |
-| 成片已生成但桌面端记 `unknown / RECONCILE_REQUIRED` | `release_checkpoint` 非 pass，`run_video.py` 退出 1 | `release/release_checkpoint.json` 的 `blockers` / `checks` |
+| 成片已生成但桌面端记 `unknown / RECONCILE_REQUIRED` | `release_checkpoint` 为 `blocked`，或缺成片/校验/本地 QA 证据，`run_video.py` 退出 1（2026-12-28 前的旧版影棚还会把 `needs_review` 当阻断，需更新组件） | `release/release_checkpoint.json` 的 `status` / `blockers` / `checks` |
 | 报价失败只提示「暂不可用」 | 错误码未列入可解释清单 | 桌面 `EXPLAINED_QUOTE_FAILURES`、Dashboard `ERROR_KEYS` 与 locales |
 | H3-Lite 请求被上游拒为「分辨率不支持」 | 默认档位取了引擎并集末项（2K），而该模型只有 480P/768P | `video_engines.yaml` 的 `model_resolutions` / `model_default_resolution`、`minimax_h3_gateway_video.py` 的 `_default_resolution` |
 | 新模型下发后影 studio 报「网关没有该模型的渠道」 | 服务端 `h3.allowed_models` 未包含该模型 | 服务端设置 `capsule_h3_allowed_models`（缺省跟随当前 `video_model`） |
@@ -87,3 +88,4 @@
 - 对应修复：桌面端扩展文案提取（取到「新的一天，从从容启程」/「下一站，更靠近理想生活」），影棚静帧时长按配音延长（6.6s → 6.8s）。下一次真实生产需复核完整闭环。
 - H3 / H3-Max 加固（2026-12-27，零额度测试）：H3-Max 模型级下限 5s 在网关适配器与视频生成器两处生效；H3 网关输出文件名加 uuid；付费视频镜头按配音时长预调请求时长（连续档/离散档分别处理）。H3 通路尚未做真实付费验证。
 - H3-Lite 480P 补齐（2026-12-28，零额度测试）：分辨率改为按模型解析，H3-Lite 默认 480P（此前按引擎并集取 2K，模型并不拥有该档）；服务端 `h3.allowed_models` 改为跟随当前 `video_model`（设置项可覆盖），新增 H3 成员不再需要改服务端代码；桌面端支持服务端下发档位并透传到引擎。本地单测 24 项、服务端 31 项、桌面 32 项通过；**H3-Lite 真实付费出片未验证**。
+- 通用路线交付判定修复（2026-12-28）：`general_video_20261228_053307_041851`（15 秒城市通勤，1 个付费镜头 + 1 个静帧）成片、`edit_plan_validation`、`local_video_qa` 均通过，checkpoint 为 `needs_review`（缺 `qa/video_quality_score.json`），旧版 `run_video.py` 将其当阻断 → 退出 1 → MCP `MCP_TOOL_FAILED` → 桌面记 `unknown / RECONCILE_REQUIRED`。已改为仅 `blocked` 阻断，`needs_review` 保持可交付并标记 `release_review_required=true`；影棚新增 `tests/test_run_video_delivery_status.py`。
