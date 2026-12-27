@@ -5,6 +5,7 @@ import type { MediaRelayConfig } from "../../shared/billing-contract";
 import type { LocalLibraryStore } from "../library/store";
 import type { ExternalAppManager } from "../external-apps/manager";
 import type { CreateLogger, CreationDeps, Production, Selection } from "./capsule-create";
+import { videoDurationSpec } from "./capsule-create-planner";
 import { lockedDocument, validMp4, verifyProductionDetailed } from "./capsule-create-storyboard";
 import { resolveCreationLibrary } from "./capsule-conversation-library";
 
@@ -177,7 +178,10 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
       const anchor = selection ? await stageImage(env.store, selection, dir) : undefined;
       if (anchor === null) return blocked("MAIN_IMAGE_UNAVAILABLE", "main_image_unresolved");
       const draft = turn.draft;
-      const document = { ...lockedDocument(draft, anchor), octop_creation_id: job.id };
+      const document = {
+        ...lockedDocument(draft, anchor, videoDurationSpec(mediaConfig?.video)),
+        octop_creation_id: job.id,
+      };
       const text = JSON.stringify(document);
       const fingerprint = hash(text);
       const path = join(dir, "storyboard.json");
@@ -268,7 +272,7 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
           aspect_ratio: draft.aspectRatio,
           capsule_params: {
             image_engine: "minimax-image-01",
-            video_engine: "gateway-minimax-hailuo-2.3",
+            video_engine: mediaConfig?.video?.engine ?? "gateway-minimax-hailuo-2.3",
           },
         });
         if (!result.ok) {

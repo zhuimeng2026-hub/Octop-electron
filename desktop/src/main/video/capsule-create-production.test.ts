@@ -310,3 +310,107 @@ test("reconcileProduction recovers only a verified MP4 bound to the exact job id
   assert.equal(found?.video, join(ws, "release", "final_video.mp4"));
   assert.equal(await reconcileProduction(null, { ...job, id: "job-1", status: "unknown" }), null);
 });
+
+test("capsule_params.video_engine follows the server-issued video engine", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-engine-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const captured: Array<Record<string, unknown>> = [];
+  const produce = creationProducer({
+    root,
+    packaged: false,
+    token: "token",
+    store: new LocalLibraryStore("https://example.test", "alice", root),
+    output: async () => root,
+    mediaConfig: async () => ({
+      providerId: "newapi-default",
+      imageEnabled: true,
+      videoEnabled: true,
+      imageModel: "image-01",
+      videoModel: "MiniMax-H3-Max",
+      video: {
+        model: "MiniMax-H3-Max",
+        engine: "gateway-minimax-h3",
+        h3: {
+          allowedModels: ["MiniMax-H3-Max"],
+          submitPath: "/v2/video_generation",
+          queryPath: "/v2/query/video_generation/{task_id}",
+        },
+      },
+    }),
+    studio: {
+      withCreationStudio: async (_token, _budget, run) =>
+        run(
+          ["produce_video", "repair_scene", "reassemble_workspace"].map((name) => ({
+            name,
+            inputSchema: {
+              properties: {
+                requirements: {},
+                storyboard_path: {},
+                target_duration: {},
+                aspect_ratio: {},
+                workspace_dir: {},
+                scene_id: {},
+                image_prompt: {},
+                video_prompt: {},
+                video_files: {},
+              },
+            },
+          })),
+          async (tool, args) => {
+            if (tool === "produce_video") captured.push(args as Record<string, unknown>);
+            return { ok: false, code: "MCP_TOOL_FAILED", message: "stop" };
+          },
+        ),
+    },
+  });
+  assert.equal((await produce(job, turn, undefined, "5")).status, "unknown");
+  assert.equal(captured.length, 1);
+  assert.deepEqual(captured[0]?.capsule_params, {
+    image_engine: "minimax-image-01",
+    video_engine: "gateway-minimax-h3",
+  });
+});
+
+test("capsule_params falls back to the legacy HL2.3 engine when the server omits video", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-engine-legacy-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const captured: Array<Record<string, unknown>> = [];
+  const produce = creationProducer({
+    root,
+    packaged: false,
+    token: "token",
+    store: new LocalLibraryStore("https://example.test", "alice", root),
+    output: async () => root,
+    mediaConfig: serverMediaConfig,
+    studio: {
+      withCreationStudio: async (_token, _budget, run) =>
+        run(
+          ["produce_video", "repair_scene", "reassemble_workspace"].map((name) => ({
+            name,
+            inputSchema: {
+              properties: {
+                requirements: {},
+                storyboard_path: {},
+                target_duration: {},
+                aspect_ratio: {},
+                workspace_dir: {},
+                scene_id: {},
+                image_prompt: {},
+                video_prompt: {},
+                video_files: {},
+              },
+            },
+          })),
+          async (tool, args) => {
+            if (tool === "produce_video") captured.push(args as Record<string, unknown>);
+            return { ok: false, code: "MCP_TOOL_FAILED", message: "stop" };
+          },
+        ),
+    },
+  });
+  assert.equal((await produce(job, turn, undefined, "5")).status, "unknown");
+  assert.deepEqual(captured[0]?.capsule_params, {
+    image_engine: "minimax-image-01",
+    video_engine: "gateway-minimax-hailuo-2.3",
+  });
+});

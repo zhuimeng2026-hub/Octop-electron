@@ -71,7 +71,34 @@ const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_OUTPUT_TOKENS = 4096;
 const LOOPBACK_REMOTE = new Set(["127.0.0.1", "::ffff:127.0.0.1", "::1"]);
 const MEDIA_POST_PATHS = new Set(["/images/generations", "/videos"]);
-const MEDIA_GET_RE = /^\/videos\/[A-Za-z0-9._:-]{1,128}$/;
+const MEDIA_GET_RE = /^\/videos\/[A-Za-z0-9._:-]{1,128}(?:\/content)?$/;
+const TASK_ID_PATTERN = "[A-Za-z0-9._:-]{1,128}";
+
+function h3SubmitPath(media: MediaRelayConfig | null): string | null {
+  const path = media?.video?.h3?.submitPath ?? "";
+  return path.startsWith("/") && !path.includes("?") && !path.includes("//") ? path : null;
+}
+
+function h3QueryRe(media: MediaRelayConfig | null): RegExp | null {
+  const template = media?.video?.h3?.queryPath ?? "";
+  if (!template.startsWith("/") || template.includes("?") || template.includes("//")) return null;
+  if (!template.includes("{task_id}")) return null;
+  const pattern = template
+    .split("{task_id}")
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join(TASK_ID_PATTERN);
+  return new RegExp(`^${pattern}$`);
+}
+
+function isMediaPostPath(media: MediaRelayConfig | null, path: string): boolean {
+  return MEDIA_POST_PATHS.has(path) || path === h3SubmitPath(media);
+}
+
+function isMediaGetPath(media: MediaRelayConfig | null, path: string): boolean {
+  if (MEDIA_GET_RE.test(path)) return true;
+  const query = h3QueryRe(media);
+  return query !== null && query.test(path);
+}
 
 function adaptorEnv(
   purpose: AdaptorPurpose,
@@ -96,6 +123,19 @@ function adaptorEnv(
       env.NEW_API_BASE = baseUrl;
       env.NEW_API_TOKEN = token;
       env.NEW_API_MINIMAX_VIDEO_MODEL = media.videoModel;
+      // Server-issued video parameters only (no local defaults): the selected
+      // engine receives the model/path values the server actually sent.
+      const video = media.video ?? null;
+      if (video?.engine === "gateway-seedance2.0") {
+        env.NEW_API_SEEDANCE_VIDEO_MODEL = video.model;
+      } else if (video?.engine === "gateway-minimax-h3") {
+        env.NEW_API_H3_VIDEO_MODEL = video.model;
+        if (video.h3?.allowedModels.length) env.NEW_API_H3_ALLOWED_MODELS = video.h3.allowedModels.join(",");
+        if (video.h3?.submitPath) env.NEW_API_H3_SUBMIT_PATH = video.h3.submitPath;
+        if (video.h3?.queryPath) env.NEW_API_H3_QUERY_PATH = video.h3.queryPath;
+      } else if (video?.engine === "gateway-minimax-hailuo-2.3") {
+        env.NEW_API_MINIMAX_VIDEO_MODEL = video.model;
+      }
       env.CAPSULE_CINEMA_DEFAULT_IMAGE_ENGINE = "minimax-image-01";
     }
     return env;
@@ -408,7 +448,7 @@ export class LoopbackAdaptorManager {
       this.reject(entry, res, 404, "MEDIA_RELAY_UNAVAILABLE", "media relay is not configured");
       return;
     }
-    const expectsPost = MEDIA_POST_PATHS.has(path);
+    const expectsPost = isMediaPostPath(entry.media, path);
     if (req.method !== (expectsPost ? "POST" : "GET")) {
       res.setHeader("Allow", expectsPost ? "POST" : "GET");
       this.reject(entry, res, 405, "METHOD_NOT_ALLOWED", expectsPost ? "POST only" : "GET only");
@@ -443,6 +483,17 @@ export class LoopbackAdaptorManager {
         this.reject(entry, res, 400, "MODEL_NOT_ALLOWED", "model is not allowed for this app");
         return;
       }
+      if (path !== "/images/generations" && !MEDIA_POST_PATHS.has(path)) {
+        const metadata = body.metadata;
+        const metaModel =
+          metadata && typeof metadata === "object" && !Array.isArray(metadata)
+            ? (metadata as Record<string, unknown>).model
+            : undefined;
+        if (metaModel !== undefined && metaModel !== null && metaModel !== "" && metaModel !== allowedModel) {
+          this.reject(entry, res, 400, "MODEL_NOT_ALLOWED", "model is not allowed for this app");
+          return;
+        }
+      }
     }
     const callId = randomUUID();
     entry.count += 1;
@@ -465,7 +516,7 @@ export class LoopbackAdaptorManager {
       "Content-Type": forwarded.contentType,
       "Cache-Control": "no-store",
     });
-    res.end(forwarded.text);
+    res.end(forwarded.body);
     this.maybeRetire(entry, res);
   }
 
@@ -501,7 +552,7 @@ export class LoopbackAdaptorManager {
       : remainder.startsWith("/")
         ? remainder
         : "/" + remainder;
-    if (MEDIA_POST_PATHS.has(mediaPath) || MEDIA_GET_RE.test(mediaPath)) {
+    if (isMediaPostPath(entry.media, mediaPath) || isMediaGetPath(entry.media, mediaPath)) {
       await this.handleMedia(entry, req, res, mediaPath);
       return;
     }

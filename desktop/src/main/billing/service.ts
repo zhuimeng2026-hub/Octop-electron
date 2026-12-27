@@ -278,7 +278,7 @@ export class BillingService {
     method: "GET" | "POST",
     path: string,
     body?: Record<string, unknown>,
-  ): Promise<{ ok: true; status: number; contentType: string; text: string } | { ok: false; code: string; status: number }> {
+  ): Promise<{ ok: true; status: number; contentType: string; body: Buffer } | { ok: false; code: string; status: number }> {
     try {
       this.beginToken(token);
       const result = await this.relay.forwardMedia(token, method, path, body);

@@ -11,12 +11,13 @@ const BASE = "https://octop.example/videogen";
 const FULL = ["app_scope_v1", "relay_v1", "credits_v1", "reserve_v1"];
 const TASK_ID = "task-1";
 const confirmedBudget = (maxCredits = "20") => ({ taskId: TASK_ID, maxCredits, confirmed: true as const });
+const BINARY_VIDEO = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0xff, 0xfe, 0x80, 0x0a]);
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-async function harness() {
+async function harness(mediaConfigExtra: Record<string, unknown> = {}) {
   const dir = await mkdtemp(join(tmpdir(), "octop-adaptor-"));
   const relayCalls: Array<{ url: string; body: Record<string, unknown> | null }> = [];
   const quoteCalls: Array<Record<string, unknown> | null> = [];
@@ -48,11 +49,16 @@ async function harness() {
       return json({
         provider_id: "newapi-default", image_enabled: true, video_enabled: true,
         image_model: "image-01", video_model: "MiniMax-Hailuo-2.3",
+        ...mediaConfigExtra,
       });
     }
-    if (url.includes("/api/llm/media/images/generations") || url.includes("/api/llm/media/videos")) {
+    if (url.endsWith("/api/llm/media/videos/remote-task-1/content")) {
       mediaCalls.push({ url, body });
-      return json({ id: "remote-task-1", data: [{}] });
+      return new Response(BINARY_VIDEO, { status: 200, headers: { "Content-Type": "video/mp4" } });
+    }
+    if (url.includes("/api/llm/media/images/generations") || url.includes("/api/llm/media/videos") || url.includes("/api/llm/media/v2/")) {
+      mediaCalls.push({ url, body });
+      return json({ id: "remote-task-1", data: [{}], task_id: "remote-task-1" });
     }
     return json({}, 404);
   };
@@ -359,6 +365,91 @@ test("media relay uses server-provided models, task ticket and backend endpoint"
     });
     assert.equal(poll.status, 200);
     assert.equal(h.mediaCalls.length, 3);
+
+    const content = await fetch(`${base}/v1/videos/remote-task-1/content`, {
+      headers: { Authorization: `Bearer ${adaptor.token}` },
+    });
+    assert.equal(content.status, 200);
+    assert.equal(content.headers.get("content-type"), "video/mp4");
+    assert.deepEqual(Buffer.from(await content.arrayBuffer()), Buffer.from(BINARY_VIDEO));
+    assert.equal(h.mediaCalls.length, 4);
+    assert.equal(h.mediaCalls[3]?.url.endsWith("/api/llm/media/videos/remote-task-1/content"), true);
+  } finally {
+    await h.adaptors.closeAll();
+    await rm(h.dir, { recursive: true, force: true });
+  }
+});
+
+test("server-issued video config drives env, H3 V2 paths and metadata model validation", async () => {
+  const h = await harness({
+    video_model: "MiniMax-H3-Max",
+    video: {
+      model: "MiniMax-H3-Max",
+      engine: "gateway-minimax-h3",
+      h3: {
+        allowed_models: ["MiniMax-H3-Max"],
+        submit_path: "/v2/video_generation",
+        query_path: "/v2/query/video_generation/{task_id}",
+      },
+    },
+  });
+  try {
+    const config = await h.service.getMediaConfig("jwt-1");
+    assert.equal(config.ok, true);
+    if (!config.ok) return;
+    assert.equal(config.videoModel, "MiniMax-H3-Max");
+    assert.equal(config.video?.engine, "gateway-minimax-h3");
+    const adaptor = await h.adaptors.openForEntry("entry-1", {
+      token: "jwt-1",
+      model: "gpt-4o-mini",
+      purpose: "capsule",
+      taskId: TASK_ID,
+      budget: confirmedBudget(),
+      media: config,
+    });
+    assert.equal(adaptor.env.NEW_API_H3_VIDEO_MODEL, "MiniMax-H3-Max");
+    assert.equal(adaptor.env.NEW_API_H3_ALLOWED_MODELS, "MiniMax-H3-Max");
+    assert.equal(adaptor.env.NEW_API_H3_SUBMIT_PATH, "/v2/video_generation");
+    assert.equal(adaptor.env.NEW_API_H3_QUERY_PATH, "/v2/query/video_generation/{task_id}");
+
+    const base = adaptor.baseUrl;
+    const auth = { Authorization: `Bearer ${adaptor.token}`, "Content-Type": "application/json" };
+    const submit = await fetch(`${base}/v2/video_generation`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        model: "MiniMax-H3-Max",
+        prompt: "a cat",
+        metadata: { model: "MiniMax-H3-Max", prompt: "a cat" },
+      }),
+    });
+    assert.equal(submit.status, 200);
+    assert.equal(h.mediaCalls.length, 1);
+    assert.equal(h.mediaCalls[0]?.url.endsWith("/api/llm/media/v2/video_generation"), true);
+    assert.equal(h.mediaCalls[0]?.body?.task_id, TASK_ID);
+
+    const badMetadata = await fetch(`${base}/v2/video_generation`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ model: "MiniMax-H3-Max", prompt: "a cat", metadata: { model: "other-model" } }),
+    });
+    assert.equal(badMetadata.status, 400);
+    assert.equal(h.mediaCalls.length, 1);
+
+    const badModel = await fetch(`${base}/v2/video_generation`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({ model: "other-model", prompt: "a cat" }),
+    });
+    assert.equal(badModel.status, 400);
+    assert.equal(h.mediaCalls.length, 1);
+
+    const query = await fetch(`${base}/v2/query/video_generation/remote-task-1`, {
+      headers: { Authorization: `Bearer ${adaptor.token}` },
+    });
+    assert.equal(query.status, 200);
+    assert.equal(h.mediaCalls.length, 2);
+    assert.equal(h.mediaCalls[1]?.url.endsWith("/api/llm/media/v2/query/video_generation/remote-task-1"), true);
   } finally {
     await h.adaptors.closeAll();
     await rm(h.dir, { recursive: true, force: true });

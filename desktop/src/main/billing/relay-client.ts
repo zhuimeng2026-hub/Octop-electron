@@ -15,6 +15,9 @@ import {
   type LlmConfig,
   type LlmMessage,
   type MediaRelayConfig,
+  type MediaVideoConfig,
+  type MediaVideoDurationConfig,
+  type MediaVideoH3Config,
   type UsageItem,
   type UsagePage,
 } from "../../shared/billing-contract";
@@ -133,13 +136,76 @@ export function parseLlmConfig(body: unknown, appId: string = OCTOP_APP_ID): Llm
   };
 }
 
+function hasMediaCredentialField(record: Record<string, unknown> | null): boolean {
+  return (
+    record !== null &&
+    ("api_key" in record || "base_url" in record || "new_api_token" in record || "token" in record)
+  );
+}
+
+function safePath(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const path = value.trim();
+  return path.startsWith("/") && !path.includes("?") && !path.includes("//") ? path : "";
+}
+
+function parseMediaVideoDuration(value: unknown): MediaVideoDurationConfig | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const min = intOrNull(record.min);
+  const max = intOrNull(record.max);
+  if (min === undefined || max === undefined || min === null || max === null) return null;
+  if (min < 1 || max < min || max > 60) return null;
+  const allowedRaw = record.allowed;
+  let allowed: number[] | undefined;
+  if (allowedRaw !== undefined && allowedRaw !== null) {
+    if (!Array.isArray(allowedRaw) || allowedRaw.length === 0) return null;
+    allowed = [];
+    for (const item of allowedRaw) {
+      if (typeof item !== "number" || !Number.isInteger(item) || item < min || item > max) return null;
+      allowed.push(item);
+    }
+  }
+  return allowed ? { min, max, allowed } : { min, max };
+}
+
+function parseMediaVideoConfig(value: unknown): MediaVideoConfig | null {
+  const record = asRecord(value);
+  if (!record || hasMediaCredentialField(record)) return null;
+  const model = typeof record.model === "string" && record.model.trim() ? record.model.trim() : null;
+  const engine = typeof record.engine === "string" && record.engine.trim() ? record.engine.trim() : null;
+  if (!model || !engine) return null;
+  const h3Record = asRecord(record.h3);
+  if (hasMediaCredentialField(h3Record)) return null;
+  let h3: MediaVideoH3Config | null = null;
+  if (h3Record) {
+    const allowedRaw = h3Record.allowed_models;
+    const allowedModels = Array.isArray(allowedRaw)
+      ? allowedRaw
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => item.trim())
+          .filter(Boolean)
+      : [];
+    const submitPath = safePath(h3Record.submit_path);
+    const queryPath = safePath(h3Record.query_path);
+    // H3 server-issued routes are only usable when at least one safe path is present.
+    if (submitPath || queryPath) {
+      h3 = { allowedModels, submitPath, queryPath };
+    }
+  }
+  const duration = parseMediaVideoDuration(record.duration);
+  return { model, engine, h3, ...(duration ? { duration } : {}) };
+}
+
 /** Strictly validate `GET /api/llm/media/config`; credentials never belong here. */
 export function parseMediaConfig(body: unknown): MediaRelayConfig | null {
   const record = asRecord(body);
   if (!record) return null;
-  if ("api_key" in record || "base_url" in record || "new_api_token" in record || "token" in record) return null;
+  if (hasMediaCredentialField(record)) return null;
   if (typeof record.provider_id !== "string" || typeof record.image_enabled !== "boolean" || typeof record.video_enabled !== "boolean")
     return null;
+  const videoRecord = asRecord(record.video);
+  if (hasMediaCredentialField(videoRecord) || hasMediaCredentialField(asRecord(videoRecord?.h3))) return null;
   const imageModel = typeof record.image_model === "string" && record.image_model.trim() ? record.image_model.trim() : null;
   const videoModel = typeof record.video_model === "string" && record.video_model.trim() ? record.video_model.trim() : null;
   return {
@@ -148,6 +214,7 @@ export function parseMediaConfig(body: unknown): MediaRelayConfig | null {
     videoEnabled: record.video_enabled && videoModel !== null,
     imageModel,
     videoModel,
+    video: parseMediaVideoConfig(record.video),
   };
 }
 
@@ -554,18 +621,18 @@ export class LlmRelayClient {
     method: "GET" | "POST",
     path: string,
     body?: Record<string, unknown>,
-  ): Promise<{ status: number; contentType: string; text: string }> {
+  ): Promise<{ status: number; contentType: string; body: Buffer }> {
     const response = await this.send(token, method, `/api/llm/media${path}`, {
       auth: "app",
       body,
       timeoutMs: 300_000,
       allowTicketRefresh: method === "GET",
     });
-    const text = await response.text();
+    const bytes = Buffer.from(await response.arrayBuffer());
     return {
       status: response.status,
       contentType: response.headers.get("content-type") || "application/json",
-      text,
+      body: bytes,
     };
   }
 

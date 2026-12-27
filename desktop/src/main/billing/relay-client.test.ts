@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { AppSessionManager } from "./app-session";
-import { LlmRelayClient, parseBudgetQuote, parseLlmConfig } from "./relay-client";
+import { LlmRelayClient, parseBudgetQuote, parseLlmConfig, parseMediaConfig } from "./relay-client";
 
 const BASE = "https://octop.example/videogen";
 const FULL = ["app_scope_v1", "relay_v1", "credits_v1", "reserve_v1"];
@@ -266,4 +266,66 @@ test("activity reports only the allowed fields and treats 202 as success", async
     occurred_at: "2026-01-01T00:00:00Z",
   });
   assert.equal(h.requests[0]?.url, BASE + "/api/apps/activity");
+});
+
+test("parseMediaConfig reads server-issued video config and tolerates legacy or malformed fields", () => {
+  const base = {
+    provider_id: "newapi-default",
+    image_enabled: true,
+    video_enabled: true,
+    image_model: "image-01",
+    video_model: "MiniMax-Hailuo-2.3",
+  };
+  const legacy = parseMediaConfig(base);
+  assert.equal(legacy?.videoModel, "MiniMax-Hailuo-2.3");
+  assert.equal(legacy?.video, null);
+
+  const withVideo = parseMediaConfig({
+    ...base,
+    video_model: "MiniMax-H3-Max",
+    video: {
+      model: "MiniMax-H3-Max",
+      engine: "gateway-minimax-h3",
+      duration: { min: 5, max: 15 },
+      h3: {
+        allowed_models: ["MiniMax-H3-Max"],
+        submit_path: "/v2/video_generation",
+        query_path: "/v2/query/video_generation/{task_id}",
+      },
+    },
+  });
+  assert.equal(withVideo?.video?.model, "MiniMax-H3-Max");
+  assert.equal(withVideo?.video?.engine, "gateway-minimax-h3");
+  assert.deepEqual(withVideo?.video?.duration, { min: 5, max: 15 });
+
+  const withDiscrete = parseMediaConfig({
+    ...base,
+    video: { model: "MiniMax-Hailuo-2.3", engine: "gateway-minimax-hailuo-2.3", duration: { min: 6, max: 10, allowed: [6, 10] } },
+  });
+  assert.deepEqual(withDiscrete?.video?.duration, { min: 6, max: 10, allowed: [6, 10] });
+  assert.equal(
+    parseMediaConfig({ ...base, video: { model: "x", engine: "e", duration: { min: 10, max: 6 } } })?.video?.duration,
+    undefined,
+  );
+  assert.deepEqual(withVideo?.video?.h3?.allowedModels, ["MiniMax-H3-Max"]);
+  assert.equal(withVideo?.video?.h3?.submitPath, "/v2/video_generation");
+  assert.equal(withVideo?.video?.h3?.queryPath, "/v2/query/video_generation/{task_id}");
+
+  // Missing engine or unexpected credential fields in the video block are rejected.
+  assert.equal(parseMediaConfig({ ...base, video: { model: "x" } })?.video, null);
+  assert.equal(parseMediaConfig({ ...base, video: { model: "x", engine: "e", api_key: "sk-x" } }), null);
+  assert.equal(
+    parseMediaConfig({ ...base, video: { model: "x", engine: "e", h3: { token: "secret" } } }),
+    null,
+  );
+  // Unsafe paths are dropped instead of being trusted for the loopback whitelist.
+  const unsafe = parseMediaConfig({
+    ...base,
+    video: {
+      model: "MiniMax-H3-Max",
+      engine: "gateway-minimax-h3",
+      h3: { allowed_models: ["MiniMax-H3-Max"], submit_path: "v2/video_generation", query_path: "/v2/q?x={task_id}" },
+    },
+  });
+  assert.equal(unsafe?.video?.h3, null);
 });

@@ -134,6 +134,30 @@ export interface LlmConfig {
   visionModels: string[];
 }
 
+/** H3 gateway parameters issued by the server (no credentials). */
+export interface MediaVideoH3Config {
+  allowedModels: string[];
+  submitPath: string;
+  queryPath: string;
+}
+
+/** Single-clip image-to-video duration bounds issued by the server. */
+export interface MediaVideoDurationConfig {
+  min: number;
+  max: number;
+  /** Present when the engine only accepts discrete steps (e.g. HL2.3: 6 or 10). */
+  allowed?: number[];
+}
+
+/** Server-issued video model/engine parameters (`GET /api/llm/media/config`). */
+export interface MediaVideoConfig {
+  model: string;
+  engine: string;
+  h3: MediaVideoH3Config | null;
+  /** Missing on older servers — callers fall back to the engine catalog. */
+  duration?: MediaVideoDurationConfig | null;
+}
+
 /** App-visible media coordinates from `GET /api/llm/media/config`. */
 export interface MediaRelayConfig {
   providerId: string;
@@ -141,6 +165,8 @@ export interface MediaRelayConfig {
   videoEnabled: boolean;
   imageModel: string | null;
   videoModel: string | null;
+  /** Missing on older servers — callers must fall back to the legacy single-model path. */
+  video?: MediaVideoConfig | null;
 }
 
 /** Wallet and application credit snapshot (`GET /api/credits/balance`). */
