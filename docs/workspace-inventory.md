@@ -1,6 +1,6 @@
 # 工作树与分支台账
 
-> 状态：**活文档**（最近核实 2026-12-27 17:30）
+> 状态：**活文档**（最近核实 2026-12-27 18:40）
 > 用途：记录本仓库当前的工作树与分支状态，以及「什么可以删、什么要留」的判据。
 > 背景：多会话并行开发时，工作树与分支容易堆积；本文件是整理与清理时的唯一落点。
 >
@@ -19,43 +19,52 @@
 
 ## 2. 工作树（2026-12-27 核实：只剩主工作树）
 
+> **路径口径（2026-12-27 统一）**：本仓库在**本机**的唯一主检出为 `C:/workspace/Octop-electron`，
+> 本文件所有路径一律以它为准。此前记录的 `D:/GitRepos/Octop-electron` 来自另一台机器 —— 本机没有
+> D: 盘，该路径不存在，按它做的清理判断在本机不适用。
+
 | 路径 | 分支 | HEAD | 已并入 develop | 状态 | 处置 |
 |---|---|---|---|---|---|
-| `D:/GitRepos/Octop-electron` | `develop` | b6e3ccc7 | — | **干净**（17:30 核实；17:27 时曾为 19 个未提交文件，随后提交并免审合并） | 保留（主线）；与 `github/develop` 同步（0 ahead / 0 behind）；该批改动含「dev-hot 相对路径化」与「分镜时长动态约束」两条线 |
+| `C:/workspace/Octop-electron` | `develop` | f0a97fda | — | **干净**（18:40 核实） | 保留（主线）；与 `origin/develop` 同步（0 ahead / 0 behind） |
 
-`git worktree list` 只有上表一条；`.git/worktrees/` 不存在。`.worktrees/` 目录仍在但**为空**
-（已被 `.gitignore` 忽略）。删除工作树前必须先摘 junction，流程见 §7。
+`git worktree list` 只有上表一条；`.git/worktrees/` 不存在；`.worktrees/`、`.wt-bot/` 目录在本机同样不存在。
+删除工作树前必须先摘 junction，流程见 §7。
 
-**`.wt-bot/`（05:56 记录为空壳残留）已按 §6.2 / §7 清理完毕**，17:27 复核时目录已不存在。
+**本机盘上「看着像工作树但不是」的目录**（不要按工作树清理，也不要动它们）：
 
-盘上 `D:/octop-model-wt-renderq` 是**独立仓库**（有自己的 `.git`，Nuxt/Nitro 结构），名字带 `wt`
-但不是本仓库的工作树，**不要**按工作树清理。
+| 路径 | 实际是什么 |
+|---|---|
+| `C:/workspace/Octop-recovery-20261222` | **独立克隆**（自带 `.git` 目录，`origin` 指向本地路径 `C:\workspace\Octop-electron`），并注册了工作树 `Octop-integration-4829ddae`；目录属另一个 Windows 账号（Git 报 dubious ownership），不在本仓库 `git worktree list` 内 |
+| `C:/workspace/Octop-integration-4829ddae` | 上述克隆的工作树（`.git` 是指向 `Octop-recovery-20261222/.git/worktrees/...` 的指针文件） |
+| `C:/workspace/Octop-dialog-A-4ca25fd7` | 无 `.git` 的残留目录（只有 `desktop/` 与 `base.tar`），不是 git 工作树 |
 
 ## 3. 本地分支（2026-12-27）
 
 | 分支 | HEAD | 上游 | 已并入 develop | 处置 |
 |---|---|---|---|---|
-| `develop` | b6e3ccc7 | `github/develop`（同一提交） | — | 保留（主线） |
+| `develop` | f0a97fda | `origin/develop`（同一提交） | — | 保留（主线） |
 
-12-10 记录里的 `feat/video-agent-ui` 已不存在。`origin/develop`（CNB）落后本地 68 个提交，由
-`Mirror to CNB` 流水线负责同步，本地不直接推 `origin`。
+12-10 记录里的 `feat/video-agent-ui` 已不存在；本轮 `feature/capsule-media-env`（媒体中继 env 透传修复）
+已由 PR #100 免审合并进 `develop` 后删除，本地与远端分支均已清理。
+`origin` 是 GitHub（`git@github.com:zhuimeng2026-hub/Octop-electron.git`）；cnb.cool 侧由 `Mirror to CNB`
+流水线同步，本地不直接推 CNB。
 
 ## 4. 远端分支（GitHub，2026-12-27）
 
 | 分支 | HEAD | 说明 |
 |---|---|---|
-| `develop` | b6e3ccc7 | 集成分支（PR #98 后另有直接提交 `493a9b22` / `b6e3ccc7`） |
+| `develop` | f0a97fda | 集成分支（PR #97、#98、#99、#100 已合入） |
 | `main` | 90372536 | 发布分支（只接 `v*` tag） |
 | `feature/mcp-extension-registry` | f2f3fc3d | 已并入，但按长期分支保留 |
 | `feature/wechat-webview2-sso-host` | e0d95f16 | 已并入，内容另有 `keep/...` tag 锚定；受保护分支，按长期分支保留 |
-| `backup/selfhosted-nginx-download` | fd9a2508 | 归档：自有 nginx 多节点并行下载兜底方案（原 stash0 G3 runtime 分片），非工作树占用 |
-| `wip/video-client-20261222` | 28f97c08 | WIP 快照（本机旧版 Windows 脚本迁移），按 [wip-branch-workflow.md](./wip-branch-workflow.md) 处理，**不整体 merge** |
+| `backup/selfhosted-nginx-download` | fd9a2508 | 归档：自有 nginx 多节点并行下载兜底方案（源自一个已 stash 的 G3 runtime 分片），非工作树占用 |
+| `wip/video-client-20261222` | 28f97c08 | WIP 快照（旧版 Windows 脚本迁移），按 [wip-branch-workflow.md](./wip-branch-workflow.md) 处理，**不整体 merge** |
 
 `develop` 和 `feature/wechat-webview2-sso-host` 受分支保护（禁删除、禁 force push，含管理员），
 详见 `AGENTS.md` §10。
 
-cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同步），本地不直接推 `origin`。
-GitHub 侧合并后的功能分支会被自动删除；本地残留的 remote-tracking ref 用 `git remote prune github` 清掉。
+cnb.cool 侧的同步由 `Mirror to CNB` 流水线负责（PR 合并后自动同步），本地不直接推 CNB。
+GitHub 侧合并后的功能分支会被自动删除；本地残留的 remote-tracking ref 用 `git remote prune origin` 清掉。
 
 ## 5. 清理判据
 
@@ -93,6 +102,9 @@ GitHub 侧合并后的功能分支会被自动删除；本地残留的 remote-tr
 
 ### 6.2 本轮处置记录（2026-12-27）
 
+> 本节记录的是 `D:/GitRepos/Octop-electron` 检出（另一台机器）的处置，与 §6.3（本机
+> `C:/workspace/Octop-electron`）不重叠；路径口径统一见 §2。
+
 | 项 | 内容 | 处置 |
 |---|---|---|
 | `.wt-bot/` 空壳目录 | 只有 `desktop/src/node_modules` 一条 junction → 主工作树 `desktop/src/node_modules`（pnpm 依赖树）；未被 git 跟踪 | 按 §7 安全顺序清理：先 `fsutil reparsepoint delete` 摘链，核对目标目录条目数仍为 291（非隐藏）/ 295（含隐藏），再移回收站。**本机 `mavis-trash` 不可用**，改用 Windows 回收站 API（`Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory`，`RecycleOption.SendToRecycleBin`） |
@@ -105,14 +117,13 @@ GitHub 侧合并后的功能分支会被自动删除；本地残留的 remote-tr
    见 §2）不是 12-10 遗留，已按 PR 免审合并到 `develop`；
 2. `.worktrees/octop-video` 已不存在，`.worktrees/` 只剩空目录；`.wt-bot/` 也已按上表清理完毕。
 
-### 6.3 处置记录（2026-12-27 晚，本机 `C:/workspace` 检出）
+### 6.3 处置记录（2026-12-27 晚：同步修复与残留工作树收口）
 
-> 本节记录同一仓库在 `C:/workspace/Octop-electron` 检出上的处置；§2 记录的是 `D:/GitRepos/Octop-electron`
-> 检出，两者互不覆盖。
+> 本节记录本机主检出 `C:/workspace/Octop-electron` 的处置；§6.2 的记录来自另一台机器，两节不重叠。
 
 | 项 | 内容 | 处置 |
 |---|---|---|
-| 主工作树同步 | `develop` 落后 `origin/develop` 10 个提交（至 `b6e3ccc7`），且工作区压着与 `493a9b22` 重叠的未提交实现（`forwardMedia` 的 `text` → `bytes: Uint8Array`） | fast-forward 到 `origin/develop`；被取代的版本以 `stash@{0}` + `.smoke/local-billing-before-sync-fix-2026-12-27.patch` 双备份留存，重叠部分在 PR #100 重做 |
+| 主工作树同步 | `develop` 落后 `origin/develop` 10 个提交（至 `b6e3ccc7`），且工作区压着与 `493a9b22` 重叠的未提交实现（`forwardMedia` 的 `text` → `bytes: Uint8Array`） | fast-forward 到 `origin/develop`；被取代的版本以 `.smoke/local-billing-before-sync-fix-2026-12-27.patch` 留存（备份 stash 已按用户要求删除），重叠部分在 PR #100 重做 |
 | 三个残留工作树 | `C:/workspace/Octop-capsule-b`（`feature/capsule-dialog-b`）、`C:/workspace/Octop-t008-B`（`feature/t008-production`）、`C:/workspace/Octop-t1-shot-kind`（`feature/t1-shot-kind`） | `git cherry develop <branch>` 为空 + 工作树干净 + 远端分支已 gone，满足 §5 判据；按 §7 先摘 junction 再删工作树与分支 |
 | Junction 摘链 | `Octop-capsule-b\dashboard\node_modules`、`Octop-capsule-b\desktop\src\node_modules`、`Octop-t1-shot-kind\desktop\src\node_modules`（均指向主工作树的共享依赖） | 按 §7 顺序 `fsutil reparsepoint delete` 摘链；目标目录条目数摘链前后一致（`dashboard/node_modules` 769、`desktop/src/node_modules` 295），无内容损失 |
 | 本地分支 | 删除 `feature/capsule-dialog-b`、`feature/t008-production`、`feature/t1-shot-kind` | 工作树删除后 `git branch -D` |
