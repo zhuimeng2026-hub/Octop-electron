@@ -328,4 +328,20 @@ test("parseMediaConfig reads server-issued video config and tolerates legacy or 
     },
   });
   assert.equal(unsafe?.video?.h3, null);
+
+  // Older servers prefixed the relay mount; normalization keeps env and forwarding mount-relative.
+  const prefixedPaths = parseMediaConfig({
+    ...base,
+    video: {
+      model: "MiniMax-H3-Max",
+      engine: "gateway-minimax-h3",
+      h3: {
+        allowed_models: ["MiniMax-H3-Max"],
+        submit_path: "/api/llm/media/v2/video_generation",
+        query_path: "/api/llm/media/v2/query/video_generation/{task_id}",
+      },
+    },
+  });
+  assert.equal(prefixedPaths?.video?.h3?.submitPath, "/v2/video_generation");
+  assert.equal(prefixedPaths?.video?.h3?.queryPath, "/v2/query/video_generation/{task_id}");
 });

@@ -458,3 +458,60 @@ test("server-issued video config drives env, H3 V2 paths and metadata model vali
     await rm(h.dir, { recursive: true, force: true });
   }
 });
+
+test("prefixed H3 paths from the server are normalized before env and relay forwarding", async () => {
+  const h = await harness({
+    video_model: "MiniMax-H3-Max",
+    video: {
+      model: "MiniMax-H3-Max",
+      engine: "gateway-minimax-h3",
+      h3: {
+        allowed_models: ["MiniMax-H3-Max"],
+        submit_path: "/api/llm/media/v2/video_generation",
+        query_path: "/api/llm/media/v2/query/video_generation/{task_id}",
+      },
+    },
+  });
+  try {
+    const config = await h.service.getMediaConfig("jwt-1");
+    assert.equal(config.ok, true);
+    if (!config.ok) return;
+    const adaptor = await h.adaptors.openForEntry("entry-1", {
+      token: "jwt-1",
+      model: "gpt-4o-mini",
+      purpose: "capsule",
+      taskId: TASK_ID,
+      budget: confirmedBudget(),
+      media: config,
+    });
+    assert.equal(adaptor.env.NEW_API_H3_SUBMIT_PATH, "/v2/video_generation");
+    assert.equal(adaptor.env.NEW_API_H3_QUERY_PATH, "/v2/query/video_generation/{task_id}");
+
+    const base = adaptor.baseUrl;
+    const auth = { Authorization: `Bearer ${adaptor.token}`, "Content-Type": "application/json" };
+    const submit = await fetch(`${base}/v2/video_generation`, {
+      method: "POST",
+      headers: auth,
+      body: JSON.stringify({
+        model: "MiniMax-H3-Max",
+        prompt: "a cat",
+        metadata: { model: "MiniMax-H3-Max", prompt: "a cat" },
+      }),
+    });
+    assert.equal(submit.status, 200);
+    assert.equal(h.mediaCalls.length, 1);
+    assert.equal(h.mediaCalls[0]?.url.endsWith("/api/llm/media/v2/video_generation"), true);
+    assert.equal(h.mediaCalls[0]?.url.includes("/api/llm/media/api/llm/media"), false);
+
+    const query = await fetch(`${base}/v2/query/video_generation/remote-task-1`, {
+      headers: { Authorization: `Bearer ${adaptor.token}` },
+    });
+    assert.equal(query.status, 200);
+    assert.equal(h.mediaCalls.length, 2);
+    assert.equal(h.mediaCalls[1]?.url.endsWith("/api/llm/media/v2/query/video_generation/remote-task-1"), true);
+  } finally {
+    await h.adaptors.closeAll();
+    await rm(h.dir, { recursive: true, force: true });
+  }
+});
+

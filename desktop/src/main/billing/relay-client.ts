@@ -149,6 +149,15 @@ function safePath(value: unknown): string {
   return path.startsWith("/") && !path.includes("?") && !path.includes("//") ? path : "";
 }
 
+const MEDIA_MOUNT_PREFIX = "/api/llm/media";
+
+/** H3 paths are relative to the relay mount; tolerate servers that prefix it. */
+function relayRelativePath(value: unknown): string {
+  const path = safePath(value);
+  if (!path || path === MEDIA_MOUNT_PREFIX) return "";
+  return path.startsWith(`${MEDIA_MOUNT_PREFIX}/`) ? path.slice(MEDIA_MOUNT_PREFIX.length) : path;
+}
+
 function parseMediaVideoDuration(value: unknown): MediaVideoDurationConfig | null {
   const record = asRecord(value);
   if (!record) return null;
@@ -186,8 +195,8 @@ function parseMediaVideoConfig(value: unknown): MediaVideoConfig | null {
           .map((item) => item.trim())
           .filter(Boolean)
       : [];
-    const submitPath = safePath(h3Record.submit_path);
-    const queryPath = safePath(h3Record.query_path);
+    const submitPath = relayRelativePath(h3Record.submit_path);
+    const queryPath = relayRelativePath(h3Record.query_path);
     // H3 server-issued routes are only usable when at least one safe path is present.
     if (submitPath || queryPath) {
       h3 = { allowedModels, submitPath, queryPath };
