@@ -57,9 +57,9 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
  */
 export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "capsule-cinema",
-  version: "71bef734eb4c4bed93d9a1036e56f46979cbba80",
+  version: "0183ca02900043371805f8d7e18f4f9aa898475f",
   repository: "zhuimeng2026-hub/capsule-cinema",
-  source: "https://github.com/zhuimeng2026-hub/capsule-cinema/commit/71bef734eb4c4bed93d9a1036e56f46979cbba80",
+  source: "https://github.com/zhuimeng2026-hub/capsule-cinema/commit/0183ca02900043371805f8d7e18f4f9aa898475f",
   entry: "scripts/mcp_server.py",
   runtime: {
     kind: "python",
