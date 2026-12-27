@@ -1,3 +1,6 @@
+# 本地冒烟脚本与中间产物（CDP 调试页、ffmpeg 试片等），不入库。
+.smoke/
+
 # Build
 build/
 # The desktop shell's build resources (Windows green-package helpers) live
