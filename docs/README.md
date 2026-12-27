@@ -105,7 +105,7 @@
 | [capsule-hailuo2.3-gateway-path.md](./capsule-hailuo2.3-gateway-path.md) | **影棚生视频通路**：影棚源码的实际位置（`D:/Octop-electron/capsule-cinema`，独立仓）、影棚自建网关适配层直连中转站（与 Octop 侧 harness 无关）、HL2.3 的能力边界与计费、批量分镜生成能否用它；并更正 2026-12-04 评审里的 G-7 / G-9 / G-10 |
 | [bug-windows-rename-eperm-render-fails.md](./bug-windows-rename-eperm-render-fails.md) | **缺陷**：Windows 上渲染记录被并发读取时 rename 报 EPERM，渲染被误判为 `failed`（产物其实已生成）；含根因实测、排除的两个错误假设、原子写重试修复与验收数据 |
 | [design/portable-video-components/PRD.md](./design/portable-video-components/PRD.md) | Octop 对 rea-video 与 Capsule Cinema 的受管组件集成、绿色版部署和开发期本地源码调试说明 |
-| [design/portable-video-components/PUBLISH-COMPONENTS.md](./design/portable-video-components/PUBLISH-COMPONENTS.md) | 受管组件发布到 CNB 私有仓的上传 + 下载链路（凭据、三步上传、token 下发、速度对比） |
+| [design/portable-video-components/PUBLISH-COMPONENTS.md](./design/portable-video-components/PUBLISH-COMPONENTS.md) | 受管组件发布到 CNB 私有仓的上传 + 下载链路（凭据、三步上传、token 下发、速度对比）；组件版本锁唯一来源 `component-locks.json`（§0.1） |
 | [design/portable-video-components/RUNTIME-SHARDS-CNB-HANDOFF.md](./design/portable-video-components/RUNTIME-SHARDS-CNB-HANDOFF.md) | **Python runtime 分片的分发契约与当前状态**（6 个分片、tar.gz 解包、鉴权边界、产物取货源） |
 | [design/product-video-wizard/README.md](./design/product-video-wizard/README.md) | Web 五步视频向导的界面与交互规范（**Web 路径步骤名的唯一落点**） |
 | [design/video-production-workbench/PRD.md](./design/video-production-workbench/PRD.md) | 视频生产工作台升级规格：**四阶段步骤模型的唯一权威**、引导模式 + 精细工作台 + 多平台输出（含防回退不变量） |
@@ -149,7 +149,7 @@
 | 文档 | 说明 |
 |---|---|
 | [deployment-pitfalls.md](./deployment-pitfalls.md) | 部署踩坑清单（路径前缀、代理、agent-running、依赖索引源等） |
-| [distribution-single-release.md](./distribution-single-release.md) | **分发口径权威文档**（视频组件 / Remotion 渲染器 / Python runtime 分片 → **单一 CNB Release `dist-2026-12-09`**，三份清单按用途分名；含发布/更新/校验脚本与「必须同步改的三处」） |
+| [distribution-single-release.md](./distribution-single-release.md) | **分发口径权威文档**（视频组件 / Remotion 渲染器 / Python runtime 分片 → **单一 CNB Release `dist-2026-12-09`**，三份清单按用途分名；含发布/更新/校验脚本、「必须同步改的三处」与组件版本锁唯一来源 `component-locks.json` §9.2） |
 | [deployment-boundary.md](./deployment-boundary.md) | 前后端部署边界契约（**唯一权威**：后端环境永不构建前端，`src/octop/dashboard/` 是唯一交接物） |
 | [base-path-deployment.md](./base-path-deployment.md) | 子路径部署（`base_path` / `base_url`） |
 | [windows-deploy-script.md](./windows-deploy-script.md) | Windows 一键部署前端产物（PowerShell） |

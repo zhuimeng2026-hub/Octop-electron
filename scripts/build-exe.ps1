@@ -601,14 +601,31 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
         $reaVideoGroups += ,@($prop.Value)
     }
 
-    # 组件清单。版本号必须与 desktop/src/main/external-apps/managed-registry.ts
-    # 里的 REA_VIDEO_COMPONENT_MANIFEST / CAPSULE_CINEMA_COMPONENT_MANIFEST 一致：
-    # 注册器按 <appData>/components/<id>/<manifest.version> 解析，版本号对不上
-    # 就会报 missing。
+    # 组件清单。版本号唯一来源是仓库根的 component-locks.json（schema
+    # octop-component-locks/1）：managed-registry.ts、本脚本、绿色版脚本和发布
+    # 清单都读同一份，不要在这里硬编码 commit 号。注册器按
+    # <appData>/components/<id>/<manifest.version> 解析，对不上就会报 missing。
+    $lockFile = Join-Path $repo "component-locks.json"
+    if (-not (Test-Path -LiteralPath $lockFile)) {
+        Fail "缺少组件版本锁：$lockFile（唯一来源，需包含 rea-video / capsule-cinema）"
+    }
+    $componentLocks = Get-Content -LiteralPath $lockFile -Raw -Encoding utf8 | ConvertFrom-Json
+    if ($componentLocks.schema -ne "octop-component-locks/1") {
+        Fail "component-locks.json schema 不符：$($componentLocks.schema)"
+    }
+    function Get-StagedVideoComponentVersion([string]$Id) {
+        $entry = $componentLocks.components.PSObject.Properties[$Id]
+        if (-not $entry -or [string]$entry.Value.version -notmatch '^[0-9a-f]{40}$') {
+            Fail "component-locks.json 缺少 $Id 的 40 位 version"
+        }
+        return [string]$entry.Value.version
+    }
+    $reaVideoLock = Get-StagedVideoComponentVersion "rea-video"
+    $capsuleCinemaLock = Get-StagedVideoComponentVersion "capsule-cinema"
     $components = @(
         @{
             id = "rea-video"
-            version = "f7257dc07ec2cbf7d280cb46392b95eca9e604b3"
+            version = $reaVideoLock
             source = $ReaVideoSource
             entry = "scripts\rea_video_mcp.py"
             pythonVersion = "3.13"
@@ -626,7 +643,7 @@ if ($WithVideoComponents -or $ExportVideoComponents) {
         },
         @{
             id = "capsule-cinema"
-            version = "0183ca02900043371805f8d7e18f4f9aa898475f"
+            version = $capsuleCinemaLock
             source = $CapsuleCinemaSource
             entry = "scripts\mcp_server.py"
             pythonVersion = "3.12"

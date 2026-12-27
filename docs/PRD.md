@@ -331,7 +331,7 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 
 #### 3.2.5 对话式出片与视频模型切换 MVP（2026-12-27 定稿）
 
-> 状态：**口径已定·实现待做**。后台侧对应口径见 octop_server `docs/PRD.md`；实施落点见 [胶囊对话实施文档 §16](./capsule-conversation-implementation.md#16-对话式出片与视频模型切换-mvp2026-12-27-定稿)。
+> 状态：**口径已定，核心链路已落地（2026-12-27）**。后台侧对应口径见 octop_server `docs/PRD.md`；实施落点见 [胶囊对话实施文档 §16](./capsule-conversation-implementation.md#16-对话式出片与视频模型切换-mvp2026-12-27-定稿)。组件版本锁唯一来源为仓库根 `component-locks.json`，详见 §3.2.5.1。
 
 **目标**：未打包开发版的对话式制作端到端产出可下载 MP4；视频模型可按后台配置切换——当前默认 `MiniMax-Hailuo-2.3`，之后可改为 `MiniMax-H3-Max` / `MiniMax-H3` 等 new-api 支持的模型。
 
@@ -342,11 +342,30 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 3. **对话式生产跟随后台引擎**：`capsule-create-production.ts` 的 `capsule_params.video_engine` 取后台下发的 `video.engine`，不再固定 `gateway-minimax-hailuo-2.3`（仅旧后台缺字段时回退旧值）。
 4. **单模型校验 + H3 V2 中继**：`/videos` 维持当前 `video_model` 的等值校验；新增 `POST /v2/video_generation`、`GET /v2/query/video_generation/{task_id}` 占位转发，同样校验当前 `video_model`（V2 同时校验顶层 `model` 与 `metadata.model` 一致）；桌面 loopback 的 V2 路径由后台下发，不写死；后台管理端「拉取模型」的 newapi 分类补 H3/Seedance 等 token。
 
-**明确不做**：多模型允许列表、`provider_runtime_media_apps`、新管理接口、前端 UI、打包版解除 `TASK_BUDGET_UNAVAILABLE`、流式下载/Range、D1（agent 网关 adapter 契约修复）、D2-lite（探测参数合法化）、D3b（octop-harness 加 model 入参）、计费 hold/settle、异步任务库、影棚 `capsule-cinema` 代码、`octop_blender` 行为变更、`MEDIA_PROVIDER_PRESETS` / `MediaProviderName` 改动。
+**明确不做**：多模型允许列表、`provider_runtime_media_apps`、新管理接口、前端 UI、打包版解除 `TASK_BUDGET_UNAVAILABLE`、流式下载/Range、D1（agent 网关 adapter 契约修复）、D2-lite（探测参数合法化）、D3b（octop-harness 加 model 入参）、计费 hold/settle、异步任务库、影棚 `capsule-cinema` 除已落地 H3 参数映射（提交 `0183ca0`）外的改动、`octop_blender` 行为变更、`MEDIA_PROVIDER_PRESETS` / `MediaProviderName` 改动、逐组件重打并上传新组件包（仅在需要真机受管安装时按发布文档执行，见 §3.2.5.1）。
 
 **模型边界**：可选模型限于影棚现有三类引擎：`gateway-minimax-hailuo-2.3`（HL2.3 家族）、`gateway-seedance2.0`（Seedance 2.0）、`gateway-minimax-h3`（H3 系列，含 H3-Max/Highspeed/Lite）。kling/vidu/pixverse 等其他 new-api 模型需要新增影棚引擎，不在本次。
 
 **验收**：T0 二进制字节逐字节一致；HL2.3 对话式出片得到可播放 MP4；后台把 `video_model` 改为 `MiniMax-H3-Max` 后新任务走 `gateway-minimax-h3` 引擎并完成提交/轮询；`octop_blender` 无回归；旧桌面与新后台、新桌面与旧后台均兼容。
+
+#### 3.2.5.1 实现现状与组件版本锁（2026-12-27）
+
+**已落地**
+
+- 后台（octop_server，已推送 `origin/main`）：`/api/llm/media/config` 下发 `video` 字段；H3 中继路径为相对网关根的 `/v2/video_generation` 与 `/v2/query/video_generation/{task_id}`。
+- 影棚（capsule-cinema，提交 `0183ca02900043371805f8d7e18f4f9aa898475f`，已推送 `origin/develop` 与 `cnb/main`，47 项单测通过）：新增 `resolve_video_engine`，`run_video.py` 按 **CLI `--video_engine` > `capsule_params.video_engine` > 胶囊默认值** 解析引擎并写入通用流程 `kwargs["video_engine"]`。H3 家族（含 H3-Max）此前已经实现，本次修正的是桌面/后台下发引擎没有被消费的问题。
+- 桌面端：媒体转发字节化、子进程 env 白名单透传、`submit_path`/`query_path` 带 `/api/llm/media` 前缀时归一化为挂载相对路径并补回归测试；`managed-registry.ts` 的组件版本锁已指向 `0183ca0`（提交 `cf039944`，已推送 `github/develop`）。
+
+**组件版本锁唯一来源（`component-locks.json`）**
+
+- 仓库根 `component-locks.json`（schema `octop-component-locks/1`）是受管组件 commit 锁的唯一来源，记录 `rea-video` 与 `capsule-cinema` 的 `version`（40 位 commit）与 `repository`；当前 `capsule-cinema` = `0183ca0`，`rea-video` = `f7257dc`。
+- `desktop/src/main/external-apps/managed-registry.ts` 直接 import 该 JSON 派生 `version` / `repository` / `source`；打包、绿色版安装、暂存装配、打 ZIP、发布清单与校验脚本都从同一文件读取并在不一致时报错，不再各处硬编码。
+- 自检命令：`python scripts/check-video-component-locks.py`（加 `--require-checkouts` 时要求 `capsule-cinema/`、`rea-video/` 本地检出的 `HEAD` 等于版本锁；`scripts/zip-video-components.ps1` 要求 staging 目录版本等于锁）。
+
+**分发状态（重要）**
+
+- CNB Release `dist-2026-12-09` 目前仍只发布旧的 `capsule-cinema-71bef73` 组件包与对应 `manifest.json`；`0183ca0` 的新组件包**未重打、未上传**（本次 MVP 不要求发布；组件包约 450 MB，重打耗时且非 MVP 必需）。
+- 因此：走本地源码/开发覆盖（developer override）时 H3 映射已生效；走受管已安装组件路径时仍会使用已安装的 `71bef73`，新锁 `0183ca0` 会显示组件缺失/需升级，直到按 `docs/design/portable-video-components/PUBLISH-COMPONENTS.md` 重新打包发布并与 `component-locks.json` 校验一致后才可下载安装。
 
 ### 3.3 连接与自动化
 - IM 通道：飞书、钉钉、QQ、微信、企业微信、Telegram、Discord 等

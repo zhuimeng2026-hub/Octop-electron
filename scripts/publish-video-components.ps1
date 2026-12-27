@@ -95,7 +95,20 @@ if ($catalog) {
         $catalogText = $catalogText.Substring(1)
     }
     $catalogJson = ConvertFrom-Json -InputObject $catalogText
+    # 发布清单里的组件版本必须等于仓库根 component-locks.json（唯一版本锁），
+    # 否则客户端按壳里编译进去的锁校验时会报 PACKAGE_INVALID。
+    $lockFile = Join-Path (Split-Path -Parent $PSScriptRoot) "component-locks.json"
+    if (-not (Test-Path -LiteralPath $lockFile)) { Fail "缺少组件版本锁：$lockFile" }
+    $locks = Get-Content -LiteralPath $lockFile -Raw -Encoding utf8 | ConvertFrom-Json
     foreach ($component in $catalogJson.components) {
+        $lockedEntry = $locks.components.PSObject.Properties[[string]$component.id]
+        if (-not $lockedEntry) { Fail "component-locks.json 缺少组件 $($component.id)" }
+        if ([string]$component.version -ne [string]$lockedEntry.Value.version) {
+            Fail ("发布清单版本与 component-locks.json 不一致：`n" +
+                  "  manifest: $($component.id)=$($component.version)`n" +
+                  "  lock    : $($component.id)=$($lockedEntry.Value.version)`n" +
+                  "先按锁定提交更新清单（zip/dist 装配与清单版本必须一致）再发布。")
+        }
         foreach ($part in $component.parts) {
             # 附件名就是 <组件 id>-<版本>.zip，与打包阶段的命名一致。
             $assetName = "$($component.id)-$($component.version).zip"

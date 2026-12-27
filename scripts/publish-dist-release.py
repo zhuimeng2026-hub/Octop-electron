@@ -59,6 +59,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DIST = REPO_ROOT / "desktop" / "src" / "release" / "video-components-dist"
 STAGING = REPO_ROOT / ".dist-staging"
+COMPONENT_LOCKS = REPO_ROOT / "component-locks.json"
 
 SLUG = "mengxa.com/octop-electron-deploy"
 API = f"https://api.cnb.cool/{SLUG}"
@@ -92,6 +93,29 @@ def sha256_of(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def read_component_locks() -> dict[str, str]:
+    """Read the single source of truth for managed-component commits."""
+    if not COMPONENT_LOCKS.exists():
+        fail(f"找不到组件版本锁 {COMPONENT_LOCKS}")
+    catalog = json.loads(COMPONENT_LOCKS.read_text(encoding="utf-8-sig"))
+    if catalog.get("schema") != "octop-component-locks/1":
+        fail(f"{COMPONENT_LOCKS.name} schema 不是 octop-component-locks/1")
+    components = catalog.get("components")
+    if not isinstance(components, dict) or not components:
+        fail(f"{COMPONENT_LOCKS.name} 缺少 components")
+    locks: dict[str, str] = {}
+    for component_id, entry in components.items():
+        version = entry.get("version") if isinstance(entry, dict) else None
+        if (
+            not isinstance(version, str)
+            or len(version) != 40
+            or any(c not in "0123456789abcdef" for c in version)
+        ):
+            fail(f"{COMPONENT_LOCKS.name} 的 {component_id} version 不是 40 位小写 hex")
+        locks[str(component_id)] = version
+    return locks
 
 
 def read_token() -> str:
@@ -186,6 +210,22 @@ def build_plan(tag: str) -> tuple[list[Path], dict[str, Path]]:
 
         raw = source_manifest.read_text(encoding="utf-8-sig")
         catalog = json.loads(raw)
+
+        if shape == "components":
+            # 发布清单的组件版本必须等于 component-locks.json（唯一版本锁），
+            # 否则客户端按壳里编译进去的锁校验会报 PACKAGE_INVALID。
+            locks = read_component_locks()
+            for component in catalog.get("components", []):
+                component_id = component.get("id")
+                version = component.get("version")
+                locked = locks.get(str(component_id))
+                if not locked:
+                    fail(f"组件清单包含未知组件 {component_id}（component-locks.json 里没有）")
+                if version != locked:
+                    fail(
+                        f"组件 {component_id} 清单版本 {version} 与 "
+                        f"component-locks.json 版本锁 {locked} 不一致"
+                    )
 
         # 改写 urls：全部指向新 Release 的直链。
         # 组件清单的每个 component 自带 parts；分片清单的 parts 在顶层。

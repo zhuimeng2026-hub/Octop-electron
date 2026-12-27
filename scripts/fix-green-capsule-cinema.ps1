@@ -101,20 +101,33 @@ $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = (Resolve-Path (Split-Path -Parent $scriptDir)).Path
 
-# 受管组件版本，与 desktop/src/main/external-apps/managed-registry.ts 中的
-# CAPSULE_CINEMA_COMPONENT_MANIFEST / REA_VIDEO_COMPONENT_MANIFEST 保持一致。
-# 这两行曾经落后于版本锁（rea-video 停在 7a623e9）：本脚本装进 data\components
-# 的是旧组件，而壳的版本锁已经是新组件，于是「一键安装」调的 install_extras
-# 工具在旧组件里根本不存在。改版本时同步改这里，并跑
-# `python3 scripts/check-video-component-locks.py` 自检，不要手改一处。
-$CapsuleVersion = "0183ca02900043371805f8d7e18f4f9aa898475f"
-$ReaVideoVersion = "f7257dc07ec2cbf7d280cb46392b95eca9e604b3"
-
 function Info([string]$m) { Write-Host "[fix-capsule] " -ForegroundColor Cyan -NoNewline; Write-Host $m }
 function Good([string]$m) { Write-Host "[fix-capsule] " -ForegroundColor Green -NoNewline; Write-Host $m }
 function Skip([string]$m) { Write-Host "[fix-capsule] " -ForegroundColor DarkGray -NoNewline; Write-Host $m }
 function Warn([string]$m) { Write-Host "[fix-capsule] " -ForegroundColor Yellow -NoNewline; Write-Host $m }
 function Fail([string]$m) { Write-Host "[fix-capsule] ERROR: $m" -ForegroundColor Red; exit 1 }
+
+# 受管组件版本唯一来源：仓库根 component-locks.json（壳 managed-registry.ts 也从它派生）。
+# 曾经这里和 managed-registry.ts / build-exe.ps1 各写一份，本脚本落后导致装到旧组件；
+# 现在只读这一份，改版本只改 component-locks.json，再跑 check-video-component-locks.py 自检。
+$lockFile = Join-Path $repo "component-locks.json"
+if (-not (Test-Path -LiteralPath $lockFile)) {
+    Fail "缺少组件版本锁：$lockFile"
+}
+$componentLocks = Get-Content -LiteralPath $lockFile -Raw -Encoding utf8 | ConvertFrom-Json
+if ($componentLocks.schema -ne "octop-component-locks/1") {
+    Fail "component-locks.json schema 不符：$($componentLocks.schema)"
+}
+$capsuleLock = $componentLocks.components.PSObject.Properties["capsule-cinema"]
+$reaVideoLock = $componentLocks.components.PSObject.Properties["rea-video"]
+if (-not $capsuleLock -or -not $reaVideoLock) {
+    Fail "component-locks.json 缺少 capsule-cinema / rea-video 条目"
+}
+$CapsuleVersion = [string]$capsuleLock.Value.version
+$ReaVideoVersion = [string]$reaVideoLock.Value.version
+if ($CapsuleVersion -notmatch '^[0-9a-f]{40}$' -or $ReaVideoVersion -notmatch '^[0-9a-f]{40}$') {
+    Fail "component-locks.json 的 version 必须是 40 位小写 hex"
+}
 
 # --------------------------------------------------------------------------
 # 1. 定位绿色版根目录

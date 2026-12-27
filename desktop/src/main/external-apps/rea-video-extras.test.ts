@@ -11,8 +11,10 @@ import {
   resolveExtrasTargetDir,
 } from "./rea-video-extras";
 import { resolvePartURLs } from "./component-installer";
+import componentLocks from "../../../../component-locks.json" with { type: "json" };
 
-const VERSION = "f7257dc07ec2cbf7d280cb46392b95eca9e604b3";
+// 版本锁唯一来源：仓库根 component-locks.json（见 AGENTS.md §13.1）。
+const VERSION = componentLocks.components["rea-video"].version;
 const MANIFEST_URL =
   "https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2026-12-09/manifest.json";
 

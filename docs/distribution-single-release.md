@@ -27,6 +27,8 @@ updated: 2026-12-09 10:55
 | 附件数 | **13** 个，合计约 **979 MB** |
 | 发布时刻 | 2026-12-09 10:21（全部上传 + 回读校验通过） |
 
+> ⚠️ **当前状态（2026-12-27）**：仓库根 `component-locks.json` 中 `capsule-cinema` 已指向 `0183ca0`，但本 Release 上的组件 ZIP 与 `manifest.json` 仍是上次发布的 `capsule-cinema-71bef73`。本次 MVP 未重打/重发组件包（按需再发；发布时 `publish-dist-release.py` / `verify-dist-release.py` 会校验清单 version == `component-locks.json`，不再读取已删除的 TS 内硬编码）。
+
 ## 1. 为什么能合并到一张 Release
 
 ### 1.1 客户端按「URL」取清单，不认「哪个 Release」
@@ -143,6 +145,9 @@ https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/dist-2
 > ⚠️ 第 3 项最隐蔽：三份清单原本指向 `dw.mengxa.com` 或旧 tag，
 > **不改的话客户端会去拉旧地址**（域名还活着 → 不报错，但拿到的是旧清单）。
 > `publish-dist-release.py` 会在上传前自动改写并重算 sha256/size。
+>
+> 组件版本锁已收敛为唯一来源 `component-locks.json`（见 §9.2）；发布脚本会在上传前校验
+> 清单 `version` 必须等于该文件，不再需要手改多处声明。
 
 ## 5. 脚本
 
@@ -176,7 +181,7 @@ python scripts/verify-dist-release.py
 ```
 
 校验项：三份清单可下载 + schema 正确 + 每个分片 `Range` 返回 206 +
-清单 sha256/size == 本地产物 + **组件 version == 注册表版本锁**。
+清单 sha256/size == 本地产物 + **组件 version == `component-locks.json` 版本锁**。
 
 ## 6. 产物来源：不必重建
 
@@ -202,7 +207,7 @@ ssh ocdev.aixifs.com
 - ✅ 13 个附件的 **CNB 记录 `hash_value` == 本地文件 SHA256**（逐个比对，全部一致）
 - ✅ 三份清单线上可下载，schema 正确，分片 `urls` 均指向新 tag
 - ✅ 全部 10 个分片 `Range: bytes=0-1048575` → **HTTP 206**（客户端并行分块下载可用）
-- ✅ 组件 `manifest.version` == `managed-registry.ts` 的版本锁
+- ✅ 组件 `manifest.version` == `component-locks.json` 的版本锁（壳的 `managed-registry.ts` 从该文件派生）
   （`f3665d0b…` / `55bf4b8…`）→ 不会触发 `PACKAGE_INVALID`
 - ✅ 远程后端三个 setting 已更新并复核
 - ✅ 桌面端 `tsc --noEmit` 通过（改了 `electron.vite.config.ts` 的兜底 URL）
@@ -393,27 +398,37 @@ python3 scripts/verify-managed-components.py --root <appData>
 
 **已修**：capsule 版本锁升到 `55bf4b8`，`managed-registry.ts` 与 `build-exe.ps1` 两处同步。
 
-### 9.2 版本锁在仓库里有 4 份，改一处就漏一处（可执行自检）
+### 9.2 版本锁唯一来源 `component-locks.json`（2026-12-27 收敛）
 
-**症状**：本机 `data\components\rea-video/` 是 `7a623e9`，版本锁是 `f3665d0`
-→ 弹窗里点「一键安装」永远停在「组件版本过旧」。
+**历史症状**：本机 `data\components\rea-video/` 是 `7a623e9`，版本锁是 `f3665d0`
+→ 弹窗里点「一键安装」永远停在「组件版本过旧」。根因是同一个 commit 号手写在
+`managed-registry.ts` / `build-exe.ps1` / `fix-green-capsule-cinema.ps1` / 分发清单
+等多处，改漏一处就装到旧组件（§7.6 C1）。
 
-**根因**：同一个 commit 号写了好几处 ——
-`desktop/src/main/external-apps/managed-registry.ts`（壳的锁）、
-`scripts/build-exe.ps1`（打包）、
-`scripts/fix-green-capsule-cinema.ps1`（开发机装组件）、
-以及分发清单 `<staging>/manifest.json`。前两处一致，**第三处停在旧版本**，
-于是开发机装出来的是旧组件。
+**现行机制**：
+- 唯一来源是仓库根 `component-locks.json`（schema `octop-component-locks/1`），
+  每个组件记录 `version`（40 位小写 hex commit）与 `repository`；当前
+  `rea-video` = `f7257dc07ec2cbf7d280cb46392b95eca9e604b3`、
+  `capsule-cinema` = `0183ca02900043371805f8d7e18f4f9aa898475f`。
+- `desktop/src/main/external-apps/managed-registry.ts` 直接 import 该 JSON 派生
+  `version` / `repository` / `source`；`build-exe.ps1`、`fix-green-capsule-cinema.ps1`、
+  `stage-capsule-runtime.ps1`、`zip-video-components.ps1`、`publish-video-components.ps1`、
+  `publish-dist-release.py`、`verify-dist-release.py`、`verify-managed-components.py`、
+  `publish-green-release.ps1`、`install-rea-video-extras.ps1` 都从同一文件读取并在版本不一致时报错；
+  `zip-video-components.ps1` 还要求 staging 版本目录名等于锁。
+- **改版本锁只改 `component-locks.json` 一处**，不要再改上述脚本。
 
-**已修 + 自检脚本**：
+**自检脚本**：
 
 ```bash
 python3 scripts/check-video-component-locks.py          # 人读
 python3 scripts/check-video-component-locks.py --json   # CI / 工具读
+python3 scripts/check-video-component-locks.py --require-checkouts  # 打包前：本地源码 HEAD 必须等于锁
 ```
 
-它解析上述四处的版本号互相比对，不一致即非零退出。**改版本锁时先跑它**，
-不要靠记忆同步 —— 这四个数只要有一个落后，装到机器上的就是旧组件（§7.6 C1）。
+它校验 `component-locks.json` 格式、所有消费者脚本是否引用该文件且无硬编码提交、
+本地 `<repo>/<id>` 检出 HEAD（默认 WARN；`--require-checkouts` 升级为失败）以及已有
+分发清单版本；不一致即非零退出。**改版本锁时先跑它**，打包前加 `--require-checkouts`。
 
 仓库内一致 ≠ 机器上装对了。另一半是本机实测：
 
@@ -421,15 +436,13 @@ python3 scripts/check-video-component-locks.py --json   # CI / 工具读
 python3 scripts/verify-managed-components.py --root <appData>/data
 ```
 
-它比对「`components/<id>/` 下已装的目录」与注册表里的版本锁，并列出升级残留的
-旧目录（§7.7）。两个脚本职责不同，**发布前两个都要 PASS**：前者查代码里的四处
-声明，后者查这台机器实际装的是哪一版。
+它比对「`components/<id>/` 下已装的目录」与 `component-locks.json` 的版本锁，并列出
+升级残留的旧目录（§7.7）。两个脚本职责不同，**发布前两个都要 PASS**。
 
 **下次打包前的自检**（两条都要过）：
 ```bash
-# ① 组件工作区 HEAD == 版本锁
-git -C rea-video diff --stat f3665d0bbcc401adfed9c1f4e5b24cc3923a416e HEAD   # 空 = 一致
-git -C capsule-cinema diff --stat 55bf4b848c174513d68aacae948955639526d8d4 HEAD # 空 = 一致
+# ① 版本锁与本地组件检出 HEAD 一致（打印每个组件 HEAD 与锁是否一致，不一致即失败）
+python3 scripts/check-video-component-locks.py --require-checkouts
 git -C rea-video status --porcelain        # 只允许 ?? uv.lock 这类无害项
 # ② 打完后核对包内内容（见 §7.1 的解包比对法）
 ```

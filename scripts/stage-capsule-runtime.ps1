@@ -47,14 +47,18 @@ if (-not (Test-Path -LiteralPath $componentsRoot)) {
     Fail "找不到装配目录：$componentsRoot"
 }
 
-# 版本号取注册表的权威值（与 managed-registry.ts 一致），不硬编码。
-$registryPath = Join-Path $repo "desktop\src\main\external-apps\managed-registry.ts"
-$registryText = [IO.File]::ReadAllText($registryPath)
-if ($registryText -notmatch 'id:\s*"capsule-cinema"\s*,[\s\S]{0,120}?version:\s*"([0-9a-f]+)"') {
-    Fail "注册表里读不到 capsule-cinema 的版本号"
+# 版本号唯一来源：仓库根 component-locks.json（managed-registry.ts 也从它派生），不硬编码。
+$lockFile = Join-Path $repo "component-locks.json"
+if (-not (Test-Path -LiteralPath $lockFile)) {
+    Fail "缺少组件版本锁：$lockFile"
 }
-$version = $Matches[1]
-Info "注册表版本：$version"
+$locks = Get-Content -LiteralPath $lockFile -Raw -Encoding utf8 | ConvertFrom-Json
+$capsuleLock = $locks.components.PSObject.Properties["capsule-cinema"]
+if (-not $capsuleLock -or [string]$capsuleLock.Value.version -notmatch '^[0-9a-f]{40}$') {
+    Fail "component-locks.json 缺少 capsule-cinema 的 40 位 version"
+}
+$version = [string]$capsuleLock.Value.version
+Info "版本锁：$version"
 
 $componentDir = Join-Path $componentsRoot "capsule-cinema\$version"
 if (-not (Test-Path -LiteralPath $componentDir)) {

@@ -218,29 +218,30 @@ function Assert-DistributionBaseline([string]$BuilderPath) {
     Good "兜底分发 tag 全部存在：$($tagList -join ', ')"
 
     # 版本锁 vs 线上清单：任一侧读不到就只告警（不阻断发布），读到且不一致就硬拦。
-    $registry = Join-Path $shellDir "main\external-apps\managed-registry.ts"
+    # 版本锁唯一来源是仓库根 component-locks.json；壳的 managed-registry.ts 从它派生。
+    $lockFile = Join-Path $repoRoot "component-locks.json"
     $manifestTag = $tagList[0]
     $manifestResp = Invoke-CnbApi "GET" "$Api/$DistRepo/-/releases/download/$([Uri]::EscapeDataString($manifestTag))/manifest.json"
     $distManifest = $null
     if ($manifestResp.Status -eq 200) {
         try { $distManifest = $manifestResp.Text | ConvertFrom-Json } catch { }
     }
-    if ($distManifest -and (Test-Path -LiteralPath $registry)) {
+    if ($distManifest -and (Test-Path -LiteralPath $lockFile)) {
         $onlineVersions = @(@($distManifest.components) | Where-Object { $_.id } | ForEach-Object { [string]$_.version })
-        $locks = @([regex]::Matches((Read-Utf8 $registry), 'version:\s*"([0-9a-f]{40})"') |
-                   ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+        $lockData = Get-Content -LiteralPath $lockFile -Raw -Encoding utf8 | ConvertFrom-Json
+        $locks = @($lockData.components.PSObject.Properties | ForEach-Object { [string]$_.Value.version })
         $missing = @($locks | Where-Object { $onlineVersions -notcontains $_ })
         if ($missing.Count -gt 0) {
             Fail ("组件版本锁与线上清单不一致：`n" +
-                  "  锁（managed-registry.ts）：$($locks -join ', ')`n" +
+                  "  锁（component-locks.json）：$($locks -join ', ')`n" +
                   "  线上（manifest.json）     ：$($onlineVersions -join ', ')`n" +
                   "  锁里有、线上没有          ：$($missing -join ', ')`n" +
-                  "客户端会报 PACKAGE_INVALID。先对齐 managed-registry.ts 与分发包。")
+                  "客户端会报 PACKAGE_INVALID。先按组件版本锁更新分发包与清单。")
         }
         Good "组件版本锁与线上清单一致（$($locks.Count) 个）"
     }
     else {
-        Warn "跳过版本锁核对（取不到线上 manifest.json 或找不到 managed-registry.ts）"
+        Warn "跳过版本锁核对（取不到线上 manifest.json 或找不到 component-locks.json）"
     }
     return $tagList
 }

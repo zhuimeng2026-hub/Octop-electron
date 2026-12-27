@@ -554,7 +554,7 @@ B 启动提示词：
 
 ## 16. 对话式出片与视频模型切换 MVP（2026-12-27 定稿）
 
-> 状态：**口径已定·实现待做**。本节只覆盖 MVP 范围，不新增多模型允许列表、管理新接口或前端 UI。
+> 状态：**口径已定，核心链路已落地（2026-12-27）**。本节只覆盖 MVP 范围，不新增多模型允许列表、管理新接口或前端 UI；落地记录与组件版本锁见 §16.4。
 
 ### 16.1 范围（仅四项）
 
@@ -588,4 +588,15 @@ B 启动提示词：
 - 旧行为不回归：`/videos/{id}` 轮询、`/images/generations`、`/videos`、chat 转发、请求数上限；
 - 新字段解析与缺失兼容（旧后台无 `video` 走旧引擎）；`adaptorEnv` 仅注入后台值且不含凭据；
 - 后台 `video_model` 切到 `MiniMax-H3-Max` 后，开发版对话式出片走 H3 引擎并完成提交/轮询；`octop_blender` 无回归。
+
+### 16.4 落地状态与组件版本锁（2026-12-27）
+
+**已完成**
+- octop_server（推送 `origin/main`）：`/api/llm/media/config` 下发 `video`；H3 中继路径为 `/v2/video_generation` 与 `/v2/query/video_generation/{task_id}`。
+- capsule-cinema（提交 `0183ca02900043371805f8d7e18f4f9aa898475f`，推送 `origin/develop` 与 `cnb/main`，单测 47 项通过）：`scripts/run_video.py` 新增 `resolve_video_engine`（CLI `--video_engine` > `capsule_params.video_engine` > 胶囊默认值），通用流程写入 `kwargs["video_engine"]`；H3 家族（含 H3-Max）此前已实现，本次仅补参数选择链路。
+- 桌面端（推送 `github/develop`）：媒体转发字节化、子进程 env 白名单透传、`submit_path`/`query_path` 带 `/api/llm/media` 前缀时归一化为挂载相对路径，并有回归测试；`managed-registry.ts` 的组件锁指向 `0183ca0`（提交 `cf039944`）。
+- 版本锁收敛：仓库根 `component-locks.json`（schema `octop-component-locks/1`）成为唯一来源；`managed-registry.ts` build 时 import 它派生 `version`/`repository`/`source`；打包/安装/发布/校验脚本全部从它读取并在不一致时报错（详见 `AGENTS.md` §13.1 与 `docs/distribution-single-release.md` §9.2）。
+
+**尚未做（按 MVP 口径可暂缓）**
+- CNB Release `dist-2026-12-09` 上的组件包与 `manifest.json` 仍是 `capsule-cinema-71bef73`；`0183ca0` 组件包未重新打包/上传。真机走本地源码/开发覆盖即可使用 H3 映射；走受管已安装组件路径前需按 `docs/design/portable-video-components/PUBLISH-COMPONENTS.md` 重新打包发布，并让 `publish-dist-release.py` / `verify-dist-release.py` 对齐 `component-locks.json`。
 

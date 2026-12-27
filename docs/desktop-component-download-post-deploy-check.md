@@ -27,7 +27,7 @@ S4/S6 规定渲染引擎不在包内，登录后点「一键安装」按需拉�
 | 清单可取 | 三份清单带 token → **200**，且 `parts[].urls` 都指向新 tag | `curl -H "Authorization: Bearer <token>"` |
 | Range 可用 | 每个分片 `Range: bytes=0-1023` → **206** + `Accept-Ranges: bytes` | curl `-H "Range: ..."` |
 | 哈希一致 | 清单里的 `sha256` == CNB 记录的 `hash_value` == 本地文件 SHA256 | `scripts/verify-dist-release.py` |
-| 版本锁匹配 | 组件清单 `version` == `managed-registry.ts` 里的版本锁 | 同上脚本 |
+| 版本锁匹配 | 组件清单 `version` == `component-locks.json` 的版本锁（壳的 `managed-registry.ts` 从它派生） | 同上脚本 |
 | 真实安装 | 登录后点「一键安装」成功，日志无 `PACKAGE_INVALID` / `DOWNLOAD_FAILED` | `desktop-nav.log` |
 
 > ⚠️ **最常见的失败模式**：`PACKAGE_INVALID`「组件 X 的版本 Y 与清单锁定的 Z 不一致」
@@ -89,7 +89,7 @@ python scripts/verify-dist-release.py
 ```
 
 它会校验：三份清单可下载 + schema 正确 + 每分片 Range 206 +
-清单 sha256/size == 本地产物 + 组件 `version` == 注册表版本锁。
+清单 sha256/size == 本地产物 + 组件 `version` == `component-locks.json` 版本锁。
 
 ### 3.4 触发真实安装
 

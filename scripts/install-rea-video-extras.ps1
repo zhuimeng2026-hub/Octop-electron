@@ -22,7 +22,8 @@ param(
     [string]$LocalZip = "",
     [string]$Slug = "mengxa.com/octop-electron-deploy",
     [string]$Tag = "dist-2026-12-09",
-    [string]$ExtrasVersion = "f7257dc07ec2cbf7d280cb46392b95eca9e604b3"
+    # 留空则从仓库根 component-locks.json 读取 rea-video 版本锁（唯一来源）。
+    [string]$ExtrasVersion = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,6 +31,21 @@ $ProgressPreference = "SilentlyContinue"
 function Info([string]$m) { Write-Host "[extras] " -ForegroundColor Cyan -NoNewline; Write-Host $m }
 function Good([string]$m) { Write-Host "[extras] " -ForegroundColor Green -NoNewline; Write-Host $m }
 function Fail([string]$m) { Write-Host "[extras] ERROR: $m" -ForegroundColor Red; exit 1 }
+
+# --- 版本锁（唯一来源：仓库根 component-locks.json）------------------------
+if (-not $ExtrasVersion) {
+    $locksFile = Join-Path (Split-Path -Parent $PSScriptRoot) "component-locks.json"
+    if (-not (Test-Path -LiteralPath $locksFile)) { Fail "找不到组件版本锁：$locksFile" }
+    try {
+        $locks = Get-Content -LiteralPath $locksFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        Fail "component-locks.json 无法解析：$($_.Exception.Message)"
+    }
+    if ($locks.schema -ne "octop-component-locks/1") { Fail "component-locks.json schema 不符：$($locks.schema)" }
+    $ExtrasVersion = [string]$locks.components.'rea-video'.version
+    if ($ExtrasVersion -notmatch '^[0-9a-f]{40}$') { Fail "component-locks.json 的 rea-video.version 不是 40 位小写 hex：$ExtrasVersion" }
+    Info "版本锁（component-locks.json）：rea-video=$ExtrasVersion"
+}
 
 # --- 定位组件目录 --------------------------------------------------------
 if (-not $ComponentDir) {

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sys
 import urllib.error
 import urllib.request
@@ -27,7 +26,7 @@ from cnb_npc_token import resolve_named_cnb_token  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parent.parent
 STAGING = REPO_ROOT / ".dist-staging"
 DIST = REPO_ROOT / "desktop" / "src" / "release" / "video-components-dist"
-REGISTRY = REPO_ROOT / "desktop" / "src" / "main" / "external-apps" / "managed-registry.ts"
+COMPONENT_LOCKS = REPO_ROOT / "component-locks.json"
 
 TAG = "dist-2026-12-09"
 BASE = f"https://api.cnb.cool/mengxa.com/octop-electron-deploy/-/releases/download/{TAG}"
@@ -49,6 +48,28 @@ def fetch(url: str, headers: dict | None = None, timeout: int = 120) -> tuple[in
     request = urllib.request.Request(url, headers=headers or {})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.status, response.read(), dict(response.headers)
+
+
+def read_component_locks() -> dict[str, str]:
+    if not COMPONENT_LOCKS.exists():
+        raise SystemExit(f"找不到组件版本锁 {COMPONENT_LOCKS}")
+    catalog = json.loads(COMPONENT_LOCKS.read_text(encoding="utf-8-sig"))
+    if catalog.get("schema") != "octop-component-locks/1":
+        raise SystemExit(f"{COMPONENT_LOCKS.name} schema 不是 octop-component-locks/1")
+    components = catalog.get("components")
+    if not isinstance(components, dict) or not components:
+        raise SystemExit(f"{COMPONENT_LOCKS.name} 缺少 components")
+    locks: dict[str, str] = {}
+    for component_id, entry in components.items():
+        version = entry.get("version") if isinstance(entry, dict) else None
+        if (
+            not isinstance(version, str)
+            or len(version) != 40
+            or any(c not in "0123456789abcdef" for c in version)
+        ):
+            raise SystemExit(f"{COMPONENT_LOCKS.name} 的 {component_id} version 不是 40 位小写 hex")
+        locks[str(component_id)] = version
+    return locks
 
 
 def local_sha(path: Path) -> str:
@@ -128,9 +149,9 @@ def main() -> None:
         component_file,
     )
 
-    # 版本锁必须与壳里编译进去的一致（否则组件安装报 PACKAGE_INVALID）。
-    registry = REGISTRY.read_text(encoding="utf-8")
-    locks = dict(re.findall(r'id:\s*"([^"]+)"[\s\S]{0,400}?version:\s*"([0-9a-f]{40})"', registry))
+    # 版本锁唯一来源是仓库根 component-locks.json（壳的 managed-registry.ts 从它派生），
+    # 线上清单 version 必须与它一致（否则组件安装报 PACKAGE_INVALID）。
+    locks = read_component_locks()
     print("\n=== 组件版本锁比对 ===")
     for component in catalog.get("components", []):
         locked = locks.get(component["id"])

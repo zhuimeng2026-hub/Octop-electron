@@ -645,7 +645,7 @@ git -C /opt/Octop-electron show origin/develop:scripts/nightly/run-from-develop.
 **为什么不改脚本的根目录推导**：所有 Windows 脚本用 `$repo = 脚本目录的上一级` 定位仓库根
 （`utils/` 与 `scripts/` 同为仓库根的一级子目录），迁移后该推导仍然成立。真正修改的是
 脚本内 `utils\xxx.ps1` 这类**字面量引用**（含相互调用与自检路径表），统一改为
-`scripts\xxx.ps1`；`scripts/check-video-component-locks.py` 的 `LOCK_SOURCES` 路径表同步更新。
+`scripts\xxx.ps1`；`scripts/check-video-component-locks.py` 的 `LOCK_CONSUMERS` 路径表同步更新（版本锁唯一来源为仓库根 `component-locks.json`）。
 `publish-green-release.ps1` 的 `Resolve-Builder` 保留 `scripts\` / `utils\` / 仓库根三个候选，
 兼容尚未迁移的旧分支布局。两个 `start-*.cmd` 里 `%~dp0..\scripts\wechat-login\` 简化为
 `%~dp0wechat-login\`（同目录直接定位）。

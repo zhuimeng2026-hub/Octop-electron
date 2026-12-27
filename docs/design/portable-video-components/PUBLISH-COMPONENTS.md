@@ -31,6 +31,18 @@ updated: 2026-12-09
 
 详见 [`docs/distribution-single-release.md`](../../distribution-single-release.md)。
 
+## 0.1 组件版本锁（唯一来源：`component-locks.json`，2026-12-27 收敛）
+
+- 仓库根 `component-locks.json`（schema `octop-component-locks/1`）是受管组件 commit 锁的唯一来源，记录 `rea-video` / `capsule-cinema` 的 `version`（40 位小写 hex）与 `repository`。当前 `rea-video` = `f7257dc07ec2cbf7d280cb46392b95eca9e604b3`、`capsule-cinema` = `0183ca02900043371805f8d7e18f4f9aa898475f`。
+- `desktop/src/main/external-apps/managed-registry.ts` 直接 import 该 JSON 派生 `version` / `repository` / `source`；本目录所有打包/发布/校验脚本都从同一文件读取并校验，**不允许再手改多处硬编码提交**。
+- 关键校验点：
+  - `scripts/build-exe.ps1`、`scripts/stage-capsule-runtime.ps1`：装配与随包运行时目录名/清单版本取自该文件；
+  - `scripts/install-rea-video-extras.ps1`：extras 包版本默认取自该文件的 `rea-video` 锁；
+  - `scripts/zip-video-components.ps1`：staging 版本目录名必须等于锁，否则直接失败（防止旧版本代码打进新版本号的包）；
+  - `scripts/publish-video-components.ps1`、`scripts/publish-dist-release.py`、`scripts/verify-dist-release.py`：清单 `version` 与该文件不一致即失败；
+  - `scripts/check-video-component-locks.py [--json] [--require-checkouts]`：仓库内一致性自检（`--require-checkouts` 要求本地 `<repo>/<id>` 检出 `HEAD`==锁，打包前必跑）。
+- **当前状态（2026-12-27）**：锁里的 `capsule-cinema` 已更新到 `0183ca0`（新增 `capsule_params.video_engine` H3 映射），但 CNB Release `dist-2026-12-09` 上的 ZIP 与 `manifest.json` 仍为 `71bef73`——本次 MVP 有意不重打/重发约 450MB 组件包。只有真机需要走受管安装时才按本文件发布，发布后让 `verify-dist-release.py` 对齐 `component-locks.json`。
+
 ## 1. 凭据
 
 `~/.cnb_token` 里存的是 `cnb:<token>` 形式：

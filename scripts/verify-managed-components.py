@@ -23,29 +23,36 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-REGISTRY = (
-    REPO_ROOT / "desktop" / "src" / "main" / "external-apps" / "managed-registry.ts"
-)
-
-# `id: "rea-video"` 后面跟着同一对象里的 40 位 `version:`。
-LOCK_PATTERN = re.compile(
-    r'id:\s*"([^"]+)"[\s\S]{0,400}?version:\s*"([0-9a-f]{40})"'
-)
+COMPONENT_LOCKS = REPO_ROOT / "component-locks.json"
 
 
-def read_version_locks(registry: Path) -> dict[str, str]:
-    """从注册表源码里抽出每个组件的版本锁。
+def read_version_locks(locks_file: Path) -> dict[str, str]:
+    """从仓库根 `component-locks.json` 读取每个组件的版本锁。
 
-    直接读 TS 源码而不是编译产物：脚本要在没有构建的机器上也能跑，
-    而这段数据就是锁的唯一出处（`managed-registry.ts`）。
+    `component-locks.json` 是唯一版本锁来源；`managed-registry.ts`、打包脚本和
+    发布清单都从它派生，所以这里也直接读它，不再解析 TS 源码。
     """
-    text = registry.read_text(encoding="utf-8")
-    return dict(LOCK_PATTERN.findall(text))
+    catalog = json.loads(locks_file.read_text(encoding="utf-8-sig"))
+    if catalog.get("schema") != "octop-component-locks/1":
+        raise ValueError(f"{locks_file} schema 不是 octop-component-locks/1")
+    components = catalog.get("components")
+    if not isinstance(components, dict) or not components:
+        raise ValueError(f"{locks_file} 缺少 components")
+    locks: dict[str, str] = {}
+    for component_id, entry in components.items():
+        version = entry.get("version") if isinstance(entry, dict) else None
+        if (
+            not isinstance(version, str)
+            or len(version) != 40
+            or any(c not in "0123456789abcdef" for c in version)
+        ):
+            raise ValueError(f"{locks_file} 的 {component_id} version 不是 40 位小写 hex")
+        locks[str(component_id)] = version
+    return locks
 
 
 def default_app_data_candidates() -> list[Path]:
@@ -90,9 +97,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Octop application data directory (default: this platform's appData)",
     )
     parser.add_argument(
+        "--locks",
         "--registry",
-        default=str(REGISTRY),
-        help="Path to managed-registry.ts (default: the one in this checkout)",
+        dest="locks",
+        default=str(COMPONENT_LOCKS),
+        help="Path to component-locks.json (default: repo-root component-locks.json)",
     )
     parser.add_argument(
         "--json",
@@ -106,14 +115,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    registry = Path(args.registry)
-    if not registry.is_file():
-        print(f"找不到版本锁文件：{registry}", file=sys.stderr)
+    locks_file = Path(args.locks)
+    if not locks_file.is_file():
+        print(f"找不到版本锁文件：{locks_file}", file=sys.stderr)
         return 2
 
-    locks = read_version_locks(registry)
+    try:
+        locks = read_version_locks(locks_file)
+    except (ValueError, json.JSONDecodeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     if not locks:
-        print(f"没从 {registry} 里读到任何版本锁", file=sys.stderr)
+        print(f"没从 {locks_file} 里读到任何版本锁", file=sys.stderr)
         return 2
 
     roots = [Path(args.root)] if args.root else default_app_data_candidates()

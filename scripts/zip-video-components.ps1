@@ -48,14 +48,22 @@ if (-not (Test-Path -LiteralPath $componentsRoot)) {
 }
 Info "装配目录：$componentsRoot"
 
-# 从注册表读权威版本，用于清单（清单里的 version 必须和注册表一致，否则注册器报 missing）。
-$registryPath = Join-Path $repo "desktop\src\main\external-apps\managed-registry.ts"
-$registryText = [IO.File]::ReadAllText($registryPath)
-$registryVersions = @{}
+# 版本号唯一来源：仓库根 component-locks.json（清单 version 必须与其一致，否则注册器报 missing）。
+$lockFile = Join-Path $repo "component-locks.json"
+if (-not (Test-Path -LiteralPath $lockFile)) {
+    Fail "缺少组件版本锁：$lockFile"
+}
+$locks = Get-Content -LiteralPath $lockFile -Raw -Encoding utf8 | ConvertFrom-Json
+if ($locks.schema -ne "octop-component-locks/1") {
+    Fail "component-locks.json schema 不符：$($locks.schema)"
+}
+$lockVersions = @{}
 foreach ($id in @("rea-video", "capsule-cinema")) {
-    if ($registryText -match "id:\s*`"$id`"\s*,[\s\S]{0,120}?version:\s*`"([0-9a-f]+)`"") {
-        $registryVersions[$id] = $Matches[1]
+    $entry = $locks.components.PSObject.Properties[$id]
+    if (-not $entry -or [string]$entry.Value.version -notmatch '^[0-9a-f]{40}$') {
+        Fail "component-locks.json 缺少 $id 的 40 位 version"
     }
+    $lockVersions[$id] = [string]$entry.Value.version
 }
 
 $targets = @()
@@ -70,8 +78,12 @@ foreach ($id in @("rea-video", "capsule-cinema")) {
     if ($versionDirs.Count -eq 0) { Fail "$id 下没有版本目录" }
     # 取最新的版本目录（按目录名排序，通常只有一个）。
     $ver = $versionDirs[-1].Name
-    # 清单里的版本用注册表权威值；staging 目录名可能滞后，但源码内容一致。
-    $manifestVersion = if ($registryVersions.ContainsKey($id)) { $registryVersions[$id] } else { $ver }
+    # 清单版本 = component-locks.json 的锁；staging 目录版本必须与之相等，
+    # 防止旧版本目录的代码被打进新版本号的包（历史事故：文件名 A、内容 B）。
+    $manifestVersion = $lockVersions[$id]
+    if ($ver -ne $manifestVersion) {
+        Fail "组件 $id 的 staging 目录版本（$ver）与 component-locks.json 版本锁（$manifestVersion）不一致；请先按锁定提交重新装配组件目录，再打包"
+    }
     $targets += [pscustomobject]@{
         Id = $id
         Dir = $versionDirs[-1].FullName

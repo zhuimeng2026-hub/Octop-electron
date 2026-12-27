@@ -277,6 +277,8 @@ state.product.shots = [2,3]
 
 **版本号硬编码三处，必须一起改**：`managed-registry.ts`（注册器按它解析 `components/<id>/<版本>/`）、`build-exe.ps1`（装配时写清单）、`fix-green-capsule-cinema.ps1`（绿色版安装路径）。对不上 → 注册器报 `missing`，组件装不上。改完跑 `check-video-component-locks.py` 自检。
 
+> **2026-12-27 更新（现行机制，优于上文）**：版本锁已收敛为仓库根 `component-locks.json` 唯一来源；`managed-registry.ts` 在构建时直接 import 它，`build-exe.ps1` / `fix-green-capsule-cinema.ps1` / `stage-capsule-runtime.ps1` / `zip-video-components.ps1` / 发布脚本全部从它读取并校验，不再手改多处。改锁只改 `component-locks.json`，然后跑 `python scripts/check-video-component-locks.py`；详见 `AGENTS.md` §13.1 与 `docs/distribution-single-release.md` §9.2。
+
 **`build-exe.ps1 -ExportVideoComponents` 会中途失败**，原因与商品图无关：远端提交 `519be27b` 给 rea-video 加了「OCR/ASR 随包预装」，要求 `utils/video-extras-wheels`（本地保留的离线 wheel 目录，不在仓库里、也不在远端 Release 上）。缺它整条构建在装 rea-video 运行时时就中止，**capsule-cinema 连代码都没机会装完**。
 
 所以新增 `scripts/stage-capsule-runtime.ps1`，只做 capsule-cinema 这一半：
