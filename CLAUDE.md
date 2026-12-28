@@ -55,9 +55,21 @@ cd dashboard && npm test          # vitest
 cd dashboard && npm run build     # → src/octop/dashboard/  (never edit that dir by hand)
 bash scripts/deploy-dashboard.sh  # sync the built artifact → server (after build)
 
+# desktop shell (desktop/src — Electron + TS, Node 24 + pnpm per desktop/src/mise.toml)
+# NOTE: distinct from src/octop/infra/control/desktop (remote-desktop streaming)
+cd desktop/src && pnpm install --frozen-lockfile
+cd desktop/src && pnpm run typecheck        # tsc --noEmit
+cd desktop/src && node --test <one changed test file>   # single file; never the whole `pnpm run test`
+cd desktop/src && pnpm run build            # electron-vite build → out/
+
 # git hooks (once per clone)
 make install-hooks                 # = git config core.hooksPath .githooks
 ```
+
+> **Local routine ≠ CI gate.** Locally run only the focused check for what you touched
+> (one test file / one package / a typecheck). `make all` and the whole-suite pytest are the
+> CI ship bar, not local steps — see `AGENTS.md` §1 "Local verification is a smoke test".
+> The full suite runs in the nightly job; local commits only need to prove the code compiles.
 
 pytest markers: `live` (hits real LLM/external), `slow` (expensive: integration boot, real harness, browser), `postgresql` (needs `OCTOP_TEST_DATABASE_URL`). `asyncio_mode = "auto"` — async tests need no decorator.
 
@@ -116,7 +128,9 @@ Layering and hard bans are defined in `AGENTS.md` §5; the short version — dep
 
 ## 媒体模型切换与对话式出片 MVP（2026-12-27 定稿）
 
-当前迭代的 MVP 范围与硬约束见 `AGENTS.md` §13、`docs/PRD.md` §3.2.5、`docs/capsule-conversation-implementation.md` §16。动手前先读这三处，不得超出四项范围（T0 下载通路与字节安全、后台下发 `video` 参数经进程 env 透传、`capsule_params.video_engine` 跟随后台下发值、单模型校验 + H3 V2 占位路由）。参数不得落 `.env`/环境参数文件，桌面不得硬编码占位默认值与 V2 路径；不做多模型允许列表、新管理接口/UI、计费、D1/D2-lite/D3b、影棚或 `octop_blender` 改动。
+当前迭代的 MVP 范围与硬约束见 `AGENTS.md` §13、`docs/PRD.md` §3.2.5、`docs/capsule-conversation-implementation.md` §16。动手前先读这三处，不得超出视频四项范围（T0 下载通路与字节安全、后台下发 `video` 参数经进程 env 透传、`capsule_params.video_engine` 跟随后台下发值、单模型校验 + H3 V2 占位路由；图片模式见下段，为叠加项）。参数不得落 `.env`/环境参数文件，桌面不得硬编码占位默认值与 V2 路径；不做多模型允许列表、新管理接口/UI、计费、D1/D2-lite/D3b、影棚或 `octop_blender` 改动。
+
+**文生图图片模式（T-009，2026-12-28 追加，§16.5）**：`Draft.mode: "video" | "image"`（缺省按视频兼容旧项目）；图片模式只规划 1–4 个 `still` 提示词、不强制视频镜头、不校验视频时长；生产只走 `POST /api/llm/media/images/generations`（经 `imageRelay`，请求体按后台 `MediaCallMeta` 注入 `task_id`/`call_id`），不调 `produce_video`、不出 MP4、只要求 `imageEnabled`；预览与导出经 `octop://app/video/creation-image/<capability>` 能力令牌（不向渲染进程暴露路径）。自动识别确定性（视频关键词优先），且不得改变已有项目的模式。同样不做新管理接口/UI、打包版预算解锁、计费 hold/settle、异步任务库或影棚改动。
 
 ## Where to look first
 
