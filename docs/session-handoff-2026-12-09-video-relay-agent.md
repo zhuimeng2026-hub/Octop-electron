@@ -61,7 +61,7 @@ Octop 主界面（dashboard）
 |---|---|---|
 | `REA_VLM_BASE_URL` / `REA_VLM_API_KEY` / `REA_VLM_MODEL` | rea-video | 逐镜看图判断（VLM） |
 | `CREW_MODEL_NAME` / `CREW_API_KEY` / `CREW_BASE_URL` | 影棚 | 影棚自己的规划器（Agno `OpenAIChat`） |
-| `NEW_API_BASE` / `NEW_API_TOKEN` | 影棚 | 影棚的**媒体**通道（仅 `provider_name === "newapi"` 时注入） |
+| `NEW_API_BASE` / `NEW_API_TOKEN` | 影棚 | 影棚的**媒体**通道 ⚠️ 2026-12-28 修订：原「仅 `provider_name === "newapi"` 时注入」已随 `988ffa05` 删除；现为 loopback adaptor 注入回环地址 + 任务级随机票据（`loopback-adaptor.ts:123-124`），经后台 `/api/llm/media/*` 转发、归属到登录用户 `octop_<uid>` |
 
 **中转站是怎么被用上的**：用户在「设置 → 模型」里加一个 `newapi` 预设的 provider
 （`base_url = https://aikey4k.mengxa.com:8443/v1`）并**设为激活模型**。
