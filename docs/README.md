@@ -190,7 +190,7 @@
 | [todo.md](./todo.md) | 需要人 / 特定环境的待办（扫码、真机、真实账号）；与 backlog 的分流见 §文档维护规范第 7 条 |
 | [workspace-inventory.md](./workspace-inventory.md) | 工作树与分支台账：当前状态、清理判据与踩坑（活文档） |
 | [capsule-edit-loop-2026-12-10.md](./capsule-edit-loop-2026-12-10.md) | 胶囊影棚编辑闭环的实施与复核记录（2026-12-10，供其他 LLM 复核） |
-| [capsule-conversation-implementation.md](./capsule-conversation-implementation.md) | 文字对话与视频工作台一体化实施方案（活文档，设计待实施；2026-12-24） |
+| [capsule-conversation-implementation.md](./capsule-conversation-implementation.md) | 文字对话与视频工作台一体化实施方案（活文档，已实现；2026-12-28，含 §16.5 文生图图片模式） |
 | [progress/sidebar-entries-and-backend-onboarding-handoff-2026-12-25.md](./progress/sidebar-entries-and-backend-onboarding-handoff-2026-12-25.md) | **交接件（2026-12-25）**：侧边栏入口归一的完成状态与验证记录、**`octop_electron` 应用登记与授权的执行记录**、凭据下发结论的归档位置；遗留项含媒体 provider 配置、功能级合并第二批、blender `docs/PRD.md` 一处历史编码损坏 |
 | [progress/capsule-video-quota-still-handoff-2026-12-26.md](./progress/capsule-video-quota-still-handoff-2026-12-26.md) | **交接件（2026-12-26）**：图生视频资源边界（单镜 6–10s、每日 3 个真实视频镜头、静帧补齐）与「真实视频 + 静帧」闭环的任务分解、阻塞事实与验收命令 |
 | [progress/capsule-video-quota-still-progress-2026-12-26.md](./progress/capsule-video-quota-still-progress-2026-12-26.md) | **进度件（2026-12-26）**：上述交接件的 T1–T4 完成记录、worktree/分支台账与两个 PR 的合并结果 |

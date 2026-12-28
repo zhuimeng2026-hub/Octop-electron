@@ -719,7 +719,7 @@ B 在本轮编码时就要在提交与交付入口复核三类事实：运行版
 
 ## T-009 · 对话式制作支持「文生图」意图：生成图片并预览/导出
 
-**状态**：✅ 已完成（2026-12-28；落地记录见 [capsule-conversation-implementation.md §16.5–16.7](./capsule-conversation-implementation.md#16-对话式制作文生图图片模式2026-12-28-落地)）
+**状态**：✅ 已完成（2026-12-28；提交 `79839efd`，PR #102 免审合并到 `develop`；落地记录见 [capsule-conversation-implementation.md §16.5–16.7](./capsule-conversation-implementation.md#16-对话式制作文生图图片模式2026-12-28-落地)）
 **跟踪**：无需 issue（本条由 todo.md 自身承载）
 
 ### 要做什么
@@ -732,32 +732,33 @@ B 在本轮编码时就要在提交与交付入口复核三类事实：运行版
 
 需要改的客户端（Electron 主进程 + dashboard，**不是**仅改页面文案）：
 1. **规划层**：给 `Draft` 增加输出类型（图片/视频，缺省按视频兼容旧项目）；planner 在纯图片需求下产出图片提示词与张数，不再强制至少一个 video 镜头。
-2. **生产层**：图片模式只走 `/images/generations`，不调 `produce_video`、不生成 MP4；media 放行条件对图片模式只要求 `imageEnabled`；`Production` 增加图片产物字段并回传本地路径。
+2. **生产层**：图片模式只走 `/images/generations`，不调 `produce_video`、不生成 MP4；media 放行条件对图片模式只要求 `imageEnabled`；`Production` 增加图片产物字段（本地路径留在主进程，渲染进程只拿到 `octop://app/video/creation-image/<capability>` 能力令牌 URL）。
 3. **页面层**：`CapsuleConversation/index.tsx` 右栏在图片模式下渲染生成图片预览；导出按钮改为导出图片；视频模式行为不动。
 4. **文案层**：`dashboard/src/locales/{zh,en}.json` 的 `capsuleConversation.*` 按模式切换欢迎语、标题、生产确认语、按钮、导出文案，zh/en 同步。
 
-### 待确认（Implemented 前需拍板）
+### 已拍板（2026-12-28 实现时决定）
 
-- 「图片」与「视频」意图是**自动识别**还是**用户显式选择模式**；
-- 一次生成**单张还是多张**（后端 `n` 支持 1–9）。
+- 意图识别：**自动识别为主 + 用户显式可选**——新简报按确定性规则自动判定（视频关键词优先，其次图片关键词，其余按视频）；页面提供「自动识别 / 视频 / 图片」三选一。
+- 生成张数：由 LLM 规划决定 **1–4 个提示词**，每个提示词一次 `/images/generations` 调用（`n=1`）；多张靠多提示词拆分，而非单次请求大 `n`。
 
 ### 验收标准
 
-| 项 | 判定 |
-|---|---|
-| 图片意图 | 在对话式工作台输入「生成一张 XXX 图片」并确认报价后，不产生 `produce_video` 调用，走 `/images/generations` |
-| 图片预览 | 右侧预览区显示生成图片，不以文字分镜卡片代替 |
-| 图片导出 | 导出按钮导出图片文件而非 MP4 |
-| 视频不回归 | 现有视频简报仍按原分镜 → `produce_video` → MP4 链路完成 |
-| 计费 | 报价/确认/结算走现有 LLM 报价与任务预算链路，不新增未计费调用 |
+| 项 | 判定 | 结论（2026-12-28） |
+|---|---|---|
+| 图片意图 | 在对话式工作台输入「生成一张 XXX 图片」并确认报价后，不产生 `produce_video` 调用，走 `/images/generations` | ✅ 通过：`capsule-create-images.test.ts` 断言 studio 零调用、请求走 `/images/generations`；真机「生成一张皮卡丘的图片」出图成功 |
+| 图片预览 | 右侧预览区显示生成图片，不以文字分镜卡片代替 | ✅ 通过：`index.test.tsx` 断言 `<img>` 渲染并带 capability URL |
+| 图片导出 | 导出按钮导出图片文件而非 MP4 | ✅ 通过：图片模式导出走 `exportImage` 逐张保存，测试断言 `export` op 调用 |
+| 视频不回归 | 现有视频简报仍按原分镜 → `produce_video` → MP4 链路完成 | ✅ 通过：既有视频测试（117 项）未回归；`creationRequest` 视频模式测试通过 |
+| 计费 | 报价/确认/结算走现有 LLM 报价与任务预算链路，不新增未计费调用 | ✅ 通过：沿用 `prepare`/`confirm` 链路，未新增计费入口 |
 
 ### 完成后回写
 
-- [capsule-conversation-implementation.md](./capsule-conversation-implementation.md) §16 补图片模式口径与落点；
-- 本条目状态改为 ✅ 已完成（附日期与 commit）。
+- [x] [capsule-conversation-implementation.md](./capsule-conversation-implementation.md) §16 补图片模式口径与落点（§16.5–16.7）；
+- [x] 本条目状态改为 ✅ 已完成（附日期与 commit `79839efd` / PR #102）；
+- [x] 约束同步到 `AGENTS.md` §13、`CLAUDE.md`、`docs/PRD.md` §3.2.5.2、`docs/README.md` 索引（2026-12-28）。
 
 ### 相关
 
 - [capsule-conversation-implementation.md](./capsule-conversation-implementation.md)
-- [PRD.md §3.2.4 / §3.2.5](./PRD.md#324-图生视频时长边界与资源策略2026-12-26-补入2026-12-27-修订)
+- [PRD.md §3.2.4 / §3.2.5 / §3.2.5.2](./PRD.md#3252-对话式制作文生图图片模式t-0092026-12-28-落地)
 - `desktop/src/main/video/capsule-create-planner.ts`、`capsule-create-production.ts`、`dashboard/src/pages/CapsuleConversation/index.tsx`

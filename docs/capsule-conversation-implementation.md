@@ -1,6 +1,6 @@
 # 文字对话与视频工作台一体化实施方案
 
-> 状态：活文档，设计待实施。最新核实日期为 2026-12-24。尚未完成真实付费视频验收。
+> 状态：活文档，核心链路已实现（§15 真实 LLM 端到端、§16 对话式出片与视频模型切换 MVP、§16.5 文生图图片模式）。最新核实日期为 2026-12-28。尚未完成真实付费视频验收。
 
 ## 1. 基线、范围与不做什么
 
@@ -338,7 +338,7 @@ type ReplyV1 =
 
 ## 13. 版本修订：第一阶段接入桌面商品素材库（覆盖 §12 冲突部分）
 
-> 状态：活文档，设计待实施。该节优先于 §12 中关于“首轮仅文本/不接商品库”的冲突描述；§12 其余双机、分支、断点和“不接真实付费”的约束继续有效。第一阶段只接入已有桌面商品素材库并生成模拟分镜，真实模型图片透传仍属于 A5/B5，不得提前宣称已实现。
+> 状态：**已被 §15 / §16 取代**（§15 起对话式制作已切到真实 LLM 端到端，§16.5 起支持文生图图片模式；本节的「第一阶段只做模拟分镜」口径不再生效）。该节优先于 §12 中关于“首轮仅文本/不接商品库”的冲突描述；§12 其余双机、分支、断点和“不接真实付费”的约束继续有效。第一阶段只接入已有桌面商品素材库并生成模拟分镜，真实模型图片透传仍属于 A5/B5，不得提前宣称已实现。
 
 ### 13.1 第一阶段目标和边界
 
@@ -610,9 +610,10 @@ B 启动提示词：
   `MODE_MISMATCH`；新简报默认自动判定（视频关键词优先，其次图片关键词，其余按视频），用户也可在
   页面显式选「自动识别 / 视频 / 图片」。
 - 生产层（新增 `desktop/src/main/video/capsule-create-images.ts`）：图片模式只走
-  `POST /api/llm/media/images/generations`（经任务级 loopback adaptor 的 `imageRelay` 透传），
-  请求体按后台 `MediaCallMeta` 必填字段注入 `task_id`（job id）与每次调用随机的 `call_id`
-  （后台 `extra="forbid"`，缺字段会 422）；不启动影棚 `produce_video`、不出 MP4；响应支持
+  `POST /api/llm/media/images/generations`（经主进程 `billingService.forwardMedia` 直连服务端中继，
+  不经过影棚子进程/loopback adaptor；请求体由 `capsule-create-images.ts` 按后台 `MediaCallMeta`
+  必填字段注入 `task_id`（job id）与每次调用随机的 `call_id`
+  （后台 `extra="forbid"`，缺字段会 422））；不启动影棚 `produce_video`、不出 MP4；响应支持
   OpenAI 与 MiniMax 两种 b64 形状，按签名校验图片头，图片写入
   `{root}/runs/{jobId}/images/s{n}.png|jpg|webp` 并记录 `images.json`；HTTP 4xx 按服务端
   `error.code` 阻断（日志带 422 `detail` 摘要，不落 prompt）、5xx/无图归 `RECONCILE_REQUIRED`。
@@ -636,6 +637,6 @@ B 启动提示词：
 - 图片模式当前只做「文本提示词 → 文生图」，不带商品主图参考；后续可复用 `reference_image`
   （上游 MiniMax 工具支持 character/object 参考）。
 - `exposeImage` 的 capability URL 由主进程在读取 `read` 快照时按路径签发，12 小时有效、随文件变更失效；
-  与现有 scene-media 令牌同一张表管理。
+  使用独立的 `creationImageCapabilities` / `creationImageTokens` 表（不沿用 scene-media 令牌表）。
 - 后台 `/api/llm/media/images/generations` 沿用 `media_generation` 应用会话鉴权与模型锁定，未纳入
   逐次积分 hold/settle（与 §15.1 同一边界）。

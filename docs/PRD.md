@@ -2,7 +2,7 @@
 标题: Octop 产品需求文档（PRD）
 类型: 需求
 状态: 活文档
-最新核实: 2026-12-22
+最新核实: 2026-12-28
 代码基线: /opt/Octop @ develop
 代码核对日期: 2026-11-30
 飞书文档: https://my.feishu.cn/docx/UEaUdKWvhogGGKxDdp6cjRYinoh
@@ -11,7 +11,7 @@
 # Octop 产品需求文档（PRD）
 
 > 文档类型：产品需求文档（Product Requirements Document）
-> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-12-22
+> 状态：**活文档（Living Document）** — 随代码演进更新，最新核实 2026-12-28
 > 代码基线：分支 `develop`（版本口径见 [交付矩阵 §4](./RELEASE-MATRIX.md)）
 >
 > 本文回答「产品是什么、为谁服务、要做什么、做到什么程度算完成」。
@@ -21,7 +21,9 @@
 > 专题规格与步骤模型见 [视频生产工作台 PRD](./design/video-production-workbench/PRD.md)，
 > 桌面桥接动作与错误码见 [桌面视频桥接契约](./design/desktop-video-bridge-contract.md)。
 
-**最近一次修订（2026-12-22）**：新增 **§4.1.1.3 双机开发任务的公共后台边界（T-008）**，并落地对应收口——
+**最近一次修订（2026-12-28）**：新增 **§3.2.5.2 对话式制作「文生图」图片模式（T-009）**——对话式制作工作台支持自动识别图片意图或显式选择图片模式，只走 `/api/llm/media/images/generations` 生成图片并预览/导出，不调用 `produce_video`、不出 MP4；实现落点见 [胶囊对话实施文档 §16.5](./capsule-conversation-implementation.md#165-对话式制作文生图图片模式2026-12-28-落地)。
+
+**上次修订（2026-12-22）**：新增 **§4.1.1.3 双机开发任务的公共后台边界（T-008）**，并落地对应收口——
 A 组 PR #85 曾为 `/micro-drama` 侧栏入口在 `src/octop/infra/users/preferences.py` 增加 `"micro-drama"` 一行；
 `feature/t008-integration` 已将侧栏布局改为**前端本机存储**（`sidebarNavStorage.ts`，按用户 id 隔离），
 后端那份白名单**冻结为旧版远程布局的兼容读**（保留既有条目，不再为新侧栏 key 增加条目）。
@@ -331,7 +333,7 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 
 #### 3.2.5 对话式出片与视频模型切换 MVP（2026-12-27 定稿）
 
-> 状态：**口径已定，核心链路已落地（2026-12-27）**。后台侧对应口径见 octop_server `docs/PRD.md`；实施落点见 [胶囊对话实施文档 §16](./capsule-conversation-implementation.md#16-对话式出片与视频模型切换-mvp2026-12-27-定稿)。组件版本锁唯一来源为仓库根 `component-locks.json`，详见 §3.2.5.1。
+> 状态：**口径已定，核心链路已落地（2026-12-27）**。后台侧对应口径见 octop_server `docs/PRD.md`；实施落点见 [胶囊对话实施文档 §16](./capsule-conversation-implementation.md#16-对话式出片与视频模型切换-mvp2026-12-27-定稿)。组件版本锁唯一来源为仓库根 `component-locks.json`，详见 §3.2.5.1。**2026-12-28 追加**：同一条对话式制作链路新增「文生图」图片模式（T-009），口径见 §3.2.5.2；视频四项范围不变，图片模式是叠加而非替换。
 
 **目标**：未打包开发版的对话式制作端到端产出可下载 MP4；视频模型可按后台配置切换——当前默认 `MiniMax-Hailuo-2.3`，之后可改为 `MiniMax-H3-Max` / `MiniMax-H3` 等 new-api 支持的模型。
 
@@ -366,6 +368,25 @@ Octop 生成改动卡，按镜头展示字幕和配音文案的修改前后。�
 
 - CNB Release `dist-2026-12-09` 目前仍只发布旧的 `capsule-cinema-71bef73` 组件包与对应 `manifest.json`；`0183ca0` 的新组件包**未重打、未上传**（本次 MVP 不要求发布；组件包约 450 MB，重打耗时且非 MVP 必需）。
 - 因此：走本地源码/开发覆盖（developer override）时 H3 映射已生效；走受管已安装组件路径时仍会使用已安装的 `71bef73`，新锁 `0183ca0` 会显示组件缺失/需升级，直到按 `docs/design/portable-video-components/PUBLISH-COMPONENTS.md` 重新打包发布并与 `component-locks.json` 校验一致后才可下载安装。
+
+#### 3.2.5.2 对话式制作「文生图」图片模式（T-009，2026-12-28 落地）
+
+> 状态：**已实现·已验证（开发版桌面端 + 后台中继）**。实现落点见 [胶囊对话实施文档 §16.5–16.7](./capsule-conversation-implementation.md#165-对话式制作文生图图片模式2026-12-28-落地)，条目见 [todo.md T-009](./todo.md)。本节叠加在 §3.2.5 之上，不改变其四项视频范围。
+
+**问题**：对话式制作工作台此前只有视频链路——用户输入「生成一张 XXX 图片」仍会被当作视频简报，规划器强制至少一个视频镜头，最终走 `produce_video` 出 MP4。
+
+**目标**：客户端识别「文生图」意图（自动识别或用户显式选择），走生图链路，在右侧预览区显示生成图片并支持导出图片；视频模式行为不变。
+
+**范围（图片模式）**：
+
+1. **规划层**：`Draft.mode: "video" | "image"`（缺省按 `video` 兼容旧项目）；图片模式下规划器 MUST 只产出 1–4 个 `still` 提示词，MUST NOT 要求至少一个视频镜头、MUST NOT 校验视频时长；解析失败码新增 `MODE_MISMATCH`（已有项目的模式 MUST NOT 被静默改变）。
+2. **意图识别**：新简报 MUST 按确定性规则自动判定（视频关键词优先，其次图片关键词，其余按视频）；用户 MAY 显式选择「自动识别 / 视频 / 图片」。
+3. **生产层**：图片模式 MUST 只走 `POST /api/llm/media/images/generations`，MUST NOT 调用 `produce_video`、MUST NOT 生成 MP4；放行条件 MUST 只要求后台 `mediaConfig.imageEnabled`（不再要求 `videoEnabled`）；请求体 MUST 按后台 `MediaCallMeta` 必填字段注入 `task_id`（job id）与每次调用随机的 `call_id`。
+4. **页面层**：右栏在图片模式下 MUST 渲染生成图片预览（经 `octop://app/video/creation-image/<capability>` 能力令牌，12 小时有效、随文件变更失效，渲染进程 MUST NOT 收到原始文件路径）；导出按钮 MUST 导出图片文件而非 MP4。
+
+**明确不做**：新管理接口/UI、打包版解除 `TASK_BUDGET_UNAVAILABLE`、计费 hold/settle、异步任务库、影棚 `capsule-cinema` 改动、`octop_blender` 行为变更、多图参考（商品主图参考）——见 §16.7 已知边界。
+
+**验收**：输入「生成一张 XXX 图片」并确认报价后，不产生 `produce_video` 调用、走 `/images/generations`（测试断言影棚零调用）；右侧预览区显示真实生成图片（`<img>` + capability URL）；导出按钮导出图片文件；视频简报仍按原分镜 → `produce_video` → MP4 链路完成（既有测试不回归）；报价/确认/结算沿用现有 LLM 报价与任务预算链路。
 
 ### 3.3 连接与自动化
 - IM 通道：飞书、钉钉、QQ、微信、企业微信、Telegram、Discord 等
