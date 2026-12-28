@@ -22,6 +22,7 @@
 | T-006 | 前端产物重建：替换线上「手工改前缀」的产物 | 前端构建环境（Windows / Node） | ✅ 已完成 | [deployment-pitfalls.md §1.1](./deployment-pitfalls.md) |
 | T-007 | 后端 Docker 发布与桌面包 COS 分发（冻结，不阻塞 Windows 前端发包） | GitHub Actions + 发布渠道配置权限 | ⏳ 待安排（冻结） | [PRD.md §5](./PRD.md#5-交付形态产品视角)、[发布矩阵](./RELEASE-MATRIX.md) |
 | T-008 | 政务 AI 微短剧双机开发与验收 | 华为笔记本 A + 台式机 B | ⏳ R2 待认领 | [第二轮任务与口令](#r2-双机并行整改与生产接入) |
+| T-009 | 对话式制作支持「文生图」意图：生成图片并预览/导出（当前所有输入都按视频分镜处理） | 开发版桌面端 + 已登录账号/授权积分 | ✅ 已完成（2026-12-28，见 §16.5–16.6） | [capsule-conversation-implementation.md §16.5](./capsule-conversation-implementation.md#16-对话式制作文生图图片模式2026-12-28-落地) |
 
 ---
 
@@ -713,3 +714,50 @@ B 在本轮编码时就要在提交与交付入口复核三类事实：运行版
 1. 两台机器先 fetch，确认基线含 R2。新分支从最新 origin/develop 建，脏目录另开干净 worktree。已有同名分支核对认领记录后续作。首次仅向本组原进度文件追加 R2、设备、基线 SHA 和任务状态，推送可见即认领，不覆盖首轮记录。两组不同时编辑 TODO。
 2. 各阶段记录提交、编译结果、阻塞及下一步。A 在 dashboard 跑 `npx tsc -b`，B 在 desktop/src 跑 `pnpm exec tsc --noEmit`。本机只编译，测试用例交专业机执行。两边可同时提 PR，先合 B，再由 A 同步 develop 核对接口后合入。禁止沿用首轮免审授权。
 3. 两组均合并后，B 从最新 develop 开 `feature/t008-r2-integration`。先验证账号切换、取消、异常重启、重复提交与失败恢复，再在授权预算内跑 60 秒双角色样片、单镜返工和多集试产。记录实际文件、探测结果、任务轨迹、耗时与费用，回写 T-008。缺凭据、额度或外部服务的项目标待验证，不据此承诺产能或发布。
+
+---
+
+## T-009 · 对话式制作支持「文生图」意图：生成图片并预览/导出
+
+**状态**：✅ 已完成（2026-12-28；落地记录见 [capsule-conversation-implementation.md §16.5–16.7](./capsule-conversation-implementation.md#16-对话式制作文生图图片模式2026-12-28-落地)）
+**跟踪**：无需 issue（本条由 todo.md 自身承载）
+
+### 要做什么
+
+当前「对话式制作」工作台（`dashboard/src/pages/CapsuleConversation/`）只有视频链路：用户输入「生成一个皮卡丘的图片」，仍会被当成视频简报，规划器强约束 `kind` 只能是 `video`/`still` 且 `Include at least one video shot`，最终结算并走 `produce_video` 出 MP4。需求是让客户端能识别「文生图」意图，走生图链路，并在右侧预览区显示生成图片、支持导出图片。
+
+后台已打通（无需改动）：
+- 服务端 `octop_server` `src/octop/api/routers/runtime_media.py` 已有 `POST /api/llm/media/images/generations` 中继、`GET /api/llm/media/config` 下发 `image_enabled`/`image_model`。
+- 桌面 loopback adaptor `desktop/src/main/billing/loopback-adaptor.ts` 已放行并转发 `/images/generations`，模型校验用 `media.imageModel`。
+
+需要改的客户端（Electron 主进程 + dashboard，**不是**仅改页面文案）：
+1. **规划层**：给 `Draft` 增加输出类型（图片/视频，缺省按视频兼容旧项目）；planner 在纯图片需求下产出图片提示词与张数，不再强制至少一个 video 镜头。
+2. **生产层**：图片模式只走 `/images/generations`，不调 `produce_video`、不生成 MP4；media 放行条件对图片模式只要求 `imageEnabled`；`Production` 增加图片产物字段并回传本地路径。
+3. **页面层**：`CapsuleConversation/index.tsx` 右栏在图片模式下渲染生成图片预览；导出按钮改为导出图片；视频模式行为不动。
+4. **文案层**：`dashboard/src/locales/{zh,en}.json` 的 `capsuleConversation.*` 按模式切换欢迎语、标题、生产确认语、按钮、导出文案，zh/en 同步。
+
+### 待确认（Implemented 前需拍板）
+
+- 「图片」与「视频」意图是**自动识别**还是**用户显式选择模式**；
+- 一次生成**单张还是多张**（后端 `n` 支持 1–9）。
+
+### 验收标准
+
+| 项 | 判定 |
+|---|---|
+| 图片意图 | 在对话式工作台输入「生成一张 XXX 图片」并确认报价后，不产生 `produce_video` 调用，走 `/images/generations` |
+| 图片预览 | 右侧预览区显示生成图片，不以文字分镜卡片代替 |
+| 图片导出 | 导出按钮导出图片文件而非 MP4 |
+| 视频不回归 | 现有视频简报仍按原分镜 → `produce_video` → MP4 链路完成 |
+| 计费 | 报价/确认/结算走现有 LLM 报价与任务预算链路，不新增未计费调用 |
+
+### 完成后回写
+
+- [capsule-conversation-implementation.md](./capsule-conversation-implementation.md) §16 补图片模式口径与落点；
+- 本条目状态改为 ✅ 已完成（附日期与 commit）。
+
+### 相关
+
+- [capsule-conversation-implementation.md](./capsule-conversation-implementation.md)
+- [PRD.md §3.2.4 / §3.2.5](./PRD.md#324-图生视频时长边界与资源策略2026-12-26-补入2026-12-27-修订)
+- `desktop/src/main/video/capsule-create-planner.ts`、`capsule-create-production.ts`、`dashboard/src/pages/CapsuleConversation/index.tsx`

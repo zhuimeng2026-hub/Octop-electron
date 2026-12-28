@@ -1,5 +1,12 @@
 # 影棚生视频通路 · HL2.3 经中转站（2026-12-10 核实）
 
+> **⚠️ 2026-12-28 修订说明**：本文档写于 2026-12-10，其中**凭证注入路径**部分（§3 末、§5.4、§8 复核清单）
+> 已被 commit `988ffa05`（2026-12-22）推翻：旧的 `studioGatewayEnv()` / `studioEnv()` + `index.ts:2757`
+> 注入上游共享 key 的通路**已删除**，改为 loopback adaptor 注入回环地址 + 任务级随机票据。
+> 本文已在原处就地标注修订。§2（影棚源码关系）、§4（能力边界与代价）、§5.1-5.3（适配层核实）、
+> §6（与评审差异）、§7（能否用 HL2.3 测）的核心结论**仍然有效**——影棚子进程确实仍打 `/v1/videos`。
+> 桌面端归属与最新通路全貌见 vault 笔记 `41.Octop视频链路专题/媒体中继按用户令牌-桌面端接入方案.md`。
+
 > **一句话结论**：影棚源码就在本机下级子目录 `D:/Octop-electron/capsule-cinema`；影棚**自己直连中转站**发视频请求，**与 Octop 侧 harness 的生视频链路互不相干**。
 > 所以「批量生成分镜视频用 HL2.3（Hailuo 2.3）测」在**影棚的批量分镜生成路径上可行**（网关计费 $0.28/条）；但**改动卡的「镜头运动」编辑路径今天仍是硬编码 Seedance 官方适配器**，暂时走不到 HL2.3。
 
@@ -52,20 +59,38 @@ D:/Octop-electron/                       ← Octop-electron 主仓（develop）
 | 谁发 HTTP | 影棚自己的 `BaseTool` 子类（`NewApiMinimaxHailuo23VideoGeneratorTool` 等 3 个） | Octop → octop-harness → 网关 |
 | 协议 | `POST /v1/videos` → `GET /v1/videos/{id}` → `GET /v1/videos/{id}/content` | 同 |
 | 可选模型 | 网关侧：`MiniMax-Hailuo-2.3` / `MiniMax-Hailuo-2.3-Fast`（另有 H3 家族、Seedance 2.0 的网关变体） | `MiniMax-Hailuo-2.3` / `MiniMax-Hailuo-2.3-Fast`（`media_generation.py:127`） |
-| 凭证 | `NEW_API_BASE` + `NEW_API_TOKEN`：影棚 `.env`，或桌面端注入 | `NEWAPI_API_KEY` |
+| 凭证 | `NEW_API_BASE` + `NEW_API_TOKEN`：现为桌面端 loopback adaptor 注入的**回环地址 + 任务级随机票据**（`loopback-adaptor.ts:123-124`），非上游 key；旧版影棚 `.env` 自备的方式仍可用于开发 | `NEWAPI_API_KEY`（后台 harness 内部） |
 | 谁在用 | 影棚的分镜批量生成、整片生成、concat、remake | Octop agent 自己的媒体生成 |
 
-**唯一的耦合点是凭证注入**（不是调用链）：
+> **⚠️ 2026-12-28 修订**：原表「凭证」行写的是「影棚 `.env`，或桌面端注入」，桌面端注入的旧方式是
+> `studioGatewayEnv()` 注入 `NEW_API_TOKEN = providers.newapi.api_key`（上游共享 key，记管理员账）。
+> 该方式自 `988ffa05` 起删除。现在桌面端注入的是回环地址 + 任务票据，媒体调用经 adaptor 转发到后台
+> `/api/llm/media/*`（带用户 JWT + app ticket），**归属落到登录用户自己的 `octop_<uid>` 账号**。
 
-- `desktop/src/main/external-apps/runtime-model.ts:149-172`：
-  `studioEnv()` 注入 `CREW_MODEL_NAME/CREW_API_KEY/CREW_BASE_URL`（LLM 用）；
-  `studioGatewayEnv()` **仅当** `info.provider_name === "newapi"` 时**额外**注入 `NEW_API_BASE` / `NEW_API_TOKEN`。
-  代码注释写明原因：官方 provider 的 base_url 打网关会 404。
-- 调用点：`desktop/src/main/index.ts:2757`（MCP 子进程环境解析器）。
-- 影棚侧 `.env` 里也配了 `NEW_API_BASE` / `NEW_API_TOKEN`（本轮只核对**键存在**，不记录取值）。
-  注意 dotenv `override=False`：**桌面端注入的变量优先级更高**，影棚 `.env` 里的同名值不会覆盖注入值
-  （影棚 `docs/h3-max-gateway-handoff.md:19` 对 `CREW_*` 写了同一条纪律）。
-- `CREW_*` 与生视频无关：那是影棚 LLM 规划用的模型配置。
+> **⚠️ 2026-12-28 修订**：下面这段「凭证注入」描述的是 **2026-12-22 之前的旧结构**
+> （`studioGatewayEnv()` / `studioEnv()` + `index.ts:2757`），**该函数已被 commit `988ffa05` 删除**，
+> `runtime-model.ts` 重写后只到 77 行、不再有 `studioGatewayEnv`/`api_key`。凭证注入改由
+> **loopback adaptor**（`billing/loopback-adaptor.ts`）承担，下文「现行口径」已更新。§4/§5.1-5.3/§6
+> 关于影棚能力边界与适配层的结论**仍有效**（影棚子进程确实仍打 `/v1/videos`）。
+
+**耦合点是凭证注入 + 模型坐标**（不是调用链；2026-12-28 现行口径）：
+
+- 桌面端起一个 **loopback adaptor**（本机 `127.0.0.1:{port}/v1/{taskTicket}`），把媒体/LLM 调用
+  转发到后台 `/api/llm/*`。影棚子进程读的 `NEW_API_BASE` / `NEW_API_TOKEN` 是 adaptor 给的
+  **回环地址 + 任务级随机票据**（`loopback-adaptor.ts:123-124`，注释明写 "never an upstream
+  credential"），**不是上游共享 key**。模型坐标（`imageModel`/`videoModel`/`video.engine`）由后台
+  `GET /api/llm/media/config` 下发，adaptor 映射成 `NEW_API_*`（`loopback-adaptor.ts:105-150`）。
+- 注入入口：`index.ts:3259` 的 `envForEntry` 回调 → `loopback-adaptor.ts:105` 的 `adaptorEnv()`。
+  影棚侧 `.env` 里的同名 `NEW_API_*` 不会覆盖注入值（dotenv `override=False`，
+  见影棚 `docs/h3-max-gateway-handoff.md:19` 同一条纪律）；受管安装还会剥掉影棚 `.env`
+  （`managed-installer.ts:28-42`）。
+- **后台一个 key 都不下发**：`relay-client.ts:110,142` 对含 `api_key`/`token`/`base_url`/
+  `new_api_token` 字段的响应**直接判无效**，防止共享凭据回流到桌面端。
+- `CREW_*` / `REA_VLM_*` 与生视频无关：那是影棚 LLM 规划 / rea-video 视觉模型的配置，同样走任务票据。
+
+> 旧版（已失效）对照，仅供理解历史：`runtime-model.ts` 原 `studioGatewayEnv()` 仅当
+> `info.provider_name === "newapi"` 时注入 `NEW_API_BASE: info.base_url` / `NEW_API_TOKEN: info.api_key`
+> （上游共享 key）；调用点在 `index.ts:2757`。这条通路自 `988ffa05` 起删除。
 
 ---
 
@@ -192,20 +217,30 @@ all checks passed (3 gateway tools)
 
 ### 5.4 确认凭证注入路径与注入条件
 
-~~~
-desktop/src/main/external-apps/runtime-model.ts:163-172
-  export function studioGatewayEnv(info: RuntimeModelConfigInfo): RuntimeModelEnv {
-    const env: RuntimeModelEnv = studioEnv(info);
-    if (info.provider_name === "newapi") {
-      return { ...env, NEW_API_BASE: info.base_url, NEW_API_TOKEN: info.api_key };
-    }
-    return env;
-  }
-desktop/src/main/index.ts:2757   const studio = studioGatewayEnv(info);
+> **⚠️ 2026-12-28 修订**：本节的旧核实（`runtime-model.ts:163-172` 的 `studioGatewayEnv()`、
+> `index.ts:2757` 的 `const studio = studioGatewayEnv(info)`）指向的代码**已被 commit `988ffa05` 删除**，
+> `runtime-model.ts` 现仅 77 行、`index.ts:2757` 现为无关的窗口代码。以下为**现行口径**（2026-12-28 核实）。
+
+现行注入路径（loopback adaptor）：
+
+~~~text
+index.ts:3259  envForEntry(entry, token, taskBudget)        ← MCP 子进程环境解析器（取代旧 index.ts:2757）
+  ├─ isCapsuleCinemaEntry / isReaVideoEntry 判定
+  ├─ isUsableAccessToken(token)         无用户会话 → undefined
+  ├─ !taskBudget                        无用户确认累计额度 → undefined
+  ├─ service.getConfig(token) → GET /api/llm/config
+  ├─ if (app.isPackaged) return undefined   ← 打包版禁用整个 paid adaptor（见 vault 方案「真正的差距」）
+  ├─ service.getMediaConfig(token) → GET /api/llm/media/config（仅 studio）
+  └─ adaptors.openForEntry(...) → loopback-adaptor.ts:105 adaptorEnv(purpose, baseUrl, token, model, media)
+       其中 baseUrl = http://127.0.0.1:{port}/v1/{taskTicket}，token = 任务级随机票据
 ~~~
 
-→ **只有当 Octop 当前模型 provider 是 `newapi`（网关）时，影棚子进程才拿得到网关凭证**；
-用官方 provider 时影棚侧网关工具会以 `GatewayConfigError` 明确报错（不静默降级）。
+→ **影棚子进程拿到的 `NEW_API_BASE`/`NEW_API_TOKEN` 是回环地址 + 任务票据**，由 adaptor 转发到后台
+`/api/llm/media/*`（带用户 access JWT + `X-Octop-App-Session`）。**凭证注入无条件限 provider**——
+不再有旧版「仅当 `provider_name === "newapi"` 才注入」的判断（那段随 `studioGatewayEnv` 一起删了）；
+改用后台媒体 config 的 `imageEnabled && videoEnabled && imageModel && videoModel` 四条件
+（`loopback-adaptor.ts:118`）。用官方 provider 的桌面端用户因后台无 newapi 媒体 config，媒体调用会被
+adaptor 的媒体块缺失挡掉（不静默降级到旧共享 key）。
 
 ### 5.5 确认批量分镜生成的引擎解析链（可以命中 HL2.3）
 
@@ -281,7 +316,10 @@ lib/src/editable_media.py:119-125
 - 或换模型：环境变量 `NEW_API_MINIMAX_VIDEO_MODEL`（默认 `MiniMax-Hailuo-2.3`），换 `-Fast` 降本。
 - 链路：`GenerateAllVideosTool` → `resolve_video_tool` → `NewApiMinimaxHailuo23VideoGeneratorTool`
   → `new_api_videos.submit_video / poll / download_content` → 中转站 `/v1/videos`。
-- 前置条件：**Octop 当前 provider 必须是 `newapi`**（否则影棚子进程拿不到 `NEW_API_*`），或影棚 `.env` 自备。
+- 前置条件（2026-12-28 现行）：桌面端 loopback adaptor 已开（非打包版 + 有用户会话 + 有确认的任务预算），
+  且后台媒体 config `imageEnabled && videoEnabled` 双开、模型为 `gateway-minimax-hailuo-2.3`；
+  或影棚 `.env` 自备 `NEW_API_*`（仅开发覆盖模式）。旧版「provider 必须是 newapi」的判断已随
+  `studioGatewayEnv` 删除，改由媒体 config 驱动。
 - 代价：$0.28/条（-Fast $0.19）；6s 与 10s 同价。
 
 ### 7.2 不能的部分 —— 改动卡的「镜头运动」
@@ -319,7 +357,9 @@ lib/src/editable_media.py:119-125
       （**不是** `%APPDATA%`）；口径见 [windows-green-directory.md](./windows-green-directory.md)。
 - [ ] 影棚侧适配层可加载（离线，不花钱）：
       `python capsule-cinema/scripts/check_gateway_video_tools.py` → 17 项全过、exit 0。
-- [ ] 凭证注入条件：`studioGatewayEnv` 只在 `provider_name === "newapi"` 时注入 `NEW_API_*`。
+- [ ] 凭证注入条件（2026-12-28 现行）：loopback adaptor 在 `index.ts:3259 envForEntry` 注入回环地址 +
+      任务票据（非上游 key）；媒体块需后台媒体 config 双开。（旧 `studioGatewayEnv`「仅 provider===newapi」
+      已随 `988ffa05` 删除，勿再照旧口径核对。）
 - [ ] 批量路径确实命中引擎注册表：`GenerateAllVideosTool` → `resolve_video_tool` → `load_tool_registry()`。
 - [ ] 改动卡编辑路径仍锁 Seedance：`lib/src/editable_media.py:119-125`。
 - [ ] 计费口径：6s 与 10s 同价；对外报价按 6s。

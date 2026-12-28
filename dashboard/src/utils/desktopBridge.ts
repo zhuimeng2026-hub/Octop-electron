@@ -1291,6 +1291,8 @@ export type CapsuleConversationDraft = {
   brief: string;
   aspectRatio: CapsuleConversationAspectRatio;
   shots: CapsuleConversationShot[];
+  /** "image" = text-to-image prompts; absent means "video" (legacy drafts). */
+  mode?: "video" | "image";
 };
 
 export type CapsuleConversationRequestV1 =
@@ -1413,6 +1415,8 @@ export type CapsuleCreateJob = {
   revision: number;
   status: CapsuleCreateJobStatus;
   code?: string;
+  /** Renderer-loadable URLs of verified still images (image mode). */
+  imageUrls?: string[];
 };
 
 export type CapsuleCreateTurn = {
@@ -1441,6 +1445,7 @@ export type CapsuleCreateRequest =
       aspectRatio: CapsuleConversationAspectRatio;
       selection?: CapsuleCreateSelection;
       sceneId?: string;
+      mode?: "video" | "image";
     }
   | {
       op: "confirm";

@@ -270,6 +270,10 @@ const rerenderVideoCapabilities = new Map<string, { path: string; fileName: stri
 // It gets its own table because it may be an image, and because it lives
 // under the studio's work/ tree rather than next to a finished cut.
 const sceneMediaCapabilities = new Map<string, { path: string; fileName: string; size: number; modifiedAt: number; contentType: string; expiresAt: number }>();
+// Verified still images produced by the conversational image mode (T-009).
+// Keyed by absolute path so repeated snapshots of one job reuse the URL.
+const creationImageCapabilities = new Map<string, { path: string; fileName: string; size: number; modifiedAt: number; contentType: string; expiresAt: number }>();
+const creationImageTokens = new Map<string, string>();
 // Remote thin-shell pages need the video bridge but must not receive the local
 // shell bridge, so they get a dedicated preload with only that surface.
 const VIDEO_PRELOAD_PATH = join(__dirname, "../preload/video.js");
@@ -572,6 +576,26 @@ async function serveVideoStream(pathname: string, request: Request): Promise<Res
       return new Response("not found", { status: 404 });
     }
     return streamVideoFile(item.path, item.fileName, request, rangeFromRequest(request));
+  }
+  if (route[0] === "creation-image" && route.length === 2) {
+    const capability = route[1]!;
+    const item = creationImageCapabilities.get(capability);
+    if (!item || item.expiresAt < Date.now()) {
+      creationImageCapabilities.delete(capability);
+      creationImageTokens.delete(item?.path ?? "");
+      return new Response("not found", { status: 404 });
+    }
+    const actual = await fs.realpath(item.path).catch(() => "");
+    const stat = actual ? await fs.stat(actual).catch(() => null) : null;
+    if (actual !== item.path || !stat?.isFile() || stat.size !== item.size || stat.mtimeMs !== item.modifiedAt) {
+      creationImageCapabilities.delete(capability);
+      creationImageTokens.delete(item.path);
+      return new Response("not found", { status: 404 });
+    }
+    const headers = new Headers({ "content-type": item.contentType });
+    headers.set("content-length", String(item.size));
+    const buffer = await fs.readFile(item.path);
+    return new Response(buffer, { status: 200, headers });
   }
   if (route[0] === "scene" && route.length === 2) {
     const capability = route[1]!;
@@ -1781,6 +1805,34 @@ function issueSceneMediaPlayback(
     expiresAt: Date.now() + 12 * 60 * 60 * 1000,
   });
   return `octop://app/video/scene/${capability}`;
+}
+
+/**
+ * Mint a URL the renderer can load one verified creation still image from.
+ * One capability per absolute path so repeated snapshots of the same job reuse
+ * the same URL; the token expires after 12 hours and is invalidated when the
+ * file changes on disk.
+ */
+async function issueCreationImagePlayback(path: string): Promise<string> {
+  const existing = creationImageTokens.get(path);
+  if (existing) {
+    const item = creationImageCapabilities.get(existing);
+    if (item && item.expiresAt > Date.now()) return `octop://app/video/creation-image/${existing}`;
+  }
+  const stat = await fs.stat(path).catch(() => null);
+  if (!stat?.isFile()) return "";
+  const ext = path.toLowerCase().endsWith(".png") ? "image/png" : path.toLowerCase().endsWith(".webp") ? "image/webp" : "image/jpeg";
+  const capability = randomBytes(32).toString("hex");
+  creationImageCapabilities.set(capability, {
+    path,
+    fileName: path.slice(path.lastIndexOf(sep) + 1),
+    size: stat.size,
+    modifiedAt: stat.mtimeMs,
+    contentType: ext,
+    expiresAt: Date.now() + 12 * 60 * 60 * 1000,
+  });
+  creationImageTokens.set(path, capability);
+  return `octop://app/video/creation-image/${capability}`;
 }
 
 function resolveCapsuleRemakeRunner(appId?: string) {
@@ -3431,7 +3483,7 @@ async function boot(): Promise<void> {
     const elapsed = (): number => Date.now() - startedAt;
     const input = request && typeof request === "object" && !Array.isArray(request) ? (request as Record<string, unknown>) : null;
     const op =
-      input && typeof input.op === "string" && ["list", "read", "quote", "confirm", "produce", "export"].includes(input.op)
+      input && typeof input.op === "string" && ["list", "read", "quote", "confirm", "produce", "export", "reconcile"].includes(input.op)
         ? input.op
         : "other";
     const projectRef = input && typeof input.projectId === "string" ? input.projectId.slice(0, 8) : "-";
@@ -3496,10 +3548,38 @@ async function boot(): Promise<void> {
             return result.ok ? result : null;
           },
           output: () => capsuleOutputRoot("managed-capsule-cinema"),
+          imageRelay: async (path, body) => {
+            const service = billingService;
+            if (!service) return { ok: false, code: "BILLING_UNAVAILABLE", status: 503 };
+            return service.forwardMedia(token, "POST", path, body);
+          },
           logger: desktopLog(),
         }),
         reconcile: async job =>
           reconcileProduction(await capsuleOutputRoot("managed-capsule-cinema"), job),
+        exposeImage: path => issueCreationImagePlayback(path),
+        exportImage: async (job, index) => {
+          const source = job.images?.[index];
+          const jobRef = job.id.slice(0, 8);
+          if (!source) return false;
+          const real = await fs.realpath(source).catch(() => "");
+          if (!real || !isPathInside(root, real)) {
+            desktopLog().warn(`[capsule-create] export rejected job=${jobRef} revision=${job.revision} reason=image_path_invalid`);
+            return false;
+          }
+          const ext = real.toLowerCase().endsWith(".png") ? "png" : real.toLowerCase().endsWith(".webp") ? "webp" : "jpg";
+          const dest = await dialog.showSaveDialog({
+            defaultPath: `creation-${job.revision}-${index + 1}.${ext}`,
+            filters: [{ name: "图片", extensions: [ext] }],
+          });
+          if (dest.canceled || !dest.filePath) {
+            desktopLog().info(`[capsule-create] export cancelled job=${jobRef} revision=${job.revision} index=${index}`);
+            return false;
+          }
+          await fs.copyFile(real, dest.filePath);
+          desktopLog().info(`[capsule-create] export saved job=${jobRef} revision=${job.revision} index=${index}`);
+          return true;
+        },
         exportVideo: async job => {
           const output = await capsuleOutputRoot("managed-capsule-cinema");
           const jobRef = job.id.slice(0, 8);

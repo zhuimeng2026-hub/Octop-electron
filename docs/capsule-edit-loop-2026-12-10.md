@@ -161,7 +161,11 @@ README 索引里的 `projects.md` 与 `product-image-batch-import.md` M2、`todo
   `55bf4b8`，即运行时用的就是这份）。Octop 仓 `.gitignore:211` 忽略该目录，两仓各自提交。
 - 影棚**自己直连中转站**发视频请求（`lib/local_channels/` 自建 `BaseTool` 子类打 `/v1/videos`），
   **与 Octop 侧 harness 的生视频链路互不相干**；两侧唯一耦合是**凭证注入**
-  （`NEW_API_BASE` / `NEW_API_TOKEN`，仅当 Octop 当前 provider 为 `newapi` 时注入）。
+  （`NEW_API_BASE` / `NEW_API_TOKEN`）。
+  ⚠️ **2026-12-28 修订**：原「仅当 Octop 当前 provider 为 `newapi` 时注入」已随 commit `988ffa05`
+  删除。现为 loopback adaptor 注入回环地址 + 任务级随机票据（`loopback-adaptor.ts:123-124`），
+  经后台 `/api/llm/media/*` 转发、归属落到登录用户 `octop_<uid>`。详见
+  [capsule-hailuo2.3-gateway-path.md §5.4](./capsule-hailuo2.3-gateway-path.md)。
 - **批量分镜生成可以用 HL2.3**：`--video_engine gateway-minimax-hailuo-2.3`，$0.28/条（`-Fast` $0.19），6s 与 10s 同价。
 - **改动卡的「镜头运动」今天不行**：`lib/src/editable_media.py:119-125` 硬编码官方 Seedance 适配器，走不到网关。
 - 顺带更正 2026-12-04 评审里的 **G-7 / G-9 / G-10**：影棚的适配层在 `lib/local_channels/`（合法包、随仓库提交），
