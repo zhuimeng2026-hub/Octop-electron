@@ -5,7 +5,8 @@ import type { MediaRelayConfig } from "../../shared/billing-contract";
 import type { LocalLibraryStore } from "../library/store";
 import type { ExternalAppManager } from "../external-apps/manager";
 import type { CreateLogger, CreationDeps, Production, Selection } from "./capsule-create";
-import { videoDurationSpec } from "./capsule-create-planner";
+import { draftMode, videoDurationSpec } from "./capsule-create-planner";
+import { produceImages, type ImageRelayReply } from "./capsule-create-images";
 import { lockedDocument, validMp4, verifyProductionDetailed } from "./capsule-create-storyboard";
 import { resolveCreationLibrary } from "./capsule-conversation-library";
 
@@ -17,6 +18,8 @@ type Environment = {
   studio: Pick<ExternalAppManager, "withCreationStudio">;
   output: () => Promise<string | null>;
   store: LocalLibraryStore;
+  /** Image mode: forward one `/images/generations` request through the server media relay. */
+  imageRelay?: (path: string, body: Record<string, unknown>) => Promise<ImageRelayReply>;
   logger?: CreateLogger;
 };
 function inside(root: string, file: string) {
@@ -79,6 +82,74 @@ async function stageUnchanged(
 }
 
 /**
+ * Resolve the delivered MP4 of one workspace. General-video runs name the file
+ * `release/<title>_<timestamp>.mp4` and record it in artifact_manifest.json,
+ * so a fixed `release/final_video.mp4` lookup misses real deliverables.
+ * Only files inside the workspace that pass the MP4 header check are accepted.
+ */
+async function workspaceFinalVideo(workspace: string): Promise<string | null> {
+  const candidate = async (raw: unknown): Promise<string | null> => {
+    if (typeof raw !== "string" || !raw.trim()) return null;
+    try {
+      const resolved = isAbsolute(raw) ? raw : resolve(workspace, raw);
+      const real = await realpath(resolved);
+      return inside(workspace, real) && (await validMp4(real)) ? real : null;
+    } catch {
+      return null;
+    }
+  };
+  try {
+    const manifest = JSON.parse(await readFile(join(workspace, "artifact_manifest.json"), "utf8")) as Record<string, unknown>;
+    const artifacts = Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
+    for (const artifact of artifacts) {
+      if (artifact && typeof artifact === "object" && (artifact as Record<string, unknown>).category === "final_video") {
+        const found = await candidate((artifact as Record<string, unknown>).path);
+        if (found) return found;
+      }
+    }
+  } catch {
+    // No manifest; fall through to the release manifests and directory scan.
+  }
+  for (const name of ["release_manifest.json", "release_checkpoint.json"]) {
+    try {
+      const doc = JSON.parse(await readFile(join(workspace, "release", name), "utf8")) as Record<string, unknown>;
+      if (name === "release_manifest.json") {
+        const found = await candidate(doc.final_video);
+        if (found) return found;
+        continue;
+      }
+      const checks = Array.isArray(doc.checks) ? doc.checks : [];
+      for (const check of checks) {
+        if (check && typeof check === "object" && (check as Record<string, unknown>).id === "final_video_exists") {
+          const found = await candidate((check as Record<string, unknown>).detail);
+          if (found) return found;
+        }
+      }
+    } catch {
+      // Missing or unreadable manifest; try the next source.
+    }
+  }
+  const direct = await candidate(join(workspace, "release", "final_video.mp4"));
+  if (direct) return direct;
+  try {
+    const entries = await readdir(join(workspace, "release"), { withFileTypes: true });
+    const videos = entries
+      .filter((entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.toLowerCase().endsWith(".mp4"))
+      .map((entry) => join(workspace, "release", entry.name));
+    const stamped = await Promise.all(
+      videos.map(async (path) => ({ path, mtime: (await stat(path).catch(() => null))?.mtimeMs ?? 0 })),
+    );
+    for (const item of stamped.sort((a, b) => b.mtime - a.mtime)) {
+      const found = await candidate(item.path);
+      if (found) return found;
+    }
+  } catch {
+    // No release directory; nothing to reconcile here.
+  }
+  return null;
+}
+
+/**
  * After an interrupted production, inspect the studio output root for the
  * exact job id written into the locked storyboard. Never resubmits or charges;
  * only reports a verified MP4 that already exists on disk.
@@ -115,15 +186,11 @@ export async function reconcileProduction(
           typeof locked.sha256 === "string" &&
           locked.sha256.length > 0
         ) {
-          const video = join(workspace, "release", "final_video.mp4");
           const wsReal = await realpath(workspace);
-          const videoReal = await realpath(video);
-          if (
-            inside(rootReal, wsReal) &&
-            inside(wsReal, videoReal) &&
-            (await validMp4(videoReal))
-          )
-            return { workspace: wsReal, video: videoReal };
+          if (inside(rootReal, wsReal)) {
+            const videoReal = await workspaceFinalVideo(wsReal);
+            if (videoReal) return { workspace: wsReal, video: videoReal };
+          }
         }
       } catch {
         // Not a studio workspace; continue scanning.
@@ -153,11 +220,21 @@ export function creationProducer(env: Environment): CreationDeps["produce"] {
       return { ...job, status: "unknown", code: "RECONCILE_REQUIRED" };
     };
     const repair = !!(turn.sceneId && parent);
+    const imageMode = draftMode(turn.draft) === "image";
     log?.info(
-      `[capsule-create] production start job=${ref} revision=${job.revision} mode=${repair ? "repair" : "produce"} max_credits=${maxCredits}`,
+      `[capsule-create] production start job=${ref} revision=${job.revision} mode=${imageMode ? "image" : repair ? "repair" : "produce"} max_credits=${maxCredits}`,
     );
     if (env.packaged) return blocked("TASK_BUDGET_UNAVAILABLE", "packaged_shell");
     const mediaConfig = env.mediaConfig ? await env.mediaConfig().catch(() => null) : null;
+    if (imageMode) {
+      if (!mediaConfig?.imageEnabled) {
+        log?.warn(
+          `[capsule-create] production blocked job=${ref} revision=${job.revision} code=STUDIO_MEDIA_GATEWAY_MISSING reason=server_media_config_absent`,
+        );
+        return blocked("STUDIO_MEDIA_GATEWAY_MISSING", "server_media_config_absent");
+      }
+      return produceImages(env, job, turn, mediaConfig, blocked, unknown);
+    }
     const mediaRelayActive = !!(mediaConfig?.imageEnabled && mediaConfig?.videoEnabled);
     if (!mediaRelayActive) {
       log?.warn(

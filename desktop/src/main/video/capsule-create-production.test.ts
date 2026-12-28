@@ -311,6 +311,63 @@ test("reconcileProduction recovers only a verified MP4 bound to the exact job id
   assert.equal(await reconcileProduction(null, { ...job, id: "job-1", status: "unknown" }), null);
 });
 
+test("reconcileProduction accepts the general-video release name recorded in artifact_manifest", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-reconcile-manifest-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ws = join(root, "general_video_20261228_053307_041851");
+  const delivered = join(ws, "release", "城市通勤_20261228_053702.mp4");
+  await mkdir(join(ws, "release"), { recursive: true });
+  await writeFile(delivered, mp4);
+  await writeFile(
+    join(ws, "artifact_manifest.json"),
+    JSON.stringify({ artifacts: [{ category: "final_video", path: delivered }] }),
+  );
+  await writeFile(
+    join(ws, "storyboard.json"),
+    JSON.stringify({ octop_creation_id: "job-general", locked_input: { sha256: "abc" } }),
+  );
+  const found = await reconcileProduction(root, { ...job, id: "job-general", status: "unknown" });
+  assert.equal(found?.workspace, ws);
+  assert.equal(found?.video, delivered);
+});
+
+test("reconcileProduction falls back to a valid MP4 under release when no manifest exists", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-reconcile-scan-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ws = join(root, "run");
+  const delivered = join(ws, "release", "成片_20261228.mp4");
+  await mkdir(join(ws, "release"), { recursive: true });
+  await writeFile(delivered, mp4);
+  await writeFile(join(ws, "release", "notes.mp4"), "not an mp4");
+  await writeFile(
+    join(ws, "storyboard.json"),
+    JSON.stringify({ octop_creation_id: "job-scan", locked_input: { sha256: "abc" } }),
+  );
+  const found = await reconcileProduction(root, { ...job, id: "job-scan", status: "unknown" });
+  assert.equal(found?.video, delivered);
+});
+
+test("reconcileProduction rejects a manifest video outside the workspace", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cc-reconcile-escape-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ws = join(root, "run");
+  const outside = join(root, "outside.mp4");
+  await mkdir(join(ws, "release"), { recursive: true });
+  await writeFile(outside, mp4);
+  await writeFile(
+    join(ws, "artifact_manifest.json"),
+    JSON.stringify({ artifacts: [{ category: "final_video", path: outside }] }),
+  );
+  await writeFile(
+    join(ws, "storyboard.json"),
+    JSON.stringify({ octop_creation_id: "job-escape", locked_input: { sha256: "abc" } }),
+  );
+  assert.equal(
+    await reconcileProduction(root, { ...job, id: "job-escape", status: "unknown" }),
+    null,
+  );
+});
+
 test("capsule_params.video_engine follows the server-issued video engine", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "cc-engine-"));
   t.after(() => rm(root, { recursive: true, force: true }));

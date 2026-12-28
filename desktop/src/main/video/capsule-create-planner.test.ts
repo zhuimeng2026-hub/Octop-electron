@@ -4,6 +4,7 @@ import test from "node:test";
 import type { CapsuleLibraryContext, Draft } from "../../shared/capsule-conversation";
 import {
   creationMessages,
+  detectCreationMode,
   parseCreationPlan,
   parseCreationPlanDetailed,
   suggestedShotSplit,
@@ -284,4 +285,88 @@ test("legacy drafts without kind normalize below the engine minimum to still and
     { min: 5, max: 15 },
   );
   assert.equal(h3Max?.shots[1]?.seconds, 8);
+});
+
+test("detectCreationMode routes image-only briefs to image mode and keeps video words as video", () => {
+  assert.equal(detectCreationMode("生成一张皮卡丘的图片"), "image");
+  assert.equal(detectCreationMode("画一张赛博朋克风格的城市夜景插画"), "image");
+  assert.equal(detectCreationMode("帮我做一个 15 秒皮卡丘视频"), "video");
+  assert.equal(detectCreationMode("生成一张图片做成 10 秒视频"), "video");
+  assert.equal(detectCreationMode("Write a product short"), "video");
+  assert.equal(detectCreationMode("make a poster of a cat"), "image");
+  assert.equal(detectCreationMode("做一张海报"), "image");
+});
+
+test("image mode messages ask for still prompts only and never demand a video shot", () => {
+  const messages = creationMessages("生成一张皮卡丘的图片", "9:16", context, undefined, undefined, undefined, "image");
+  const user = messages[0]?.role === "system" ? messages[1]?.content : "";
+  assert.equal(typeof user, "string");
+  assert.match(user as string, /IMAGE-ONLY/);
+  assert.match(user as string, /Set kind to "still"/);
+  assert.equal((user as string).includes("Include at least one video shot"), false);
+  assert.equal((user as string).includes("one of 6 or 10 seconds"), false);
+});
+
+test("image mode parses 1-4 still prompts and ignores video shots or 5+ prompts", () => {
+  const draft = parseCreationPlan(
+    '{"shots":[{"id":"s1","seconds":8,"description":"黄色电气鼠在森林里"},{"id":"s2","description":"皮卡丘拍特写"}]}',
+    "生成皮卡丘图片",
+    "9:16",
+    undefined,
+    undefined,
+    undefined,
+    "image",
+  );
+  assert.equal(draft?.mode, "image");
+  assert.deepEqual(draft?.shots, [
+    { id: "s1", kind: "still", seconds: 1, description: "黄色电气鼠在森林里" },
+    { id: "s2", kind: "still", seconds: 1, description: "皮卡丘拍特写" },
+  ]);
+  const videoShot = parseCreationPlanDetailed(
+    '{"shots":[{"id":"s1","kind":"video","seconds":6,"description":"a"}]}',
+    "brief",
+    "16:9",
+    undefined,
+    undefined,
+    undefined,
+    "image",
+  );
+  assert.deepEqual(videoShot, { ok: false, reason: "SHOT_KIND", index: 0 });
+  const five = JSON.stringify({
+    shots: ["s1", "s2", "s3", "s4", "s5"].map((id) => ({ id, kind: "still", seconds: 1, description: "p" })),
+  });
+  assert.deepEqual(
+    parseCreationPlanDetailed(five, "brief", "16:9", undefined, undefined, undefined, "image"),
+    { ok: false, reason: "SHOT_COUNT" },
+  );
+});
+
+test("image mode rejects a single-shot edit and legacy video drafts keep their mode", () => {
+  const previous = {
+    revision: 3,
+    brief: "旧视频草稿",
+    aspectRatio: "9:16" as const,
+    shots: [{ id: "s1", kind: "video" as const, seconds: 6, description: "old" }],
+  };
+  assert.equal(
+    parseCreationPlan(
+      '{"shots":[{"id":"s1","seconds":1,"description":"x"}]}',
+      "edit",
+      "9:16",
+      previous,
+      "s1",
+      undefined,
+      "image",
+    ),
+    null,
+  );
+  const revised = parseCreationPlan(
+    '{"shots":[{"id":"s1","seconds":6,"description":"new"}]}',
+    "edit",
+    "9:16",
+    previous,
+    "s1",
+    { min: 6, max: 10, allowed: [6, 10] },
+  );
+  assert.equal(revised?.shots[0]?.kind, "video");
 });

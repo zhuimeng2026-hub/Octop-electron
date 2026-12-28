@@ -85,10 +85,19 @@ function isCreationShot(value: unknown): value is CapsuleConversationShot {
   );
 }
 
+export const MAX_CREATE_IMAGE_SHOTS = 4;
+
 export function isCreationDraft(
   value: unknown,
 ): value is CapsuleConversationDraft {
   if (!isRecord(value)) return false;
+  if (
+    value.mode !== undefined &&
+    value.mode !== "video" &&
+    value.mode !== "image"
+  ) {
+    return false;
+  }
   if (
     typeof value.revision !== "number" ||
     !Number.isSafeInteger(value.revision) ||
@@ -102,6 +111,20 @@ export function isCreationDraft(
     value.shots.length > MAX_CREATE_SHOTS
   ) {
     return false;
+  }
+  if (value.mode === "image") {
+    if (value.shots.length > MAX_CREATE_IMAGE_SHOTS) return false;
+    if (
+      !value.shots.every(
+        (shot) =>
+          isRecord(shot) &&
+          shot.kind === "still" &&
+          shot.seconds === 1 &&
+          isCreationShot(shot),
+      )
+    ) {
+      return false;
+    }
   }
   let total = 0;
   const ids: string[] = [];
@@ -233,6 +256,19 @@ function parseJob(value: unknown): CapsuleCreateJob | null {
   };
   const code = optionalString(value.code, 128);
   if (code) job.code = code;
+  if (Array.isArray(value.imageUrls)) {
+    if (
+      value.imageUrls.length > 0 &&
+      value.imageUrls.length <= MAX_CREATE_IMAGE_SHOTS &&
+      value.imageUrls.every(
+        (url): url is string =>
+          typeof url === "string" &&
+          /^octop:\/\/app\/video\/creation-image\/[a-f0-9]{64}$/.test(url),
+      )
+    ) {
+      job.imageUrls = value.imageUrls;
+    }
+  }
   return job;
 }
 

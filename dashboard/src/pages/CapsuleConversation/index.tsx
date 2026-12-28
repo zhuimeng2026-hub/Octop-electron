@@ -7,6 +7,7 @@ import {
   Col,
   Empty,
   Input,
+  Radio,
   Row,
   Select,
   Space,
@@ -15,10 +16,7 @@ import {
   Typography,
 } from "antd";
 import { useTranslation } from "react-i18next";
-import {
-  isLocalLibraryAvailable,
-  localLibrary,
-} from "../../api/localLibrary";
+import { isLocalLibraryAvailable, localLibrary } from "../../api/localLibrary";
 import { getAuthToken } from "../../api/request";
 import BillingQuoteConfirm from "../../components/BillingQuoteConfirm";
 import BillingStatus from "../../components/BillingStatus";
@@ -112,6 +110,7 @@ type PendingQuote = {
   kind: "new" | "edit";
   text: string;
   sceneId?: string;
+  mode?: CreationMode;
 };
 
 export interface CapsuleConversationProps {
@@ -131,7 +130,9 @@ function lastProjectStorageKey(accountKey: string): string {
   return `octop.capsule-conversation.last-project.${accountKey || "anonymous"}`;
 }
 
-function detectAspectRatio(text: string): CapsuleConversationAspectRatio | null {
+function detectAspectRatio(
+  text: string,
+): CapsuleConversationAspectRatio | null {
   const portrait = /9\s*[:：]\s*16|竖屏|竖版/i.exec(text);
   const landscape = /16\s*[:：]\s*9|横屏|横版/i.exec(text);
   if (portrait && landscape)
@@ -143,6 +144,26 @@ function detectAspectRatio(text: string): CapsuleConversationAspectRatio | null 
 
 function jobErrorKey(code: string | undefined): string {
   return (code && ERROR_KEYS[code]) || "capsuleConversation.errorGeneric";
+}
+
+const VIDEO_INTENT_RE =
+  /(视频|短片|影片|动画|成片|分镜|镜头|video|storyboard|short film|\bclip\b|\bmp4\b)|(\d+)\s*(?:秒|seconds?|secs?|\bs\b)/i;
+const IMAGE_INTENT_RE =
+  /(?:生成|画|绘制|制作|做|出|来)\s*(?:一|几|两|三|四|\d+)?\s*[张幅个份]?[^。！？\n]{0,24}?(?:图片|图像|照片|插画|壁纸|海报|头像|表情包|贴纸|图标|logo)|文生图|生图|图片|图像|插画|壁纸|海报|头像|表情包|text[- ]to[- ]image|(?:generate|create|make|draw|design)\s+(?:an?\s+|some\s+)?(?:\w+\s+){0,3}(?:images?|pictures?|photos?|illustrations?|posters?|wallpapers?|logos?|stickers?)/i;
+
+/** Auto-detect an image-only brief; explicit video keywords win. */
+function detectImageIntent(text: string): boolean {
+  if (VIDEO_INTENT_RE.test(text)) return false;
+  return IMAGE_INTENT_RE.test(text);
+}
+
+type ModeChoice = "auto" | "video" | "image";
+type CreationMode = "video" | "image";
+
+function draftMode(
+  draft: CapsuleConversationDraft | null | undefined,
+): CreationMode {
+  return draft?.mode === "image" ? "image" : "video";
 }
 
 export default function CapsuleConversation({
@@ -157,14 +178,17 @@ export default function CapsuleConversation({
 
   const [projects, setProjects] = useState<string[]>([]);
   const [project, setProject] = useState<CapsuleCreateProject | null>(null);
-  const [selection, setSelection] = useState<CapsuleCreateSelection | undefined>(
-    undefined,
-  );
+  const [selection, setSelection] = useState<
+    CapsuleCreateSelection | undefined
+  >(undefined);
   const [selectionNotice, setSelectionNotice] = useState("");
   const [messages, setMessages] = useState<TranscriptEntry[]>([]);
   const [pendingBrief, setPendingBrief] = useState<string | null>(null);
+  const [pendingBriefMode, setPendingBriefMode] =
+    useState<CreationMode>("video");
   const [pendingQuote, setPendingQuote] = useState<PendingQuote | null>(null);
   const [briefInput, setBriefInput] = useState("");
+  const [modeChoice, setModeChoice] = useState<ModeChoice>("auto");
   const [selectedShotId, setSelectedShotId] = useState<string | null>(null);
   const [editInput, setEditInput] = useState("");
   const [confirmedRevision, setConfirmedRevision] = useState<number | null>(
@@ -311,8 +335,10 @@ export default function CapsuleConversation({
     setSelectionNotice("");
     setMessages([]);
     setPendingBrief(null);
+    setPendingBriefMode("video");
     setPendingQuote(null);
     setBriefInput("");
+    setModeChoice("auto");
     setSelectedShotId(null);
     setEditInput("");
     setConfirmedRevision(null);
@@ -371,7 +397,11 @@ export default function CapsuleConversation({
       const seq = ++seqRef.current;
       try {
         const raw = await activeBridge.invoke(token, { op: "list" });
-        if (cancelled || session !== sessionRef.current || seq !== seqRef.current)
+        if (
+          cancelled ||
+          session !== sessionRef.current ||
+          seq !== seqRef.current
+        )
           return;
         const reply = parseListReply(raw);
         if (!reply || !reply.ok) return;
@@ -418,7 +448,11 @@ export default function CapsuleConversation({
   const selectedShot =
     draft?.shots.find((shot) => shot.id === selectedShotId) ?? null;
 
-  const quoteNew = async (brief: string, ratio: CapsuleConversationAspectRatio) => {
+  const quoteNew = async (
+    brief: string,
+    ratio: CapsuleConversationAspectRatio,
+    mode?: CreationMode,
+  ) => {
     const activeBridge = getCapsuleCreateBridge();
     if (!activeBridge || busyRef.current) return;
     const token = getAuthToken();
@@ -449,6 +483,7 @@ export default function CapsuleConversation({
         text: brief,
         aspectRatio: ratio,
         ...(selection ? { selection } : {}),
+        ...(mode === "image" ? { mode } : {}),
       };
       const raw = await activeBridge.invoke(token, request);
       if (session !== sessionRef.current || seq !== seqRef.current) return;
@@ -468,6 +503,7 @@ export default function CapsuleConversation({
         baseRevision: 0,
         kind: "new",
         text: brief,
+        ...(mode ? { mode } : {}),
       });
       setNoticeText(t("capsuleConversation.quoteReady"));
     } catch {
@@ -488,24 +524,33 @@ export default function CapsuleConversation({
       return;
     }
     if (!isValidCreateText(clean)) {
-      setErrorText(t("capsuleConversation.briefTooLong", { max: MAX_CREATE_TEXT_LENGTH }));
+      setErrorText(
+        t("capsuleConversation.briefTooLong", { max: MAX_CREATE_TEXT_LENGTH }),
+      );
       return;
     }
     setErrorText("");
     setStaleNotice("");
     setBriefInput("");
     appendMessage({ role: "user", text: clean });
+    const mode: CreationMode =
+      modeChoice === "auto"
+        ? detectImageIntent(clean)
+          ? "image"
+          : "video"
+        : modeChoice;
     const detected = detectAspectRatio(clean);
     if (detected) {
-      void quoteNew(clean, detected);
+      void quoteNew(clean, detected, mode);
     } else {
       setPendingBrief(clean);
+      setPendingBriefMode(mode);
     }
   };
 
   const chooseRatio = (ratio: CapsuleConversationAspectRatio) => {
     if (!pendingBrief) return;
-    void quoteNew(pendingBrief, ratio);
+    void quoteNew(pendingBrief, ratio, pendingBriefMode);
   };
 
   const quoteEdit = async () => {
@@ -525,7 +570,9 @@ export default function CapsuleConversation({
       return;
     }
     if (!isValidCreateText(clean)) {
-      setErrorText(t("capsuleConversation.briefTooLong", { max: MAX_CREATE_TEXT_LENGTH }));
+      setErrorText(
+        t("capsuleConversation.briefTooLong", { max: MAX_CREATE_TEXT_LENGTH }),
+      );
       return;
     }
     const session = sessionRef.current;
@@ -618,6 +665,7 @@ export default function CapsuleConversation({
         applyProject(reply.project);
         const next = reply.project.turns.at(-1);
         setPendingBrief(null);
+        setPendingBriefMode("video");
         setBriefInput("");
         setEditInput("");
         setConfirmedRevision(null);
@@ -674,7 +722,11 @@ export default function CapsuleConversation({
     setNoticeText("");
     appendMessage({
       role: "assistant",
-      text: t("capsuleConversation.produceStarted"),
+      text: t(
+        draftMode(draft) === "image"
+          ? "capsuleConversation.produceStartedImage"
+          : "capsuleConversation.produceStarted",
+      ),
     });
     try {
       const raw = await activeBridge.invoke(token, {
@@ -693,12 +745,17 @@ export default function CapsuleConversation({
       if (reply.project) applyProject(reply.project);
       setProduceConfirmed(false);
       if (reply.ok) {
+        const produced = t(
+          draftMode(draft) === "image"
+            ? "capsuleConversation.producedNoticeImage"
+            : "capsuleConversation.producedNotice",
+        );
         appendMessage({
           role: "assistant",
-          text: t("capsuleConversation.producedNotice"),
+          text: produced,
           tone: "success",
         });
-        setNoticeText(t("capsuleConversation.producedNotice"));
+        setNoticeText(produced);
         return;
       }
       failFromCode(reply.code);
@@ -744,10 +801,15 @@ export default function CapsuleConversation({
         return;
       }
       if (reply.ok) {
-        setNoticeText(t("capsuleConversation.exportedNotice"));
+        const exported = t(
+          draftMode(draft) === "image"
+            ? "capsuleConversation.exportedImageNotice"
+            : "capsuleConversation.exportedNotice",
+        );
+        setNoticeText(exported);
         appendMessage({
           role: "assistant",
-          text: t("capsuleConversation.exportedNotice"),
+          text: exported,
           tone: "success",
         });
         return;
@@ -825,6 +887,8 @@ export default function CapsuleConversation({
     setProject(null);
     setPendingQuote(null);
     setPendingBrief(null);
+    setPendingBriefMode("video");
+    setModeChoice("auto");
     setConfirmedRevision(null);
     setSelectedShotId(null);
     setEditInput("");
@@ -878,57 +942,70 @@ export default function CapsuleConversation({
   const renderDraftShots = (
     value: CapsuleConversationDraft,
     interactive: boolean,
-  ) => (
-    <Space direction="vertical" size="small" style={{ width: "100%" }}>
-      {value.shots.map((shot) => {
-        const active = interactive && shot.id === selectedShotId;
-        return (
-          <button
-            key={shot.id}
-            type="button"
-            aria-pressed={active}
-            disabled={!interactive}
-            aria-label={t("capsuleConversation.selectShotLabel", {
-              id: shot.id,
-            })}
-            onClick={() => {
-              if (interactive) {
-                setSelectedShotId(shot.id);
-                setEditInput("");
-              }
-            }}
-            style={{
-              display: "block",
-              width: "100%",
-              textAlign: "left",
-              padding: "8px 12px",
-              borderRadius: 8,
-              cursor: interactive ? "pointer" : "default",
-              border: active ? "2px solid #1677ff" : "1px solid #d9d9d9",
-              background: active ? "#e6f4ff" : "transparent",
-            }}
-          >
-            <Space size="small" wrap>
-              <Typography.Text strong>#{shot.id}</Typography.Text>
-              <Typography.Text type="secondary">
-                {t("capsuleConversation.shotMeta", { seconds: shot.seconds })}
-              </Typography.Text>
-              {shot.kind && (
-                <Tag color={shot.kind === "video" ? "blue" : "default"}>
-                  {t(
-                    shot.kind === "video"
-                      ? "capsuleConversation.shotKindVideo"
-                      : "capsuleConversation.shotKindStill",
-                  )}
-                </Tag>
-              )}
-            </Space>
-            <div>{shot.description}</div>
-          </button>
-        );
-      })}
-    </Space>
-  );
+  ) => {
+    const imageMode = draftMode(value) === "image";
+    return (
+      <Space direction="vertical" size="small" style={{ width: "100%" }}>
+        {value.shots.map((shot) => {
+          const active = interactive && shot.id === selectedShotId;
+          return (
+            <button
+              key={shot.id}
+              type="button"
+              aria-pressed={active}
+              disabled={!interactive}
+              aria-label={t("capsuleConversation.selectShotLabel", {
+                id: shot.id,
+              })}
+              onClick={() => {
+                if (interactive) {
+                  setSelectedShotId(shot.id);
+                  setEditInput("");
+                }
+              }}
+              style={{
+                display: "block",
+                width: "100%",
+                textAlign: "left",
+                padding: "8px 12px",
+                borderRadius: 8,
+                cursor: interactive ? "pointer" : "default",
+                border: active ? "2px solid #1677ff" : "1px solid #d9d9d9",
+                background: active ? "#e6f4ff" : "transparent",
+              }}
+            >
+              <Space size="small" wrap>
+                <Typography.Text strong>#{shot.id}</Typography.Text>
+                {imageMode ? (
+                  <Tag color="purple">
+                    {t("capsuleConversation.shotKindImage")}
+                  </Tag>
+                ) : (
+                  <>
+                    <Typography.Text type="secondary">
+                      {t("capsuleConversation.shotMeta", {
+                        seconds: shot.seconds,
+                      })}
+                    </Typography.Text>
+                    {shot.kind && (
+                      <Tag color={shot.kind === "video" ? "blue" : "default"}>
+                        {t(
+                          shot.kind === "video"
+                            ? "capsuleConversation.shotKindVideo"
+                            : "capsuleConversation.shotKindStill",
+                        )}
+                      </Tag>
+                    )}
+                  </>
+                )}
+              </Space>
+              <div>{shot.description}</div>
+            </button>
+          );
+        })}
+      </Space>
+    );
+  };
 
   if (!bridge) {
     return (
@@ -1066,7 +1143,17 @@ export default function CapsuleConversation({
                 {
                   id: -1,
                   role: "assistant",
-                  text: t("capsuleConversation.greeting"),
+                  text: t(
+                    (draft
+                      ? draftMode(draft)
+                      : pendingBrief
+                      ? pendingBriefMode
+                      : modeChoice === "image"
+                      ? "image"
+                      : "video") === "image"
+                      ? "capsuleConversation.greetingImage"
+                      : "capsuleConversation.greeting",
+                  ),
                 },
                 "greeting",
               )}
@@ -1147,20 +1234,38 @@ export default function CapsuleConversation({
                   </div>
                 ) : (
                   <Space direction="vertical" style={{ width: "100%" }}>
+                    <Radio.Group
+                      aria-label={t("capsuleConversation.modeLabel")}
+                      value={modeChoice}
+                      disabled={busy}
+                      onChange={(event) =>
+                        setModeChoice(event.target.value as ModeChoice)
+                      }
+                    >
+                      <Radio value="auto">
+                        {t("capsuleConversation.modeAuto")}
+                      </Radio>
+                      <Radio value="video">
+                        {t("capsuleConversation.modeVideo")}
+                      </Radio>
+                      <Radio value="image">
+                        {t("capsuleConversation.modeImage")}
+                      </Radio>
+                    </Radio.Group>
                     <Input.TextArea
                       aria-label={t("capsuleConversation.briefLabel")}
                       value={briefInput}
                       maxLength={MAX_CREATE_TEXT_LENGTH}
                       autoSize={{ minRows: 2, maxRows: 5 }}
-                      placeholder={t("capsuleConversation.briefPlaceholder")}
+                      placeholder={t(
+                        modeChoice === "image"
+                          ? "capsuleConversation.briefPlaceholderImage"
+                          : "capsuleConversation.briefPlaceholder",
+                      )}
                       onChange={(event) => setBriefInput(event.target.value)}
                       disabled={busy}
                     />
-                    <Button
-                      type="primary"
-                      loading={busy}
-                      onClick={submitBrief}
-                    >
+                    <Button type="primary" loading={busy} onClick={submitBrief}>
                       {t("capsuleConversation.send")}
                     </Button>
                   </Space>
@@ -1201,14 +1306,25 @@ export default function CapsuleConversation({
                     {t("capsuleConversation.sendEdit")}
                   </Button>
                   {confirmed && (
-                    <Card size="small" title={t("capsuleConversation.produceTitle")}>
+                    <Card
+                      size="small"
+                      title={t(
+                        draftMode(draft) === "image"
+                          ? "capsuleConversation.produceTitleImage"
+                          : "capsuleConversation.produceTitle",
+                      )}
+                    >
                       <Space
                         direction="vertical"
                         size="small"
                         style={{ width: "100%" }}
                       >
                         <Typography.Text type="secondary">
-                          {t("capsuleConversation.produceHint")}
+                          {t(
+                            draftMode(draft) === "image"
+                              ? "capsuleConversation.produceHintImage"
+                              : "capsuleConversation.produceHint",
+                          )}
                         </Typography.Text>
                         <Input
                           value={maxCredits}
@@ -1228,9 +1344,14 @@ export default function CapsuleConversation({
                             setProduceConfirmed(event.target.checked)
                           }
                         >
-                          {t("capsuleConversation.produceConfirmLabel", {
-                            credits: maxCredits.trim() || "—",
-                          })}
+                          {t(
+                            draftMode(draft) === "image"
+                              ? "capsuleConversation.produceConfirmLabelImage"
+                              : "capsuleConversation.produceConfirmLabel",
+                            {
+                              credits: maxCredits.trim() || "—",
+                            },
+                          )}
                         </Checkbox>
                         <Button
                           danger
@@ -1243,7 +1364,11 @@ export default function CapsuleConversation({
                           }
                           onClick={() => void produce()}
                         >
-                          {t("capsuleConversation.produceButton")}
+                          {t(
+                            draftMode(draft) === "image"
+                              ? "capsuleConversation.produceButtonImage"
+                              : "capsuleConversation.produceButton",
+                          )}
                         </Button>
                       </Space>
                     </Card>
@@ -1254,7 +1379,14 @@ export default function CapsuleConversation({
           </Card>
         </Col>
         <Col xs={24} lg={13}>
-          <Card size="small" title={t("capsuleConversation.rightTitle")}>
+          <Card
+            size="small"
+            title={t(
+              draftMode(draft) === "image"
+                ? "capsuleConversation.rightTitleImage"
+                : "capsuleConversation.rightTitle",
+            )}
+          >
             {!draft ? (
               <Empty description={t("capsuleConversation.emptyPreview")} />
             ) : (
@@ -1402,6 +1534,49 @@ export default function CapsuleConversation({
                 {lastTurn?.billing && (
                   <BillingStatus billing={lastTurn.billing} />
                 )}
+                {draftMode(draft) === "image" &&
+                  jobs.some(
+                    (job) => job.imageUrls && job.imageUrls.length > 0,
+                  ) && (
+                    <div>
+                      <Typography.Text strong>
+                        {t("capsuleConversation.imagePreviewTitle")}
+                      </Typography.Text>
+                      <Space
+                        direction="vertical"
+                        size="small"
+                        style={{ width: "100%", marginTop: 8 }}
+                      >
+                        {jobs
+                          .filter(
+                            (job) => job.imageUrls && job.imageUrls.length > 0,
+                          )
+                          .map((job) => (
+                            <Space key={job.id} wrap size="small">
+                              {job.imageUrls!.map((url, index) => (
+                                <img
+                                  key={url}
+                                  src={url}
+                                  alt={t(
+                                    "capsuleConversation.imagePreviewAlt",
+                                    {
+                                      index: index + 1,
+                                    },
+                                  )}
+                                  style={{
+                                    width: 160,
+                                    height: 160,
+                                    objectFit: "cover",
+                                    borderRadius: 6,
+                                    border: "1px solid #d9d9d9",
+                                  }}
+                                />
+                              ))}
+                            </Space>
+                          ))}
+                      </Space>
+                    </div>
+                  )}
                 {jobs.length > 0 && (
                   <div>
                     <Typography.Text strong>
@@ -1436,7 +1611,9 @@ export default function CapsuleConversation({
                               loading={exportingJobId === job.id}
                               onClick={() => void exportJob(job.id)}
                             >
-                              {t("capsuleConversation.exportButton")}
+                              {job.imageUrls && job.imageUrls.length > 0
+                                ? t("capsuleConversation.exportImageButton")
+                                : t("capsuleConversation.exportButton")}
                             </Button>
                           )}
                         </Space>

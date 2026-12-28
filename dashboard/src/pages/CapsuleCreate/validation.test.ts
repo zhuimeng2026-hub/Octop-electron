@@ -108,6 +108,95 @@ describe("capsule create validation", () => {
     ).toBe(false);
   });
 
+  it("accepts image-mode drafts and rejects malformed image mode replies", () => {
+    const imageDraft = {
+      revision: 1,
+      brief: "生成一张皮卡丘的图片",
+      aspectRatio: "9:16",
+      mode: "image",
+      shots: [
+        { id: "s1", kind: "still", seconds: 1, description: "黄色电气鼠" },
+        { id: "s2", kind: "still", seconds: 1, description: "特写" },
+      ],
+    };
+    expect(isCreationDraft(imageDraft)).toBe(true);
+    expect(isCreationDraft({ ...imageDraft, mode: "photo" })).toBe(false);
+    expect(
+      isCreationDraft({
+        ...imageDraft,
+        shots: [{ id: "s1", kind: "video", seconds: 1, description: "x" }],
+      }),
+    ).toBe(false);
+    expect(
+      isCreationDraft({
+        ...imageDraft,
+        shots: [{ id: "s1", kind: "still", seconds: 6, description: "x" }],
+      }),
+    ).toBe(false);
+    expect(
+      isCreationDraft({
+        ...imageDraft,
+        shots: ["s1", "s2", "s3", "s4", "s5"].map((id) => ({
+          id,
+          kind: "still",
+          seconds: 1,
+          description: "x",
+        })),
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps only well-formed image preview URLs on completed jobs", () => {
+    const token = "a".repeat(64);
+    const good = parseProjectReply({
+      ok: true,
+      project: {
+        id: "p1",
+        turns: [
+          {
+            text: "生成一张皮卡丘的图片",
+            draft: {
+              revision: 1,
+              brief: "生成一张皮卡丘的图片",
+              aspectRatio: "9:16",
+              mode: "image",
+              shots: [
+                { id: "s1", kind: "still", seconds: 1, description: "皮卡丘" },
+              ],
+            },
+          },
+        ],
+        jobs: [
+          {
+            id: "j1",
+            revision: 1,
+            status: "completed",
+            imageUrls: [`octop://app/video/creation-image/${token}`],
+          },
+        ],
+      },
+    });
+    expect(good?.ok && good.project.jobs[0]?.imageUrls).toEqual([
+      `octop://app/video/creation-image/${token}`,
+    ]);
+    const bad = parseProjectReply({
+      ok: true,
+      project: {
+        id: "p1",
+        turns: [],
+        jobs: [
+          {
+            id: "j2",
+            revision: 1,
+            status: "completed",
+            imageUrls: ["file:///C:/secret.png"],
+          },
+        ],
+      },
+    });
+    expect(bad?.ok && bad.project.jobs[0]?.imageUrls).toBeUndefined();
+  });
+
   it("validates optional shot kind on real storyboards", () => {
     const withKind = (kind: unknown) => ({
       ...makeDraft([{ id: "s1", seconds: 10 }]),

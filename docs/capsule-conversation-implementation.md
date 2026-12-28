@@ -601,3 +601,41 @@ B 启动提示词：
 **尚未做（按 MVP 口径可暂缓）**
 - CNB Release `dist-2026-12-09` 上的组件包与 `manifest.json` 仍是 `capsule-cinema-71bef73`；`0183ca0` 组件包未重新打包/上传。真机走本地源码/开发覆盖即可使用 H3 映射；走受管已安装组件路径前需按 `docs/design/portable-video-components/PUBLISH-COMPONENTS.md` 重新打包发布，并让 `publish-dist-release.py` / `verify-dist-release.py` 对齐 `component-locks.json`。
 
+### 16.5 对话式制作「文生图」图片模式（2026-12-28 落地）
+
+> 状态：**已实现（开发版桌面端 + 后台中继已就绪）**。条目见 docs/todo.md T-009。
+
+- 规划层（`desktop/src/main/video/capsule-create-planner.ts`）：`Draft.mode: "image" | "video"`（缺省按视频兼容旧项目）；
+  图片模式下规划器只产出 ≤4 个 still 提示词，不强制视频镜头、不校验视频时长，解析失败码新增
+  `MODE_MISMATCH`；新简报默认自动判定（视频关键词优先，其次图片关键词，其余按视频），用户也可在
+  页面显式选「自动识别 / 视频 / 图片」。
+- 生产层（新增 `desktop/src/main/video/capsule-create-images.ts`）：图片模式只走
+  `POST /api/llm/media/images/generations`（经任务级 loopback adaptor 的 `imageRelay` 透传），
+  请求体按后台 `MediaCallMeta` 必填字段注入 `task_id`（job id）与每次调用随机的 `call_id`
+  （后台 `extra="forbid"`，缺字段会 422）；不启动影棚 `produce_video`、不出 MP4；响应支持
+  OpenAI 与 MiniMax 两种 b64 形状，按签名校验图片头，图片写入
+  `{root}/runs/{jobId}/images/s{n}.png|jpg|webp` 并记录 `images.json`；HTTP 4xx 按服务端
+  `error.code` 阻断（日志带 422 `detail` 摘要，不落 prompt）、5xx/无图归 `RECONCILE_REQUIRED`。
+  视频链路行为不变。
+- 页面层（`dashboard/src/pages/CapsuleConversation`）：右栏图片模式下渲染生成图片预览（经
+  `octop://app/video/creation-image/<capability>` 由主进程按文件能力令牌下发），导出按钮改为
+  「导出图片」逐张保存；生产确认卡片与问候语按模式切换文案。zh/en 同步。
+- 计费：报价/确认/结算沿用现有 LLM 报价与任务预算链路，不新增未计费调用；图片模式放行条件只要求
+  `mediaConfig.imageEnabled`（图片模式不再要求 `videoEnabled`）。
+
+### 16.6 T-009 完成回写（2026-12-28）
+
+- `docs/todo.md` T-009 状态改为 ✅ 已完成（本条）。
+- 验收：图片意图不产生 `produce_video` 调用（`capsule-create-images.test.ts` 断言 studio 零调用）；
+  图片预览以 `<img>` 渲染并带 capability URL（`index.test.tsx`）；导出按钮在图片模式导出图片文件；
+  视频简报仍走 `produce_video → MP4`（既有测试未回归）；报价/确认/结算走现有 LLM 链路
+  （`creationRequest` 测试覆盖）。
+
+### 16.7 已知边界
+
+- 图片模式当前只做「文本提示词 → 文生图」，不带商品主图参考；后续可复用 `reference_image`
+  （上游 MiniMax 工具支持 character/object 参考）。
+- `exposeImage` 的 capability URL 由主进程在读取 `read` 快照时按路径签发，12 小时有效、随文件变更失效；
+  与现有 scene-media 令牌同一张表管理。
+- 后台 `/api/llm/media/images/generations` 沿用 `media_generation` 应用会话鉴权与模型锁定，未纳入
+  逐次积分 hold/settle（与 §15.1 同一边界）。

@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { BillingCallInfo, LlmMessage } from "../../shared/billing-contract";
-import type { CapsuleLibraryContext, Draft } from "../../shared/capsule-conversation";
+import type { CapsuleLibraryContext, CreationMode, Draft } from "../../shared/capsule-conversation";
 import type { LlmCompleter } from "../external-apps/llm-completion";
 import { writeFileAtomic } from "../storage/atomic-write";
 import {
   DEFAULT_VIDEO_DURATION,
   creationMessages,
+  detectCreationMode,
+  draftMode,
   parseCreationPlanDetailed,
   type VideoDurationSpec,
 } from "./capsule-create-planner";
@@ -21,6 +23,7 @@ type Turn = { text: string; draft: Draft; sceneId?: string; billing: BillingCall
 type Pending = {
   text: string;
   ratio: Draft["aspectRatio"];
+  mode: CreationMode;
   sceneId?: string;
   ack: Ack;
   messages: LlmMessage[];
@@ -32,6 +35,8 @@ export type Production = {
   status: "running" | "unknown" | "completed" | "blocked";
   workspace?: string;
   video?: string;
+  /** Absolute paths of verified still images (image mode only). */
+  images?: string[];
   code?: string;
 };
 type Project = {
@@ -54,6 +59,10 @@ export type CreationDeps = {
   /** Active engine's single-clip image-to-video duration bounds. */
   videoSpec?: () => Promise<VideoDurationSpec>;
   exportVideo?: (job: Production) => Promise<boolean>;
+  /** Save one generated still image (image mode). */
+  exportImage?: (job: Production, index: number) => Promise<boolean>;
+  /** Mint a renderer-loadable URL for one verified still image. */
+  exposeImage?: (path: string) => Promise<string>;
   produce: (
     job: Production,
     turn: Turn,
@@ -106,13 +115,25 @@ function validSelection(x: unknown): x is Selection {
     x.assetIds.includes(x.mainImageId)
   );
 }
-function snapshot(project: Project) {
+async function snapshot(project: Project, exposeImage?: (path: string) => Promise<string>) {
+  const jobs = await Promise.all(
+    project.jobs.map(async ({ id, revision, status, code, images }) => {
+      const imageUrls = images?.length && exposeImage ? await Promise.all(images.map((path) => exposeImage(path))) : undefined;
+      return {
+        id,
+        revision,
+        status,
+        code,
+        ...(imageUrls?.length ? { imageUrls } : {}),
+      };
+    }),
+  );
   return {
     id: project.id,
     turns: project.turns,
     selection: project.selection,
     uncertain: project.uncertain,
-    jobs: project.jobs.map(({ id, revision, status, code }) => ({ id, revision, status, code })),
+    jobs,
   };
 }
 const CREATION_OPS = new Set([
@@ -163,10 +184,18 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       }
     }
     if (input.op === "read" && only(input, ["op", "projectId"]))
-      return { ok: true, project: snapshot(project) };
+      return { ok: true, project: await snapshot(project, deps.exposeImage) };
     if (input.op === "export" && only(input, ["op", "projectId", "jobId"])) {
       const job = project.jobs.find((j) => j.id === input.jobId && j.status === "completed");
-      if (!job || !deps.exportVideo) return fail("NO_VIDEO");
+      if (!job) return fail("NO_VIDEO");
+      if (job.images?.length) {
+        if (!deps.exportImage) return fail("NO_VIDEO");
+        for (let index = 0; index < job.images.length; index += 1) {
+          if (!(await deps.exportImage(job, index))) return fail("EXPORT_CANCELLED");
+        }
+        return { ok: true };
+      }
+      if (!deps.exportVideo) return fail("NO_VIDEO");
       return (await deps.exportVideo(job)) ? { ok: true } : fail("EXPORT_CANCELLED");
     }
     if (input.op === "reconcile") {
@@ -177,7 +206,7 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
         return fail("INVALID_INPUT");
       const unknownJobs = project.jobs.filter((j) => j.status === "unknown");
       if (!unknownJobs.length && !project.uncertain)
-        return { ok: true, project: snapshot(project) };
+        return { ok: true, project: await snapshot(project, deps.exposeImage) };
       if (input.action === "check") {
         if (deps.reconcile) {
           for (const job of unknownJobs) {
@@ -203,8 +232,8 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
         }
         const pending = project.jobs.some((j) => j.status === "unknown") || !!project.uncertain;
         return pending
-          ? { ok: false, code: "RECONCILE_REQUIRED", project: snapshot(project) }
-          : { ok: true, project: snapshot(project) };
+          ? { ok: false, code: "RECONCILE_REQUIRED", project: await snapshot(project, deps.exposeImage) }
+          : { ok: true, project: await snapshot(project, deps.exposeImage) };
       }
       // Explicit user confirmation that an unknown paid outcome is abandoned:
       // never auto-resubmit, never charge again, just release the project lock.
@@ -217,7 +246,7 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       log?.warn(
         `[capsule-create] reconcile abandoned project=${id.slice(0, 8)} unknown_jobs=${unknownJobs.length} reason=user_confirmed`,
       );
-      return { ok: true, project: snapshot(project) };
+      return { ok: true, project: await snapshot(project, deps.exposeImage) };
     }
     if (input.expectedRevision !== rev) return fail("STALE_REVISION");
     if (project.uncertain || project.jobs.some((j) => j.status === "unknown")) {
@@ -236,15 +265,26 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
           "aspectRatio",
           "selection",
           "sceneId",
+          "mode",
         ]) ||
         typeof input.text !== "string" ||
         !input.text.trim() ||
         input.text.length > 4000 ||
         (input.aspectRatio !== "9:16" && input.aspectRatio !== "16:9") ||
+        (input.mode !== undefined && input.mode !== "video" && input.mode !== "image") ||
         (previous && previous.aspectRatio !== input.aspectRatio) ||
         (input.sceneId !== undefined &&
           (!validId(input.sceneId) || !previous?.shots.some((s) => s.id === input.sceneId)))
       )
+        return fail("INVALID_INPUT");
+      // Mode resolution: an explicit choice wins; an existing project keeps its
+      // mode (a mid-project switch would invalidate the confirmed storyboard);
+      // a fresh brief falls back to auto-detection.
+      const requestedMode = input.mode as CreationMode | undefined;
+      const mode: CreationMode = previous
+        ? draftMode(previous)
+        : requestedMode ?? detectCreationMode(input.text);
+      if (previous && requestedMode !== undefined && requestedMode !== draftMode(previous))
         return fail("INVALID_INPUT");
       if (input.selection !== undefined) {
         if (!fresh || !validSelection(input.selection)) return fail("INVALID_SELECTION");
@@ -253,7 +293,15 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       const context = project.selection ? await deps.library(project.selection) : undefined;
       if (context === null) return fail("ASSET_UNAVAILABLE");
       const spec = deps.videoSpec ? await deps.videoSpec() : DEFAULT_VIDEO_DURATION;
-      const messages = creationMessages(input.text, input.aspectRatio, context, previous, input.sceneId, spec);
+      const messages = creationMessages(
+        input.text,
+        input.aspectRatio,
+        context,
+        previous,
+        input.sceneId,
+        spec,
+        mode,
+      );
       if (JSON.stringify(messages).length > 100000) return fail("CONTEXT_TOO_LARGE");
       const prep = await deps.prepare(messages, null);
       if (prep.state !== "quote_required") {
@@ -280,6 +328,7 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       project.pending = {
         text: input.text,
         ratio: input.aspectRatio,
+        mode,
         sceneId: input.sceneId,
         ack,
         messages,
@@ -300,8 +349,9 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       const spec = deps.videoSpec ? await deps.videoSpec() : DEFAULT_VIDEO_DURATION;
       if (
         ctx === null ||
-        JSON.stringify(creationMessages(pending.text, pending.ratio, ctx, previous, pending.sceneId, spec)) !==
-          JSON.stringify(pending.messages)
+        JSON.stringify(
+          creationMessages(pending.text, pending.ratio, ctx, previous, pending.sceneId, spec, pending.mode),
+        ) !== JSON.stringify(pending.messages)
       )
         return fail("REQUOTE_REQUIRED");
       const prep = await deps.prepare(pending.messages, pending.ack);
@@ -330,7 +380,15 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       delete project.uncertain;
       const parsed =
         result.ok && result.finishReason !== "length"
-          ? parseCreationPlanDetailed(result.content, pending.text, pending.ratio, previous, pending.sceneId, spec)
+          ? parseCreationPlanDetailed(
+              result.content,
+              pending.text,
+              pending.ratio,
+              previous,
+              pending.sceneId,
+              spec,
+              pending.mode,
+            )
           : { ok: false as const, reason: "INVALID_JSON" as const, index: undefined };
       if (!parsed.ok) {
         const code = result.ok ? "INVALID_PLAN" : result.code;
@@ -352,9 +410,9 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       project.turns.push({ text: pending.text, draft, sceneId: pending.sceneId, billing });
       await save();
       log?.info(
-        `[capsule-create] plan ready project=${id.slice(0, 8)} revision=${draft.revision} shots=${draft.shots.length} billing_status=${billing.status}`,
+        `[capsule-create] plan ready project=${id.slice(0, 8)} revision=${draft.revision} mode=${draftMode(draft)} shots=${draft.shots.length} billing_status=${billing.status}`,
       );
-      return { ok: true, project: snapshot(project) };
+      return { ok: true, project: await snapshot(project, deps.exposeImage) };
     }
     if (
       input.op === "produce" &&
@@ -368,7 +426,7 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       if (!turn || (project.pending && project.pending.until > Date.now()))
         return fail("CONFIRM_CURRENT_PLAN");
       if (project.jobs.some((j) => j.revision === rev && j.status === "completed"))
-        return { ok: true, project: snapshot(project) };
+        return { ok: true, project: await snapshot(project, deps.exposeImage) };
       const parent = project.jobs.find((j) => j.revision === rev - 1 && j.status === "completed");
       if (turn.sceneId && !parent && rev > 1 && project.jobs.some((j) => j.status === "completed"))
         return fail("NO_MATCHING_PARENT");
@@ -376,7 +434,7 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       project.jobs.push(job);
       await save();
       log?.info(
-        `[capsule-create] job start job=${job.id.slice(0, 8)} project=${id.slice(0, 8)} revision=${rev} mode=${turn.sceneId ? "repair" : "produce"} max_credits=${input.maxCredits}`,
+        `[capsule-create] job start job=${job.id.slice(0, 8)} project=${id.slice(0, 8)} revision=${rev} mode=${draftMode(turn.draft)}/${turn.sceneId ? "repair" : "produce"} max_credits=${input.maxCredits}`,
       );
       const done = await deps.produce(job, turn, project.selection, input.maxCredits, parent);
       Object.assign(job, done);
@@ -384,7 +442,7 @@ export async function creationRequest(deps: CreationDeps, input: unknown) {
       const summary = `[capsule-create] job finished job=${job.id.slice(0, 8)} project=${id.slice(0, 8)} revision=${rev} status=${job.status} code=${job.code ?? "-"}`;
       if (job.status === "completed") log?.info(summary);
       else log?.warn(summary);
-      return { ok: job.status === "completed", code: job.code, project: snapshot(project) };
+      return { ok: job.status === "completed", code: job.code, project: await snapshot(project, deps.exposeImage) };
     }
     return fail("INVALID_INPUT");
   } catch (e) {

@@ -4,6 +4,9 @@ export type AspectRatio = "9:16" | "16:9";
 
 export type ShotKind = "video" | "still";
 
+/** Whether a conversation project produces an MP4 video or a set of still images. */
+export type CreationMode = "video" | "image";
+
 export type Shot = {
   id: string;
   seconds: number;
@@ -17,6 +20,8 @@ export type Draft = {
   brief: string;
   aspectRatio: AspectRatio;
   shots: Shot[];
+  /** Missing on legacy drafts — treat as "video". */
+  mode?: CreationMode;
 };
 
 export type RequestV1 =
