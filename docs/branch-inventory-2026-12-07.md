@@ -87,7 +87,7 @@ credential manager 的 `cnb.cool` 条目，不落盘）。
 | `backup/w2-b1-b2-local`（本地） | 1440 行视频环境/特性桥代码，develop 无同名文件 | 不是「已合并」 |
 | `backup/wip-b009-972b2907`（本地） | `docs/dual-repo-workflow.md`(353 行) + `scripts/cnb_feature_to_github.sh`(211 行) | 文档/脚本在 develop 不存在 |
 | `backup/wip-dual-repo-2026-12-02`（本地） | 同上（内容重复） | 同上 |
-| `feature/nightly-orchestrator`（CNB） | `utils/nightly/orchestrate/` 12 个文件 | 未合并 |
+| `feature/nightly-orchestrator`（CNB） | `scripts/nightly/orchestrate/` 12 个文件 | 未合并 |
 | `feature/rea-video-step-cache`（CNB） | 分步缓存前端接入 | 未合并 |
 | `feature/video-narration-edit`（CNB） | 改配音只回灌 audio MVP | 未合并 |
 | `feature/mcp-extension-registry`（origin+CNB） | 12 提交 / +4116 行扩展架构 | 未合并、受保护、PR 待开 |
@@ -107,7 +107,7 @@ credential manager 的 `cnb.cool` 条目，不落盘）。
 ### 收尾复查时新出现的分支（2026-12-07）
 
 执行期间 `git fetch` 拉到两条**当天新建**的 CNB 分支：`release/1.6.0`（`4805e420 chore(release): 1.6.0 版本号与变更日志`）
-与 `release/1.6.0-consolidate`（`309add00 build(green): 补 utils/build-green.cmd 一键入口（阶段 A 收口）`）。
+与 `release/1.6.0-consolidate`（`309add00 build(green): 补 scripts/build-green.cmd 一键入口（阶段 A 收口）`）。
 
 两条内容均已并入 develop（`git merge-base --is-ancestor` 通过），但**属于进行中的 v1.6.0 发布流程**——
 按 `AGENTS.md` §10，`release/*` 分支在「PR 进 main → 打 `v*` tag → 发布」完成后才删除。
@@ -204,11 +204,11 @@ GitHub 侧分支删掉后，CNB 侧同名分支应随之被镜像流程清掉；
 
 | 分支 | 最后提交 | 未入 develop | 内容 | 建议 |
 |---|---|---|---|---|
-| `feature/nightly-orchestrator` | 2026-12-02 | 5 | `utils/nightly/orchestrate/` 整套 12 个文件（门禁核验、gitops、冲突处理、plan、promote） | **先捞回再删** |
+| `feature/nightly-orchestrator` | 2026-12-02 | 5 | `scripts/nightly/orchestrate/` 整套 12 个文件（门禁核验、gitops、冲突处理、plan、promote） | **先捞回再删** |
 | `feature/rea-video-step-cache` | 2026-12-02 | 2 | rea-video 分步缓存前端接入（`VideoBreakdownResult.tsx` 等），develop 只有同名 `.module.less` 的演进版 | **先捞回再删** |
 | `feature/video-narration-edit` | 2026-12-02 | 1 | 「改配音只回灌 audio」MVP：`narration_clips.py`、`VideoNarrationModal.tsx`、后端路由 + i18n，develop 完全没有 | **先捞回再删** |
 | `feature/dev-hot-source-watcher` | 2026-12-03 | 1 | `dev-watch-debounce.ts` / `dev-watch-policy.ts`，develop 无同名文件 | **先捞回再删** |
-| `feature/dev-hot-watcher` | 2026-12-03 | 1 | 与 develop 的 `8905b7f7` 同标题（Win10 dev 热加载），但 `dev-restart.ts` / `index.ts` / `utils/dev-hot.ps1` 仍有差异 | 复核后可删 |
+| `feature/dev-hot-watcher` | 2026-12-03 | 1 | 与 develop 的 `8905b7f7` 同标题（Win10 dev 热加载），但 `dev-restart.ts` / `index.ts` / `scripts/dev-hot.ps1` 仍有差异 | 复核后可删 |
 | `feature/external-apps-preset-drawer` | 2026-12-04 | 0（补丁等价） | 外部应用抽屉「一键配置 preset」，develop 已有 `cb43ea5d` + `bfa8b015` | 复核后可删 |
 | `feature/runtime-cnb-auth` | 2026-12-07 | 0 | 已并入 develop（`bdd32fbd` 即其成果） | **可删** |
 

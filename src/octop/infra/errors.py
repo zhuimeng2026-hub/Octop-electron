@@ -200,6 +200,10 @@ class ErrorCode(StrEnum):
     # was created. ``details.assets`` names the inactive files.
     PRODUCT_LIBRARY_ASSET_INACTIVE = "PRODUCT_LIBRARY_ASSET_INACTIVE"
     PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED = "PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED"
+    # The server has no binding for the application that asked for a model.
+    # This stays a 404: the 403 answers "this account may not use it", and a
+    # client that reads both as one mistake cannot tell who has to act.
+    RUNTIME_APP_NOT_CONFIGURED = "RUNTIME_APP_NOT_CONFIGURED"
 
 
 _DEFAULT_STATUS: dict[ErrorCode, int] = {
@@ -389,6 +393,7 @@ _DEFAULT_STATUS: dict[ErrorCode, int] = {
     ErrorCode.FEATURE_DEPS_MISSING: 503,
     ErrorCode.PRODUCT_LIBRARY_ASSET_INACTIVE: 409,
     ErrorCode.PRODUCT_LIBRARY_STORYBOARD_UNCONFIRMED: 409,
+    ErrorCode.RUNTIME_APP_NOT_CONFIGURED: 404,
 }
 
 

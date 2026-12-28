@@ -17,11 +17,14 @@ function asset(name: string, ext: string): DownloadAsset {
 
 test("installerKindFor maps manifest extensions", () => {
   assert.equal(installerKindFor(asset("Octop.dmg", "dmg")), "dmg");
-  assert.equal(installerKindFor(asset("Octop.exe", "exe")), "exe");
   assert.equal(installerKindFor(asset("Octop.AppImage", ".AppImage")), "appimage");
   assert.equal(installerKindFor(asset("Octop.deb", "deb")), "deb");
   assert.equal(installerKindFor(asset("Octop.pkg", "pkg")), "pkg");
-  assert.equal(installerKindFor(asset("Octop.msi", "msi")), "msi");
+});
+
+test("installerKindFor refuses Windows installers", () => {
+  assert.equal(installerKindFor(asset("Octop.exe", "exe")), "unsupported");
+  assert.equal(installerKindFor(asset("Octop.msi", "msi")), "unsupported");
 });
 
 test("installerKindFor falls back to the file name, then refuses", () => {
@@ -101,6 +104,16 @@ test("unsupported asset is refused before anything is downloaded", async () => {
     h,
   );
   assert.equal(outcome.ok, false);
+  assert.equal(outcome.ok === false && outcome.reason, "unsupported");
+  assert.deepEqual(calls, []);
+});
+
+test("a Windows exe from the manifest is refused before download", async () => {
+  const { calls, hooks: h } = hooks();
+  const outcome = await installUpdate(
+    { ...selected, asset: asset("Octop-desktop-windows-amd64-1.0.3.exe", "exe") },
+    h,
+  );
   assert.equal(outcome.ok === false && outcome.reason, "unsupported");
   assert.deepEqual(calls, []);
 });

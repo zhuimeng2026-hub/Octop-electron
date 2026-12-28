@@ -415,7 +415,7 @@ export const SHELL_CONTRACT_VERSION = 4;
    `version`，`contractVersion` 从 `shared/ipc-contract.ts` 读取。
    > 注意：已存在 `rewriteManifestForBase()`（`vite.config.ts:66`）在处理 PWA manifest，**不要冲突**，
    > 建议命名为 `build-info.json` 以避免与 PWA 的 `manifest.json` 抢占同一文件名。
-2. **打包校验**：`utils/build-green.ps1` 的六项验收里追加一条 —— 包内
+2. **打包校验**：`scripts/build-green.ps1` 的六项验收里追加一条 —— 包内
    `resources/portable/packages/octop/dashboard/build-info.json` 必须存在且 `contractVersion` 与
    `out/main/index.js` 里的 `SHELL_CONTRACT_VERSION` 一致。不一致说明壳与前端不同批，直接 `Fail`。
 3. **`build-green.ps1` 增加 `-NoDashboard` 开关**：跳过 `npm run build`，直接用现有
@@ -494,7 +494,7 @@ export const SHELL_CONTRACT_VERSION = 4;
 | §4.1 服务端：清单端点 + bundle 下载 | 已实现·已验证 | `src/octop/api/routers/desktop/dashboard_update.py`；`tests/unit/api/test_dashboard_update_exempt.py` 7 用例（含 `/videogen` 前缀） |
 | §4.1 服务端：免鉴权放行 | 已实现·已验证 | `api/deps.py` 的 `_JWT_EXEMPT_PREFIXES`、`api/middleware/setup_lockdown.py` 的 `_OPEN_PREFIXES` |
 | §4.1 发布流程 | 已实现·已验证 | `scripts/publish-dashboard-bundle.py`（打包 + sha256 + descriptor；`_asset_base` 守卫拒绝带部署前缀的产物，`tests/unit/test_publish_dashboard_bundle.py` 7 用例） |
-| §11 构建侧配套 | 已实现·未验证（需 Windows 打包机） | `dashboard/vite.config.ts` 写 `build-info.json`；`utils/build-green.ps1` 追加验收 + `-NoDashboard` |
+| §11 构建侧配套 | 已实现·未验证（需 Windows 打包机） | `dashboard/vite.config.ts` 写 `build-info.json`；`scripts/build-green.ps1` 追加验收 + `-NoDashboard` |
 | §13 M4 设置页「检查界面更新」 | 已实现·已验证 | `dashboard/src/pages/Settings/AdvancedSettings/DesktopUpdatePanel.tsx` |
 | §12 A1–A12 | 已覆盖（A11 见下行） | `manager.test.ts` / `manifest.test.ts` / `state.test.ts` / `resolver.test.ts` |
 | §12 A11 立即生效 | **不做**（Q2 建议：下次启动生效） | 不实现 reload，故无对应代码路径 |
@@ -505,7 +505,7 @@ export const SHELL_CONTRACT_VERSION = 4;
 
 服务端：`tests/unit/desktop/test_dashboard_release.py`（26）+ `tests/unit/api/test_dashboard_update_exempt.py`（7）。
 
-**与本机未跑的部分**：`utils/build-green.ps1` 的打包验收需要 Windows + 打包机，本地未执行；
+**与本机未跑的部分**：`scripts/build-green.ps1` 的打包验收需要 Windows + 打包机，本地未执行；
 全量测试与跨平台覆盖由 `.cnb.yml` 承担。
 
 ---

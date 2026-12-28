@@ -46,6 +46,11 @@ import {
   type NavSection,
 } from "./sidebarNav";
 import { sectionsFromLayout, type SidebarNavLayout } from "./sidebarNavLayout";
+import {
+  loadSidebarNavLayout,
+  saveSidebarNavLayout,
+} from "./sidebarNavStorage";
+import { logClientError, logClientEvent } from "../utils/clientLog";
 import SidebarNavCustomizer from "./SidebarNavCustomizer";
 import OnboardingGuide from "../components/OnboardingGuide";
 import VideoReRenderModal from "../components/VideoReRenderModal";
@@ -328,11 +333,26 @@ export default function Sidebar({
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
+    const localLayout = loadSidebarNavLayout(user.id);
+    setSavedLayout(localLayout === undefined ? null : localLayout);
     void preferencesApi
       .get()
       .then((prefs) => {
         if (cancelled) return;
-        setSavedLayout(prefs.sidebar_nav ?? null);
+        if (localLayout === undefined) {
+          const migrated = prefs.sidebar_nav ?? null;
+          const saved = saveSidebarNavLayout(user.id, migrated);
+          logClientEvent({
+            scope: "sidebar-nav",
+            step: saved ? "layout.migrated" : "layout.migrate_failed",
+            level: saved ? "info" : "error",
+            data: {
+              user_id: user.id,
+              had_remote_layout: migrated !== null,
+            },
+          });
+          setSavedLayout(migrated);
+        }
         // Open the welcome guide once per session for users who have not
         // finished or skipped it yet.
         //
@@ -360,8 +380,11 @@ export default function Sidebar({
           setOnboardingOpen(true);
         });
       })
-      .catch(() => {
-        /* keep the default nav */
+      .catch((error) => {
+        /* keep the local (or default) nav */
+        logClientError("sidebar-nav", "migration.prefs_failed", error, {
+          user_id: user.id,
+        });
       });
     return () => {
       cancelled = true;
@@ -484,6 +507,7 @@ export default function Sidebar({
   const customizer = (
     <SidebarNavCustomizer
       open={customizerOpen}
+      userId={user?.id ?? null}
       catalog={catalog}
       layout={savedLayout}
       onClose={() => setCustomizerOpen(false)}

@@ -8,13 +8,14 @@ from typing import Any, Literal, cast
 
 import jwt
 
-TokenPurpose = Literal["access", "mfa", "reauth"]
+TokenPurpose = Literal["access", "mfa", "reauth", "app_session"]
 
 PURPOSE_ACCESS: TokenPurpose = "access"
 PURPOSE_MFA: TokenPurpose = "mfa"
 PURPOSE_REAUTH: TokenPurpose = "reauth"
+PURPOSE_APP_SESSION: TokenPurpose = "app_session"
 
-_VALID_PURPOSES = frozenset({"access", "mfa", "reauth"})
+_VALID_PURPOSES = frozenset({"access", "mfa", "reauth", "app_session"})
 
 # Short-lived challenge tokens (MFA verify / reauth grant).
 MFA_TOKEN_TTL_SECONDS = 300
@@ -39,6 +40,8 @@ def sign_token(
     password_version: int = 0,
     amr: str | None = None,
     jti: str | None = None,
+    app_id: str | None = None,
+    binding: str | None = None,
 ) -> str:
     """Mint a JWT. ``purpose`` is required; missing purpose must fail closed."""
     if purpose not in _VALID_PURPOSES:
@@ -63,6 +66,11 @@ def sign_token(
         payload["jti"] = jti or secrets.token_urlsafe(16)
     elif purpose == PURPOSE_REAUTH:
         payload["jti"] = jti or secrets.token_urlsafe(16)
+    elif purpose == PURPOSE_APP_SESSION:
+        if not app_id or not binding:
+            raise ValueError("app session tokens require app_id and binding")
+        payload["app_id"] = app_id
+        payload["binding"] = binding
     return jwt.encode(payload, secret, algorithm="HS256")
 
 

@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SYNC_SCRIPT = REPO_ROOT / "utils" / "nightly" / "pypi-mirror-sync" / "sync-daily.sh"
+SYNC_SCRIPT = REPO_ROOT / "scripts" / "nightly" / "pypi-mirror-sync" / "sync-daily.sh"
 FULLTEST_LOCK = "/opt/octop-nightly/fulltest-worktree/uv.lock"
 
 needs_bash = pytest.mark.skipif(
@@ -115,7 +115,7 @@ def test_lock_source_follows_the_script_own_worktree(tmp_path: Path) -> None:
     模拟启动器工作树里的布局：``<wt>/utils/nightly/pypi-mirror-sync/sync-daily.sh``
     旁边往上三层就是 ``<wt>/uv.lock``。解析出的第一份锁必须是它。
     """
-    script_dir = tmp_path / "utils" / "nightly" / "pypi-mirror-sync"
+    script_dir = tmp_path / "scripts" / "nightly" / "pypi-mirror-sync"
     script_dir.mkdir(parents=True)
     (tmp_path / "uv.lock").write_text("# fake lock\n", encoding="utf-8")
 
@@ -128,7 +128,7 @@ def test_lock_source_follows_the_script_own_worktree(tmp_path: Path) -> None:
 @needs_bash
 def test_lock_source_is_not_the_main_worktree(tmp_path: Path) -> None:
     """脚本所在工作树不是主工作区时，解析结果也不该指向主工作区。"""
-    script_dir = tmp_path / "utils" / "nightly" / "pypi-mirror-sync"
+    script_dir = tmp_path / "scripts" / "nightly" / "pypi-mirror-sync"
     script_dir.mkdir(parents=True)
     (tmp_path / "uv.lock").write_text("# fake lock\n", encoding="utf-8")
 
@@ -145,7 +145,7 @@ def test_fulltest_worktree_lock_is_still_preheated(tmp_path: Path) -> None:
     装的依赖——那份 lock 才是**真会被安装**的构件清单。把它拿掉，
     等于预热了没人装的构件、却漏了真要装的。
     """
-    script_dir = tmp_path / "utils" / "nightly" / "pypi-mirror-sync"
+    script_dir = tmp_path / "scripts" / "nightly" / "pypi-mirror-sync"
     script_dir.mkdir(parents=True)
     (tmp_path / "uv.lock").write_text("# fake lock\n", encoding="utf-8")
 

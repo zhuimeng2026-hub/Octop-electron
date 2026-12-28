@@ -149,6 +149,9 @@ GET /{repo}/-/git/contents/{file_path}?ref={branch}
    git push cnb <tag-sha>:refs/tags/<tag>
    ```
    推送需要的是仓库**写**权限的令牌；本机 `.git-credentials` 里的凭据若仍有效，可直接用于 API 与 git 两种操作。
+   **2026-12-10 复核结论**：fork 的 secret 已更换，镜像连续四次 success，GitHub 与 cnb.cool 的
+   `develop` 同为 `08fb25de`；剩余 refs 差异只有 CNB 自有的 `ci/reports` 与镜像不删目标端多余 ref
+   的既有设计（`feat/video-agent-ui`），清理需人工确认。
 1. **不要加 `/v1` 前缀**。探测时容易从 `/v1/...` 的 401 误推断版本前缀存在；实际网关对未认证请求一律先回 401，与路径是否存在无关。判定「路径是否正确」必须携带有效 token 再看返回码。
 2. **不要在 `cnb.cool` 主域上调 API**。主域是 Next.js 前端，所有未知路径（包括 `/api/*`）都返回 HTTP 200 的 SPA 404 页面，会掩盖真实错误。API 必须走 `api.cnb.cool`。
 3. **请求体生成避开 PowerShell 5.1 的 `ConvertTo-Json`**：它生成的多行/中文载荷可能被服务端判为 `invalid post form body`（HTTP 400）。建议用 Python 生成：

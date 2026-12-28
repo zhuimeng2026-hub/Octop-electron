@@ -18,7 +18,7 @@
 | 受管组件分发仓 | `mengxa.com/octop-electron-deploy` | rea-video / capsule-cinema 的组件 ZIP + `release-manifest.json` | 私有——只在桌面端内部下载 |
 
 两个仓库不要混：客户端给用户下载，组件只给客户端拉取。组件那条链路是
-`utils/publish-video-components.ps1`，客户端这条是本文件描述的
+`scripts/publish-video-components.ps1`，客户端这条是本文件描述的
 `scripts/cnb-release/`。
 
 ## 二、附件规则
@@ -82,8 +82,8 @@ CNB 也没有创建 commit 的 API（只有 `git/blobs` 建 blob、`git/contents
 Bearer token），脚本的读取顺序是 `--token` → `$CNB_TOKEN` → `~/.cnb_token`。
 
 > ⚠️ 仓库 `mengxa.com/octop-electron-deploy` 的组件分发令牌与客户端发布令牌
-> 可能不是同一个——令牌按仓库授权。本机 `~/.ssh/cnb.cool.txt` 里的
-> `octop-electron-three-git-repo-npc-start` 覆盖了本仓库 + capsule-cinema。
+> 可能不是同一个——令牌按仓库授权。本机 `~/.ssh/.cnb_token`（多段）里的
+> `octop-electron-three-git-repo-npc-start` 覆盖本仓库 + capsule-cinema。
 
 ### 2. 产物必须先在 GitHub Release 上
 
@@ -149,7 +149,7 @@ scripts/cnb-release/publish_release.sh \
   /-/releases/{id}` 只能改 body / name / prerelease / draft，**不能移动 tag**。
   复用已有 Release 时如果内容变了，用新 tag 发。
 - **fork 的 GitHub Actions 只有 `workflow_dispatch` 能触发**（push / schedule 不触发）。
-- **受管组件走另一条链路**：`utils/publish-video-components.ps1` →
+- **受管组件走另一条链路**：`scripts/publish-video-components.ps1` →
   `mengxa.com/octop-electron-deploy`，清单文件 `release-manifest.json` 另行提交到
   仓库 main 分支根目录。
 
@@ -167,6 +167,6 @@ scripts/cnb-release/publish_release.sh \
 | 附件清单 | `scripts/cnb-release/list_release_assets.py` |
 | 下载页推送 | `scripts/cnb-release/push_readme.py` |
 | 下载页内容源 | `scripts/cnb-release/REPO_README.md`、`scripts/cnb-release/REPO_README.en.md` |
-| 组件分发（另一仓库） | `utils/publish-video-components.ps1` |
+| 组件分发（另一仓库） | `scripts/publish-video-components.ps1` |
 | CNB OpenAPI 踩坑记录 | `docs/cnb-openapi.md` |
 | 旧 Gitee 通道（历史） | `docs/gitee-release.md` |

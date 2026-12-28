@@ -73,7 +73,7 @@ git branch -d feature/rea-video-capsule-handoff
 | `feature/capsule-agent-ui` | `202f67d6` | 已合并 | 产物 `CapsuleAgentPanel.tsx` 等已在 develop |
 | `feature/utils-script-consolidation-main` | `fc68c79b` | 已合并 | — |
 | `feature/mcp-extension-registry` | `f2f3fc3d` | 已合并 | ⚠️ **GitHub 上是受保护分支**，不要删 GitHub 侧；CNB 侧同名可删（有 `keep/mcp-extension-registry-2026-12-07` 兜底） |
-| `feature/nightly-orchestrator` | `c0f2f146` | 已合并 | 产物 `utils/nightly/orchestrate/` 已在 develop |
+| `feature/nightly-orchestrator` | `c0f2f146` | 已合并 | 产物 `scripts/nightly/orchestrate/` 已在 develop |
 | `feature/rea-video-capsule-handoff` | `c33b370d` | 已合并 | 有 `keep/rea-video-capsule-handoff-2026-12-08` tag 兜底 |
 | `feature/video-narration-edit` | `4b52d0c6` | 已合并 | 产物 `narration_clips.py` / `VideoNarrationModal.tsx` 已在 develop |
 | `feature/wechat-webview2-sso-host` | `13559ab7` | 已合并 | ⚠️ **GitHub 上是受保护分支**，不要删 GitHub 侧 |

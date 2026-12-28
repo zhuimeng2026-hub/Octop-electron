@@ -80,7 +80,10 @@ describe("sidebarNavLayout", () => {
     ]);
     expect(applied[2]?.groupKey).toBe("nav.control");
     expect(applied[3]?.items.map((item) => item.key)).toEqual([
+      "micro-drama",
       "video-wizard",
+      "capsule-create",
+      "capsule-conversation",
       "video-rerender",
       "video-breakdown",
       "video-narration",
@@ -193,8 +196,15 @@ describe("newly added nav entries", () => {
     };
     const editor = editorFromCatalog(sections, legacy);
     expect(editor.hidden).not.toContain("video-wizard");
+    // The original-video and conversation entries arrived with this build too,
+    // so they must reach a layout saved before they existed.
+    expect(editor.hidden).not.toContain("capsule-create");
+    expect(editor.hidden).not.toContain("capsule-conversation");
     expect(editor.itemsByGroup.video).toEqual([
+      "micro-drama",
       "video-wizard",
+      "capsule-create",
+      "capsule-conversation",
       "video-rerender",
       "video-breakdown",
       "video-narration",
@@ -205,7 +215,10 @@ describe("newly added nav entries", () => {
     const applied = sectionsFromLayout(sections, legacy);
     const video = applied.find((section) => section.id === "video");
     expect(video?.items.map((item) => item.key)).toEqual([
+      "micro-drama",
       "video-wizard",
+      "capsule-create",
+      "capsule-conversation",
       "video-rerender",
       "video-breakdown",
       "video-narration",

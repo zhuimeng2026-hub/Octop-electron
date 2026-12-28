@@ -10,18 +10,82 @@ from fastapi import APIRouter, Depends, File, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from octop.api.common.client_ip import resolve_client_ip
-from octop.api.deps import ACCESS_TOKEN_RESPONSE_HEADER, current_user, get_server
+from octop.api.deps import (
+    ACCESS_TOKEN_RESPONSE_HEADER,
+    current_user,
+    extract_raw_token,
+    get_server,
+)
+from octop.infra.agents.providers.runtime_apps import (
+    assert_runtime_app_user,
+    require_runtime_app,
+)
+from octop.infra.auth.app_sessions import APP_SESSION_TTL_SECONDS, issue_app_session
 from octop.infra.auth.captcha import current_env, ensure_captcha, load_effective, public_config
 from octop.infra.auth.mfa import MfaService
 from octop.infra.base_path import apply_base_path
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.email import normalize_email
-from octop.infra.users.permissions import effective_permissions
+from octop.infra.users.permissions import effective_permissions, user_has_permission
 from octop.infra.utils.locale import normalize_locale
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+class AppSessionBody(BaseModel):
+    app_id: str = Field(min_length=2, max_length=64, pattern=r"^[a-z][a-z0-9_]{1,63}$")
+
+
+class AppSessionResponse(BaseModel):
+    app_id: str
+    app_token: str
+    expires_in: int
+
+
+@router.post(
+    "/app-session",
+    summary="Create a short-lived application session",
+    response_model=AppSessionResponse,
+)
+async def create_app_session(
+    body: AppSessionBody,
+    request: Request,
+    response: Response,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> AppSessionResponse:
+    """Exchange a normal access JWT for a ticket bound to one configured app."""
+    authorization_values = request.headers.getlist("authorization")
+    original = (
+        extract_raw_token(authorization=authorization_values[0])
+        if len(authorization_values) == 1
+        else None
+    )
+    if not original:
+        raise OctopError(ErrorCode.MISSING_CREDENTIALS, "missing bearer credentials")
+    # The account's own permission comes first: a missing grant is a
+    # decision about the account, while a missing application entry is a
+    # decision about the server, and the two need different repairs.
+    if not user_has_permission(user, "runtime_model"):
+        raise OctopError(
+            ErrorCode.FORBIDDEN,
+            "permission required",
+            details={"permission": "runtime_model"},
+        )
+    app = require_runtime_app(server, body.app_id)
+    assert_runtime_app_user(app, user)
+    secret = server.services.secret_repo.get("jwt")
+    if secret is None:
+        raise OctopError(ErrorCode.INTERNAL_ERROR, "jwt secret missing")
+    ticket = issue_app_session(secret, user, original, body.app_id)
+    response.headers["Cache-Control"] = "no-store"
+    return AppSessionResponse(
+        app_id=body.app_id,
+        app_token=ticket,
+        expires_in=APP_SESSION_TTL_SECONDS,
+    )
 
 
 def _user_json(user: Any, *, locale: str | None = None) -> dict[str, Any]:

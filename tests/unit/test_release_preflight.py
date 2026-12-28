@@ -2,7 +2,7 @@
 
 背景
 ----
-``utils/nightly/full-test/run-full-test.sh`` 写汇总报告，``utils/release_preflight.py``
+``scripts/nightly/full-test/run-full-test.sh`` 写汇总报告，``scripts/release_preflight.py``
 读它核对发布证据。两边说的是同一个字段，口径却对不上：
 
     写入方（run-full-test.sh:575）
@@ -32,8 +32,8 @@ from pathlib import Path
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_CHECKER = _REPO_ROOT / "utils" / "release_preflight.py"
-_WRITER = _REPO_ROOT / "utils" / "nightly" / "full-test" / "run-full-test.sh"
+_CHECKER = _REPO_ROOT / "scripts" / "release_preflight.py"
+_WRITER = _REPO_ROOT / "scripts" / "nightly" / "full-test" / "run-full-test.sh"
 
 # 写入方 run-full-test.sh 实际会写出的四种「范围」行，以及预检应有的判定。
 # 期望值写死在这里，不是从实现里推出来的——这样写入方一旦改写法，

@@ -89,4 +89,71 @@ describe("local library API", () => {
       requestBridge.mock.calls.map((call) => call[2].body.ids.length),
     ).toEqual([500, 1]);
   });
+
+  it("sends capsuleDraft with exactly request, productId and assetIds", async () => {
+    const reply = {
+      ok: true,
+      simulation: true,
+      draft: {
+        revision: 1,
+        brief: "brief",
+        aspectRatio: "9:16",
+        shots: [
+          { id: "s1", seconds: 5, description: "a" },
+          { id: "s2", seconds: 5, description: "b" },
+          { id: "s3", seconds: 5, description: "c" },
+        ],
+      },
+      context: {
+        product: { id: "p1", name: "商品" },
+        assets: [{ id: "a1", mediaType: "image/jpeg", usage: "正面" }],
+      },
+    };
+    const requestBridge = vi.fn(
+      async (
+        _action: string,
+        _token: string,
+        _payload: Record<string, unknown>,
+      ) => reply,
+    );
+    Object.defineProperty(window, "octopDesktopLibrary", {
+      configurable: true,
+      value: { request: requestBridge },
+    });
+    const request = {
+      op: "draft",
+      brief: "brief",
+      aspectRatio: "9:16",
+    } as const;
+    const result = await localLibrary.capsuleDraft(request, "p1", ["a1", "a2"]);
+    expect(requestBridge).toHaveBeenCalledWith("capsuleDraft", "token", {
+      request,
+      productId: "p1",
+      assetIds: ["a1", "a2"],
+    });
+    expect(Object.keys(requestBridge.mock.calls[0][2]).sort()).toEqual([
+      "assetIds",
+      "productId",
+      "request",
+    ]);
+    expect(result).toEqual(reply);
+  });
+
+  it("maps a rejected capsuleDraft bridge error to LocalLibraryBridgeError", async () => {
+    Object.defineProperty(window, "octopDesktopLibrary", {
+      configurable: true,
+      value: {
+        request: vi.fn(async () => {
+          throw { code: "AUTH_REQUIRED" };
+        }),
+      },
+    });
+    await expect(
+      localLibrary.capsuleDraft(
+        { op: "draft", brief: "brief", aspectRatio: "9:16" },
+        "p1",
+        ["a1"],
+      ),
+    ).rejects.toMatchObject({ code: "AUTH_REQUIRED" });
+  });
 });

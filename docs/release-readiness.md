@@ -23,13 +23,13 @@
 
 在包含候选分支和相应 Git 历史的仓库里运行。将测试机上两轮 `summary-<run_id>.md` 原样保留。
 从已验证的基线切出发布分支后，如果提交还没变化，可以用同一份报告。版本号、变更日志或代码形成新提交后，
-在测试机上用 `PINNED_SHA=<候选完整 SHA>` 直接运行 `utils/nightly/full-test/run-full-test.sh`，
+在测试机上用 `PINNED_SHA=<候选完整 SHA>` 直接运行 `scripts/nightly/full-test/run-full-test.sh`，
 并提供那次候选全量报告。发布证据使用默认的非 live 全量 pytest 范围。
 
 例如，在本地已有 `develop` 和 `release/1.5.4` 分支时执行：
 
 ```bash
-python3 utils/release_preflight.py --version 1.5.4 \
+python3 scripts/release_preflight.py --version 1.5.4 \
   --baseline-report /path/to/develop-summary.md \
   --candidate-report /path/to/release-summary.md
 ```

@@ -179,15 +179,9 @@ def register_gateway_provider() -> None:
 
     defaults = getattr(harness_config, "_MEDIA_PROVIDER_DEFAULTS", None)
     if defaults is not None:
-        defaults.setdefault(
-            "newapi",
-            (
-                "NEWAPI_API_KEY",
-                "https://aikey4k.mengxa.com:8443/v1",
-                "image-01",
-                "MiniMax-Hailuo-2.3",
-            ),
-        )
+        # Register the provider without environment or endpoint/model defaults.
+        # Runtime values must come from the server-persisted media settings.
+        defaults["newapi"] = ("", "", "", "")
     if "newapi" not in BUILTIN_MEDIA_PROVIDERS:
         BUILTIN_MEDIA_PROVIDERS["newapi"] = NewApiGatewayMediaProvider
 

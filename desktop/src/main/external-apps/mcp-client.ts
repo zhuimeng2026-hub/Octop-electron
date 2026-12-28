@@ -6,6 +6,7 @@ import type {
   ExternalAppTool,
 } from "../../shared/ipc-contract";
 import { spawnExternal } from "./spawn";
+import { buildChildEnv } from "../billing/child-env";
 import { resolveCommand, resolveCwd } from "./validate";
 
 /**
@@ -218,7 +219,7 @@ export async function startMcpSession(
   const cwd = launch?.cwd ?? resolveCwd(entry);
   // The overrides carry the server's model configuration into the tool, so
   // the tool does not need a copy of it on disk.
-  const env = launch?.env ?? (envOverrides ? { ...process.env, ...envOverrides } : process.env);
+  const env = launch?.env ?? buildChildEnv(process.env, envOverrides);
   const child = spawnExternal(command, entry.args, { cwd, env });
 
   const session = new McpSession(child);

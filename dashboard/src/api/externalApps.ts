@@ -99,6 +99,27 @@ export async function invokeExternalApp(
   });
 }
 
+/**
+ * Drop the live MCP session of one entry.
+ *
+ * The shell keeps a session alive between calls on purpose, which means the
+ * server process still runs the code it started with. Right after a component
+ * upgrade that is the *old* code, so a capability probe would report the
+ * previous version. Returns `false` outside the desktop app, or on a shell
+ * without this channel — the caller then knows the session survived.
+ */
+export async function closeExternalAppSession(id: string): Promise<boolean> {
+  const api = bridge();
+  if (!api?.closeSession) return false;
+  try {
+    return await api.closeSession(id);
+  } catch {
+    // An older shell without the channel is not an error: the caller only
+    // loses the guarantee that the next probe reads the new component.
+    return false;
+  }
+}
+
 /** Tools exposed by an MCP-backed entry. */
 export async function listExternalAppTools(
   id: string,

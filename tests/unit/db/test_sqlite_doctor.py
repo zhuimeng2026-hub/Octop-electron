@@ -49,7 +49,7 @@ def test_knowledge_sqlite_stores_enable_wal_and_busy_timeout(
 ) -> None:
     monkeypatch.setenv("OCTOP_HOME", str(tmp_path))
     index = KnowledgeIndex("kb_test")
-    with closing(index._connect()) as conn:
+    with index._connect() as conn:
         assert str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
         assert int(conn.execute("PRAGMA busy_timeout").fetchone()[0]) >= 30_000
 

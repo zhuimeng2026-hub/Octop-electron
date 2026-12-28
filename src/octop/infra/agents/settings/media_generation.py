@@ -60,11 +60,11 @@ class MediaProviderPreset:
 
     @property
     def default_image_model(self) -> str:
-        return self.image_models[0]
+        return self.image_models[0] if self.image_models else ""
 
     @property
     def default_video_model(self) -> str:
-        return self.video_models[0]
+        return self.video_models[0] if self.video_models else ""
 
     @property
     def supports_three_d(self) -> bool:
@@ -122,9 +122,9 @@ MEDIA_PROVIDER_PRESETS: dict[MediaProviderName, MediaProviderPreset] = {
     "newapi": MediaProviderPreset(
         provider="newapi",
         display_name="New API Gateway",
-        base_url="https://aikey4k.mengxa.com:8443/v1",
-        image_models=("image-01", "image-01-live"),
-        video_models=("MiniMax-Hailuo-2.3", "MiniMax-Hailuo-2.3-Fast"),
+        base_url="",
+        image_models=(),
+        video_models=(),
     ),
     "tencent-tokenhub": MediaProviderPreset(
         provider="tencent-tokenhub",
@@ -1018,6 +1018,26 @@ class MediaGenerationSettingsStore:
         supported_providers = set(getattr(media_mod, "BUILTIN_MEDIA_PROVIDERS", ()))
 
         credentials = self._credentials()
+        invalid_newapi_ids = {
+            item.id
+            for item in view.providers
+            if item.provider == "newapi"
+            and (
+                not item.enabled
+                or not credentials.get(item.id)
+                or not item.base_url
+                or (item.image_enabled and not item.image_model)
+                or (item.video_enabled and not item.video_model)
+            )
+        }
+        route_by_kind = {
+            "image": view.default_image_provider,
+            "video": view.default_video_provider,
+            "3d": view.default_three_d_provider,
+        }
+        blocked_kinds = {
+            kind for kind, route in route_by_kind.items() if route in invalid_newapi_ids
+        }
         providers = [
             _construct_dataclass_compat(
                 MediaProviderConfig,
@@ -1029,12 +1049,13 @@ class MediaGenerationSettingsStore:
                 video_model=item.video_model,
                 three_d_model=item.three_d_model,
                 enabled=item.enabled,
-                image_enabled=item.image_enabled,
-                video_enabled=item.video_enabled,
-                three_d_enabled=item.three_d_enabled,
+                image_enabled=item.image_enabled and "image" not in blocked_kinds,
+                video_enabled=item.video_enabled and "video" not in blocked_kinds,
+                three_d_enabled=item.three_d_enabled and "3d" not in blocked_kinds,
             )
             for item in view.providers
             if item.enabled
+            and item.id not in invalid_newapi_ids
             and credentials.get(item.id)
             and (not supported_providers or item.provider in supported_providers)
         ]
@@ -1045,14 +1066,18 @@ class MediaGenerationSettingsStore:
             MediaGenerationConfig,
             providers=providers,
             default_image_provider=(
-                view.default_image_provider if view.default_image_provider in provider_ids else None
+                view.default_image_provider
+                if "image" not in blocked_kinds and view.default_image_provider in provider_ids
+                else None
             ),
             default_video_provider=(
-                view.default_video_provider if view.default_video_provider in provider_ids else None
+                view.default_video_provider
+                if "video" not in blocked_kinds and view.default_video_provider in provider_ids
+                else None
             ),
             default_three_d_provider=(
                 view.default_three_d_provider
-                if view.default_three_d_provider in provider_ids
+                if "3d" not in blocked_kinds and view.default_three_d_provider in provider_ids
                 else None
             ),
         )

@@ -1,6 +1,15 @@
 # Scripts
 
-在**仓库根目录**运行以下命令。
+运维脚本统一目录，在**仓库根目录**运行以下命令。
+
+> **Windows 运维脚本**（构建 / 发行 / 启动 / 环境自举，原 `utils/*.ps1`、`*.cmd`）已于
+> 2026-12-21 迁入本目录，使用手册见 **[README-windows.md](./README-windows.md)**。
+> 目录规范与变更记录见 [docs/nightly-jobs.md §8](../docs/nightly-jobs.md#8-脚本目录规范运维脚本统一到-scripts)。
+> `utils/` 现只保留 Linux 侧自测工具、夜间定时作业（`utils/nightly/`）与
+> Win10 桌面端全量测试（`utils/windows-desktop/`）。
+
+> 运维与自测脚本（绿色包打包、夜间定时作业、桌面开发热加载、发布前预检）原在 `utils/`，
+> 2026-12-22 合并进本目录，说明见 [README-ops.md](./README-ops.md)。
 
 ## 安装 Octop（终端用户）
 
@@ -103,6 +112,31 @@ powershell -File scripts/wheel_build.ps1
 
 Windows 上有一批专属坑（脚本必须带 UTF-8 BOM、rsync 要配 MSYS ssh、私钥 ACL 校验等），
 详见 **[docs/windows-deploy-script.md](../docs/windows-deploy-script.md)**。
+
+---
+
+## 视频组件版本锁自检
+
+同一个组件 commit 号在仓库里写了 4 处（壳的清单、`build-exe.ps1`、
+`fix-green-capsule-cinema.ps1`、分发清单）。任何一处落后，装到用户机器上
+的就是旧组件 —— 表现为「弹窗里点一键安装永远提示组件版本过旧」。
+
+```bash
+python3 scripts/check-video-component-locks.py          # 人读，不一致非零退出
+python3 scripts/check-video-component-locks.py --json   # 工具读
+```
+
+只比源码内的声明，不联网；线上分发的真实内容由
+`scripts/verify-dist-release.py` 校验。改版本锁时先跑它。
+
+仓库内一致 ≠ 机器上装对了。查「这台机器实际装的是哪一版」用另一个脚本：
+
+```bash
+python3 scripts/verify-managed-components.py --root <appData>   # 本机已装目录 vs 版本锁
+```
+
+它还会列出升级残留的旧版本目录（保留不自动删，见
+[docs/distribution-single-release.md §7.7](../docs/distribution-single-release.md)）。
 
 ---
 

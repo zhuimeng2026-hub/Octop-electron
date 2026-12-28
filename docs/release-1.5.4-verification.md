@@ -19,7 +19,7 @@
 ## 1. 结论
 
 **通过。** 两轮全量测试（基线 + 候选）均结论 `pass`，四个阶段的退出码全为 0；
-发布前检查 `utils/release_preflight.py` 以这两份报告为凭据通过，确认候选 SHA
+发布前检查 `scripts/release_preflight.py` 以这两份报告为凭据通过，确认候选 SHA
 与报告一致、候选自基线派生。
 
 | 判定项 | 结果 |
@@ -38,7 +38,7 @@
 ## 2. 两轮全量测试
 
 被测范围均为「Python 后端、Dashboard、Electron 桌面壳」，由
-`utils/nightly/full-test/run-full-test.sh` 一次跑完四个阶段。
+`scripts/nightly/full-test/run-full-test.sh` 一次跑完四个阶段。
 
 ### 2.1 基线轮
 
@@ -67,7 +67,7 @@
 ## 3. 发布前检查
 
 ```bash
-python3 utils/release_preflight.py --version 1.5.4 \
+python3 scripts/release_preflight.py --version 1.5.4 \
   --baseline-report .../summary-20261201T051547Z-CPqX0E.md \
   --candidate-report .../summary-20261201T071705Z-9dKnTJ.md
 ```
@@ -107,9 +107,9 @@ gitee 侧用 GPG 签名的提交会让 CNB 判「签名错误」卡死质量门�
 
 ### 5.1 报告里的 commit 是短 SHA
 
-`utils/linux_full_test_llm_review.py` 的 `git_info()` 原先写 `git rev-parse --short HEAD`。
+`scripts/linux_full_test_llm_review.py` 的 `git_info()` 原先写 `git rev-parse --short HEAD`。
 但两处消费方都以**完整 SHA** 比对：`run-full-test.sh` 拿 `$TARGET_SHA` 比对报告 JSON
-的 `commit` 字段，`utils/release_preflight.py` 的 `SHA_RE` 也要求 40 或 64 位全 SHA。
+的 `commit` 字段，`scripts/release_preflight.py` 的 `SHA_RE` 也要求 40 或 64 位全 SHA。
 结果是后端明明 `7060 passed`、ruff 与 mypy 全绿，两轮全量测试却都被判成
 「后端报告缺失，或 SHA、结论与本轮不符」→ 结论 `blocked` → 无从打 tag。
 改为 `git rev-parse HEAD` 后两轮均 `pass`。

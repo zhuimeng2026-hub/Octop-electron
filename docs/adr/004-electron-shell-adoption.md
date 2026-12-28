@@ -232,5 +232,5 @@ Electron 壳实现后，逐条对照 PRD §4.1 S1–S7：
 | 日期 | 变更 |
 |---|---|
 | 2026-11-29 | 初稿：裁决壳框架全面切 Electron、发布形态保留 thin 分片 + 绿色版免安装、桥接能力在 preload 重建、迁移编号顺延规则不变、PRD §4.1 S1–S6 验收映射 |
-| 2026-12-01 | **Windows 交付形态收敛为免安装绿色包**：`electron-builder.config.ts` 的 `win.target` 由 `nsis` 改为 `zip`，删除 `nsis` 配置块与 `desktop/src/build/installer.nsh`；CI 删掉手工装 NSIS 的步骤、Windows 上传产物改 `.zip`；本地打包脚本（`build-exe.ps1` / `build-current.ps1` / `pack-once.ps1` / `utils/build-green.ps1`）产物路径与校验同步改为 zip。§2.5 S5 行、§3.3 风险行、§5.3 步骤 6–7、§5.4 判据按此修订 |
+| 2026-12-01 | **Windows 交付形态收敛为免安装绿色包**：`electron-builder.config.ts` 的 `win.target` 由 `nsis` 改为 `zip`，删除 `nsis` 配置块与 `desktop/src/build/installer.nsh`；CI 删掉手工装 NSIS 的步骤、Windows 上传产物改 `.zip`；本地打包脚本（`build-exe.ps1` / `build-current.ps1` / `pack-once.ps1` / `scripts/build-green.ps1`）产物路径与校验同步改为 zip。§2.5 S5 行、§3.3 风险行、§5.3 步骤 6–7、§5.4 判据按此修订 |
 | 2026-11-30 | 补入 **S7 一律外部后台、禁用本机后台**（[PRD §4.1](../PRD.md#41-桌面壳启动登录形态与功能的硬约束红线)）：Electron 壳**不再 spawn Python sidecar**，改为直连外部后台；§2.5 验收表同步加 S7 行，S1/S2 的「实现要求」列待按 S7 重写；绿色包不再需携带便携 CPython + `packages/` + `launch.py` |

@@ -93,7 +93,10 @@ function defaultKeyOrder(state: SidebarNavEditorState): string[] {
  * hid stays hidden, and entries the layout already places are left alone.
  */
 export const NEWLY_ADDED_NAV_KEYS = [
+  "micro-drama",
   "video-wizard",
+  "capsule-create",
+  "capsule-conversation",
   "video-rerender",
   "video-breakdown",
   "video-narration",

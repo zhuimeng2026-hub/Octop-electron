@@ -54,6 +54,7 @@ vi.mock("../utils/desktopBridge", () => {
     },
   };
   return {
+    getBillingBridge: () => null,
     getDesktopBridge: () =>
       mocks.legacyShell
         ? legacyBridge

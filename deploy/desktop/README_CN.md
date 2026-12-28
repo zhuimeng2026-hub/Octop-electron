@@ -12,7 +12,7 @@
 > | 默认值 | 已内置**双 scheme + 组件版本 1.4.4**（下文 1.4.0 已过时）：`https://dw.mengxa.com/video-components/1.4.4/win-x64/manifest.json,http://…/1.4.4/…` |
 > | 覆盖方式 | 构建前设 `OCTOP_DESKTOP_VIDEO_COMPONENTS_URL`，多 URL 逗号分隔 |
 > | 后端地址 | `OCTOP_DESKTOP_URL` → 烘焙 `REMOTE_DASHBOARD_URL` |
-> | 打包入口 | `utils/build-remote-exe.ps1`（远程瘦壳）/ `utils/build-exe.ps1`（本地完整版）/ `utils/pack-once.ps1` |
+> | 打包入口 | `scripts/build-remote-exe.ps1`（远程瘦壳）/ `scripts/build-exe.ps1`（本地完整版）/ `scripts/pack-once.ps1` |
 > | 验证 | 检查 `desktop/src/out/main/index.js` 是否含两个 URL（**不是** `bin/Octop.exe`） |
 >
 > ```bash

@@ -10,18 +10,11 @@ vi.mock("react-pdf", () => ({
 }));
 
 import { Form } from "antd";
-import { preferencesApi } from "../../../api/modules/preferences";
 import {
   CollapsiblePermissionsField,
   PermissionCheckboxPicker,
   type PermissionCatalogItem,
 } from "./UsersListPanel";
-
-vi.mock("../../../api/modules/preferences", () => ({
-  preferencesApi: {
-    get: vi.fn(),
-  },
-}));
 
 const CATALOG: PermissionCatalogItem[] = [
   { key: "experts", category: "nav", label: "Experts" },
@@ -32,9 +25,7 @@ const CATALOG: PermissionCatalogItem[] = [
 
 describe("PermissionCheckboxPicker", () => {
   beforeEach(() => {
-    vi.mocked(preferencesApi.get).mockResolvedValue({
-      sidebar_nav: null,
-    } as never);
+    localStorage.clear();
   });
 
   it("collapses a group and a page without changing the selection", async () => {
@@ -93,9 +84,7 @@ describe("PermissionCheckboxPicker", () => {
 
 describe("CollapsiblePermissionsField", () => {
   beforeEach(() => {
-    vi.mocked(preferencesApi.get).mockResolvedValue({
-      sidebar_nav: null,
-    } as never);
+    localStorage.clear();
   });
 
   it("stays collapsed until opened and still submits inherited permissions", async () => {

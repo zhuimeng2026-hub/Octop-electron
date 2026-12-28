@@ -39,15 +39,34 @@ afterEach(() => {
 });
 
 describe("isDesktopMinimalPath", () => {
-  it("allows the landing page and its wizard sub-route", () => {
-    expect(isDesktopMinimalPath(DESKTOP_MINIMAL_LANDING)).toBe(true);
-    expect(isDesktopMinimalPath("/product-library/video-wizard")).toBe(true);
+  it.each([
+    DESKTOP_MINIMAL_LANDING,
+    "/product-library/video-wizard",
+    "/local-library",
+    "/video-environment",
+    "/micro-drama",
+    "/micro-drama/review",
+  ])("allows %s", (path) => {
+    expect(isDesktopMinimalPath(path)).toBe(true);
+  });
+
+  it("ignores query strings, hashes and trailing slashes like the router", () => {
+    expect(isDesktopMinimalPath("/micro-drama/")).toBe(true);
+    expect(isDesktopMinimalPath("/micro-drama/review/")).toBe(true);
+    expect(isDesktopMinimalPath("/micro-drama?tab=script")).toBe(true);
+    expect(isDesktopMinimalPath("/micro-drama/review/?project=1#review")).toBe(
+      true,
+    );
+    expect(isDesktopMinimalPath("/local-library/")).toBe(true);
   });
 
   it("rejects other pages and lookalike prefixes", () => {
     expect(isDesktopMinimalPath("/chat")).toBe(false);
     expect(isDesktopMinimalPath("/")).toBe(false);
     expect(isDesktopMinimalPath("/product-library-old")).toBe(false);
+    expect(isDesktopMinimalPath("/micro-drama-old")).toBe(false);
+    expect(isDesktopMinimalPath("/micro-drama/other")).toBe(false);
+    expect(isDesktopMinimalPath("/micro-drama/review-extra")).toBe(false);
   });
 });
 
@@ -117,7 +136,60 @@ describe("useDesktopMinimalLanding", () => {
 
     rerender({ path: "/experts" });
     rerender({ path: "/chat" });
+    rerender({ path: "/micro-drama/review" });
+    rerender({ path: "/micro-drama" });
     expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["/micro-drama", "/micro-drama/review"])(
+    "does not redirect when starting on %s",
+    (path) => {
+      setBridge({ version: 1 });
+      const navigate = vi.fn();
+      const { result } = renderHook(() =>
+        useDesktopMinimalLanding(path, navigate),
+      );
+      expect(result.current).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["/micro-drama", "/micro-drama/review", "/micro-drama/review/"])(
+    "does not redirect when the bridge arrives late on %s",
+    (path) => {
+      clearBridge();
+      vi.useFakeTimers();
+      const navigate = vi.fn();
+      const { result } = renderHook(() =>
+        useDesktopMinimalLanding(path, navigate),
+      );
+      expect(result.current).toBe(false);
+      act(() => {
+        setBridge({ version: 1 });
+        vi.advanceTimersByTime(200);
+      });
+      expect(result.current).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+    },
+  );
+
+  it("redirects once when a late bridge becomes ready on another page", () => {
+    clearBridge();
+    vi.useFakeTimers();
+    const navigate = vi.fn();
+    const { result } = renderHook(() =>
+      useDesktopMinimalLanding("/chat", navigate),
+    );
+    expect(result.current).toBe(false);
+    act(() => {
+      setBridge({ version: 1 });
+      vi.advanceTimersByTime(200);
+    });
+    expect(result.current).toBe(true);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith(DESKTOP_MINIMAL_LANDING, {
+      replace: true,
+    });
   });
 
   it("does not redirect an ordinary browser", () => {

@@ -29,6 +29,7 @@ export interface UserPreferences {
     string,
     { mode: "auto" | "enabled" | "disabled"; effort?: string | null }
   >;
+  /** Legacy server-side layout; the sidebar now persists this locally. */
   sidebar_nav?: SidebarNavLayoutPref | null;
   /** True once the user finished or skipped the welcome guide. */
   onboarding_completed?: boolean;

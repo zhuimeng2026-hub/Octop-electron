@@ -513,7 +513,7 @@ uv run pytest tests/unit -k bridge -q                                # 契约相
 
 **`5db6ac86` 那轮的补充判断**：失败的是**另一条用例**——`renderLocal renders every target of a batch…`（`render.test.ts:306`），断言 `state === "completed"` 实得 `"failed"`。它与 `saveLocal` 那条**同源**，不是独立问题：`settled()` 把 `failed` 也当结束条件（见线索 2），所以 job 在 Windows 上落到 `failed` 终态时，两条用例都会以不同的表象红掉——一条红在 `LIBRARY_NOT_FOUND`（错误码误导），一条红在 `state` 断言（直白）。**同一条根因，两种表象**。修 `settled()` 应同时让这两条转绿；只修一条，另一条会在下一轮 CI 又红。
 
-**本机不处理**：本机（Linux）无 Windows 环境，无法复现也无法验证「是否真的修好」。按 2026-12-02 的约定，**Windows-only 红点由 Windows 侧单独处理**，本条目在 Windows 侧接手前只做「登记 + 取证」，不在本机强行修。Linux 全量测试（`utils/nightly/full-test/run-full-test.sh`）**不覆盖 Windows**，desktop 段全绿不能用来否定本条。
+**本机不处理**：本机（Linux）无 Windows 环境，无法复现也无法验证「是否真的修好」。按 2026-12-02 的约定，**Windows-only 红点由 Windows 侧单独处理**，本条目在 Windows 侧接手前只做「登记 + 取证」，不在本机强行修。Linux 全量测试（`scripts/nightly/full-test/run-full-test.sh`）**不覆盖 Windows**，desktop 段全绿不能用来否定本条。
 
 **已知线索**：
 
@@ -530,7 +530,7 @@ uv run pytest tests/unit -k bridge -q                                # 契约相
 **不在范围**：
 - 不改渲染产物格式、manifest、`render-slot` 互斥语义；
 - 不改 `desktop/src/main/video/*`（G1 视频桥）与 Go 时代语义；
-- 不改 nightly 作业脚本或 `utils/nightly/**`；
+- 不改 nightly 作业脚本或 `scripts/nightly/**`；
 - 不顺手修同轮的 MCP 会话 EBUSY（临时目录 rmdir 占用）与 `Invalid URL`——那两条是**另一起** Windows 特有问题（见下方「相邻问题」），需要各自成条。
 
 **相邻问题**（不属本条，仅记录证据）：
@@ -570,7 +570,7 @@ cd desktop/src && npm run typecheck
 **完成后回写**：
 - 本条目状态 → 已完成，记录 commit 与 CI run 链接；
 - `docs/design/desktop-video-bridge-contract.md` §4：若新增/拆分错误码，同轮更新；
-- 若确认 nightly 也要覆盖 Windows，另立条目改 `utils/nightly/full-test/`，**不在本条内顺手做**。
+- 若确认 nightly 也要覆盖 Windows，另立条目改 `scripts/nightly/full-test/`，**不在本条内顺手做**。
 ---
 
 ### B-010 · 「改文案 → 只回灌 audio」的重新配音链路（new-api 契约收口 + 端到端验收）
@@ -745,11 +745,11 @@ cd desktop/src && pnpm run typecheck && pnpm run test
 ### B-013 · 绿色版组件内置化：受管组件随包分发，替换「拷进 data\ 目录」的临时做法
 
 **状态**：待实施（登记日期：2026-12-05）
-**优先级**：P2 常规 —— 功能链路已由 `utils/fix-green-capsule-cinema.ps1` 调通，本条只做「临时做法 → 正式分发」的形态收敛，不阻塞功能
+**优先级**：P2 常规 —— 功能链路已由 `scripts/fix-green-capsule-cinema.ps1` 调通，本条只做「临时做法 → 正式分发」的形态收敛，不阻塞功能
 **语义来源**：[portable-video-components/PRD.md §4 部署原则](./design/portable-video-components/PRD.md) —— 「优先采用 Octop 启动目录内的可移动目录，不写系统目录、不依赖全局 PATH」；[§5 组件封装决策](./design/portable-video-components/PRD.md) 同节要求组件封装边界稳定后再定单文件形态
 **可无人值守执行**：**是**——步骤与验收命令可机械判定，不依赖人工拍板
 
-**背景**：2026-12-05 排查绿色版弹窗报 `Capsule Cinema is not available` 时，根因是受管组件只有清单没有安装器（`data\components\**` 与 `data\runtime\python\python.exe` 从未落盘）。当时用 `utils/fix-green-capsule-cinema.ps1` 把 capsule 组件与便携 Python **拷进** `data\` 目录来调通功能 —— 这解决了「功能不可用」，但形态上有三个问题：
+**背景**：2026-12-05 排查绿色版弹窗报 `Capsule Cinema is not available` 时，根因是受管组件只有清单没有安装器（`data\components\**` 与 `data\runtime\python\python.exe` 从未落盘）。当时用 `scripts/fix-green-capsule-cinema.ps1` 把 capsule 组件与便携 Python **拷进** `data\` 目录来调通功能 —— 这解决了「功能不可用」，但形态上有三个问题：
 
 1. **绿色版不再自包含**。拷贝源是开发机的 `C:\capsule-cinema` 与仓库的 `.octop\portable\packages`，换一台机器、或者只把绿色目录拷走，`data\` 里的副本仍在，但**来源不可追溯、版本不可校验**，与「绿色目录插上即用」的承诺有落差。
 2. **体积失控**。实测绿色版 `data\components\capsule-cinema\<version>\` 达 **1543.8 MB**，其中 `.venv` 1168.7 MB（已被便携 Python 取代，属冗余）、`output\` 343.2 MB（用户产物，不该进包）、`capsules\` 28.2 MB（配方本身）。
@@ -763,7 +763,7 @@ cd desktop/src && pnpm run typecheck && pnpm run test
 - `desktop/src/main/index.ts`（受管组件注册处的构造参数）
 - `desktop/src/electron-builder.config.ts`（把组件与运行时纳入 `extraResources`）
 - `pack-green-desktop.ps1`（绿色目录组装：随包分发组件与运行时）
-- `utils/fix-green-capsule-cinema.ps1`（改为「检测 + 引导安装」，或标记为仅开发机用）
+- `scripts/fix-green-capsule-cinema.ps1`（改为「检测 + 引导安装」，或标记为仅开发机用）
 - 新增：`desktop/src/main/external-apps/managed-component-distribution.ts`（分发清单与校验）
 - 测试：`desktop/src/main/external-apps/managed-registry.test.ts`、`managed-component-distribution.test.ts`
 - 回写：`docs/design/portable-video-components/PRD.md`（§4 目录规范与 §7 组件清单字段）、本条目（状态/commit）
@@ -786,7 +786,7 @@ cd desktop/src && pnpm run typecheck && pnpm run test
 1. **定形态**：组件源码与便携 Python 运行时随绿色包分发到应用目录内（`components\<id>\<version>\` 与 `runtime\python\`），由 `electron-builder` 的 `extraResources` 携带，落地位置与 `managed-components.ts` 的解析规则对齐。**打包时排除** `.venv`、`output\`、`__pycache__`、`*.pyc`。
 2. **定版本绑定**：分发清单里记录组件版本与来源，运行时校验其与 `managed-registry.ts` 里的 pinned SHA/版本一致；不一致时该组件报 `invalid` 并说明原因，**不得静默降级**。
 3. **对齐受管入口**：受管清单的 `entry` 从仅支持直接重渲的 `scripts/run_concat.py`（CLI）调整为支持编辑的 `scripts/mcp_server.py`（MCP stdio 服务），同步更新 `managed-registry.ts` 里 `isCapsuleCinema` 的入口白名单判断。
-4. **改写分发逻辑**：`pack-green-desktop.ps1` 组装绿色目录时随包带上组件与运行时；`utils/fix-green-capsule-cinema.ps1` 降级为「检测是否已随包分发 + 缺失时给出指引」，不再承担拷贝职责。
+4. **改写分发逻辑**：`pack-green-desktop.ps1` 组装绿色目录时随包带上组件与运行时；`scripts/fix-green-capsule-cinema.ps1` 降级为「检测是否已随包分发 + 缺失时给出指引」，不再承担拷贝职责。
 5. **补测试**：受管组件在「已随包分发」时状态为 `ready`；版本不匹配时为 `invalid`；缺文件时为 `missing` 且列出缺失路径。
 
 **验收命令**：
@@ -808,7 +808,7 @@ cd desktop/src && npm run typecheck
 - 本条目状态 → 已完成，记录 commit；
 - `docs/design/portable-video-components/PRD.md` §4：把最终目录规范（含排除项）写实；§7：把组件清单新增字段写实；
 - `docs/desktop-external-apps-mcp.md` §3：若受管入口语义有变，同轮更新「配置在哪」的口径；
-- `utils/README.md`：若 `fix-green-capsule-cinema.ps1` 的职责变化，同轮更新说明。
+- `scripts/README-ops.md`：若 `fix-green-capsule-cinema.ps1` 的职责变化，同轮更新说明。
 
 ---
 
@@ -848,6 +848,109 @@ cd desktop/src && npm run typecheck
 - `AGENTS.md` §5：若希望「提交只含本任务文件」成为硬性纪律，补一条；
 - `utils/README.md` 无关，无需回写。
 
+
+---
+
+### B-015 · 影棚编辑页的 Agent 全能力（阶段 A–F）
+
+**状态**：已完成        （登记日期：2026-12-10；阶段 A–F 全部实现）
+**优先级**：P1 重要不紧急（适合夜间无人值守；阶段 F 需要人给素材与授权）
+**语义来源**：[capsule-editing.md §Agent 全能力（下一轮迭代）](./design/video-production-workbench/capsule-editing.md#agent-全能力下一轮迭代)
+—— **行为口径只以该节为准，本条目不得另立口径**
+**可无人值守执行**：部分（阶段 A–E 可；阶段 F 需人提供素材与生成授权）
+
+**已完成的部分**（2026-12-10）：**阶段 A–F 全部落地**。能力表与音色进两条规划器的提示词；
+被关掉的能力不再产出提案而是回缺项说明；改动卡落地前过滤掉执行不了的改动并写明缺什么；改动卡
+可提镜头运动并采纳为 `video` 编辑；渲染请求 id 由修订与已确认候选推导（重试复用同一版本）、候选按
+修订存取；烧录字幕可指定要擦除的区域、逐句校对超出镜头时长有提示、两种整片配音模式互斥；卡片在
+采纳前显示付费供应商；评测任务集登记在 `docs/eval/tasks/capsule-agent-editing.yaml`（CAP 12 条）。
+
+**背景**：Agent 已经能驱动影棚的编辑链路，但离影棚的**全部能力**还差七件事（G1–G7，见语义来源的
+差距清单）：改动卡够不到局部生成视频、Agent 不知道当前工作区能不能做这件事、前置条件不在契约里、
+候选与版本不能恢复、付费口径只有界面标签、逐句校对与区域一致性缺位、没有 eval。不做的后果是
+「Agent 提了方案但影棚执行不了」，每次失败都要用户自己猜缺了什么。
+
+**范围**（白名单，越界即停）：
+- `desktop/src/main/external-apps/capsule-agent.ts`
+- `desktop/src/main/external-apps/capsule-agent-llm.ts`
+- `desktop/src/main/external-apps/capsule-agent-llm.test.ts`
+- `desktop/src/main/external-apps/capsule-change-cards.ts`
+- `desktop/src/main/external-apps/capsule-change-cards.test.ts`
+- `desktop/src/main/external-apps/capsule-cinema-client.ts`
+- `desktop/src/main/index.ts`
+- `desktop/src/shared/ipc-contract.ts`
+- `desktop/src/preload/index.ts`
+- `dashboard/src/utils/desktopBridge.ts`
+- `dashboard/src/components/CapsuleAgentPanel.tsx`
+- `dashboard/src/components/CapsuleAgentPanel.test.tsx`
+- `dashboard/src/components/CapsuleChangeCardList.tsx`
+- `dashboard/src/components/CapsuleChangeCardList.test.tsx`
+- `dashboard/src/components/CapsuleEditDialog.tsx`
+- `dashboard/src/components/CapsuleEditDialog.test.tsx`
+- `dashboard/src/locales/en.json`、`dashboard/src/locales/zh.json`
+- 回写：`docs/design/video-production-workbench/capsule-editing.md`、本条目
+
+**不在范围**：不改后端（`src/octop/`）、不改影棚本体、不新增 MCP 工具、不改 `capsuleAgentPlan`
+的 5 参数签名、不做时间轴重排、不做云端部署、不在本条目里做真机验收（E2/E3 属人）。
+**不跑全量测试**：只跑本条目的验收命令与仓库门禁。
+
+**前置条件**：先读语义来源一节全文；读 `AGENTS.md` §7（i18n / 时区）与 §12（DoR / DoD）；
+读 `docs/eval/README.md` §3；确认工作区干净。
+
+**步骤**（按阶段推进，每阶段独立可提交、独立可停）：
+
+1. **阶段 A · 能力对齐**：把 `read_editable_project` 的 `capabilities` 与 `voices` 透进规划器输入；
+   做不了时返回缺项说明而不是产出注定失败的编辑。落点：`capsule-agent.ts`、`capsule-agent-llm.ts`、
+   `capsule-change-cards.ts`、`ipc-contract.ts`。
+2. **阶段 B · 覆盖四种编辑**：改动卡字段扩到 `video`（图生 / 文生 + `image_preview_id`）与
+   `image_region` 的参考图。落点：`capsule-change-cards.ts`、`desktopBridge.ts`、
+   `CapsuleChangeCardList.tsx`。
+3. **阶段 C · 候选、版本与恢复**：读 `get_edit_job` 的候选，按 `edits/` 版本恢复已确认候选与
+   `preview_ids`。落点：`desktop/src/main/index.ts`、`CapsuleEditDialog.tsx`、`desktopBridge.ts`。
+4. **阶段 D · 逐句校对与区域一致性**：整片换语音与换语音+字幕复用同一份校对文字与时间段；
+   烧录字幕先指定区域并预览擦除；区域外画面与片长可核对；两种配音模式互斥。落点：
+   `CapsuleEditDialog.tsx`、`ipc-contract.ts`。
+5. **阶段 E · 付费口径与授权**：提案带 `paid` / `provider` / 代价说明，界面在付费动作前显示并要求
+   显式确认；未知结果的付费请求不在后台自动重发。落点：`capsule-agent.ts`、`CapsuleAgentPanel.tsx`、
+   `CapsuleChangeCardList.tsx`。
+6. **阶段 F · 评测任务集**：按 eval 规范登记任务集并更新计数行。落点：`docs/eval/examples/`、
+   `docs/eval/README.md`。**需人提供素材与生成授权**，无人值守批次跳过本阶段。
+
+**验收命令**（可直接粘贴）：
+
+```bash
+# 桌面端：单镜头规划器 + 改动卡
+cd desktop/src
+node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test \
+  main/external-apps/capsule-agent-llm.test.ts main/external-apps/capsule-change-cards.test.ts
+node ../../node_modules/typescript/bin/tsc --noEmit -p .
+
+# 前端：三个组件 + 类型 + 打包
+cd ../../dashboard
+node node_modules/vitest/vitest.mjs run src/components/CapsuleAgentPanel.test.tsx \
+  src/components/CapsuleChangeCardList.test.tsx src/components/CapsuleEditDialog.test.tsx
+node node_modules/typescript/bin/tsc -b
+node node_modules/vite/bin/vite.js build
+
+# 中英 key 对齐
+cd ..
+python -m pytest tests/unit/i18n/test_dashboard_locale_keys.py -q
+```
+
+通过标准：以上四组命令全部 exit 0；每阶段新增用例覆盖该阶段的能力与失败分支。
+
+**停止条件**：
+- 本机没有配置胶囊影棚外部应用、或影棚不暴露 `read_editable_project` / `preview_edit` /
+  `get_edit_job` / `render_edit_version` —— **停下报告**，不要改契约去迁就旧版影棚；
+- 需要付费生成才能验证的分支（E2/E3 真机）—— **停下报告**，交给人；
+- 需要改动本条目白名单以外的文件 —— **停下报告**，先回写语义来源；
+- `uv run` 造成 `uv.lock` 实质改动 —— 按 `AGENTS.md` 的锁文件纪律用 `make restore-lock` 还原，
+  不要把主机索引源写进提交。
+
+**完成后回写**：
+- `docs/design/video-production-workbench/capsule-editing.md`：阶段 A–F 各自标「已实现」并补证据；
+- 本条目状态 → 已完成（附日期与 commit）；
+- 若新增 eval 任务：`docs/eval/README.md` 的计数行与 `docs/eval/examples/` 任务集同步登记。
 
 ---
 

@@ -455,6 +455,15 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
   release notes and the README never need to name it. Say "已部署好的 Octop 服务" /
   "the deployed Octop server" instead. This applies to `scripts/cnb-release/REPO_README*.md`,
   release bodies, the packaged `README.txt` and any other text a downloader reads.
+- **Respect the active engine's single-clip image-to-video duration bounds, and do not confuse explicit
+  still shots with static fallback.** Bounds come from `capsule-cinema/lib/config/video_engines.yaml`
+  (HL2.3: discrete 6/10s; H3: 4–15s; H3-Max: 5–15s; Seedance 2.0: 4–15s) and are issued via
+  `GET /api/llm/media/config` → `video.duration`; upstream allows at most 3 real video clips per day.
+  Shot splitting is adjustable and defaults to filling the longest allowed single clip to minimize
+  video calls, with `kind: "still"` / `video_generation_type: "still_image"` for the remainder; never
+  disable fallback detection to pass QA. See
+  [PRD §3.2.4](./docs/PRD.md#324-图生视频时长边界与资源策略2026-12-26-补入2026-12-27-修订) and
+  [capsule-conversation-implementation §15.2](./docs/capsule-conversation-implementation.md#152-分镜规划的资源能力边界2026-12-26).
 
 ## 9. Where to look
 
@@ -527,10 +536,12 @@ here and both look like "the feature was never implemented":
   it is *fresh*. After editing `dashboard/`, run `cd dashboard && npm run build` **before**
   packaging, then prove the artifact carries the change:
   `grep -c "<feature marker>" desktop/src/release/win-unpacked/resources/portable/packages/octop/dashboard/assets/*.js`.
-- **A new sidebar key must be synced in four places** (`SIDEBAR_NAV_KEYS` and
+- **A new sidebar key must be synced in three frontend places** (`SIDEBAR_NAV_KEYS` and
   `SIDEBAR_GROUPED_NAV_KEYS` in `dashboard/src/layouts/sidebarNav.tsx`, `NEWLY_ADDED_NAV_KEYS`
-  in `sidebarNavLayout.ts`, and `SIDEBAR_NAV_KEYS` in `src/octop/infra/users/preferences.py`).
-  Miss `NEWLY_ADDED_NAV_KEYS` and every existing user's saved sidebar layout hides the new row.
+  in `sidebarNavLayout.ts`). Sidebar layout now persists locally per user (`sidebarNavStorage.ts`),
+  so the `SIDEBAR_NAV_KEYS` copy in `src/octop/infra/users/preferences.py` is legacy remote-layout
+  compatibility only — do not edit it for new sidebar keys. Miss `NEWLY_ADDED_NAV_KEYS` and every
+  existing user's saved sidebar layout hides the new row.
 - External-app configuration lives in the **Electron userData** directory
   (`%APPDATA%\octop-desktop\external-apps.json`), **not** in the repo and **not** in `~/.octop/`.
   It is per-machine and never shipped with the installer.
@@ -685,3 +696,26 @@ Which document governs what, and what wins when two disagree.
 **Conflict rule**: the document that tracks the code wins on *facts* (schema, endpoints, paths) —
 but the conflict MUST be reconciled in the same change. Never leave two documents asserting
 different conclusions about the same behaviour.
+
+
+## 13. 媒体模型切换与对话式出片 MVP 边界（2026-12-27 定稿）
+
+> Scope lock for the current MVP; requirement wording is in `docs/PRD.md` §3.2.5 and `docs/capsule-conversation-implementation.md` §16. Any change outside this scope MUST be treated as a new requirement and confirmed first.
+
+- The **video** MVP MUST stay limited to four items: T0 (`/videos/{id}/content` + byte-safe media forwarding), server-issued `video` config on `/api/llm/media/config` passed through to studio process env, conversational `capsule_params.video_engine` taken from the server-issued value, and single-model validation plus H3 V2 relay routes. The image-mode extension below (T-009) is additive and MUST NOT change any of these four items.
+- Media parameters MUST come from the server (`ocbot.aixifs.com`); the desktop and studio MUST NOT read, write or add `.env` / environment parameter files, and MUST NOT hardcode placeholder models or V2 paths. Process-scoped env injection for the studio child is the only allowed transport; missing server fields MUST fall back to the old single-model behaviour.
+- Media forwarding MUST be byte-safe (`arrayBuffer` → `Buffer`); `response.text()` MUST NOT be used for video/download responses.
+- `capsule_params.video_engine` MUST use the server-issued `video.engine`; the legacy `gateway-minimax-hailuo-2.3` constant MUST NOT remain the active selection path (legacy fallback only when the server omits `video`).
+- Shared interfaces MUST be additive only: existing `/api/llm/media/config` and relay response fields MUST be preserved; V2 loopback paths MUST follow the server-issued `video.h3` paths.
+- The MVP MUST NOT introduce: a multi-model allowlist, `provider_runtime_media_apps`, new admin endpoints/UI, packaged-shell budget unlock, D1/D2-lite/D3b work, billing hold/settle, async task storage, streaming download, further `capsule-cinema` changes beyond the already-landed H3 mapping commit `0183ca0` (which MUST NOT be reverted), `octop_blender` behaviour changes, or `MEDIA_PROVIDER_PRESETS` / `MediaProviderName` renames/removals.
+- Model switching MUST remain single-default-model (`provider.video_model`); selectable models MUST be limited to the studio's three engine families (`gateway-minimax-hailuo-2.3`, `gateway-seedance2.0`, `gateway-minimax-h3`).
+- **Image mode (T-009, 2026-12-28, additive to the MVP):** `Draft.mode` MUST be `"video" | "image"` with legacy drafts (missing `mode`) treated as video. Image mode MUST plan only `still` prompts (1–4 shots, no video shot required, no duration validation) and MUST produce images through `POST /api/llm/media/images/generations` with the server media relay's required `MediaCallMeta` fields (`task_id`, `call_id`); it MUST NOT call `produce_video`, MUST NOT emit an MP4, and MUST NOT require `videoEnabled` (only `imageEnabled`). Preview URLs MUST be minted by the shell as `octop://app/video/creation-image/<capability>` (capability = 64-hex token, 12 h TTL, invalidated when the file changes) — the renderer MUST NEVER receive a raw filesystem path. The auto-detect heuristic MUST stay deterministic (video keywords win; otherwise image keywords; default video) and MUST NOT silently change an existing project's mode. This scope does NOT add a new admin endpoint/UI, packaged-shell budget unlock, billing hold/settle, async task storage, or studio changes. The image-mode page additions (a mode selector, image preview, image export) are NOT the "前端 UI" banned by the video MVP list — that ban covers the multi-model switcher only.
+
+### 13.1 Managed component version locks (`component-locks.json`, 2026-12-27)
+
+- The **single source of truth** for managed-component commits is the repo-root `component-locks.json` (schema `octop-component-locks/1`): `components.<id>.version` (40-hex lowercase commit) + `components.<id>.repository`. Current locks: `rea-video` = `f7257dc07ec2cbf7d280cb46392b95eca9e604b3`, `capsule-cinema` = `0183ca02900043371805f8d7e18f4f9aa898475f`.
+- `desktop/src/main/external-apps/managed-registry.ts` imports this JSON at build time (`with { type: "json" }`) and derives `version` / `repository` / `source`. Do **not** reintroduce hard-coded component commit SHAs in TS, `.ps1` or `.py` scripts.
+- Packaging / install / release scripts MUST read that file and fail on divergence: `scripts/build-exe.ps1`, `scripts/fix-green-capsule-cinema.ps1`, `scripts/stage-capsule-runtime.ps1`, `scripts/zip-video-components.ps1` (staging version directory MUST equal the lock), `scripts/publish-video-components.ps1`, `scripts/publish-dist-release.py`, `scripts/verify-dist-release.py`, `scripts/verify-managed-components.py`, `scripts/publish-green-release.ps1`, `scripts/install-rea-video-extras.ps1` (default extras version must be the `rea-video` lock).
+- Bump flow: publish the component commit in its own repo first (`origin/develop` is the distribution source; mirror to `cnb main`), then edit **only** `component-locks.json`, then run `python scripts/check-video-component-locks.py`. Before packaging run it with `--require-checkouts` so local `<repo>/<id>` source checkouts have `HEAD` == lock; the two source directories stay git-ignored in this repo and are independent git repositories.
+- **Lock ≠ published artifact.** CNB release `dist-2026-12-09` still serves the previously published `capsule-cinema-71bef73` ZIP and `manifest.json`. The lock is `0183ca0` (adds `capsule_params.video_engine` H3 mapping in `capsule-cinema/scripts/run_video.py` via `resolve_video_engine`; its H3 family support already existed), but the new ~450 MB component ZIP was intentionally NOT rebuilt/published for this MVP cut. Do not republish the component artifact unless a real-machine managed-install path requires it; when publishing, follow `docs/design/portable-video-components/PUBLISH-COMPONENTS.md` and let the scripts validate manifest version == lock. For MVP real-machine testing use local source / developer override instead of the managed download.
+

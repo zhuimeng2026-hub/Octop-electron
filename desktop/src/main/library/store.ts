@@ -19,6 +19,13 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promi
 import { basename, join, resolve, sep } from "node:path";
 
 import { writeFileAtomic } from "../storage/atomic-write";
+import {
+  legacyLibraryRoot,
+  migrateLegacyIfPresent,
+  migrationManifestPath,
+  opaqueUserId,
+  userLibraryRoot,
+} from "../storage/user-data-root";
 
 import {
   LibraryError,
@@ -88,11 +95,18 @@ function nowSeconds(): number {
 export class LocalLibraryStore {
   readonly root: string;
   private readonly indexPath: string;
+  private readonly base: string;
+  private readonly owner: string;
+  private readonly rootParent: string;
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(base: string, owner: string, rootParent: string) {
     if (!base || !owner) throw new LibraryError("LIBRARY_INVALID");
-    this.root = join(rootParent, "desktop-library", hashPrefix(base, 8), hashPrefix(owner, 8));
+    this.base = base;
+    this.owner = owner;
+    this.rootParent = rootParent;
+    // One opaque per-user root: users/<hash>/video... never the raw id.
+    this.root = userLibraryRoot(rootParent, owner, base);
     this.indexPath = join(this.root, INDEX_NAME);
   }
 
@@ -142,6 +156,21 @@ export class LocalLibraryStore {
 
   /** Ensure the assets directory exists (called once at construction time). */
   async init(): Promise<void> {
+    // Migrate a legacy desktop-library root for this verified owner once.
+    // Files are copied without overwriting and the old root stays untouched.
+    try {
+      await migrateLegacyIfPresent({
+        legacyDir: legacyLibraryRoot(this.rootParent, this.base, this.owner),
+        targetDir: this.root,
+        manifestPath: migrationManifestPath(this.rootParent, this.owner, "library", this.base),
+        kind: "library",
+        userDir: opaqueUserId(this.owner),
+        targetPopulated: async (dir) =>
+          Boolean(await stat(join(dir, INDEX_NAME)).catch(() => null)),
+      });
+    } catch {
+      throw new LibraryError("LIBRARY_IO");
+    }
     try {
       await mkdir(join(this.root, ASSETS_DIR), { recursive: true, mode: 0o700 });
     } catch {

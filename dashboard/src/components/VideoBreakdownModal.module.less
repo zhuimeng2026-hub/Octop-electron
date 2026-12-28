@@ -1,0 +1,54 @@
+/* The breakdown dialog carries the full report — the shot table, the verdict
+   and the history list — so it takes the whole window instead of a centred
+   card that clips its own content. The body scrolls; the header and the
+   footer stay put. */
+.fullscreen {
+  :global {
+    .ant-modal-wrap {
+      overflow: hidden;
+    }
+
+    .ant-modal {
+      top: 0;
+      margin: 0 auto;
+      padding-bottom: 0;
+      max-width: 100vw;
+      height: 100vh;
+    }
+
+    .ant-modal-content {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      padding: 0;
+      border-radius: 0;
+      overflow: hidden;
+    }
+
+    .ant-modal-header {
+      flex: none;
+      margin-bottom: 0;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--fn-border-primary);
+    }
+
+    .ant-modal-close {
+      top: 12px;
+      right: 16px;
+    }
+
+    .ant-modal-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 24px;
+    }
+
+    .ant-modal-footer {
+      flex: none;
+      margin-top: 0;
+      padding: 12px 24px;
+      border-top: 1px solid var(--fn-border-primary);
+    }
+  }
+}

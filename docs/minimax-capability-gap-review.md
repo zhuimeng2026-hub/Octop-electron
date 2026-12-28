@@ -1,14 +1,15 @@
 ---
 类型: 复核报告
 主题: MiniMax 四通路能力缺口复核（Octop ↔ capsule-cinema ↔ new-api 网关）
-状态: 待决策
+状态: 部分结论已被 2026-12-10 复核推翻（见文首更正块）
 created: 2026-12-04
-updated: 2026-12-04
+updated: 2026-12-10
 涉及项目: [Octop-electron, capsule-cinema, new-api]
 涉及工具: [MiniMax, new-api, MCP, ffmpeg]
 tags: [MiniMax, 能力缺口, 协议差异, 网关接入, 复核, 决策待定]
 代码基线: D:/Octop-electron @ bfa8b015, D:/capsule-cinema @ 2ea7d64, octop-harness 1.0.13
 代码核对日期: 2026-12-04
+复核基线: D:/Octop-electron @ b2b22f39, D:/Octop-electron/capsule-cinema @ 55bf4b8（影棚源码的实际位置，2026-12-10 核实）
 ---
 
 # MiniMax 能力缺口复核（Octop ↔ capsule-cinema ↔ new-api 网关）
@@ -22,6 +23,24 @@ tags: [MiniMax, 能力缺口, 协议差异, 网关接入, 复核, 决策待定]
 >
 > 建议**自己实现**：TASK-1/2 已落地（远端可见），TASK-3 的缺陷是设计问题不是工作量问题，
 > 交给 bot 会重复踩临时工作区的坑。
+
+> [!warning] 2026-12-10 复核更正（G-7 / G-9 / G-10 三条结论已被推翻）
+> 影棚源码的**实际位置**是 `D:/Octop-electron/capsule-cinema`（独立 git 仓，Octop 仓 `.gitignore:211` 忽略它，
+> 桌面端受管组件清单钉在同一 commit `55bf4b8`，即运行时用的就是这份）。
+>
+> - **G-9 已修**：适配层在 `lib/local_channels/`（下划线、合法包、带 `__init__.py`），三个类都是 `BaseTool`
+>   子类且**类名 == 注册表键名**，`env_registry.json` 的键名就是 `env`。离线自检
+>   `scripts/check_gateway_video_tools.py` **17 项全过、exit 0**（不发网络请求、不产生付费任务）。
+> - **G-10 不再成立**：适配层随仓库提交，不受 gitignore 影响；`CAPSULE_CINEMA_LOCAL_CHANNELS_DIR`
+>   这个出口仍保留，但不再是必需品。
+> - **G-7 已修**：Octop 侧 `src/octop/infra/agents/settings/gateway_media_provider.py` 已按网关的
+>   `/v1/videos` 协议实现 `_submit_video` / `_poll_task`。
+>
+> **漂移原因**：12-04 那轮看的是 bot 临时工作区里的 `local-channels/` 副本（未提交的本地目录），
+> 而影棚仓里真正的适配层叫 `lib/local_channels/`——目录名不同，看起来像「另一份实现」，评审把 bot 副本当成了影棚现状。
+>
+> 完整核实过程、命令与实测输出：**[capsule-hailuo2.3-gateway-path.md](./capsule-hailuo2.3-gateway-path.md)**。
+> 仍然有效的结论：G-8（10s 与 6s 同价）、G-11（无积分/余额表）、网关只路由 Hailuo 2.3 V1 家族（功能少于 H3）。
 
 ---
 
@@ -252,7 +271,10 @@ Octop 侧只能在 `media_generation.py` 加一层**网关适配**，或推动 h
 
 端点：`POST /v1/videos` → `GET /v1/videos/{id}` → `GET /v1/videos/{id}/content`。
 
-**capsule-cinema 侧：❌ 代码在，但接不进运行时**
+**capsule-cinema 侧：❌ 代码在，但接不进运行时**（⚠️ **本段结论已被 2026-12-10 复核推翻**：影棚的适配层实际在
+`lib/local_channels/`（下划线、合法包、随仓库提交），三个类都是 `BaseTool` 子类且类名 == 注册表键名，
+`env_registry.json` 的键名就是 `env`——离线自检 `scripts/check_gateway_video_tools.py` 17 项全过、exit 0。
+详见 [capsule-hailuo2.3-gateway-path.md](./capsule-hailuo2.3-gateway-path.md) §5.3 / §6。原文保留供追溯。）
 
 `local-channels/` 已有 4 个适配文件（`new_api_videos.py` / `minimax_gateway_video.py` /
 `seedance_gateway_video.py` / `tool_registry.yaml` / `env_registry.json` / `smoke_check.py`），
@@ -272,7 +294,9 @@ NPC bot 的临时工作区每次必丢这 7 个文件。代码留了出口：
 `lib/src/config_registry.py:24-26` 的 `local_channels_dir()` 读 `CAPSULE_CINEMA_LOCAL_CHANNELS_DIR`
 环境变量，可指向仓库外的持久目录。
 
-**Octop 侧：⚠️ 执行面通，但走私有 V2 协议**（同 G-5 的链路）。
+**Octop 侧：⚠️ 执行面通，但走私有 V2 协议**（同 G-5 的链路）。（⚠️ **2026-12-10 复核：已修**——Octop 侧
+`src/octop/infra/agents/settings/gateway_media_provider.py` 已按网关的 `/v1/videos` 协议实现 `_submit_video` /
+`_poll_task`，预设 `newapi` 的 `video_models` 就是 `MiniMax-Hailuo-2.3` / `-Fast`。）
 
 harness 的 `MiniMaxMediaProvider._submit_video()` 打 `POST /v2/video_generation`，
 轮询 `GET /v2/query/video_generation/{task_id}` —— 网关**不认**（网关是 `/v1/videos` 异步任务协议）。
@@ -312,10 +336,10 @@ harness 的 `MiniMaxMediaProvider._submit_video()` 打 `POST /v2/video_generatio
 | **G-4** | `response_format` 省略语义未文档化 | P2 | Octop | 注释/文档 |
 | **G-5** | Octop 生图执行面**通**，但 harness 端点 `/v1/image_generation` 网关不认 | **P0** | Octop + harness | `media_generation.py` / harness |
 | **G-6** | base_url 域名不一致（`.cn` vs `.minimaxi.com`），key 与区需匹配 | **P1** | Octop | `media_generation.py:118` |
-| **G-7** | Octop 生视频执行面**通**，但 harness 走私有 V2 协议，网关不认 | **P0** | Octop + harness | 同上 |
+| **G-7** | ~~Octop 生视频执行面通，但 harness 走私有 V2 协议，网关不认~~ → **已修**（2026-12-10 核实：`gateway_media_provider.py` 已按 `/v1/videos` 实现） | ✅ 已修 | Octop | `settings/gateway_media_provider.py` |
 | **G-8** | 视频无时长/分辨率倍率，10s 与 6s 同价（认知项） | P2 | — | 文档 |
-| **G-9** | capsule-cinema TASK-3 三个缺陷未修，适配层接不进运行时 | **P0** | capsule-cinema | `local-channels/` |
-| **G-10** | `local-channels/` 被 gitignore，bot 工作区必丢 | **P1** | capsule-cinema | `.gitignore` 例外 或 `CAPSULE_CINEMA_LOCAL_CHANNELS_DIR` |
+| **G-9** | ~~capsule-cinema TASK-3 三个缺陷未修，适配层接不进运行时~~ → **已修**（2026-12-10 核实：`lib/local_channels/` 是合法包，类是 `BaseTool` 子类，env 键名正确；离线自检 17 项全过） | ✅ 已修 | capsule-cinema | `lib/local_channels/` |
+| **G-10** | ~~`local-channels/` 被 gitignore，bot 工作区必丢~~ → **不再成立**（2026-12-10 核实：适配层已随仓库提交在 `lib/local_channels/`，不受 gitignore 影响） | ✅ 不再成立 | capsule-cinema | — |
 | **G-11** | Octop 无积分/余额表，只有 `token_quota`（按 token，无金额） | **P2** | Octop | 架构决策 |
 
 ---
@@ -483,8 +507,9 @@ curl -s "$BASE/v1/messages" -H "x-api-key: $TOKEN" -H "anthropic-version: 2023-0
 | 生视频调用方法 | `D:\ob-vault\40.MiniMax专栏\MiniMax-生视频调用方法.md` |
 | 模型总表与计费口径 | `D:\ob-vault\40.MiniMax专栏\MiniMax-模型总表与计费口径.md` |
 | 复合项目专题（能力边界） | `D:\ob-vault\41.Octop视频链路专题\Octop-rea-video-capsule-cinema复合项目专题.md` |
-| 网关交接规格（TASK-1/2/3） | `D:\capsule-cinema\docs\newapi-gateway-handoff.md` |
-| 网关生图实测 | `D:\capsule-cinema\docs\minimax-image-01-setup.md` |
-| 网关生视频实测 | `D:\capsule-cinema\docs\minimax-video-setup.md` |
-| 影棚 MCP 手册 | `D:\capsule-cinema\docs\mcp.md` |
+| 网关交接规格（TASK-1/2/3） | `D:\Octop-electron\capsule-cinema\docs\newapi-gateway-handoff.md` |
+| 网关生图实测 | `D:\Octop-electron\capsule-cinema\docs\minimax-image-01-setup.md` |
+| 网关生视频实测（HL2.3 $0.28/条、渠道 #24） | `D:\Octop-electron\capsule-cinema\docs\minimax-video-setup.md` |
+| 影棚 MCP 手册 | `D:\Octop-electron\capsule-cinema\docs\mcp.md` |
+| **影棚生视频通路 · HL2.3 经中转站（本仓，2026-12-10 核实）** | [`docs/capsule-hailuo2.3-gateway-path.md`](./capsule-hailuo2.3-gateway-path.md) |
 | Octop 视频工具链集成 | `D:\Octop-electron\docs\video-toolchain-integration-plan.md` |

@@ -51,6 +51,7 @@ import { MediaGenerationSettingsPanel } from "../MediaGeneration";
 import { VoiceSettingsPanel } from "../Voice";
 import { SearchSettingsPanel } from "../SearchConfig";
 import { DecisionSettingsPanel } from "./components/DecisionSettingsPanel";
+import { RuntimeAppsPanel } from "./components/RuntimeAppsPanel";
 
 type ModelCategory =
   | "chat"
@@ -372,6 +373,11 @@ export default function ModelsPage() {
             : []),
         ]}
       />
+      {canProviders && modelCategory === "chat" && !loading && !error ? (
+        <div style={{ marginBottom: 20 }}>
+          <RuntimeAppsPanel providers={providers} />
+        </div>
+      ) : null}
       {modelCategory === "generation" ? (
         <MediaGenerationSettingsPanel />
       ) : modelCategory === "voice" ? (

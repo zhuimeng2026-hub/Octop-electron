@@ -8,7 +8,7 @@ import logging
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Header, Request, Response
 from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server, require_permission
@@ -26,7 +26,11 @@ from octop.infra.agents.providers.codex_oauth import (
     request_device_code,
 )
 from octop.infra.agents.providers.magpie import MAGPIE_DEFAULT_BASE_URL, discover_local_magpie
-from octop.infra.agents.providers.model_flags import is_local_runtime_provider, is_vision_model
+from octop.infra.agents.providers.model_flags import (
+    is_chat_eligible_model,
+    is_local_runtime_provider,
+    is_vision_model,
+)
 from octop.infra.agents.providers.presets import load_provider_presets
 from octop.infra.agents.providers.probe import (
     fetch_openai_compatible_models,
@@ -37,6 +41,16 @@ from octop.infra.agents.providers.probe import (
 )
 from octop.infra.agents.providers.reasoning import reasoning_capability
 from octop.infra.agents.providers.resolved import list_resolved_models as _list_resolved_models
+from octop.infra.agents.providers.runtime_apps import (
+    ELECTRON_APP_ID,
+    RuntimeAppsBody,
+    assert_runtime_app_user,
+    load_runtime_apps,
+    require_runtime_app,
+    resolve_runtime_model,
+    save_runtime_apps,
+    validate_runtime_app_models,
+)
 from octop.infra.agents.providers.store import (
     clear_stale_pins_for_provider,
     merge_default_model_extra,
@@ -46,8 +60,10 @@ from octop.infra.agents.providers.store import (
     resolve_provider_stream_usage,
     stamp_embedding_models,
 )
+from octop.infra.auth.app_sessions import resolve_app_session
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.groups import RESOURCE_MODEL, GroupAccess, model_resource_key
+from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils.locale import resolve_request_locale
 from octop.infra.utils.secret_fields import Secret, coalesce_secret, model_secret_names
 from octop.infra.utils.ulid import new_ulid
@@ -431,6 +447,14 @@ REMOTION_MANIFEST_URL_SETTINGS_KEY = "remotion_download_manifest_url"
 # differently.
 RUNTIME_MANIFEST_URL_SETTINGS_KEY = "runtime_download_manifest_url"
 
+# Capsule Cinema's H3 gateway switches. They used to be hard-coded in the
+# desktop shell; keeping them in settings makes the backend the single source
+# of truth, so changing the model no longer requires shipping a new client.
+CAPSULE_H3_ALLOWED_MODELS_SETTINGS_KEY = "capsule_h3_allowed_models"
+CAPSULE_H3_VIDEO_MODEL_SETTINGS_KEY = "capsule_h3_video_model"
+DEFAULT_CAPSULE_H3_ALLOWED_MODELS = "MiniMax-H3,MiniMax-H3-Max"
+DEFAULT_CAPSULE_H3_VIDEO_MODEL = "MiniMax-H3-Max"
+
 
 class RuntimeModelConfig(BaseModel):
     """The model coordinates a local tool needs to reach this server's model."""
@@ -448,26 +472,153 @@ class RuntimeModelConfig(BaseModel):
             "a multimodal model without switching the server's active model."
         ),
     )
+    capsule_h3_allowed_models: str = Field(
+        description=(
+            "Comma-separated MiniMax H3 model ids the video studio may submit "
+            "through the gateway. Sent so the shell injects it as "
+            "NEW_API_H3_ALLOWED_MODELS."
+        ),
+    )
+    capsule_h3_video_model: str = Field(
+        description=(
+            "Default MiniMax H3 model id for video generation, injected as "
+            "NEW_API_H3_VIDEO_MODEL into the studio environment."
+        ),
+    )
+    app_id: str | None = Field(
+        default=None,
+        description="Application the coordinates belong to; empty in legacy mode.",
+    )
+    protocol: Literal["openai"] | None = Field(
+        default=None,
+        description="Wire protocol of the provider; the clients speak OpenAI.",
+    )
+    max_tokens: int | None = Field(
+        default=None,
+        description="Output token limit the application is allowed to request.",
+    )
+    timeout_ms: int | None = Field(
+        default=None,
+        description="Timeout the application should give the provider.",
+    )
+
+
+@admin_router.get(
+    "/runtime-apps",
+    summary="List runtime application model grants",
+    response_model=RuntimeAppsBody,
+)
+async def list_runtime_apps(
+    _: Any = Depends(require_permission("providers")),
+    server: Any = Depends(get_server),
+) -> RuntimeAppsBody:
+    return RuntimeAppsBody.model_validate(
+        {"apps": load_runtime_apps(server.services.settings_repo)}
+    )
+
+
+@admin_router.put(
+    "/runtime-apps",
+    summary="Replace runtime application model grants",
+    response_model=RuntimeAppsBody,
+)
+async def put_runtime_apps(
+    body: RuntimeAppsBody,
+    _: Any = Depends(require_permission("providers")),
+    server: Any = Depends(get_server),
+) -> RuntimeAppsBody:
+    apps = [item.model_dump() for item in body.apps]
+    validate_runtime_app_models(server.services.provider_repo, apps)
+    save_runtime_apps(server.services.settings_repo, apps)
+    return body
 
 
 @router.get(
     "/runtime-model",
     summary="Read the model coordinates for a local tool",
     description=(
-        "Return the base URL, API key and model id of the currently active "
-        "provider. This is the one route that hands out a stored key: the "
-        "desktop shell needs it to start a local tool (a video studio) that "
-        "calls the model itself. The key never reaches the browser — the "
-        "shell reads it and injects it into the tool's environment."
+        "With an app session, return only that application's configured model "
+        "and credentials; without one, retain the legacy octop_electron/global "
+        "active-model behavior. The original bearer JWT and app session are "
+        "sent in headers, never in the URL. The response is not cacheable. "
+        "The route requires the dedicated ``runtime_model`` permission; "
+        "provider administration uses the separate ``providers`` permission."
     ),
     response_model=RuntimeModelConfig,
 )
 async def get_runtime_model_config(
-    _: Any = Depends(require_permission("providers")),
+    request: Request,
+    response: Response,
+    user: Any = Depends(current_user),
     server: Any = Depends(get_server),
+    app_session: str | None = Header(None, alias="X-Octop-App-Session"),
 ) -> RuntimeModelConfig:
-    """Resolve the active provider into credentials a local tool can use."""
-    provider_name, model_id = server.services.settings_repo.get_active_model()
+    """Resolve a configured app model, or the legacy active model."""
+    response.headers["Cache-Control"] = "no-store"
+    settings_repo = server.services.settings_repo
+    h3_allowed = (settings_repo.get(CAPSULE_H3_ALLOWED_MODELS_SETTINGS_KEY) or "").strip()
+    h3_model = (settings_repo.get(CAPSULE_H3_VIDEO_MODEL_SETTINGS_KEY) or "").strip()
+    capsule_allowed_models = h3_allowed or DEFAULT_CAPSULE_H3_ALLOWED_MODELS
+    capsule_video_model = h3_model or DEFAULT_CAPSULE_H3_VIDEO_MODEL
+    if any(
+        key in request.query_params
+        for key in ("app_id", "app_token", "app_session", "access_token")
+    ):
+        raise OctopError(
+            ErrorCode.AUTH_FAILED,
+            "app_id must be resolved from an application session",
+        )
+    if not user_has_permission(user, "runtime_model"):
+        raise OctopError(
+            ErrorCode.FORBIDDEN,
+            "permission required",
+            details={"permission": "runtime_model"},
+        )
+    apps = {str(app["app_id"]): app for app in load_runtime_apps(settings_repo)}
+    authorization_values = request.headers.getlist("authorization")
+    authorization = authorization_values[0] if len(authorization_values) == 1 else ""
+    raw_access = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    if not raw_access:
+        raise OctopError(ErrorCode.MISSING_CREDENTIALS, "missing bearer credentials")
+    session_values = request.headers.getlist("x-octop-app-session")
+    if len(session_values) > 1:
+        raise OctopError(ErrorCode.AUTH_FAILED, "invalid application session")
+    if app_session is not None and not app_session.strip():
+        raise OctopError(ErrorCode.AUTH_FAILED, "invalid application session")
+    resolved_app_id: str | None = None
+    if app_session:
+        secret = server.services.secret_repo.get("jwt")
+        if secret is None:
+            raise OctopError(ErrorCode.INTERNAL_ERROR, "jwt secret missing")
+        resolved_app_id = resolve_app_session(
+            secret, app_session, user_id=user.id, access_token=raw_access
+        )
+    elif ELECTRON_APP_ID in apps:
+        # Old shells have no ticket. Their only configured application identity
+        # is the fixed legacy id; clients cannot choose a fallback id in a request.
+        resolved_app_id = ELECTRON_APP_ID
+
+    if resolved_app_id is not None:
+        app = require_runtime_app(server, resolved_app_id)
+        assert_runtime_app_user(app, user)
+        resolved = resolve_runtime_model(server, user, app)
+        return RuntimeModelConfig(
+            app_id=str(resolved["app_id"]),
+            provider_name=str(resolved["provider_name"]),
+            model=str(resolved["model"]),
+            base_url=str(resolved["base_url"]),
+            api_key=str(resolved["api_key"]),
+            input_modalities=list(resolved["input_modalities"]),
+            vision_models=list(resolved["vision_models"]),
+            protocol="openai",
+            max_tokens=int(resolved["max_tokens"]),
+            timeout_ms=int(resolved["timeout_ms"]),
+            capsule_h3_allowed_models=capsule_allowed_models,
+            capsule_h3_video_model=capsule_video_model,
+        )
+
+    # Compatibility for pre-app-config legacy clients only.
+    provider_name, model_id = settings_repo.get_active_model()
     if not provider_name or not model_id:
         raise OctopError(
             ErrorCode.NOT_FOUND,
@@ -476,6 +627,8 @@ async def get_runtime_model_config(
     row = server.services.provider_repo.get_by_name(provider_name)
     if row is None:
         raise OctopError(ErrorCode.NOT_FOUND, f"provider not found: {provider_name}")
+    if not row.enabled:
+        raise OctopError(ErrorCode.NOT_FOUND, "active model provider is disabled")
     base_url = (row.base_url or "").strip().rstrip("/")
     if not base_url:
         raise OctopError(
@@ -488,20 +641,53 @@ async def get_runtime_model_config(
             ErrorCode.NOT_FOUND,
             f"provider {provider_name} has no API key configured",
         )
-    model_extra: dict[str, Any] = next(
-        (m for m in row.get_models() if str(m.get("id") or "") == model_id),
-        {},
-    )
-    vision_models = [
-        str(m["id"]) for m in row.get_models() if is_vision_model(m) and str(m.get("id") or "")
+    models = row.get_models()
+    model_extra = next((m for m in models if str(m.get("id") or "") == model_id), None)
+    if model_extra is None or not is_chat_eligible_model(
+        model_extra, provider_name=provider_name, provider_api_key=api_key
+    ):
+        raise OctopError(ErrorCode.NOT_FOUND, "active model is unavailable")
+    eligible_models = [
+        model
+        for model in models
+        if is_chat_eligible_model(
+            model,
+            provider_name=provider_name,
+            provider_api_key=api_key,
+        )
     ]
+    visible_models = GroupAccess(server.services.repos).filter_rows(
+        eligible_models,
+        user_id=user.id,
+        is_admin=bool(user.is_admin),
+        resource_type=RESOURCE_MODEL,
+        key_of=lambda model: model_resource_key(
+            provider_name,
+            str(model.get("id") or ""),
+        ),
+        is_owner=lambda _item: False,
+    )
+    visible_model = next(
+        (model for model in visible_models if str(model.get("id") or "") == model_id),
+        None,
+    )
+    if visible_model is None:
+        raise OctopError(ErrorCode.FORBIDDEN, "active model is not visible")
+    vision_models = [
+        str(model["id"])
+        for model in visible_models
+        if is_vision_model(model) and str(model.get("id") or "")
+    ]
+    modalities = model_extra.get("input")
     return RuntimeModelConfig(
         provider_name=provider_name,
         model=model_id,
         base_url=base_url,
         api_key=api_key,
-        input_modalities=list(model_extra.get("input") or ["text"]),
+        input_modalities=list(modalities) if isinstance(modalities, list) else ["text"],
         vision_models=vision_models,
+        capsule_h3_allowed_models=capsule_allowed_models,
+        capsule_h3_video_model=capsule_video_model,
     )
 
 

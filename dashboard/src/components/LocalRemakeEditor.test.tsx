@@ -51,6 +51,107 @@ function open(request: ReturnType<typeof vi.fn>) {
 
 afterEach(cleanup);
 
+describe("LocalRemakeEditor preview loop", () => {
+  it("offers a full-screen preview and another render of the same draft", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        preview: {
+          playbackUrl: "octop://app/video/rerender/abc",
+          filename: "local-remake.mp4",
+          version: 2,
+        },
+        versions: [
+          {
+            version: 1,
+            relativePath: "release/v1/local-remake.mp4",
+            rendered: true,
+            size: 1024,
+            modifiedAt: 1,
+          },
+          {
+            version: 2,
+            relativePath: "release/v2/local-remake.mp4",
+            rendered: true,
+            size: 2048,
+            modifiedAt: 2,
+          },
+        ],
+      },
+    } satisfies LocalRemakeEditorResult);
+    render(
+      <LocalRemakeEditor
+        onClose={vi.fn()}
+        request={request}
+        studioWorkspaceDir="D:\\studio\\output\\remake-abc"
+      />,
+    );
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    // The preview is a first-class thing, not a footnote.
+    expect(screen.getByText(`${key}.fullScreenPreview`)).toBeTruthy();
+    expect(screen.getByText(`${key}.renderAgain`)).toBeTruthy();
+    // The renders this project has produced are listed, so the user can see
+    // that every round keeps its version.
+    expect(screen.getAllByText(`${key}.versionRow`).length).toBeGreaterThan(0);
+  });
+
+  it("renders another version from the current draft", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        preview: {
+          playbackUrl: "octop://app/video/rerender/abc",
+          filename: "local-remake.mp4",
+          version: 2,
+        },
+      },
+    } satisfies LocalRemakeEditorResult);
+    render(<LocalRemakeEditor onClose={vi.fn()} request={request} />);
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    fireEvent.click(screen.getByText(`${key}.renderAgain`));
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "render" }),
+      ),
+    );
+  });
+});
+
+describe("LocalRemakeEditor studio bridge", () => {
+  it("offers the studio's agent page for the same project", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: state(),
+    } satisfies LocalRemakeEditorResult);
+    render(
+      <LocalRemakeEditor
+        onClose={vi.fn()}
+        request={request}
+        studioWorkspaceDir="D:\\studio\\output\\remake-abc"
+      />,
+    );
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    expect(screen.getByText(`${key}.openStudioAgent`)).toBeTruthy();
+    expect(screen.getByText(`${key}.openStudioAgentHint`)).toBeTruthy();
+  });
+
+  it("keeps the wording-only editor clean when there is no studio project", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: state(),
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+    await screen.findByLabelText(`${key}.dialogueVolume`);
+
+    expect(screen.queryByText(`${key}.openStudioAgent`)).toBeNull();
+  });
+});
+
 describe("LocalRemakeEditor audio controls", () => {
   it("shows dialogue and background as separate adjustable groups", async () => {
     const request = vi.fn().mockResolvedValue({
@@ -172,5 +273,78 @@ describe("LocalRemakeEditor audio controls", () => {
         }),
       ),
     );
+  });
+});
+
+describe("LocalRemakeEditor product picture", () => {
+  it("puts the product photo into every shot the breakdown named", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        product: {
+          name: "a bag",
+          sellingPoints: [],
+          images: ["D:/bag.jpg"],
+          shots: [],
+          suggestedShots: [2],
+        },
+      },
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+
+    // The button names how many shots it will touch.
+    const button = await screen.findByText(`${key}.applyProductAll`);
+    expect(button).toBeTruthy();
+
+    fireEvent.click(button);
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "applyProductAll",
+          image: "D:/bag.jpg",
+        }),
+      ),
+    );
+  });
+
+  it("offers no bulk button when the breakdown named no shot", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        product: {
+          name: "a bag",
+          sellingPoints: [],
+          images: ["D:/bag.jpg"],
+          shots: [],
+          suggestedShots: [],
+        },
+      },
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+
+    await screen.findByText(`${key}.shotList`);
+    expect(screen.queryByText(`${key}.applyProductAll`)).toBeNull();
+  });
+
+  it("does not offer a shot the editor already handled", async () => {
+    const request = vi.fn().mockResolvedValue({
+      status: "ready",
+      state: {
+        ...state(),
+        product: {
+          name: "a bag",
+          sellingPoints: [],
+          images: ["D:/bag.jpg"],
+          shots: [1],
+          suggestedShots: [1],
+        },
+      },
+    } satisfies LocalRemakeEditorResult);
+    open(request);
+
+    await screen.findByText(`${key}.shotList`);
+    expect(screen.queryByText(`${key}.applyProductAll`)).toBeNull();
   });
 });

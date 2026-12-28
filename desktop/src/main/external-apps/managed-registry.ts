@@ -8,6 +8,7 @@ import type {
 } from "../../shared/ipc-contract";
 import { resolveManagedComponentPaths } from "./managed-components";
 import { validateEntry } from "./validate";
+import componentLocks from "../../../../component-locks.json" with { type: "json" };
 
 /**
  * Two components cannot share one site-packages: capsule-cinema needs mcp 1.x
@@ -23,14 +24,48 @@ import { validateEntry } from "./validate";
  *   already carry the mcp 1.x the studio was verified against.
  * - `runtime/python-rea-video/` is a virtual environment, so its interpreter
  *   lives under `Scripts/` (`bin/` on POSIX). rea-video needs the mcp 2.x that
- *   only this environment provides; `utils/fix-green-capsule-cinema.ps1`
+ *   only this environment provides; `scripts/fix-green-capsule-cinema.ps1`
  *   builds it.
  */
+interface ComponentLock {
+  version: string;
+  repository: string;
+}
+
+/**
+ * Managed-component commit locks live in the repo-root `component-locks.json`
+ * (schema `octop-component-locks/1`). It is the single source of truth: the
+ * shell, packaging scripts and release-manifest checks all read that file, so a
+ * lock bump edits one file instead of several hard-coded copies.
+ */
+function componentLock(id: "rea-video" | "capsule-cinema"): ComponentLock {
+  const entry = (
+    componentLocks.components as Record<string, Partial<ComponentLock> | undefined>
+  )[id];
+  if (
+    !entry ||
+    typeof entry.version !== "string" ||
+    !/^[0-9a-f]{40}$/.test(entry.version) ||
+    typeof entry.repository !== "string" ||
+    entry.repository.length === 0
+  ) {
+    throw new Error(`component-locks.json is missing a valid lock for ${id}`);
+  }
+  return { version: entry.version, repository: entry.repository };
+}
+
+function componentSource(lock: ComponentLock): string {
+  return `https://github.com/${lock.repository}/commit/${lock.version}`;
+}
+
+const REA_VIDEO_LOCK = componentLock("rea-video");
+const CAPSULE_CINEMA_LOCK = componentLock("capsule-cinema");
+
 export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "rea-video",
-  version: "f3665d0bbcc401adfed9c1f4e5b24cc3923a416e",
-  repository: "zhuimeng2026-hub/rea-video",
-  source: "https://github.com/zhuimeng2026-hub/rea-video/commit/f3665d0bbcc401adfed9c1f4e5b24cc3923a416e",
+  version: REA_VIDEO_LOCK.version,
+  repository: REA_VIDEO_LOCK.repository,
+  source: componentSource(REA_VIDEO_LOCK),
   entry: "scripts/rea_video_mcp.py",
   runtime: {
     kind: "python",
@@ -57,9 +92,9 @@ export const REA_VIDEO_COMPONENT_MANIFEST: ManagedComponentManifest = {
  */
 export const CAPSULE_CINEMA_COMPONENT_MANIFEST: ManagedComponentManifest = {
   id: "capsule-cinema",
-  version: "ffbd2788ca629b2525d5fec4f4ce6278be22e226",
-  repository: "zhuimeng2026-hub/capsule-cinema",
-  source: "https://github.com/zhuimeng2026-hub/capsule-cinema/commit/ffbd2788ca629b2525d5fec4f4ce6278be22e226",
+  version: CAPSULE_CINEMA_LOCK.version,
+  repository: CAPSULE_CINEMA_LOCK.repository,
+  source: componentSource(CAPSULE_CINEMA_LOCK),
   entry: "scripts/mcp_server.py",
   runtime: {
     kind: "python",

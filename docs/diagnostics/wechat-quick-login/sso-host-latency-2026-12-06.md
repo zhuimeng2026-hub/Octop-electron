@@ -3,9 +3,9 @@
 > 类型：参考（诊断报告）
 > 状态：活文档
 > 最新核实：2026-12-06
-> 关联：[wechat-webview2-sso-bridge.md](../wechat-webview2-sso-bridge.md)（宿主实现，本篇是它的性能诊断）、
-> [wechat-open-login.md](../wechat-open-login.md)、[wechat-local-bridge-gate.md](../wechat-local-bridge-gate.md)、
-> [todo.md](../todo.md) T-002（真人走查落点）
+> 关联：[wechat-webview2-sso-bridge.md](../../wechat-webview2-sso-bridge.md)（宿主实现，本篇是它的性能诊断）、
+> [wechat-open-login.md](../../wechat-open-login.md)、[wechat-local-bridge-gate.md](../../wechat-local-bridge-gate.md)、
+> [todo.md](../../todo.md) T-002（真人走查落点）
 > 读者：接手排查的人 / 智能体。**每阶段独立可用**，中断后从 §1「阶段进度」继续。
 
 ---
@@ -37,7 +37,7 @@
 | 3 | 受控复跑宿主、分离阶段 | ✅ 完成 | §3.2 |
 | 4 | 根因判定与证据强弱 | ✅ 完成 | §4 |
 | 5 | 改进方案（收益/成本排序） | ✅ 完成 | §5 |
-| 6 | 验证改进（需一次真人点击） | ⏳ 待做 | §6（落点 [todo.md T-002](../todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验)） |
+| 6 | 验证改进（需一次真人点击） | ⏳ 待做 | §6（落点 [todo.md T-002](../../todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验)） |
 
 ---
 
@@ -411,9 +411,9 @@ worker + WebView2 初始化合计 **0.05–0.55 s**，可忽略；但窗口是�
 | A 方案落地前基线 | §3.2 的 go 复跑脚本，记 5 轮 `navbackend/login/btn` | 建立可比基线（本文已有 4 轮） |
 | B/C 方案 | 同脚本，观察 `window shown` 与 `navigation` 是否只出现「有内容的窗口」 | 无「先弹出空白后补内容」 |
 | A 方案 | 同上，且 `navbackend - bridge < 0.4 s` | 空白窗口期 < 0.4 s |
-| 端到端 | 真人点一次「微信快捷登录」，按 §2.3 建时间线 | A′ 总耗时相较 17.3 s 明显下降；A1/A2 判定见 [todo.md T-002](../todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验) |
+| 端到端 | 真人点一次「微信快捷登录」，按 §2.3 建时间线 | A′ 总耗时相较 17.3 s 明显下降；A1/A2 判定见 [todo.md T-002](../../todo.md#t-002--真实微信扫码--远程回调--桌面会话恢复--只读业务-api-复验) |
 
-> 验证时的硬性纪律（沿用 [wechat-webview2-sso-bridge.md](../wechat-webview2-sso-bridge.md) §4.7）：
+> 验证时的硬性纪律（沿用 [wechat-webview2-sso-bridge.md](../../wechat-webview2-sso-bridge.md) §4.7）：
 > 日志里 code 一律 `<redacted>`；只记 host + path，不记 query/fragment。
 
 ---

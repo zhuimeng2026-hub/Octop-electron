@@ -7,6 +7,8 @@ import { promisify } from "node:util";
 import type {
   LocalRemakeDraft,
   LocalRemakeEditorState,
+  LocalRemakeOriginalShot,
+  LocalRemakeProductState,
 } from "../../shared/ipc-contract";
 import { needsCommandInterpreter } from "./spawn";
 import { listMediaToolCandidates, resolveMediaTool } from "./tool-paths";
@@ -42,11 +44,32 @@ async function run(
 
 type Shot = LocalRemakeDraft["shots"][number];
 type ReferenceShot = { shot: number; start: number; end: number };
+/**
+ * The product a commerce remake is built around.
+ *
+ * The sheet carries it so the editor can offer the product photo as a picture
+ * for the shots that show the product. The photos are absolute paths on this
+ * machine: the studio read them from the product library.
+ */
+type ReferenceProduct = {
+  name?: string;
+  selling_points?: string[];
+  images?: string[];
+  /**
+   * The shots the reference video shows a product in.
+   *
+   * The breakdown named them, either by reading the material text or by
+   * looking at the picture. These are the shots a product photo could
+   * replace; they say nothing about what the editor has already done.
+   */
+  shots?: number[];
+};
 type ReferenceSheet = {
   shots: ReferenceShot[];
   captions?: Array<{ start: number; end: number; text: string }>;
   transcript?: Array<{ start: number; end: number; text: string }>;
   aspect?: string;
+  product?: ReferenceProduct | null;
 };
 type Media = "video" | "voice" | "music";
 
@@ -72,6 +95,84 @@ export class LocalRemakeError extends Error {
 export const localRemakeOutput = (project: string) =>
   join(project, "release", "local-remake.mp4");
 const draftPath = (project: string) => join(project, "local-draft.json");
+
+/**
+ * A rendered version of the remake.
+ *
+ * Every "apply and render" produces its own file so an older take stays
+ * playable and a failed render never overwrites a finished one. The version
+ * number is the identity: it never moves backwards, and a retry reuses the
+ * number it was given instead of burning a new one.
+ */
+export interface LocalRemakeVersion {
+  /** 1-based version number. */
+  version: number;
+  /** Where the rendered file lives, relative to the project. */
+  relativePath: string;
+  /** Whether the render finished. A version can exist without its video. */
+  rendered: boolean;
+  /** Byte size of the rendered file, or 0 when it is missing. */
+  size: number;
+  /** Modification time of the rendered file, or 0 when it is missing. */
+  modifiedAt: number;
+}
+
+const VERSION_DIR = "release";
+const VERSION_PATTERN = /^v(\d+)$/;
+
+const versionDir = (project: string, version: number) =>
+  join(project, VERSION_DIR, `v${version}`);
+/** Where the render of one version lives. */
+export const localRemakeVersionOutput = (project: string, version: number) =>
+  join(versionDir(project, version), "local-remake.mp4");
+const versionOutput = localRemakeVersionOutput;
+const versionDraftPath = (project: string, version: number) =>
+  join(project, `local-draft.v${version}.json`);
+
+/**
+ * The version to render next.
+ *
+ * The highest version on disk wins, so a version whose render failed still
+ * counts: the retry targets the same number instead of skipping ahead.
+ */
+export async function nextLocalRemakeVersion(project: string): Promise<number> {
+  let highest = 0;
+  const releases = await fs.readdir(join(project, VERSION_DIR), { withFileTypes: true }).catch(() => []);
+  for (const entry of releases) {
+    if (!entry.isDirectory()) continue;
+    const match = VERSION_PATTERN.exec(entry.name);
+    if (match) highest = Math.max(highest, Number(match[1]));
+  }
+  const drafts = await fs.readdir(project).catch(() => []);
+  for (const name of drafts) {
+    const match = /^local-draft\.v(\d+)\.json$/.exec(name);
+    if (match) highest = Math.max(highest, Number(match[1]));
+  }
+  return highest + 1;
+}
+
+/** Every version of this remake, oldest first. */
+export async function listLocalRemakeVersions(project: string): Promise<LocalRemakeVersion[]> {
+  const releases = await fs.readdir(join(project, VERSION_DIR), { withFileTypes: true }).catch(() => []);
+  const versions: LocalRemakeVersion[] = [];
+  for (const entry of releases) {
+    if (!entry.isDirectory()) continue;
+    const match = VERSION_PATTERN.exec(entry.name);
+    if (!match) continue;
+    const version = Number(match[1]);
+    const file = versionOutput(project, version);
+    const stat = await fs.stat(file).catch(() => null);
+    versions.push({
+      version,
+      relativePath: `${VERSION_DIR}/v${version}/local-remake.mp4`,
+      rendered: Boolean(stat?.isFile() && stat.size > 0),
+      size: stat?.size ?? 0,
+      modifiedAt: stat?.mtimeMs ?? 0,
+    });
+  }
+  return versions.sort((a, b) => a.version - b.version);
+}
+
 const activeRenders = new Set<string>();
 
 export function localRemakeAsset(project: string, kind: Media, id = 0): string {
@@ -107,6 +208,51 @@ export async function importLocalRemakeAsset(
   } finally {
     await fs.rm(temp, { force: true });
   }
+}
+
+/**
+ * Put the product photo in place of a shot's picture.
+ *
+ * The picture is a still, and the renderer already knows how to hold one for
+ * the length of a shot. The shot is switched to the local picture, so the
+ * product replaces whatever the reference video showed there.
+ */
+export async function applyLocalRemakeProduct(
+  project: string,
+  shotId: number,
+  image: string,
+) {
+  await importLocalRemakeAsset(project, "video", shotId, image);
+  const draft = await readLocalDraft(project);
+  const shots = draft.shots.map((shot) =>
+    shot.id === shotId ? { ...shot, video: "local" as const } : shot,
+  );
+  await writeLocalDraft(project, { ...draft, shots });
+}
+
+/**
+ * Put the product photo in every named shot at once.
+ *
+ * The breakdown names the shots where the reference video showed a product.
+ * Replacing all of them in one go saves the user a click per shot, and the
+ * picture of a shot is a file of its own, so the shots do not depend on each
+ * other.
+ */
+export async function applyLocalRemakeProductToAll(
+  project: string,
+  shotIds: number[],
+  image: string,
+) {
+  if (!shotIds.length) return;
+  for (const shotId of shotIds) {
+    await importLocalRemakeAsset(project, "video", shotId, image);
+  }
+  const wanted = new Set(shotIds);
+  const draft = await readLocalDraft(project);
+  const shots = draft.shots.map((shot) =>
+    wanted.has(shot.id) ? { ...shot, video: "local" as const } : shot,
+  );
+  await writeLocalDraft(project, { ...draft, shots });
 }
 
 function isAspect(value: unknown): value is LocalRemakeDraft["aspect"] {
@@ -219,6 +365,7 @@ export async function readLocalRemake(
   source: string,
   input?: unknown,
   packageDir = "",
+  version?: number,
 ) {
   const sheet = JSON.parse(
     await fs.readFile(join(project, "inputs", "reference_sheet.json"), "utf8"),
@@ -246,7 +393,7 @@ export async function readLocalRemake(
     throw new LocalRemakeError("invalidDraft");
   }
   const saved = await fs
-    .readFile(draftPath(project), "utf8")
+    .readFile(version === undefined ? draftPath(project) : versionDraftPath(project, version), "utf8")
     .catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
       throw error;
@@ -324,11 +471,105 @@ export async function readLocalRemake(
     hasReferenceMusic: Boolean(music),
     videoIds: videoIds.filter(Boolean),
     voiceIds: voiceIds.filter(Boolean),
+    originalShots: originalShotTexts(sheet, shots),
+    versions: await listLocalRemakeVersions(project),
+    product: await readProduct(sheet, project),
   };
   return { state, shots };
 }
 
-async function writeLocalDraft(project: string, draft: LocalRemakeDraft) {
+/**
+ * The product this remake is built around, with the shots that show one and
+ * the shots that already use it.
+ *
+ * Two different questions, kept apart on purpose:
+ *
+ * - `suggestedShots` is what the breakdown said: the shots where the
+ *   reference video shows a product, so a product photo could go there.
+ * - `shots` is what the editor already did: a shot counts as using the
+ *   product when the picture file in the project is one of the product
+ *   photos. The picture is copied into the project when the user applies it,
+ *   so the copy is what identifies the shot.
+ *
+ * Mixing them up would make the editor label a shot as already replaced
+ * because the breakdown mentioned a product in it.
+ */
+async function readProduct(
+  sheet: ReferenceSheet,
+  project: string,
+): Promise<LocalRemakeProductState | undefined> {
+  const product = sheet.product;
+  if (!product) return undefined;
+  const images = (product.images ?? []).filter(
+    (item): item is string => typeof item === "string" && item.length > 0,
+  );
+  const name = (product.name ?? "").trim();
+  if (!name && !images.length) return undefined;
+  const productShots: number[] = [];
+  for (const shot of sheet.shots ?? []) {
+    const asset = localRemakeAsset(project, "video", shot.shot);
+    if (!(await isFile(asset))) continue;
+    const copied = await fs.readFile(asset).catch(() => null);
+    if (!copied) continue;
+    for (const image of images) {
+      const original = await fs.readFile(image).catch(() => null);
+      if (original && original.equals(copied)) {
+        productShots.push(shot.shot);
+        break;
+      }
+    }
+  }
+  const known = new Set((sheet.shots ?? []).map((shot) => shot.shot));
+  const suggestedShots = (product.shots ?? []).filter((number) =>
+    known.has(number),
+  );
+  return {
+    name,
+    sellingPoints: (product.selling_points ?? []).filter(
+      (item): item is string => typeof item === "string",
+    ),
+    images,
+    shots: productShots,
+    suggestedShots,
+  };
+}
+
+/**
+ * The wording the breakdown produced, per shot.
+ *
+ * The draft holds what the project says now; a change card has to show what
+ * it said before, and the reference sheet is the only place the original
+ * captions and dialogue survive once the draft is edited.
+ */
+function originalShotTexts(
+  sheet: ReferenceSheet,
+  shots: ReferenceShot[],
+): LocalRemakeOriginalShot[] {
+  return shots.map((shot) => ({
+    id: shot.shot,
+    caption: (sheet.captions ?? [])
+      .filter((caption) => caption.start >= shot.start && caption.start < shot.end)
+      .map((caption) => caption.text)
+      .join("\n")
+      .slice(0, 300),
+    dialogue: (sheet.transcript ?? [])
+      .filter((line) => line.start >= shot.start && line.start < shot.end)
+      .map((line) => line.text)
+      .join("\n")
+      .slice(0, 1000),
+  }));
+}
+
+/** The draft as it is saved, so a change can be made without the editor. */
+export async function readLocalDraft(project: string): Promise<LocalRemakeDraft> {
+  const raw = await fs.readFile(draftPath(project), "utf8").catch(() => null);
+  if (!raw) throw new LocalRemakeError("invalidDraft");
+  const draft = JSON.parse(raw) as LocalRemakeDraft;
+  if (!draft || !Array.isArray(draft.shots)) throw new LocalRemakeError("invalidDraft");
+  return draft;
+}
+
+async function writeLocalDraft(project: string, draft: LocalRemakeDraft, version?: number) {
   const target = draftPath(project);
   const temp = `${target}.${randomUUID()}.tmp`;
   try {
@@ -337,14 +578,26 @@ async function writeLocalDraft(project: string, draft: LocalRemakeDraft) {
   } finally {
     await fs.rm(temp, { force: true });
   }
+  // The version snapshot is what a change card compares against: without it
+  // the previous wording is gone the moment the draft is overwritten.
+  if (version === undefined) return;
+  const snapshot = versionDraftPath(project, version);
+  const snapshotTemp = `${snapshot}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(snapshotTemp, JSON.stringify(draft, null, 2), { flag: "wx" });
+    await fs.rename(snapshotTemp, snapshot);
+  } finally {
+    await fs.rm(snapshotTemp, { force: true });
+  }
 }
 
 export async function saveLocalRemake(
   project: string,
   draft: LocalRemakeDraft,
+  version?: number,
 ) {
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
-  await writeLocalDraft(project, draft);
+  await writeLocalDraft(project, draft, version);
 }
 
 function dimensions(draft: LocalRemakeDraft): [number, number] {
@@ -489,23 +742,34 @@ async function resolveRenderToolsChecked(
   );
 }
 
-async function hasAudio(probe: string, path: string): Promise<boolean> {
-  const { stdout } = await run(
-    probe,
-    [
-      "-v",
-      "error",
-      "-select_streams",
-      "a:0",
-      "-show_entries",
-      "stream=index",
-      "-of",
-      "csv=p=0",
-      path,
-    ],
-    { timeout: 20_000 },
-  );
-  return Boolean(stdout.trim());
+/**
+ * Whether the file carries an audio track.
+ *
+ * A file that is not media at all — a product photo, for one — makes the
+ * probe fail rather than answer. That is not an audio track; it is simply
+ * no audio, so the caller can go on without it.
+ */
+export async function hasAudio(probe: string, path: string): Promise<boolean> {
+  try {
+    const { stdout } = await run(
+      probe,
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "a:0",
+        "-show_entries",
+        "stream=index",
+        "-of",
+        "csv=p=0",
+        path,
+      ],
+      { timeout: 20_000 },
+    );
+    return Boolean(stdout.trim());
+  } catch {
+    return false;
+  }
 }
 
 export async function renderLocalRemake(
@@ -516,6 +780,7 @@ export async function renderLocalRemake(
   packageDir = "",
   applicationDirectory = "",
   strictGreen = false,
+  version?: number,
 ) {
   if (activeRenders.has(project)) throw new LocalRemakeError("busy");
   const { draft } = state;
@@ -546,8 +811,12 @@ export async function renderLocalRemake(
   activeRenders.add(project);
   let staging: string | undefined;
   try {
-    await writeLocalDraft(project, draft);
-    const output = localRemakeOutput(project);
+    await writeLocalDraft(project, draft, version);
+    // The versioned file is the result; the flat path is a copy that keeps
+    // the older "has a render" probe working.
+    const output = version === undefined
+      ? localRemakeOutput(project)
+      : versionOutput(project, version);
     await writableDirectory(dirname(output));
     const cwd = (staging = await fs.mkdtemp(join(project, ".local-render-")));
     const ff = (args: string[]) =>
@@ -731,6 +1000,12 @@ export async function renderLocalRemake(
     const finished = join(cwd, "joined.mp4");
     if (!(await isFile(finished))) throw new Error("FFmpeg produced no video");
     await fs.rename(finished, output);
+    if (version !== undefined) {
+      // The flat path is a copy, not a hard link: the two files then have
+      // their own timestamps, so "is this the render I just did" stays
+      // answerable by fingerprint.
+      await fs.copyFile(output, localRemakeOutput(project));
+    }
     return output;
   } finally {
     activeRenders.delete(project);

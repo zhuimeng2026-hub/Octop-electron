@@ -60,14 +60,23 @@ describe("DesktopMinimalNav", () => {
     return handlers;
   };
 
-  it("renders exactly six entries in the two intended groups", () => {
+  it("renders exactly seven entries in the two intended groups", () => {
     setup();
     const start = screen.getByRole("region", { name: "nav.minimalStart" });
     const tools = screen.getByRole("region", { name: "nav.minimalTools" });
-    expect(within(start).getAllByRole("button")).toHaveLength(2);
+    expect(
+      within(start)
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual([
+      "nav.videoProduction",
+      "nav.microDrama",
+      "nav.localLibrary",
+    ]);
     expect(within(tools).getAllByRole("button")).toHaveLength(4);
     [
       "nav.videoProduction",
+      "nav.microDrama",
       "nav.localLibrary",
       "nav.videoEnvironment",
       "nav.videoReRender",
@@ -78,12 +87,18 @@ describe("DesktopMinimalNav", () => {
 
   it.each([
     ["/local-video-wizard", "nav.videoProduction"],
+    ["/micro-drama", "nav.microDrama"],
+    ["/micro-drama/", "nav.microDrama"],
+    ["/micro-drama/review", "nav.microDrama"],
+    ["/micro-drama/review/?tab=approval", "nav.microDrama"],
     ["/local-library", "nav.localLibrary"],
     ["/video-environment", "nav.videoEnvironment"],
   ])("marks only the %s route active", (path, label) => {
     setup(path);
     expect(
-      screen.getByText(label).closest("button")?.getAttribute("aria-current"),
+      screen
+        .getByRole("button", { name: label })
+        .getAttribute("aria-current"),
     ).toBe("page");
     expect(
       screen
@@ -111,6 +126,13 @@ describe("DesktopMinimalNav", () => {
     expect(handlers.navigate).toHaveBeenNthCalledWith(2, "/video-environment");
   });
 
+  it("opens the micro drama page from its single entry", () => {
+    const handlers = setup();
+    fireEvent.click(screen.getByRole("button", { name: "nav.microDrama" }));
+    expect(handlers.navigate).toHaveBeenCalledTimes(1);
+    expect(handlers.navigate).toHaveBeenCalledWith("/micro-drama");
+  });
+
   it.each([
     ["nav.videoReRender", "reRender"],
     ["nav.videoBreakdown", "breakdown"],
@@ -120,6 +142,15 @@ describe("DesktopMinimalNav", () => {
     fireEvent.click(screen.getByText(label));
     expect(handlers[handler]).toHaveBeenCalledTimes(1);
     expect(handlers.navigate).not.toHaveBeenCalled();
+  });
+
+  it("keeps action rows free of aria-current", () => {
+    setup("/micro-drama/review");
+    ["nav.videoReRender", "nav.videoBreakdown", "外部应用"].forEach((label) => {
+      expect(
+        screen.getByText(label).closest("button")?.getAttribute("aria-current"),
+      ).toBeNull();
+    });
   });
 
   it("keeps the active route visually distinct without using a primary button", () => {

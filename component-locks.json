@@ -1,0 +1,13 @@
+{
+  "schema": "octop-component-locks/1",
+  "components": {
+    "rea-video": {
+      "version": "f7257dc07ec2cbf7d280cb46392b95eca9e604b3",
+      "repository": "zhuimeng2026-hub/rea-video"
+    },
+    "capsule-cinema": {
+      "version": "0183ca02900043371805f8d7e18f4f9aa898475f",
+      "repository": "zhuimeng2026-hub/capsule-cinema"
+    }
+  }
+}

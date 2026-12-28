@@ -1,7 +1,7 @@
 # Windows 绿色包打包耗时分析与提速方案
 
 > 分析日期：2026-12-07
-> 测量对象：`utils/build-exe.ps1` → `electron-builder --win --x64`（目标 `zip`，免安装绿色包）
+> 测量对象：`scripts/build-exe.ps1` → `electron-builder --win --x64`（目标 `zip`，免安装绿色包）
 > 测量主机：Windows / Node 24.22.3 / electron-builder 26.18.0
 
 ---
@@ -77,7 +77,7 @@ desktop/src/node_modules/electron/dist/data/     1287.5 MB / 35,983 文件
 
 **传导链（已逐环验证）**：
 
-1. `utils/build-exe.ps1:892` → `$env:OCTOP_ELECTRON_DIST = node_modules/electron/dist`
+1. `scripts/build-exe.ps1:892` → `$env:OCTOP_ELECTRON_DIST = node_modules/electron/dist`
 2. `desktop/src/electron-builder.config.ts:41-43` → 读取该环境变量写入 `electronDist`
 3. `app-builder-lib/out/electron/ElectronFramework.js:192-193` → `getElectronSrcDir(dist)` 返回的就是 `dist` 本身
 4. 同文件 `:195` → `await emptyDir(appOutDir)` 后 `copyDir(source, destination)` —— **整个 `dist/` 被原样复制到 `win-unpacked/`**

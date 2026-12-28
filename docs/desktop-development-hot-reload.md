@@ -39,7 +39,7 @@ Octop 后台，不得启动本地 Python 后台。
 
 ## 启动方式
 
-Windows 在仓库根目录双击 `utils/dev-hot.cmd`，或运行以下命令。
+Windows 在仓库根目录双击 `scripts/dev-hot.cmd`，或运行以下命令。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\utils\dev-hot.ps1
